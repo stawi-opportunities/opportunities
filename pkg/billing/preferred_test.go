@@ -23,7 +23,7 @@ func TestChoosePrice(t *testing.T) {
 		{"Kenyan prefers KES", "KE", "", "kes", "KES", true, nil},
 		{"Kenyan, no preference", "KE", "", "", "KES", false, nil},
 		{"US visitor prefers KES: not offered, USD default", "US", "", "KES", "USD", false, nil},
-		{"Nigerian prefers USD: not offered (card in NGN)", "NG", "", "USD", "NGN", false, nil},
+		{"Nigerian prefers USD: not offered (NGN locally)", "NG", "", "USD", "NGN", false, nil},
 		{"Kenyan prefers USD, asks for KES", "KE", "KES", "USD", "KES", false, nil},
 		{"Kenyan asks for USD", "KE", "usd", "", "USD", false, nil},
 		{"explicit currency not offered", "ZA", "USD", "ZAR", "", false, billing.ErrCurrencyNotOffered},

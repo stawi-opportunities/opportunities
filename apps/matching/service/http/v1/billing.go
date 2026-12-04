@@ -55,7 +55,7 @@ func priceOf(p billing.Price) billingPrice {
 		AmountMinor: p.AmountMinor,
 		Currency:    p.Currency,
 		Display:     billing.FormatPrice(p.AmountMinor, p.Currency),
-		Methods:     p.Methods,
+		Methods:     p.AdvertisedMethods(),
 	}
 }
 

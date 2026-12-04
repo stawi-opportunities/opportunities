@@ -100,9 +100,17 @@
       var first = body.plans[0];
       var hint = document.getElementById("pricing-provider-hint");
       if (!hint || !first || !first.price) return;
-      var mobile = (first.price.methods || []).indexOf("mobile_money") >= 0;
+      // Every method the answer names ("mobile money or card"): those
+      // checkout always offers there (live-only ones are left out by the
+      // API); card when none is known.
+      var names = [];
+      (first.price.methods || []).forEach(function (m) {
+        var name = m === "mobile_money" ? "mobile money" : m === "card" ? "card" : "";
+        if (name && names.indexOf(name) < 0) names.push(name);
+      });
+      if (!names.length) names.push("card");
       var usdCard = (first.prices || []).some(function (x) { return x.currency === "USD"; }) && first.price.currency !== "USD";
-      hint.textContent = (mobile ? "Pay by mobile money" : "Pay by card") +
+      hint.textContent = "Pay by " + names.join(" or ") +
         (usdCard ? ", or by card in US dollars," : "") +
         " on a secure hosted checkout. Renews every month until you cancel.";
     })

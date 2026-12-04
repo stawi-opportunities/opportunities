@@ -53,7 +53,7 @@ func currencyOptionsFor(country string) []currencyOption {
 	prices := billing.OfferedCurrencies(country)
 	out := make([]currencyOption, len(prices))
 	for i, p := range prices {
-		out[i] = currencyOption{Currency: p.Currency, Methods: p.Methods, Display: billing.FormatPrice(p.AmountMinor, p.Currency)}
+		out[i] = currencyOption{Currency: p.Currency, Methods: p.AdvertisedMethods(), Display: billing.FormatPrice(p.AmountMinor, p.Currency)}
 	}
 	return out
 }

@@ -68,8 +68,12 @@ invoices are service-billing's; the product sends none of its own.
 
 Checkout sessions are opened in the Stawi CV partition (`tenant_id` /
 `partition_id` on `POST /internal/v1/sessions`). The deployment's checkout
-must route `mobile_money` to Fincra for KES, GHS and UGX (a `CHECKOUT_METHODS`
-entry), and `card` for USD, NGN and ZAR.
+must offer `mobile_money` for KES, GHS and UGX (pawaPay where its live
+capability says, Fincra's mobile money as the fallback; a `CHECKOUT_METHODS`
+entry each), and `card` for USD, NGN and ZAR. NGN sessions also ask for
+`mobile_money`, which is live-only there (`liveMethods`): checkout offers it
+only once pawaPay's capability lists Nigeria for our account (channels enabled
+and allowed), and the pages never name it; until then Nigerians see card.
 
 ## Monthly seeker subscriptions (service-billing)
 
@@ -96,7 +100,8 @@ checkout    POST /billing/checkout → CollectionService.StartSubscription on th
             subscription renews in that currency
             (profile_id = JWT sub, external_entity_id = candidate id,
             external_entity_type stawi_cv_seeker, methods = the currency's
-            (KES/GHS/UGX mobile_money; NGN/ZAR/USD card),
+            (KES/GHS/UGX mobile_money; NGN mobile_money (live-only),
+            card; ZAR/USD card),
             return_url /dashboard/?billing=success) → redirect to page_url;
             candidate_checkouts row keyed by billing's session_ref (kind=subscription)
 confirm     status poll / reconciler: session completed → ConfirmPayment(session_ref)

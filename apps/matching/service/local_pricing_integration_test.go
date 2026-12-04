@@ -134,8 +134,8 @@ func (e *localEnv) ledger(prompt string) (int64, string, string) {
 // A Kenyan seeker sees, is charged and is receipted KES 1,300 for Starter:
 // billing starts the subscription on the KES catalog with mobile money, the
 // ledger records KES and the seeker is paid once however often activation
-// fires. Card in USD opens a USD, card-only subscription; Nigeria (local
-// cards) is not offered USD.
+// fires. Card in USD opens a USD, card-only subscription; Nigeria (NGN by
+// mobile money or card) is not offered USD.
 func TestLocalPricing_SubscriptionInTheSeekersCurrency(t *testing.T) {
 	e := newLocalEnv(t)
 
@@ -216,7 +216,7 @@ func TestLocalPricing_SubscriptionInTheSeekersCurrency(t *testing.T) {
 	require.Contains(t, raw, "payment_in_progress")
 	require.Len(t, e.bill.cancels, 1, "the paid subscription is not cancelled")
 
-	// Nigeria pays NGN by card: USD is refused before anything is started.
+	// Nigeria pays in NGN: USD is refused before anything is started.
 	code, _, raw = e.call(http.MethodPost, "/billing/checkout", "prof_ng", "NG",
 		map[string]string{"plan_id": "starter", "currency": "USD"})
 	require.Equal(t, http.StatusBadRequest, code, raw)
@@ -231,7 +231,8 @@ func TestLocalPricing_SubscriptionInTheSeekersCurrency(t *testing.T) {
 }
 
 // The CV report is a one-time hosted checkout in the local currency (KES
-// 260 on mobile money, in the product partition) or by card in USD; the
+// 260 on mobile money, in the product partition; NGN 3,000 by mobile money
+// or card) or by card in USD; the
 // paid one is activated once with the charged amount on its ledger row.
 func TestLocalPricing_OneTimeReportInLocalCurrency(t *testing.T) {
 	e := newLocalEnv(t)
@@ -262,6 +263,17 @@ func TestLocalPricing_OneTimeReportInLocalCurrency(t *testing.T) {
 	amount, currency, _ = e.ledger(body["prompt_id"].(string))
 	require.Equal(t, int64(200), amount)
 	require.Equal(t, "USD", currency)
+
+	// Nigeria: NGN 3,000; the session asks for mobile money and card
+	// (checkout offers mobile money only where pawaPay's capability allows).
+	code, body, raw = e.call(http.MethodPost, "/me/tools/ats-report", cand.ID, "NG", nil)
+	require.Equal(t, http.StatusOK, code, raw)
+	require.Equal(t, "NGN 3,000", body["display"])
+	require.Equal(t, "NGN", e.sessions.last().Currency)
+	require.Equal(t, []string{"mobile_money", "card"}, e.sessions.last().Methods)
+	amount, currency, _ = e.ledger(body["prompt_id"].(string))
+	require.Equal(t, int64(300000), amount)
+	require.Equal(t, "NGN", currency)
 
 	code, _, raw = e.call(http.MethodPost, "/me/tools/ats-report", cand.ID, "ZA", map[string]string{"currency": "USD"})
 	require.Equal(t, http.StatusBadRequest, code, raw)

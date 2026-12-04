@@ -39,7 +39,7 @@ func TestPriceFor_ChargesTheCountrysCurrency(t *testing.T) {
 	}{
 		{"KE", "KES", 130000, 26000, []string{"mobile_money"}},
 		{"ke", "KES", 130000, 26000, []string{"mobile_money"}},
-		{" NG ", "NGN", 1500000, 300000, []string{"card"}},
+		{" NG ", "NGN", 1500000, 300000, []string{"mobile_money", "card"}},
 		{"GH", "GHS", 15000, 3000, []string{"mobile_money"}},
 		{"UG", "UGX", 3700000, 750000, []string{"mobile_money"}},
 		{"ZA", "ZAR", 19000, 3800, []string{"card"}},
@@ -124,10 +124,40 @@ func TestPriceInCurrency_AndMethods(t *testing.T) {
 	require.False(t, ok, "Managed is not sold locally")
 
 	require.Equal(t, []string{"mobile_money"}, billing.MethodsFor("KES"))
-	require.Equal(t, []string{"card"}, billing.MethodsFor("NGN"))
+	require.Equal(t, []string{"mobile_money", "card"}, billing.MethodsFor("NGN"))
 	require.Equal(t, billing.CheckoutMethods(), billing.MethodsFor("USD"))
 	require.Equal(t, billing.CheckoutMethods(), billing.MethodsFor(""))
 	require.Equal(t, []string{"USD", "KES", "NGN", "GHS", "UGX", "ZAR"}, billing.ChargeCurrencies())
+}
+
+// Nigeria's checkout asks for mobile money and card, but mobile money is
+// live-only (pawaPay offers it only where our account has it enabled and
+// allowed), so the pages name card alone; every other price names all of
+// its methods.
+func TestPrice_AdvertisedMethods(t *testing.T) {
+	t.Parallel()
+	starter := starterPlan(t)
+	cases := []struct {
+		country        string
+		wantSession    []string
+		wantAdvertised []string
+	}{
+		{"NG", []string{"mobile_money", "card"}, []string{"card"}},
+		{"KE", []string{"mobile_money"}, []string{"mobile_money"}},
+		{"ZA", []string{"card"}, []string{"card"}},
+		{"FR", []string{"card"}, []string{"card"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.country, func(t *testing.T) {
+			t.Parallel()
+			p := billing.PriceFor(starter, tc.country)
+			require.Equal(t, tc.wantSession, p.Methods, "what the checkout session asks for")
+			require.Equal(t, tc.wantAdvertised, p.AdvertisedMethods(), "what the pages name")
+			require.Equal(t, tc.wantSession, p.Methods, "AdvertisedMethods leaves Methods alone")
+		})
+	}
+	usd := billing.PriceOptions(starter, "KE")[1]
+	require.Equal(t, []string{"card"}, usd.AdvertisedMethods(), "card in USD")
 }
 
 func TestPrice_Amount(t *testing.T) {
@@ -189,13 +219,15 @@ func TestLocalPrices_PlansJSON(t *testing.T) {
 func TestParseLocalPrices_Rejects(t *testing.T) {
 	t.Parallel()
 	cases := map[string]string{
-		"bad country":     `{"localPrices":{"localities":[{"country":"KEN","currency":"KES","paymentMethods":["card"],"prices":{}}]}}`,
-		"usd locality":    `{"localPrices":{"localities":[{"country":"KE","currency":"USD","paymentMethods":["card"],"prices":{}}]}}`,
-		"repeat country":  `{"localPrices":{"localities":[{"country":"KE","currency":"KES","paymentMethods":["card"]},{"country":"KE","currency":"UGX","paymentMethods":["card"]}]}}`,
-		"repeat currency": `{"localPrices":{"localities":[{"country":"KE","currency":"KES","paymentMethods":["card"]},{"country":"TZ","currency":"KES","paymentMethods":["card"]}]}}`,
-		"no methods":      `{"localPrices":{"localities":[{"country":"KE","currency":"KES","paymentMethods":[],"prices":{}}]}}`,
-		"zero price":      `{"localPrices":{"localities":[{"country":"KE","currency":"KES","paymentMethods":["card"],"prices":{"starter":0}}]}}`,
-		"not json":        `{`,
+		"bad country":         `{"localPrices":{"localities":[{"country":"KEN","currency":"KES","paymentMethods":["card"],"prices":{}}]}}`,
+		"usd locality":        `{"localPrices":{"localities":[{"country":"KE","currency":"USD","paymentMethods":["card"],"prices":{}}]}}`,
+		"repeat country":      `{"localPrices":{"localities":[{"country":"KE","currency":"KES","paymentMethods":["card"]},{"country":"KE","currency":"UGX","paymentMethods":["card"]}]}}`,
+		"repeat currency":     `{"localPrices":{"localities":[{"country":"KE","currency":"KES","paymentMethods":["card"]},{"country":"TZ","currency":"KES","paymentMethods":["card"]}]}}`,
+		"no methods":          `{"localPrices":{"localities":[{"country":"KE","currency":"KES","paymentMethods":[],"prices":{}}]}}`,
+		"unknown live method": `{"localPrices":{"localities":[{"country":"NG","currency":"NGN","paymentMethods":["card"],"liveMethods":["mobile_money"],"prices":{}}]}}`,
+		"only live methods":   `{"localPrices":{"localities":[{"country":"NG","currency":"NGN","paymentMethods":["mobile_money"],"liveMethods":["mobile_money"],"prices":{}}]}}`,
+		"zero price":          `{"localPrices":{"localities":[{"country":"KE","currency":"KES","paymentMethods":["card"],"prices":{"starter":0}}]}}`,
+		"not json":            `{`,
 	}
 	for name, raw := range cases {
 		_, err := billing.ParseLocalPrices([]byte(raw))
@@ -229,7 +261,9 @@ func TestPaymentGateway_ChargesTheLocalPrice(t *testing.T) {
 		{"KE starter card in USD", "KE", "USD", starterPlan(t), "10.00", "USD", 1000, []string{"card"}},
 		{"KE report", "KE", "", billing.ATSReportProduct(), "260.00", "KES", 26000, []string{"mobile_money"}},
 		{"KE 14-day post", "KE", "", postingPlan(t, "post_14d"), "1050.00", "KES", 105000, []string{"mobile_money"}},
-		{"NG pack", "NG", "", postingPlan(t, "post_7d_x5"), "32000.00", "NGN", 3200000, []string{"card"}},
+		{"NG pack", "NG", "", postingPlan(t, "post_7d_x5"), "32000.00", "NGN", 3200000, []string{"mobile_money", "card"}},
+		{"NG starter", "NG", "", starterPlan(t), "15000.00", "NGN", 1500000, []string{"mobile_money", "card"}},
+		{"NG report", "NG", "", billing.ATSReportProduct(), "3000.00", "NGN", 300000, []string{"mobile_money", "card"}},
 		{"FR report", "FR", "", billing.ATSReportProduct(), "2.00", "USD", 200, []string{"card"}},
 	}
 	for _, tc := range cases {

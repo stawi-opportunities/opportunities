@@ -17,11 +17,14 @@ func currencyBindings() *memBindings {
 		{BillingPlanID: "bp_usd", PlanCode: "starter", CatalogVersionID: "cv_usd", Currency: "USD", AmountCents: 1000, Current: true},
 		{BillingPlanID: "bp_kes", PlanCode: "starter", CatalogVersionID: "cv_kes", Currency: "KES", AmountCents: 130000, Current: true},
 		{BillingPlanID: "bp_kes_old", PlanCode: "starter", CatalogVersionID: "cv_kes_0", Currency: "KES", AmountCents: 120000},
+		{BillingPlanID: "bp_ngn", PlanCode: "starter", CatalogVersionID: "cv_ngn", Currency: "NGN", AmountCents: 1500000, Current: true},
 	}}
 }
 
 // A Kenyan seeker subscribes in KES on the KES catalog (mobile money); the
 // same seeker choosing card in USD subscribes on the USD catalog, card only.
+// A Nigerian seeker subscribes in NGN, by mobile money or card (mobile money
+// first; checkout reorders by the payer's contact and pawaPay's capability).
 // The subscription renews in the currency it started in (its catalog
 // version's).
 func TestSubscriptionCheckout_StartsInThePayersCurrency(t *testing.T) {
@@ -35,6 +38,7 @@ func TestSubscriptionCheckout_StartsInThePayersCurrency(t *testing.T) {
 	}{
 		{"Kenya local", "KE", "", "bp_kes", "cv_kes", "KES", 130000, []string{"mobile_money"}},
 		{"Kenya card in USD", "KE", "USD", "bp_usd", "cv_usd", "USD", 1000, []string{"card"}},
+		{"Nigeria local", "NG", "", "bp_ngn", "cv_ngn", "NGN", 1500000, []string{"mobile_money", "card"}},
 		{"elsewhere", "FR", "", "bp_usd", "cv_usd", "USD", 1000, []string{"card"}},
 	}
 	for _, tc := range cases {
@@ -62,8 +66,8 @@ func TestSubscriptionCheckout_StartsInThePayersCurrency(t *testing.T) {
 	sc := billing.NewSubscriptionCheckout(&fakeCollection{}, currencyBindings(), "https://x")
 	_, err := sc.Start(context.Background(), billing.CheckoutRequest{CandidateID: "c", Plan: starterPlan(t), Country: "NG", Currency: "USD"})
 	require.ErrorIs(t, err, billing.ErrCurrencyNotOffered)
-	_, err = sc.Start(context.Background(), billing.CheckoutRequest{CandidateID: "c", Plan: starterPlan(t), Country: "NG"})
-	require.ErrorIs(t, err, billing.ErrPlanNotBound, "NGN not published yet")
+	_, err = sc.Start(context.Background(), billing.CheckoutRequest{CandidateID: "c", Plan: starterPlan(t), Country: "ZA"})
+	require.ErrorIs(t, err, billing.ErrPlanNotBound, "ZAR not published yet")
 	require.ErrorIs(t, err, billing.ErrGatewayUnavailable)
 }
 

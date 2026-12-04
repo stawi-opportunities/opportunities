@@ -86,12 +86,14 @@ func currencies(b prefsBody) []string {
 func TestMePreferences_GetOffersTheRequestCountrysCurrencies(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
-		country string
-		want    []string
+		country     string
+		want        []string
+		wantMethods [][]string
 	}{
-		{"KE", []string{"KES", "USD"}},
-		{"NG", []string{"NGN"}},
-		{"US", []string{"USD"}},
+		{"KE", []string{"KES", "USD"}, [][]string{{"mobile_money"}, {"card"}}},
+		// Nigeria's mobile money is live-only: the page names card alone.
+		{"NG", []string{"NGN"}, [][]string{{"card"}}},
+		{"US", []string{"USD"}, [][]string{{"card"}}},
 	}
 	for _, tc := range cases {
 		store := &memPrefs{prefs: map[string]preferences.Prefs{"prof_1": {Currency: "KES", Language: "sw"}}}
@@ -99,6 +101,9 @@ func TestMePreferences_GetOffersTheRequestCountrysCurrencies(t *testing.T) {
 		rec, got := prefsReq(t, h, http.MethodGet, tc.country, "")
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 		require.Equal(t, tc.want, currencies(got), tc.country)
+		for i, o := range got.CurrencyOptions {
+			require.Equal(t, tc.wantMethods[i], o.Methods, "%s %s methods", tc.country, o.Currency)
+		}
 		require.Equal(t, "KES", got.PreferredCurrency, "kept even where not offered")
 		require.Equal(t, "sw", got.PreferredLanguage)
 		require.Equal(t, "en", got.MessagesLanguage)

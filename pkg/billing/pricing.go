@@ -37,7 +37,8 @@ type Price struct {
 	AmountMinor int64
 	// Currency is the ISO 4217 code.
 	Currency string
-	// Methods are the hosted checkout method keys offered for the price.
+	// Methods are the hosted checkout method keys a session for the price
+	// asks for; the pages name only AdvertisedMethods.
 	Methods []string
 }
 
@@ -52,6 +53,12 @@ type Locality struct {
 	Country        string   `json:"country"`
 	Currency       string   `json:"currency"`
 	PaymentMethods []string `json:"paymentMethods"`
+	// LiveMethods are the PaymentMethods checkout offers only where the
+	// provider's live capability says (channels enabled and allowed on our
+	// account, e.g. pawaPay mobile money in a market that needs local
+	// registration). Sessions ask for them; the pages never name them, so a
+	// payer is promised only what checkout always offers.
+	LiveMethods []string `json:"liveMethods"`
 	// USDCard offers card in USD beside the local price (the provider takes
 	// no card in the local currency there).
 	USDCard bool `json:"usdCard"`
@@ -93,6 +100,14 @@ func ParseLocalPrices(raw []byte) (LocalPrices, error) {
 		}
 		if len(l.PaymentMethods) == 0 {
 			return LocalPrices{}, fmt.Errorf("local prices: %s: no payment methods", l.Country)
+		}
+		for _, m := range l.LiveMethods {
+			if !slices.Contains(l.PaymentMethods, m) {
+				return LocalPrices{}, fmt.Errorf("local prices: %s: live method %q is not a payment method", l.Country, m)
+			}
+		}
+		if len(l.advertised(l.PaymentMethods)) == 0 {
+			return LocalPrices{}, fmt.Errorf("local prices: %s: every payment method is live-only", l.Country)
 		}
 		for id, units := range l.Prices {
 			if units <= 0 {
@@ -146,6 +161,28 @@ func (l Locality) price(plan Plan) (Price, bool) {
 		return Price{}, false
 	}
 	return Price{AmountMinor: units * minorPerMajor, Currency: l.Currency, Methods: slices.Clone(l.PaymentMethods)}, true
+}
+
+// advertised is methods without the locality's live-only ones.
+func (l Locality) advertised(methods []string) []string {
+	out := make([]string, 0, len(methods))
+	for _, m := range methods {
+		if !slices.Contains(l.LiveMethods, m) {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// AdvertisedMethods are the methods the pages may name for p: Methods
+// without the locality's live-only ones (LiveMethods), which checkout
+// offers only where the provider's live capability allows. The hosted
+// checkout page shows what is actually offered.
+func (p Price) AdvertisedMethods() []string {
+	if l, ok := localityOfCurrency(p.Currency); ok {
+		return l.advertised(p.Methods)
+	}
+	return slices.Clone(p.Methods)
 }
 
 // PriceFor is what a payer in country is charged by default: the local

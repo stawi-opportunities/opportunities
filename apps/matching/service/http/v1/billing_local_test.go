@@ -28,18 +28,21 @@ type pricedPlan struct {
 }
 
 // /billing/plans prices every plan and the CV report for the caller's edge
-// country, the default first; the USD fields stay for older clients.
+// country, the default first; the USD fields stay for older clients. The
+// methods are those the pages may name: Nigeria's mobile money is live-only
+// (offered on the checkout page where pawaPay allows), so it reads card.
 func TestPlansHandler_PricesForTheCallersCountry(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
 		country, wantCurrency, wantStarter, wantATS string
 		wantOptions                                 int
+		wantMethods                                 []string
 	}{
-		{"KE", "KES", "KES 1,300", "KES 260", 2},
-		{"UG", "UGX", "UGX 37,000", "UGX 7,500", 2},
-		{"NG", "NGN", "NGN 15,000", "NGN 3,000", 1},
-		{"FR", "USD", "US$10", "US$2", 1},
-		{"", "USD", "US$10", "US$2", 1},
+		{"KE", "KES", "KES 1,300", "KES 260", 2, []string{"mobile_money"}},
+		{"UG", "UGX", "UGX 37,000", "UGX 7,500", 2, []string{"mobile_money"}},
+		{"NG", "NGN", "NGN 15,000", "NGN 3,000", 1, []string{"card"}},
+		{"FR", "USD", "US$10", "US$2", 1, []string{"card"}},
+		{"", "USD", "US$10", "US$2", 1, []string{"card"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.country, func(t *testing.T) {
@@ -61,6 +64,8 @@ func TestPlansHandler_PricesForTheCallersCountry(t *testing.T) {
 			require.Equal(t, "starter", body.Plans[0].ID)
 			require.Equal(t, 1000, body.Plans[0].USDCents)
 			require.Equal(t, tc.wantStarter, body.Plans[0].Price.Display)
+			require.Equal(t, tc.wantMethods, body.Plans[0].Price.Methods)
+			require.Equal(t, tc.wantMethods, body.ATSReport.Price.Methods)
 			require.Len(t, body.Plans[0].Prices, tc.wantOptions)
 			require.Equal(t, body.Plans[0].Price, body.Plans[0].Prices[0])
 			if tc.wantOptions == 2 {
