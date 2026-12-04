@@ -162,7 +162,7 @@ func (r *Reconciler) Run(ctx context.Context) (ReconcileResult, error) {
 	polled := make(map[string]bool, len(pending))
 	for _, c := range pending {
 		polled[c.PromptID] = true
-		st, statusErr := r.gateway.CheckoutStatus(ctx, c.PromptID)
+		st, statusErr := r.gateway.CheckoutStatus(ctx, c.SessionRef())
 		if statusErr != nil {
 			res.Errors++
 			log.WithError(statusErr).WithField("prompt_id", c.PromptID).
@@ -203,7 +203,7 @@ func (r *Reconciler) Run(ctx context.Context) (ReconcileResult, error) {
 			continue // just polled above (and found failed)
 		}
 		res.Examined++
-		st, statusErr := r.gateway.CheckoutStatus(ctx, c.PromptID)
+		st, statusErr := r.gateway.CheckoutStatus(ctx, c.SessionRef())
 		if statusErr != nil {
 			res.Errors++
 			log.WithError(statusErr).WithField("prompt_id", c.PromptID).
@@ -458,7 +458,7 @@ func (r *Reconciler) watchRefunds(ctx context.Context, res *ReconcileResult) {
 			return
 		}
 		l := log.WithField("prompt_id", c.PromptID).WithField("candidate_id", c.CandidateID)
-		ref, rErr := r.refunds.GetSessionRefund(ctx, c.PromptID)
+		ref, rErr := r.refunds.GetSessionRefund(ctx, c.SessionRef())
 		if rErr != nil {
 			res.Errors++
 			l.WithError(rErr).Warn("billing: reconcile: refund status read failed")

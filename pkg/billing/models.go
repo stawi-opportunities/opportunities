@@ -35,12 +35,17 @@ type CheckoutRecord struct {
 	// active; review for refund) | already_held.
 	ActivationOutcome string `gorm:"type:text;not null;default:''"`
 	// Kind is "subscription" when the checkout started a service-billing
-	// subscription (prompt_id is then billing's checkout session ref).
+	// subscription (prompt_id is then billing's checkout session ref), and
+	// "invoice" when it pays a billing invoice of a one-time purchase.
 	Kind string `gorm:"type:text;not null;default:''"`
 	// BillingSubscriptionID / BillingInvoiceID: the billing subscription and
 	// signup invoice a subscription checkout pays.
 	BillingSubscriptionID string `gorm:"type:text;not null;default:''"`
 	BillingInvoiceID      string `gorm:"type:text;not null;default:''"`
+	// BillingSessionRef is billing's checkout session of a one-time
+	// purchase invoiced in billing (kind "invoice"); prompt_id is then the
+	// purchase id, which is the invoice's source_ref.
+	BillingSessionRef string `gorm:"type:text;not null;default:'';uniqueIndex:uidx_candidate_checkouts_session_ref,where:billing_session_ref <> ''"`
 	// PaidPeriodEnd is the end of the billing period the paid invoice
 	// (BillingInvoiceID) opened, set from billing's activated / billed
 	// events of that invoice (only moved forward). The missed-refund

@@ -109,11 +109,12 @@ func CardAlternativeHandler(deps BillingLifecycleDeps) http.HandlerFunc {
 	}
 }
 
-// checkoutByRef finds a checkout by our id or by the hosted session ref in
-// its pay page URL (…/c/<ref>).
+// checkoutByRef finds a checkout by our id, by billing's session ref of an
+// invoiced purchase, or by the hosted session ref in its pay page URL
+// (…/c/<ref>).
 func checkoutByRef(rows []billing.Checkout, ref string) (billing.Checkout, bool) {
 	for _, c := range rows {
-		if c.PromptID == ref {
+		if c.PromptID == ref || c.SessionRef() == ref {
 			return c, true
 		}
 	}

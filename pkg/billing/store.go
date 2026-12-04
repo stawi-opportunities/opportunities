@@ -17,7 +17,7 @@ var ErrNotFound = errors.New("billing: checkout not found")
 const checkoutColumns = `prompt_id, candidate_id, plan_id, route, status, subscription_id,
        amount_cents, currency, country, redirect_url, error, created_at, updated_at,
        activated_at, paid_at, kind, billing_subscription_id, billing_invoice_id,
-       refund_state, refund_applied_at, paid_period_end`
+       refund_state, refund_applied_at, billing_session_ref, paid_period_end`
 
 // KindSubscription marks a checkout that started a service-billing
 // subscription: its prompt id is the billing checkout session ref, and
@@ -46,12 +46,17 @@ type Checkout struct {
 	ActivatedAt *time.Time
 	// PaidAt is when the checkout first moved to paid.
 	PaidAt *time.Time
-	// Kind is KindSubscription for a billing subscription checkout.
+	// Kind is KindSubscription for a billing subscription checkout,
+	// KindInvoice for a one-time purchase invoiced in billing.
 	Kind string
 	// BillingSubscriptionID / BillingInvoiceID are the service-billing
-	// subscription and signup invoice a subscription checkout pays.
+	// subscription and signup invoice a subscription checkout pays, or the
+	// invoice a one-time purchase pays.
 	BillingSubscriptionID string
 	BillingInvoiceID      string
+	// BillingSessionRef is billing's checkout session of a KindInvoice
+	// purchase (the prompt id is the purchase id).
+	BillingSessionRef string
 	// RefundState is "", "partial" or "full" (checkout's refund signal).
 	RefundState string
 	// RefundAppliedAt is when a full refund ended what the payment bought
@@ -66,6 +71,21 @@ type Checkout struct {
 
 // IsSubscription reports whether the checkout started a billing subscription.
 func (c Checkout) IsSubscription() bool { return c.Kind == KindSubscription }
+
+// IsInvoice reports whether the checkout pays a billing invoice of a
+// one-time purchase.
+func (c Checkout) IsInvoice() bool { return c.Kind == KindInvoice }
+
+// SessionRef is the checkout session status polls and refund checks read:
+// billing's session of an invoiced purchase, else the prompt id (a
+// subscription's session ref, or the chk_* order ref of a session the
+// product opened).
+func (c Checkout) SessionRef() string {
+	if c.BillingSessionRef != "" {
+		return c.BillingSessionRef
+	}
+	return c.PromptID
+}
 
 // Store is the raw-SQL persistence for candidate_checkouts. Same style as
 // pkg/savedjobs.Store — the queries are aggregate-shaped and don't fit
@@ -87,14 +107,14 @@ func (s *Store) Create(ctx context.Context, c Checkout) error {
 INSERT INTO candidate_checkouts
     (prompt_id, candidate_id, plan_id, route, status, subscription_id,
      amount_cents, currency, country, redirect_url, error,
-     kind, billing_subscription_id, billing_invoice_id)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+     kind, billing_subscription_id, billing_invoice_id, billing_session_ref)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
 ON CONFLICT (prompt_id) DO NOTHING
 `
 	if _, err := s.db.ExecContext(ctx, q,
 		c.PromptID, c.CandidateID, c.PlanID, c.Route, string(c.Status), c.SubscriptionID,
 		c.AmountCents, c.Currency, c.Country, c.RedirectURL, c.Error,
-		c.Kind, c.BillingSubscriptionID, c.BillingInvoiceID,
+		c.Kind, c.BillingSubscriptionID, c.BillingInvoiceID, c.BillingSessionRef,
 	); err != nil {
 		return fmt.Errorf("billing: create checkout: %w", err)
 	}
@@ -109,6 +129,18 @@ FROM candidate_checkouts
 WHERE prompt_id = $1
 `
 	return s.scanOne(s.db.QueryRowContext(ctx, q, promptID))
+}
+
+// getByRef reads the checkout a payment notification names: by its prompt
+// id, or by billing's checkout session of an invoiced purchase.
+func (s *Store) getByRef(ctx context.Context, ref string) (Checkout, error) {
+	const q = `
+SELECT ` + checkoutColumns + `
+FROM candidate_checkouts
+WHERE prompt_id = $1 OR (billing_session_ref = $1 AND $1 <> '')
+LIMIT 1
+`
+	return s.scanOne(s.db.QueryRowContext(ctx, q, ref))
 }
 
 // CanTransition reports whether a checkout may move from -> to. Statuses only
@@ -129,17 +161,19 @@ func CanTransition(from, to Status) bool {
 
 // ResolveStatus applies a terminal status to the checkout if CanTransition
 // allows it. changed reports whether this call moved the row; when false the
-// current row is returned untouched (already resolved). ErrNotFound when the
-// prompt is unknown.
+// current row is returned untouched (already resolved). promptID may also be
+// billing's checkout session of an invoiced purchase. A provider id is not
+// stored on an invoiced purchase (its subscription_id stays empty).
+// ErrNotFound when the prompt is unknown.
 func (s *Store) ResolveStatus(ctx context.Context, promptID string, status Status, subscriptionID, errMsg string) (Checkout, bool, error) {
 	const q = `
 UPDATE candidate_checkouts
 SET status = $2,
-    subscription_id = CASE WHEN $3 <> '' THEN $3 ELSE subscription_id END,
+    subscription_id = CASE WHEN $3 <> '' AND kind <> 'invoice' THEN $3 ELSE subscription_id END,
     error = $4,
     paid_at = CASE WHEN $2 = 'paid' THEN COALESCE(paid_at, now()) ELSE paid_at END,
     updated_at = now()
-WHERE prompt_id = $1
+WHERE (prompt_id = $1 OR (billing_session_ref = $1 AND $1 <> ''))
   AND (status IN ('pending', 'redirect') OR (status = 'failed' AND $2 = 'paid'))
   AND $2 IN ('paid', 'failed')
 RETURNING ` + checkoutColumns + `
@@ -152,7 +186,7 @@ RETURNING ` + checkoutColumns + `
 		return Checkout{}, false, err
 	}
 	// No row moved: either the prompt is unknown or it is already resolved.
-	cur, getErr := s.GetByPromptID(ctx, promptID)
+	cur, getErr := s.getByRef(ctx, promptID)
 	if getErr != nil {
 		return Checkout{}, false, getErr
 	}
@@ -598,7 +632,7 @@ func scanRow(row rowScanner) (Checkout, error) {
 		&c.PromptID, &c.CandidateID, &c.PlanID, &c.Route, &status, &c.SubscriptionID,
 		&c.AmountCents, &c.Currency, &c.Country, &c.RedirectURL, &c.Error, &c.CreatedAt, &c.UpdatedAt,
 		&c.ActivatedAt, &c.PaidAt, &c.Kind, &c.BillingSubscriptionID, &c.BillingInvoiceID,
-		&c.RefundState, &c.RefundAppliedAt, &c.PaidPeriodEnd,
+		&c.RefundState, &c.RefundAppliedAt, &c.BillingSessionRef, &c.PaidPeriodEnd,
 	)
 	c.Status = Status(status)
 	return c, err

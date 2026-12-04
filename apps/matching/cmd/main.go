@@ -1026,6 +1026,16 @@ func main() {
 	//   POST /billing/webhook          (public)  ΓÇö service-payment callback
 	//   POST /_admin/billing/reconcile (Trustage)ΓÇö reconcile pending checkouts
 	//
+	// Monthly seeker subscriptions in service-billing (BILLING_SUBSCRIPTIONS_URI);
+	// one-time purchases are invoiced there too, so billing issues their receipts.
+	billingSubs, bsErr := newConnectBilling(ctx, &cfg)
+	if bsErr != nil {
+		log.WithError(bsErr).Fatal("billing: subscriptions misconfigured")
+	}
+	var billingInvoices billing.InvoiceCollector
+	if billingSubs != nil {
+		billingInvoices = billingSubs
+	}
 	// Construct the payment gateway from BILLING_SERVICE_URI via
 	// services.NewClients (co-deployed service-payment + service-billing pod,
 	// dialled with the service_payment OAuth audience). When the URI is unset
@@ -1050,6 +1060,7 @@ func main() {
 			CheckoutServiceURI:    cfg.CheckoutServiceURI,
 			CheckoutInternalToken: cfg.CheckoutInternalToken,
 			CheckoutPublicBaseURL: cfg.CheckoutPublicBaseURL,
+			Invoices:              billingInvoices,
 		})
 		log.WithField("payment_uri", redact.URL(cfg.BillingServiceURI)).
 			WithField("checkout_uri", redact.URL(cfg.CheckoutServiceURI)).
@@ -1064,6 +1075,7 @@ func main() {
 				CheckoutServiceURI:    cfg.CheckoutServiceURI,
 				CheckoutInternalToken: cfg.CheckoutInternalToken,
 				CheckoutPublicBaseURL: cfg.CheckoutPublicBaseURL,
+				Invoices:              billingInvoices,
 			})
 			billingEnabled = true
 			log.WithField("checkout_uri", redact.URL(cfg.CheckoutServiceURI)).
@@ -1074,11 +1086,6 @@ func main() {
 		}
 	}
 
-	// Monthly seeker subscriptions in service-billing (BILLING_SUBSCRIPTIONS_URI).
-	billingSubs, bsErr := newConnectBilling(ctx, &cfg)
-	if bsErr != nil {
-		log.WithError(bsErr).Fatal("billing: subscriptions misconfigured")
-	}
 	var subscriptionCheckout *billing.SubscriptionCheckout
 	var billingCollection billing.CollectionClient
 	if billingSubs != nil {
@@ -1186,6 +1193,9 @@ func main() {
 		Candidates: candidateRepo,
 		Store:      checkoutStore,
 		Collection: billingCollection,
+	}
+	if billingSubs != nil {
+		lifecycle.Invoices = billingSubs
 	}
 	mux.Handle("POST /billing/cancel", authMW(httpv1.CancelHandler(lifecycle)))
 	// A paused subscription (period ended unpaid) pays its outstanding

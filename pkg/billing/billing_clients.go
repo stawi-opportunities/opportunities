@@ -11,6 +11,7 @@ import (
 	"buf.build/gen/go/antinvestor/billing/connectrpc/go/v2/v1/billingv1connect"
 	collectionv1 "buf.build/gen/go/antinvestor/billing/protocolbuffers/go/collection/v1"
 	billingv1 "buf.build/gen/go/antinvestor/billing/protocolbuffers/go/v1"
+	commonv1 "buf.build/gen/go/antinvestor/common/protocolbuffers/go/common/v1"
 	"connectrpc.com/connect/v2"
 	"github.com/pitabwire/util"
 	"google.golang.org/protobuf/types/known/structpb"
@@ -121,6 +122,10 @@ type CatalogAdmin interface {
 type BillingAPI interface {
 	CatalogAdmin
 	GetSubscription(ctx context.Context, req *billingv1.GetSubscriptionRequest) (*billingv1.GetSubscriptionResponse, error)
+	CreateInvoice(ctx context.Context, req *billingv1.CreateInvoiceRequest) (*billingv1.CreateInvoiceResponse, error)
+	SearchInvoices(ctx context.Context, req *commonv1.SearchRequest) (billingv1connect.BillingServiceSearchInvoicesClientStream, error)
+	SearchReceipts(ctx context.Context, req *commonv1.SearchRequest) (billingv1connect.BillingServiceSearchReceiptsClientStream, error)
+	VoidInvoice(ctx context.Context, req *billingv1.VoidInvoiceRequest) (*billingv1.VoidInvoiceResponse, error)
 }
 
 var (
@@ -253,9 +258,10 @@ func (c *ConnectBilling) CollectPayment(ctx context.Context, in CollectPaymentRe
 		return StartSubscriptionResult{}, err
 	}
 	resp, err := c.collection.CollectPayment(c.partition.ctx(ctx), &collectionv1.CollectPaymentRequest{
-		InvoiceId: in.InvoiceID,
-		ReturnUrl: in.ReturnURL,
-		Methods:   in.Methods,
+		InvoiceId:            in.InvoiceID,
+		ReturnUrl:            in.ReturnURL,
+		Methods:              in.Methods,
+		CheckoutAlternatives: checkoutAlternativesToProto(in.Alternatives),
 	})
 	if err != nil {
 		return StartSubscriptionResult{}, fmt.Errorf("billing: collect payment %s: %w", in.InvoiceID, err)
@@ -268,6 +274,19 @@ func (c *ConnectBilling) CollectPayment(ctx context.Context, in CollectPaymentRe
 		SubscriptionID:  d.GetSubscriptionId(),
 		AlreadyComplete: d.GetAlreadyComplete(),
 	}, nil
+}
+
+// checkoutAlternativesToProto maps hosted alternatives onto
+// CollectPaymentRequest.checkout_alternatives (nil when there are none).
+func checkoutAlternativesToProto(alts []HostedAlternative) []*collectionv1.CheckoutAlternative {
+	if len(alts) == 0 {
+		return nil
+	}
+	out := make([]*collectionv1.CheckoutAlternative, 0, len(alts))
+	for _, a := range alts {
+		out = append(out, &collectionv1.CheckoutAlternative{MethodType: a.MethodType, Label: a.Label, Url: a.URL})
+	}
+	return out
 }
 
 // GetSubscription implements SubscriptionReader.

@@ -25,6 +25,10 @@ type CollectPaymentRequest struct {
 	InvoiceID string
 	ReturnURL string
 	Methods   []string
+	// Alternatives are other ways the product takes this payment, linked
+	// from billing's checkout page when its own methods cannot (card in
+	// USD for a KES invoice).
+	Alternatives []HostedAlternative
 }
 
 // StartSubscriptionRequest mirrors CollectionService.StartSubscription.

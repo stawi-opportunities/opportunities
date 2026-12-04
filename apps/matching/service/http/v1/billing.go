@@ -382,6 +382,7 @@ func CheckoutHandler(deps CheckoutDeps) http.HandlerFunc {
 				Error:                 res.Error,
 				Kind:                  res.Kind,
 				BillingInvoiceID:      res.BillingInvoiceID,
+				BillingSessionRef:     res.BillingSessionRef,
 				BillingSubscriptionID: billingSubscriptionOf(res),
 			}); perr != nil {
 				log.WithError(perr).WithField("prompt_id", res.PromptID).
@@ -515,7 +516,11 @@ func CheckoutStatusHandler(deps CheckoutStatusDeps) http.HandlerFunc {
 			stored, haveStored = c, true
 		}
 
-		st, err := deps.Gateway.CheckoutStatus(ctx, promptID)
+		sessionRef := promptID
+		if haveStored {
+			sessionRef = stored.SessionRef()
+		}
+		st, err := deps.Gateway.CheckoutStatus(ctx, sessionRef)
 		if err != nil {
 			// Degrade to the stored status rather than 5xx — the UI keeps
 			// polling and a transient provider blip shouldn't error the page.
@@ -549,6 +554,9 @@ func CheckoutStatusHandler(deps CheckoutStatusDeps) http.HandlerFunc {
 		}
 		// Prefer provider subscription id; fall back to ledger.
 		subID := st.SubscriptionID
+		if haveStored && stored.IsInvoice() {
+			subID = "" // the session's payment prompt is no subscription
+		}
 		if subID == "" && haveStored {
 			subID = stored.SubscriptionID
 		}

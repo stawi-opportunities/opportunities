@@ -80,6 +80,17 @@ func (a *Activator) WithSubscriptions(collection CollectionClient, reader Subscr
 	return a
 }
 
+// WithInvoices enables activation of one-time purchases invoiced in
+// billing (KindInvoice): the payment is confirmed with billing, which
+// settles the invoice and issues its receipt, before the purchase is
+// fulfilled. WithSubscriptions sets the same client.
+func (a *Activator) WithInvoices(collection CollectionClient) *Activator {
+	if a != nil {
+		a.collection = collection
+	}
+	return a
+}
+
 // NewActivator builds an Activator.
 func NewActivator(store CheckoutStore, subs SubscriptionActivator) *Activator {
 	return &Activator{store: store, subs: subs}
@@ -117,6 +128,11 @@ func (a *Activator) Activate(ctx context.Context, promptID string, status Status
 	}
 	if err != nil {
 		return fmt.Errorf("billing: activate update status: %w", err)
+	}
+	// A notification may name billing's session of an invoiced purchase;
+	// the claim and its record are keyed by the purchase.
+	if row.PromptID != "" {
+		promptID = row.PromptID
 	}
 
 	retry := !changed && row.Status == StatusPaid && status == StatusPaid && row.ActivatedAt == nil
@@ -178,6 +194,11 @@ func (a *Activator) grant(ctx context.Context, row Checkout, retry bool) (string
 
 	if row.IsSubscription() {
 		return a.grantSubscription(ctx, row)
+	}
+	if row.IsInvoice() {
+		if err := a.confirmInvoice(ctx, row); err != nil {
+			return "", err
+		}
 	}
 
 	// One-time products (ATS report) never flip subscription.
@@ -245,7 +266,24 @@ func (a *Activator) grant(ctx context.Context, row Checkout, retry bool) (string
 
 // ErrPaymentNotSettled means billing has not settled the checkout's
 // invoice yet; activation is retried with backoff.
-var ErrPaymentNotSettled = errors.New("billing: subscription payment not settled yet")
+var ErrPaymentNotSettled = errors.New("billing: payment not settled yet")
+
+// confirmInvoice confirms a one-time purchase's payment with billing:
+// ConfirmPayment settles the invoice from billing's checkout session and
+// issues the receipt billing delivers to the customer. Idempotent.
+func (a *Activator) confirmInvoice(ctx context.Context, row Checkout) error {
+	if a.collection == nil {
+		return fmt.Errorf("%w: billing invoices not wired", ErrGatewayUnavailable)
+	}
+	res, err := a.collection.ConfirmPayment(ctx, row.SessionRef())
+	if err != nil {
+		return err
+	}
+	if !res.Paid {
+		return fmt.Errorf("%w (invoice %s %s)", ErrPaymentNotSettled, firstNonEmpty(res.InvoiceID, row.BillingInvoiceID), res.InvoiceState)
+	}
+	return nil
+}
 
 // grantSubscription confirms a completed subscription checkout with
 // billing (ConfirmPayment settles the signup invoice and activates the

@@ -11,6 +11,7 @@ import (
 	"connectrpc.com/connect/v2"
 	"github.com/pitabwire/util"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/structpb"
 
 	"github.com/stawi-opportunities/opportunities/pkg/billing"
@@ -18,8 +19,9 @@ import (
 
 // tenancyCollection records the tenancy of each call's context.
 type tenancyCollection struct {
-	tenancies []string
-	last      *collectionv1.StartSubscriptionRequest
+	tenancies   []string
+	last        *collectionv1.StartSubscriptionRequest
+	lastCollect *collectionv1.CollectPaymentRequest
 }
 
 func (c *tenancyCollection) seen(ctx context.Context) {
@@ -47,13 +49,14 @@ func (c *tenancyCollection) CancelSubscription(ctx context.Context, _ *collectio
 	return &collectionv1.CancelSubscriptionResponse{}, nil
 }
 
-func (c *tenancyCollection) CollectPayment(ctx context.Context, _ *collectionv1.CollectPaymentRequest) (*collectionv1.CollectPaymentResponse, error) {
+func (c *tenancyCollection) CollectPayment(ctx context.Context, req *collectionv1.CollectPaymentRequest) (*collectionv1.CollectPaymentResponse, error) {
 	c.seen(ctx)
+	c.lastCollect = req
 	return &collectionv1.CollectPaymentResponse{Data: &collectionv1.CollectionResult{PageUrl: "https://pay.test/c/r"}}, nil
 }
 
 type subOnlyBilling struct {
-	billing.CatalogAdmin
+	billing.BillingAPI
 	sub *billingv1.Subscription
 }
 
@@ -202,7 +205,7 @@ func TestIsSuspendedState(t *testing.T) {
 	}
 }
 
-type notFoundBilling struct{ billing.CatalogAdmin }
+type notFoundBilling struct{ billing.BillingAPI }
 
 func (notFoundBilling) GetSubscription(context.Context, *billingv1.GetSubscriptionRequest) (*billingv1.GetSubscriptionResponse, error) {
 	return nil, connect.NewError(connect.CodeNotFound, "no such subscription")
@@ -226,4 +229,44 @@ func TestConnectBilling_SubscriptionNotFound(t *testing.T) {
 	_, err = cb.CancelSubscription(context.Background(), "sub_1")
 	require.ErrorIs(t, err, billing.ErrSubscriptionNotFound)
 	require.True(t, billing.CancelDone(err))
+}
+
+// CollectPayment hands the product's alternatives to billing as
+// checkout_alternatives, and sends none when there are none.
+func TestConnectBilling_CollectPaymentPassesAlternatives(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		alts []billing.HostedAlternative
+		want []*collectionv1.CheckoutAlternative
+	}{
+		{name: "none"},
+		{
+			name: "card in USD",
+			alts: []billing.HostedAlternative{{MethodType: "card", Label: "Pay by card in USD (US$2)", URL: "https://stawicv.com/dashboard/?checkout_alternative=card&checkout_ref=chk_1"}},
+			want: []*collectionv1.CheckoutAlternative{{MethodType: "card", Label: "Pay by card in USD (US$2)", Url: "https://stawicv.com/dashboard/?checkout_alternative=card&checkout_ref=chk_1"}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			coll := &tenancyCollection{}
+			cb, err := billing.NewConnectBilling(coll, nil, billing.Partition{TenantID: "t", PartitionID: "p"})
+			require.NoError(t, err)
+
+			_, err = cb.CollectPayment(context.Background(), billing.CollectPaymentRequest{
+				InvoiceID: "inv_1", ReturnURL: "https://stawicv.com/r", Methods: []string{"mpesa"}, Alternatives: tt.alts,
+			})
+
+			require.NoError(t, err)
+			require.NotNil(t, coll.lastCollect)
+			require.Equal(t, "inv_1", coll.lastCollect.GetInvoiceId())
+			require.Equal(t, []string{"mpesa"}, coll.lastCollect.GetMethods())
+			got := coll.lastCollect.GetCheckoutAlternatives()
+			require.Len(t, got, len(tt.want))
+			for i := range tt.want {
+				require.True(t, proto.Equal(tt.want[i], got[i]), "alternative %d: want %v, got %v", i, tt.want[i], got[i])
+			}
+		})
+	}
 }

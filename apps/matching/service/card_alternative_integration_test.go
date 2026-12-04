@@ -3,14 +3,18 @@
 package service_test
 
 import (
+	"context"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
+	httpv1 "github.com/stawi-opportunities/opportunities/apps/matching/service/http/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/billing"
+	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
 )
 
 // TestCardAlternative_OneOffSessionLinksCardInUSD: a KES CV report session
@@ -151,4 +155,85 @@ func TestCardAlternative_PlanLinkSkipsClosedCheckouts(t *testing.T) {
 	code, body, raw = resolve()
 	require.Equal(t, http.StatusConflict, code, raw)
 	require.Equal(t, "already_paid", body["title"])
+}
+
+// invoiceCollector stands in for service-billing's invoice + collection
+// calls: each purchase is one invoice and one billing checkout session.
+type invoiceCollector struct {
+	mu       sync.Mutex
+	collects []billing.CollectPaymentRequest
+}
+
+func (c *invoiceCollector) CreateInvoice(_ context.Context, in billing.InvoiceRequest) (billing.Invoice, error) {
+	return billing.Invoice{ID: "inv_" + in.SourceRef, State: billing.InvoiceStateIssued}, nil
+}
+
+func (c *invoiceCollector) CollectPayment(_ context.Context, in billing.CollectPaymentRequest) (billing.StartSubscriptionResult, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.collects = append(c.collects, in)
+	ref := "bsess_" + in.InvoiceID
+	return billing.StartSubscriptionResult{PageURL: "https://pay.stawi.test/c/" + ref, SessionRef: ref, InvoiceID: in.InvoiceID}, nil
+}
+
+func (c *invoiceCollector) VoidInvoice(context.Context, string) error { return nil }
+
+func (c *invoiceCollector) last() billing.CollectPaymentRequest {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.collects[len(c.collects)-1]
+}
+
+// TestCardAlternative_InvoicedPurchaseLinksCardInUSD: a KES CV report
+// invoiced in billing hands billing's checkout the same card-in-USD link
+// the hosted session carried, and the hand-back resolves by the purchase
+// id or by billing's session ref, over the real ledger.
+func TestCardAlternative_InvoicedPurchaseLinksCardInUSD(t *testing.T) {
+	e := newLocalEnv(t)
+	cand, err := e.repo.EnsureByProfileID(e.ctx, "prof_inv_alt")
+	require.NoError(t, err)
+	_, err = e.db.ExecContext(e.ctx, `UPDATE candidate_profiles SET bio = $2 WHERE id = $1`,
+		cand.ID, strings.Repeat("Experienced farm manager and cook. ", 4))
+	require.NoError(t, err)
+
+	inv := &invoiceCollector{}
+	gw := billing.NewPaymentGatewayWithCheckout(nil, e.sessions, billing.GatewayOptions{
+		PublicSiteURL: "https://stawicv.test", Invoices: inv,
+		Partition: billing.Partition{TenantID: "ten_cv", PartitionID: "part_cv"},
+	})
+	auth := httpmw.NewCandidateAuth(nil)
+	e.mux = http.NewServeMux()
+	e.mux.Handle("POST /me/tools/ats-report", auth(httpv1.ATSReportCheckoutHandler(httpv1.ATSReportDeps{
+		DB: e.db, Gateway: gw, Store: e.store})))
+	e.mux.Handle("GET /billing/checkout/alternative", auth(httpv1.CardAlternativeHandler(httpv1.BillingLifecycleDeps{
+		Candidates: e.repo, Store: e.store})))
+
+	code, body, raw := e.call(http.MethodPost, "/me/tools/ats-report", cand.ID, "KE", nil)
+	require.Equal(t, http.StatusOK, code, raw)
+	ref := body["prompt_id"].(string)
+	row, err := e.store.GetByPromptID(e.ctx, ref)
+	require.NoError(t, err)
+	require.Equal(t, billing.KindInvoice, row.Kind)
+	require.Equal(t, "bsess_inv_"+ref, row.BillingSessionRef)
+
+	alts := inv.last().Alternatives
+	require.Len(t, alts, 1, "a KES invoice links card in USD on billing's checkout")
+	require.Equal(t, "card", alts[0].MethodType)
+	require.Equal(t, "Pay by card in USD (US$2)", alts[0].Label)
+	u, err := url.Parse(alts[0].URL)
+	require.NoError(t, err)
+	require.Equal(t, "https://stawicv.test/dashboard/", u.Scheme+"://"+u.Host+u.Path)
+	require.Equal(t, ref, u.Query().Get(billing.CardAlternativeRefParam))
+
+	for _, lookup := range []string{ref, row.BillingSessionRef} {
+		code, body, raw = e.call(http.MethodGet, "/billing/checkout/alternative?ref="+url.QueryEscape(lookup), cand.ID, "KE", nil)
+		require.Equal(t, http.StatusOK, code, "lookup %s: %s", lookup, raw)
+		require.Equal(t, "ats_report", body["product"])
+		require.Equal(t, "US$2", body["display"])
+		require.Equal(t, ref, body["prompt_id"])
+	}
+
+	code, _, raw = e.call(http.MethodPost, "/me/tools/ats-report", cand.ID, "KE", map[string]string{"currency": "USD"})
+	require.Equal(t, http.StatusOK, code, raw)
+	require.Empty(t, inv.last().Alternatives, "paying by card in USD itself carries no alternative")
 }

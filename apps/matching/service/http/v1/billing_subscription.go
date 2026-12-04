@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
@@ -35,6 +36,10 @@ type BillingLifecycleDeps struct {
 	// Collection cancels billing subscriptions (renewal). nil: a billing
 	// subscriber's cancel is refused (503) rather than only flagged locally.
 	Collection billing.CollectionClient
+	// Invoices reads the caller's billing invoices and receipts for the
+	// payment history (numbers and hosted document links). nil: the
+	// history is the local checkout ledger alone.
+	Invoices billing.InvoiceHistory
 }
 
 // --- POST /billing/cancel -----------------------------------------------
@@ -282,9 +287,24 @@ type invoiceItem struct {
 	Currency string  `json:"currency"`
 	Status   string  `json:"status"` // paid | pending | failed
 	PlanID   string  `json:"plan_id,omitempty"`
+	// InvoiceID / Number are billing's invoice and its number (empty for
+	// payments billing never invoiced); ReceiptNumber is the receipt of a
+	// paid invoice. HostedURL is the customer page of the receipt (else the
+	// invoice); PDFURL repeats it for the dashboard's download link.
+	InvoiceID     string `json:"invoice_id,omitempty"`
+	Number        string `json:"number,omitempty"`
+	ReceiptNumber string `json:"receipt_number,omitempty"`
+	HostedURL     string `json:"hosted_url,omitempty"`
+	PDFURL        string `json:"pdf_url,omitempty"`
 }
 
-// InvoicesHandler lists the candidate's checkout ledger as payment history.
+// invoiceHistoryLimit is how many payments the history shows.
+const invoiceHistoryLimit = 50
+
+// InvoicesHandler lists the candidate's payment history: the checkout
+// ledger, joined with the billing invoices and receipts of the caller's
+// profile (renewals billing charged on its own appear from billing alone).
+// Billing unreachable: the ledger alone, without numbers or links.
 func InvoicesHandler(deps BillingLifecycleDeps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
@@ -304,35 +324,137 @@ func InvoicesHandler(deps BillingLifecycleDeps) http.HandlerFunc {
 			httpmw.ProblemJSON(w, http.StatusBadGateway, "candidate_lookup_failed", "could not load candidate")
 			return
 		}
-		rows, err := deps.Store.ListByCandidate(ctx, ledgerKeysOf(cand, profileID), 50)
+		rows, err := deps.Store.ListByCandidate(ctx, ledgerKeysOf(cand, profileID), invoiceHistoryLimit)
 		if err != nil {
 			util.Log(ctx).WithError(err).Warn("billing/invoices: list failed")
 			httpmw.ProblemJSON(w, http.StatusBadGateway, "list_failed", "could not load history")
 			return
 		}
-		out := make([]invoiceItem, 0, len(rows))
-		for _, c := range rows {
-			st := string(c.Status)
-			switch st {
-			case string(billing.StatusPaid):
-				st = "paid"
-			case string(billing.StatusFailed):
-				st = "failed"
-			default:
-				st = "pending"
+		var invoices []billing.Invoice
+		var receipts []billing.PaymentReceipt
+		if deps.Invoices != nil {
+			invoices, receipts, err = deps.Invoices.CustomerInvoices(ctx, profileID, 2*invoiceHistoryLimit)
+			if err != nil {
+				util.Log(ctx).WithError(err).WithField("profile_id", profileID).
+					Warn("billing/invoices: billing documents unavailable; serving the ledger alone")
+				invoices, receipts = nil, nil
 			}
-			amount := float64(c.AmountCents) / 100.0
-			out = append(out, invoiceItem{
-				ID:       c.PromptID,
-				Date:     c.CreatedAt.UTC().Format(time.RFC3339),
-				Amount:   amount,
-				Currency: firstNonEmptyStr(c.Currency, "USD"),
-				Status:   st,
-				PlanID:   c.PlanID,
-			})
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(out)
+		_ = json.NewEncoder(w).Encode(paymentHistory(rows, invoices, receipts, invoiceHistoryLimit))
+	}
+}
+
+// paymentHistory merges the checkout ledger with billing's invoices and
+// receipts, newest first, up to limit. A ledger row takes the number and
+// links of the invoice it paid; an invoice no row paid (a renewal) is
+// listed on its own, unless it is a draft or voided, or an unpaid purchase
+// invoice (its checkout never opened).
+func paymentHistory(rows []billing.Checkout, invoices []billing.Invoice, receipts []billing.PaymentReceipt, limit int) []invoiceItem {
+	receiptOf := make(map[string]billing.PaymentReceipt, len(receipts))
+	for _, rc := range receipts {
+		if prev, ok := receiptOf[rc.InvoiceID]; !ok || rc.PaidAt.After(prev.PaidAt) {
+			receiptOf[rc.InvoiceID] = rc
+		}
+	}
+	byID := make(map[string]billing.Invoice, len(invoices))
+	for _, inv := range invoices {
+		byID[inv.ID] = inv
+	}
+	type dated struct {
+		at   time.Time
+		item invoiceItem
+	}
+	all := make([]dated, 0, len(rows)+len(invoices))
+	used := make(map[string]bool, len(rows))
+	for _, c := range rows {
+		item := invoiceItem{
+			ID:       c.PromptID,
+			Date:     c.CreatedAt.UTC().Format(time.RFC3339),
+			Amount:   float64(c.AmountCents) / 100.0,
+			Currency: firstNonEmptyStr(c.Currency, "USD"),
+			Status:   ledgerHistoryStatus(c.Status),
+			PlanID:   c.PlanID,
+		}
+		if inv, ok := byID[c.BillingInvoiceID]; ok && c.BillingInvoiceID != "" {
+			used[inv.ID] = true
+			withDocuments(&item, inv, receiptOf)
+			if inv.State == billing.InvoiceStatePaid {
+				item.Status = "paid" // billing settled it before the ledger caught up
+			}
+		}
+		all = append(all, dated{at: c.CreatedAt, item: item})
+	}
+	for _, inv := range invoices {
+		if used[inv.ID] || inv.State == billing.InvoiceStateDraft || inv.State == billing.InvoiceStateVoided {
+			continue
+		}
+		if billing.IsPurchaseInvoiceSource(inv.SourceType) && inv.State != billing.InvoiceStatePaid {
+			// A purchase invoice no checkout claimed was never put in front
+			// of the payer (its checkout failed to open): not owed.
+			continue
+		}
+		at := inv.IssuedAt
+		if !inv.PaidAt.IsZero() {
+			at = inv.PaidAt
+		}
+		item := invoiceItem{
+			ID:       inv.ID,
+			Date:     at.UTC().Format(time.RFC3339),
+			Amount:   float64(inv.TotalMinor) / 100.0,
+			Currency: firstNonEmptyStr(inv.Currency, "USD"),
+			Status:   invoiceHistoryStatus(inv.State),
+		}
+		withDocuments(&item, inv, receiptOf)
+		all = append(all, dated{at: at, item: item})
+	}
+	sort.SliceStable(all, func(i, j int) bool { return all[i].at.After(all[j].at) })
+	if len(all) > limit {
+		all = all[:limit]
+	}
+	out := make([]invoiceItem, 0, len(all))
+	for _, d := range all {
+		out = append(out, d.item)
+	}
+	return out
+}
+
+// withDocuments adds the invoice's number and the receipt (else invoice)
+// link to a history item.
+func withDocuments(item *invoiceItem, inv billing.Invoice, receiptOf map[string]billing.PaymentReceipt) {
+	item.InvoiceID, item.Number = inv.ID, inv.Number
+	item.HostedURL = inv.HostedURL
+	if rc, ok := receiptOf[inv.ID]; ok {
+		item.ReceiptNumber = rc.Number
+		if rc.HostedURL != "" {
+			item.HostedURL = rc.HostedURL
+		}
+	}
+	item.PDFURL = item.HostedURL
+}
+
+// ledgerHistoryStatus is a checkout's history status.
+func ledgerHistoryStatus(st billing.Status) string {
+	switch st {
+	case billing.StatusPaid:
+		return "paid"
+	case billing.StatusFailed:
+		return "failed"
+	default:
+		return "pending"
+	}
+}
+
+// invoiceHistoryStatus is a billing invoice's history status: paid, owed
+// (pending) or cancelled by credit notes before any payment (failed).
+func invoiceHistoryStatus(state string) string {
+	switch state {
+	case billing.InvoiceStatePaid:
+		return "paid"
+	case billing.InvoiceStateCredited:
+		return "failed"
+	default:
+		return "pending"
 	}
 }
 
