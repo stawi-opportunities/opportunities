@@ -124,7 +124,11 @@ pause       no grace: at current_period_end (with any carried pass days) an
             payment_in_progress. On payment billing reactivates for a full
             month from the payment: activated/billed (or the reconciler's
             GetSubscription read) restore the plan at once. POST
-            /billing/checkout while paused → 409 plan_paused
+            /billing/checkout while paused → 409 plan_paused. Billing charges
+            a renewal from period end − 24h, so an on-time renewal is normally
+            billed before the sweep; a payment landing after the period end
+            shows a brief pause until billed (or the reconciler) restores it.
+            That is intended: there is no grace
 reconciler  also reads every billing subscriber with GetSubscription (events are
             best-effort) and watches refunds of seeker plan payments for 30 days
             (checkout GET /internal/v1/sessions/{ref}?include=refunds): full →

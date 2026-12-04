@@ -654,6 +654,7 @@ UPDATE candidate_profiles
        SELECT id FROM candidate_profiles
         WHERE deleted_at IS NULL
           AND subscription = ?
+          AND billing_subscription_id <> ''
           AND current_period_end > now()
         ORDER BY id
         LIMIT ?

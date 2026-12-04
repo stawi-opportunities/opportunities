@@ -5,6 +5,7 @@ import { OFFERED_PLANS, planById, type PlanId } from '@/utils/plans';
 import { useProductPrice } from '@/utils/localPrice';
 import { UsdCardOption } from '@/components/billing/UsdCardOption';
 import { isPausedSubscriptionStatus } from '@/utils/userStage';
+import { PausedRenewAction } from '@/components/dashboard/PausedRenewAction';
 
 export function CompletePaymentPanel({
   plan: serverPlan,
@@ -44,7 +45,9 @@ export function CompletePaymentPanel({
       <h2 className="mt-2 text-xl font-bold text-main">{headline}</h2>
       <p className="mt-1 text-sm text-main">{body}</p>
       <div className="mt-4 flex flex-wrap gap-3">
-        {plan && status !== 'cancelled' ? (
+        {paused ? (
+          <PausedRenewAction />
+        ) : plan && status !== 'cancelled' ? (
           <RetryCheckoutButton plan={plan} />
         ) : (
           <Button variant="primary" size="sm" onClick={() => (window.location.href = '/pricing/')}>

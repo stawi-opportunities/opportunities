@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
 import { Button } from '@/components/ui/Button';
 import { startCheckoutAndNavigate } from '@/utils/checkout';
 import { OFFERED_PLANS } from '@/utils/plans';
@@ -7,8 +6,7 @@ import { paymentMethodsSentence } from '@/utils/paymentMethods';
 import { useProductPrice } from '@/utils/localPrice';
 import { UsdCardOption } from '@/components/billing/UsdCardOption';
 import type { TierAccess } from '@/utils/freeTier';
-import { usePausedRenewal } from '@/hooks/usePausedRenewal';
-import { QUERY_KEYS } from '@/constants/queryKeys';
+import { PausedRenewAction } from '@/components/dashboard/PausedRenewAction';
 import { useI18n } from '@/i18n/I18nProvider';
 
 /**
@@ -105,12 +103,7 @@ export function SubscribePrompt({
  * renewal's pay page) to get the full plan back at once.
  */
 function PausedPrompt() {
-  const queryClient = useQueryClient();
-  const { state, renew } = usePausedRenewal(
-    () => void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.SUBSCRIPTION })
-  );
   const { t } = useI18n();
-  const busy = state.kind === 'starting';
   return (
     <section
       aria-labelledby="paused-prompt-h"
@@ -122,25 +115,8 @@ function PausedPrompt() {
       </h3>
       <p className="mt-2 text-main">{t('dash.planPausedHint')}</p>
       <div className="mt-4">
-        <Button
-          onClick={() => void renew()}
-          loading={busy}
-          disabled={busy}
-          data-testid="renew-paused"
-        >
-          {busy ? t('dash.renewOpening') : t('dash.renewNow')}
-        </Button>
+        <PausedRenewAction />
       </div>
-      {state.kind === 'error' && (
-        <p className="callout-danger mt-3" role="alert">
-          {t(state.message)}
-        </p>
-      )}
-      {state.kind === 'done' && (
-        <p className="callout mt-3" role="status">
-          {t(state.message)}
-        </p>
-      )}
     </section>
   );
 }

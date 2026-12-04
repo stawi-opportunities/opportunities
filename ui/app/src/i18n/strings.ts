@@ -277,7 +277,6 @@ export interface Strings {
   'dash.onePass': string;
   'dash.monthlySubscription': string;
   'dash.renewalCancelledUntil': string;
-  'dash.renewalDue': string;
   'dash.planPaused': string;
   'dash.planPausedHint': string;
   'dash.pausedSince': string;
@@ -1042,7 +1041,6 @@ const en: Strings = {
   'dash.onePass': 'one-month pass',
   'dash.monthlySubscription': 'Monthly subscription',
   'dash.renewalCancelledUntil': 'Renewal cancelled. Access until',
-  'dash.renewalDue': 'Your renewal payment is due. Check your email for the pay link.',
   'dash.planPaused': 'Your plan is paused — renew to continue',
   'dash.planPausedHint':
     'Your month ended without a renewal, so you are on the free plan for now. Renew and your plan is back at once, for a full month from the day you pay.',

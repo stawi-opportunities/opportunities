@@ -198,17 +198,29 @@ func TestPaused_CarriedPassDaysRunOutFirst(t *testing.T) {
 
 // Rows the old dunning tier marked past_due while paid time remained are
 // paid again by the sweep (with their plan's caps): pausing waits for the
-// period end.
+// period end. The same pass pauses a row whose period ended, and never
+// unpauses a past_due row that holds no billing subscription.
 func TestSweep_UnpausesRowsWhosePeriodRunsOn(t *testing.T) {
 	e := newPassEnv(t)
-	c := e.subscribe("prof_legacy_pd", "sub_legacy_pd", time.Now().UTC().Add(48*time.Hour))
-	e.exec(`UPDATE candidate_profiles SET subscription = 'past_due' WHERE id = $1`, c.ID)
+	now := time.Now().UTC()
+	legacy := e.subscribe("prof_legacy_pd", "sub_legacy_pd", now.Add(48*time.Hour))
+	e.exec(`UPDATE candidate_profiles SET subscription = 'past_due' WHERE id = $1`, legacy.ID)
 	e.exec(`UPDATE candidate_match_indexes SET daily_cap = 1, weekly_cap = 3 WHERE candidate_id = $1`, "prof_legacy_pd")
+	ending := e.subscribe("prof_ending_pd", "sub_ending_pd", now.Add(time.Hour))
+	e.exec(`UPDATE candidate_profiles SET current_period_end = $2 WHERE id = $1`, ending.ID, now.Add(-time.Minute))
+	stray := e.seed("prof_stray_pd")
+	e.exec(`UPDATE candidate_profiles SET subscription = 'past_due', plan_id = 'starter', current_period_end = $2 WHERE id = $1`,
+		stray.ID, now.Add(48*time.Hour))
+
 	n, err := e.repo.FinalizeExpiredCancellations(e.ctx, 10)
 	require.NoError(t, err)
-	require.EqualValues(t, 1, n)
-	require.Equal(t, domain.SubscriptionPaid, e.get(c.ID).Subscription)
+	require.EqualValues(t, 2, n, "one paused, one unpaused, in one pass")
+	require.Equal(t, domain.SubscriptionPaid, e.get(legacy.ID).Subscription)
 	require.Equal(t, []int{2, 5}, e.capsOf("prof_legacy_pd"))
+	require.Equal(t, domain.SubscriptionPastDue, e.get(ending.ID).Subscription)
+	require.Equal(t, []int{1, 3}, e.capsOf("prof_ending_pd"))
+	require.Equal(t, domain.SubscriptionPastDue, e.get(stray.ID).Subscription, "no billing subscription: not a plan to restore")
+	require.Equal(t, []int{1, 3}, e.capsOf("prof_stray_pd"))
 }
 
 // A paid change that names its invoice records the period it opened on

@@ -84,8 +84,8 @@ at onboard. Paid period end without rebill demotes to free
 
 | Audience | Definition | Content |
 |----------|------------|---------|
-| Paid / past_due / trial | `candidates-matches-weekly-digest` | After `MatchInvoke(digest)`, email **≤3 highest-scoring unseen** matches; notification **receipts** suppress repeats |
-| Free | `candidates-weekly-jobs-digest` | Market / jobs summary (not personalized match rows) |
+| Paid / trial | `candidates-matches-weekly-digest` | After `MatchInvoke(digest)`, email **≤3 highest-scoring unseen** matches; notification **receipts** suppress repeats |
+| Free (and paused plans) | `candidates-weekly-jobs-digest` | Market / jobs summary (not personalized match rows) |
 
 **Paid cadence** (`email_digest` on profile, Settings → Notifications):
 

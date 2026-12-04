@@ -224,3 +224,15 @@ func TestRenewer_RefusesWithoutASubscriptionOrBilling(t *testing.T) {
 	_, err = f.r.Renew(context.Background(), renewTarget)
 	require.Error(t, err)
 }
+
+// Without a ledger the pay page still opens; only the checkout row is skipped.
+func TestRenewer_WithoutALedgerStillOpensThePayPage(t *testing.T) {
+	t.Parallel()
+	f := newRenewFixture(suspended("inv_r"))
+	f.r.Ledger = nil
+	res, err := f.r.Renew(context.Background(), renewTarget)
+	require.NoError(t, err)
+	require.Equal(t, billing.RenewRedirect, res.Status)
+	require.Equal(t, "https://pay.test/c/r1", res.PageURL)
+	require.Empty(t, f.ledger.rows)
+}

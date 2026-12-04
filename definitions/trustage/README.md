@@ -17,7 +17,7 @@ most **top-3 unseen** matches per fire (notification receipts suppress repeats).
 
 | Definition | Default cron (UTC) | Audience |
 |------------|--------------------|----------|
-| `candidates-matches-weekly-digest.json` | `0 * * * *` hourly | Paid / past_due / trial |
+| `candidates-matches-weekly-digest.json` | `0 * * * *` hourly | Paid / trial (a paused plan gets the free digest) |
 | `candidates-weekly-jobs-digest.json` | `0 8 * * *` daily | Unpaid (re-engagement) |
 
 Match digest cron is **hourly** so `DIGEST_TIMEZONE` **twice_daily** windows

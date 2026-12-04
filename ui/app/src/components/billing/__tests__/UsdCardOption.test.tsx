@@ -82,7 +82,7 @@ describe('seeker checkout prices', () => {
 
   it('the main button charges the price it shows', async () => {
     vi.mocked(billing.fetchBillingPlans).mockResolvedValue(plans(kes, [kes, usd10]));
-    render(<CompletePaymentPanel plan="starter" status="past_due" />);
+    render(<CompletePaymentPanel plan="starter" status="none" />);
     fireEvent.click(await screen.findByRole('button', { name: 'Pay KES 1,300/mo' }));
     await waitFor(() => expect(checkout.startCheckoutAndNavigate).toHaveBeenCalled());
     expect(vi.mocked(checkout.startCheckoutAndNavigate).mock.calls[0]![0]).toEqual({
@@ -116,7 +116,7 @@ describe('seeker checkout prices', () => {
 
   it('keeps the static US$ price when the plans API fails', async () => {
     vi.mocked(billing.fetchBillingPlans).mockRejectedValue(new Error('offline'));
-    render(<CompletePaymentPanel plan="starter" status="past_due" />);
+    render(<CompletePaymentPanel plan="starter" status="none" />);
     await waitFor(() => expect(billing.fetchBillingPlans).toHaveBeenCalled());
     expect(screen.getByRole('button', { name: 'Pay US$10/mo' })).toBeInTheDocument();
     expect(screen.queryByTestId('pay-usd-card')).toBeNull();
