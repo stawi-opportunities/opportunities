@@ -117,3 +117,38 @@ func TestCardAlternative_SubscriptionCheckoutResolvesToItsPlan(t *testing.T) {
 	require.Equal(t, http.StatusOK, code, raw)
 	require.Empty(t, e.bill.starts[len(e.bill.starts)-1].Alternatives)
 }
+
+// TestCardAlternative_PlanLinkSkipsClosedCheckouts: a plan link resolves the
+// payer's open checkout of the plan; failed or replaced checkouts are
+// skipped, and a paid one behind them answers already_paid.
+func TestCardAlternative_PlanLinkSkipsClosedCheckouts(t *testing.T) {
+	e := newLocalEnv(t)
+	code, body, raw := e.call(http.MethodPost, "/billing/checkout", "prof_plan", "KE", map[string]string{"plan_id": "starter"})
+	require.Equal(t, http.StatusOK, code, raw)
+	kes := body["prompt_id"].(string)
+	// Switching to card in USD replaces (fails) the KES checkout.
+	code, body, raw = e.call(http.MethodPost, "/billing/checkout", "prof_plan", "KE",
+		map[string]string{"plan_id": "starter", "currency": "USD"})
+	require.Equal(t, http.StatusOK, code, raw)
+	usd := body["prompt_id"].(string)
+
+	resolve := func() (int, map[string]any, string) {
+		return e.call(http.MethodGet, "/billing/checkout/alternative?plan=starter", "prof_plan", "KE", nil)
+	}
+	code, body, raw = resolve()
+	require.Equal(t, http.StatusOK, code, raw)
+	require.Equal(t, usd, body["prompt_id"], "the open checkout, not the replaced one")
+
+	setStatus := func(prompt, status string) {
+		_, err := e.db.ExecContext(e.ctx, `UPDATE candidate_checkouts SET status = $2 WHERE prompt_id = $1`, prompt, status)
+		require.NoError(t, err)
+	}
+	setStatus(usd, "failed")
+	code, _, raw = resolve()
+	require.Equal(t, http.StatusNotFound, code, "only closed checkouts: nothing to switch: %s", raw)
+
+	setStatus(kes, "paid")
+	code, body, raw = resolve()
+	require.Equal(t, http.StatusConflict, code, raw)
+	require.Equal(t, "already_paid", body["title"])
+}

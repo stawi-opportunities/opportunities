@@ -126,13 +126,17 @@ func checkoutByRef(rows []billing.Checkout, ref string) (billing.Checkout, bool)
 	return billing.Checkout{}, false
 }
 
-// latestPendingOfPlan is the caller's newest checkout of a plan, for a
-// hand-back that names the plan (a subscription whose billing session ref
-// was not known when its link was made); the caller refuses it when paid.
-// rows are newest first.
+// latestPendingOfPlan is the caller's newest open (pending) checkout of a
+// plan, for a hand-back that names the plan (a subscription whose billing
+// session ref was not known when its link was made). Failed, refunded or
+// replaced checkouts are skipped; a paid one met first is returned so the
+// caller answers already_paid. rows are newest first.
 func latestPendingOfPlan(rows []billing.Checkout, plan string) (billing.Checkout, bool) {
 	for _, c := range rows {
-		if strings.EqualFold(c.PlanID, plan) {
+		if !strings.EqualFold(c.PlanID, plan) {
+			continue
+		}
+		if c.Status == billing.StatusPending || c.Status == billing.StatusPaid {
 			return c, true
 		}
 	}
