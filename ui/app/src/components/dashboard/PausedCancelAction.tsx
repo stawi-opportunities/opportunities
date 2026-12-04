@@ -10,13 +10,17 @@ type Step = 'closed' | 'confirm' | 'cancelling' | 'done' | 'error';
  * "Cancel plan" for a paused monthly plan, behind a confirmation dialog.
  * POST /billing/cancel ends a paused plan now: billing voids its renewal,
  * nothing is charged, and a new plan can be bought any time. `onCancelled`
- * refetches the subscription once the dialog is closed.
+ * refetches the subscription once the dialog is closed (or at once when the
+ * plan had already ended). The dialog cannot be closed while the request
+ * is in flight.
  */
 export function PausedCancelAction({ onCancelled }: { onCancelled?: () => void }) {
   const { t } = useI18n();
   const [step, setStep] = useState<Step>('closed');
 
   const close = () => {
+    // The request is in flight: closing now would hide its outcome.
+    if (step === 'cancelling') return;
     const wasDone = step === 'done';
     setStep('closed');
     if (wasDone) onCancelled?.();
@@ -27,7 +31,13 @@ export function PausedCancelAction({ onCancelled }: { onCancelled?: () => void }
     try {
       await cancelSubscription({ reason: 'paused' });
       setStep('done');
-    } catch {
+    } catch (e) {
+      if (/not_subscribed/i.test(e instanceof Error ? e.message : String(e))) {
+        // Already ended (elsewhere, or by billing): show the plan as it is.
+        setStep('closed');
+        onCancelled?.();
+        return;
+      }
       setStep('error');
     }
   };

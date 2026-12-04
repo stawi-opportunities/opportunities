@@ -109,7 +109,7 @@ func (f *billingFake) GetSubscription(_ context.Context, id string) (billing.Bil
 	defer f.mu.Unlock()
 	s, ok := f.subs[id]
 	if !ok {
-		return billing.BillingSubscription{}, billing.ErrNotFound
+		return billing.BillingSubscription{}, billing.ErrSubscriptionNotFound
 	}
 	return s, nil
 }

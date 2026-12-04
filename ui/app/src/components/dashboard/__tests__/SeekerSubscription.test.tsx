@@ -207,13 +207,41 @@ describe('BillingPanel: cancelling a paused plan', () => {
     expect(onRestored).toHaveBeenCalledOnce();
   });
 
-  it('a failed cancel says nothing changed and can be retried', async () => {
+  it('cannot be closed while the cancel is in flight', async () => {
+    let finish: (v: unknown) => void = () => {};
+    cancelSubscription.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    const onRestored = paused();
+    fireEvent.click(screen.getByTestId('cancel-paused'));
+    fireEvent.click(screen.getByTestId('confirm-cancel-paused'));
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Keep my plan' })).toBeDisabled();
+    finish({ success: true, access_until: '' });
+    await waitFor(() =>
+      expect(screen.getByRole('dialog')).toHaveTextContent('Your plan is cancelled')
+    );
+    expect(onRestored).not.toHaveBeenCalled();
+  });
+
+  it('a plan that already ended refreshes instead of showing an error', async () => {
+    cancelSubscription.mockRejectedValueOnce(new Error('409 not_subscribed'));
+    const onRestored = paused();
+    fireEvent.click(screen.getByTestId('cancel-paused'));
+    fireEvent.click(screen.getByTestId('confirm-cancel-paused'));
+    await waitFor(() => expect(onRestored).toHaveBeenCalledOnce());
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('a failed cancel says so neutrally and can be retried', async () => {
     cancelSubscription.mockRejectedValueOnce(new Error('502'));
     const onRestored = paused();
     fireEvent.click(screen.getByTestId('cancel-paused'));
     fireEvent.click(screen.getByTestId('confirm-cancel-paused'));
     await waitFor(() =>
-      expect(screen.getByRole('dialog')).toHaveTextContent("We couldn't cancel your plan.")
+      expect(screen.getByRole('dialog')).toHaveTextContent(
+        "We couldn't confirm the cancellation. Please try again in a moment."
+      )
     );
     expect(onRestored).not.toHaveBeenCalled();
     expect(screen.getByTestId('confirm-cancel-paused')).not.toBeDisabled();

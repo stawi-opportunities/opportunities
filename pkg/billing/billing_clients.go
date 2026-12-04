@@ -97,6 +97,11 @@ const (
 	billingStateSuspendedNumber = "4"
 )
 
+// ErrSubscriptionNotFound means billing has no such subscription
+// (GetSubscription or CancelSubscription answered NotFound). It is not the
+// checkout ledger's ErrNotFound.
+var ErrSubscriptionNotFound = errors.New("billing: subscription not found")
+
 // SubscriptionReader reads billing subscriptions (BillingService).
 type SubscriptionReader interface {
 	GetSubscription(ctx context.Context, id string) (BillingSubscription, error)
@@ -227,6 +232,9 @@ func (c *ConnectBilling) CancelSubscription(ctx context.Context, subscriptionID 
 		return CancelSubscriptionResult{}, err
 	}
 	resp, err := c.collection.CancelSubscription(c.partition.ctx(ctx), &collectionv1.CancelSubscriptionRequest{SubscriptionId: subscriptionID})
+	if connect.CodeOf(err) == connect.CodeNotFound {
+		return CancelSubscriptionResult{}, fmt.Errorf("billing: cancel subscription %s: %w: %w", subscriptionID, ErrSubscriptionNotFound, err)
+	}
 	if err != nil {
 		return CancelSubscriptionResult{}, fmt.Errorf("billing: cancel subscription %s: %w", subscriptionID, err)
 	}
@@ -269,7 +277,7 @@ func (c *ConnectBilling) GetSubscription(ctx context.Context, id string) (Billin
 	resp, err := c.billing.GetSubscription(c.partition.ctx(ctx), &billingv1.GetSubscriptionRequest{Id: id})
 	if err != nil {
 		if connect.CodeOf(err) == connect.CodeNotFound {
-			return BillingSubscription{}, fmt.Errorf("billing: subscription %s: %w", id, ErrNotFound)
+			return BillingSubscription{}, fmt.Errorf("billing: subscription %s: %w: %w", id, ErrSubscriptionNotFound, err)
 		}
 		return BillingSubscription{}, fmt.Errorf("billing: get subscription %s: %w", id, err)
 	}

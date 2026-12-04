@@ -109,9 +109,14 @@ lifecycle   queue consumer (BILLING_LIFECYCLE_QUEUE_URI): activated/billed → p
             first payment, covered by the refund watch); past_due (or
             SUSPENDED) → paused once the paid period has ended, never earlier;
             cancelled → no renewal, plan ends at period end (EXPIRED /
-            CANCELLED, or GetSubscription NotFound, release a paused plan:
-            free, plan and billing link cleared, so a new subscription can
-            start; /billing/renew then answers 409 plan_ended); refunded (full refund of one
+            CANCELLED, any cancel of a paused plan, soft or not, and
+            GetSubscription NotFound release a paused plan: free, plan and
+            billing link cleared, so a new subscription can start;
+            /billing/renew then answers 409 plan_ended. The reconciler
+            releases on NotFound only after it persists 24h
+            (billing_not_found_since), and releases nothing in a run where
+            most of a batch of 5+ reads is NotFound (misconfiguration);
+            renew releases at once); refunded (full refund of one
             invoice) → that paid period ends now + CancelSubscription, once
             per invoice
 pause       no grace: at current_period_end (with any carried pass days) an

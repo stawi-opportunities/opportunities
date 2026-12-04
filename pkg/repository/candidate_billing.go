@@ -317,14 +317,19 @@ func flagDuplicateSubscription(tx *gorm.DB, subscriptionID string) error {
 // on past billing's period end on carried pass days is only flagged, and
 // the sweep ends it at its own period end.
 //
-// A paused row (its period is already over) is released instead: billing
-// voided its renewal, so nothing can restore it and the seeker must be
-// free to start a new subscription.
+// A paused row (its period is already over, read under the lock) is
+// released instead, on any cancel, soft or not: billing voided its
+// renewal, so nothing can restore it and the seeker must be free to start
+// a new subscription.
 func applyCancelled(tx *gorm.DB, cand *domain.CandidateProfile, ch billing.SubscriptionChange) (bool, error) {
 	if billing.Paused(string(cand.Subscription)) && cand.BillingSubscriptionID == ch.SubscriptionID {
 		return releasePaused(tx, cand, ch.SubscriptionID)
 	}
 	q := tx.Model(&domain.CandidateProfile{}).Where("id = ? AND billing_subscription_id = ?", cand.ID, ch.SubscriptionID)
+	// cand is the row read under the candidate lock: whether it is paused,
+	// and its carried days, are decided from it, not from the caller's
+	// earlier read. ch.Ended is billing's state (CANCELLED / EXPIRED with
+	// its period over).
 	carried := cand.BillingCarrySeconds > 0 && cand.CurrentPeriodEnd != nil && cand.CurrentPeriodEnd.After(time.Now())
 	if !ch.Ended || carried {
 		res := q.Updates(map[string]any{"cancel_at_period_end": true})
@@ -364,6 +369,7 @@ func releasePaused(tx *gorm.DB, cand *domain.CandidateProfile, subscriptionID st
 			"billing_subscription_id": "",
 			"billing_period_end":      nil,
 			"billing_carry_seconds":   0,
+			"billing_not_found_since": nil,
 			"cancel_at_period_end":    false,
 			"auto_apply":              false,
 		})
@@ -417,10 +423,31 @@ func (r *CandidateRepository) ListBillingSubscribers(ctx context.Context, limit 
 	return out, nil
 }
 
+// MarkBillingNotFound implements billing.SubscriptionMirror. The first
+// NotFound for the held subscription is kept; a row that moved to another
+// subscription meanwhile is only touched.
+func (r *CandidateRepository) MarkBillingNotFound(ctx context.Context, candidateID, subscriptionID string) (time.Time, error) {
+	var row struct{ BillingNotFoundSince *time.Time }
+	err := r.db(ctx, false).Raw(`
+UPDATE candidate_profiles
+   SET billing_synced_at = now(),
+       billing_not_found_since = CASE WHEN billing_subscription_id = ?
+                                      THEN COALESCE(billing_not_found_since, now()) ELSE NULL END
+ WHERE id = ?
+RETURNING billing_not_found_since`, subscriptionID, candidateID).Scan(&row).Error
+	if err != nil {
+		return time.Time{}, fmt.Errorf("repository: mark billing not found %s: %w", candidateID, err)
+	}
+	if row.BillingNotFoundSince == nil {
+		return time.Now().UTC(), nil
+	}
+	return row.BillingNotFoundSince.UTC(), nil
+}
+
 // TouchBillingSynced implements billing.SubscriptionMirror.
 func (r *CandidateRepository) TouchBillingSynced(ctx context.Context, candidateID string) error {
 	if err := r.db(ctx, false).Model(&domain.CandidateProfile{}).Where("id = ?", candidateID).
-		UpdateColumn("billing_synced_at", time.Now().UTC()).Error; err != nil {
+		UpdateColumns(map[string]any{"billing_synced_at": time.Now().UTC(), "billing_not_found_since": nil}).Error; err != nil {
 		return fmt.Errorf("repository: touch billing synced %s: %w", candidateID, err)
 	}
 	return nil

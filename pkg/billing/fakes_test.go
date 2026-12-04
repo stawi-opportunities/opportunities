@@ -126,6 +126,10 @@ func (m *fakeMirror) ListBillingSubscribers(context.Context, int) ([]billing.Bil
 
 func (m *fakeMirror) TouchBillingSynced(context.Context, string) error { return nil }
 
+func (m *fakeMirror) MarkBillingNotFound(context.Context, string, string) (time.Time, error) {
+	return time.Now(), nil
+}
+
 func (m *fakeMirror) ApplyFullRefund(context.Context, string) (billing.RefundOutcome, error) {
 	return billing.RefundOutcome{}, errors.New("not used")
 }

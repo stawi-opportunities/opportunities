@@ -332,3 +332,26 @@ func TestSaveOnboarding_KeepsThePausedPlan(t *testing.T) {
 	require.NoError(t, e.repo.SaveOnboarding(e.ctx, c))
 	require.Equal(t, "starter", e.get(c.ID).PlanID)
 }
+
+// MarkBillingNotFound keeps the first NotFound of the held subscription; a
+// successful read (TouchBillingSynced) clears it.
+func TestMarkBillingNotFound_KeepsTheFirstUntilARead(t *testing.T) {
+	e := newPassEnv(t)
+	c := e.pausedSubscriber("prof_nf", "sub_nf")
+	first, err := e.repo.MarkBillingNotFound(e.ctx, c.ID, "sub_nf")
+	require.NoError(t, err)
+	again, err := e.repo.MarkBillingNotFound(e.ctx, c.ID, "sub_nf")
+	require.NoError(t, err)
+	require.True(t, first.Equal(again), "the first NotFound is kept")
+	require.NotNil(t, e.get(c.ID).BillingSyncedAt)
+
+	_, err = e.repo.MarkBillingNotFound(e.ctx, c.ID, "sub_other")
+	require.NoError(t, err)
+	require.Nil(t, e.get(c.ID).BillingNotFoundSince, "another subscription's NotFound is not this row's")
+
+	_, err = e.repo.MarkBillingNotFound(e.ctx, c.ID, "sub_nf")
+	require.NoError(t, err)
+	require.NotNil(t, e.get(c.ID).BillingNotFoundSince)
+	require.NoError(t, e.repo.TouchBillingSynced(e.ctx, c.ID))
+	require.Nil(t, e.get(c.ID).BillingNotFoundSince)
+}

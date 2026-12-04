@@ -109,7 +109,7 @@ func (r *Renewer) Renew(ctx context.Context, t RenewTarget) (RenewResult, error)
 	}
 	log := util.Log(ctx).WithField("candidate_id", t.CandidateID).WithField("subscription_id", subID)
 	sub, err := r.Reader.GetSubscription(ctx, subID)
-	if errors.Is(err, ErrNotFound) {
+	if errors.Is(err, ErrSubscriptionNotFound) {
 		return r.gone(ctx, t)
 	}
 	if err != nil {
@@ -186,15 +186,16 @@ func (r *Renewer) Renew(ctx context.Context, t RenewTarget) (RenewResult, error)
 // cancelled or expired is ErrPlanEnded (the row is released); paid and
 // reactivated meanwhile is restored. Still suspended, the invoice is the
 // outstanding one when billing names it (a PIN prompt in flight,
-// ErrRenewalInFlight) unless billing says it is void; an invoice taken
-// from an old pay link, or one billing no longer names, is not payable
-// (ErrNoOutstandingRenewal).
+// ErrRenewalInFlight) unless billing says it is void; one billing no
+// longer names is not payable (ErrNoOutstandingRenewal). An invoice taken
+// from an old pay link (billing names none) is in flight only when
+// billing's answer says so, else not payable.
 func (r *Renewer) notCollectable(ctx context.Context, t RenewTarget, invoice string, fromLedger bool, cause error) (RenewResult, error) {
 	log := util.Log(ctx).WithField("candidate_id", t.CandidateID).
 		WithField("subscription_id", t.BillingSubscriptionID).WithField("invoice_id", invoice)
 	again, getErr := r.Reader.GetSubscription(ctx, t.BillingSubscriptionID)
 	switch {
-	case errors.Is(getErr, ErrNotFound):
+	case errors.Is(getErr, ErrSubscriptionNotFound):
 		return r.gone(ctx, t)
 	case getErr != nil:
 		log.WithError(getErr).Warn("billing: renew: re-read after a refused collection failed")
@@ -202,27 +203,38 @@ func (r *Renewer) notCollectable(ctx context.Context, t RenewTarget, invoice str
 		if res, done, sErr := r.settled(ctx, t, again, invoice); done || sErr != nil {
 			return res, sErr
 		}
-		current := strings.TrimSpace(again.LastRenewInvoiceID)
-		if fromLedger || (current != "" && current != invoice) {
-			log.WithError(cause).Info("billing: renew: the pay link's invoice is no longer payable")
+		if current := strings.TrimSpace(again.LastRenewInvoiceID); current != "" && current != invoice {
+			log.WithError(cause).Info("billing: renew: billing moved on to another renewal invoice")
 			return RenewResult{}, fmt.Errorf("%w: %w", ErrNoOutstandingRenewal, cause)
 		}
 	}
-	if connect.CodeOf(cause) == connect.CodeNotFound || voidMessage(cause) {
+	switch {
+	case connect.CodeOf(cause) == connect.CodeNotFound || messageHas(cause, voidWords):
+		return RenewResult{}, fmt.Errorf("%w: %w", ErrNoOutstandingRenewal, cause)
+	case fromLedger && !messageHas(cause, inFlightWords):
+		// An old pay link's invoice, billing's state silent and its answer
+		// not about a payment in progress: not payable any more.
+		log.WithError(cause).Info("billing: renew: the pay link's invoice is no longer payable")
 		return RenewResult{}, fmt.Errorf("%w: %w", ErrNoOutstandingRenewal, cause)
 	}
 	log.WithError(cause).Info("billing: renew: renewal payment already in progress")
 	return RenewResult{}, fmt.Errorf("%w: %w", ErrRenewalInFlight, cause)
 }
 
-// voidMessage reports whether billing's refusal says the invoice itself
-// cannot be paid (the last resort when its state does not tell).
-func voidMessage(err error) bool {
+// Words in billing's refusal message, the last resort when its state does
+// not tell an unpayable invoice from a payment in progress.
+var (
+	voidWords     = []string{"void", "not payable", "cannot be paid", "uncollectible"}
+	inFlightWords = []string{"phone", "in progress", "in flight", "pending", "approve", "few minutes"}
+)
+
+// messageHas reports whether billing's refusal message mentions any of words.
+func messageHas(err error, words []string) bool {
 	msg := strings.ToLower(err.Error())
 	if ce := new(connect.Error); errors.As(err, &ce) {
 		msg = strings.ToLower(ce.Message())
 	}
-	for _, w := range []string{"void", "not payable", "cannot be paid", "uncollectible"} {
+	for _, w := range words {
 		if strings.Contains(msg, w) {
 			return true
 		}

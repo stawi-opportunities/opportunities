@@ -247,7 +247,7 @@ func TestRenewer_WithoutALedgerStillOpensThePayPage(t *testing.T) {
 // answers ErrPlanEnded; an invoice it no longer collects is not "in flight".
 func TestRenewer_EndedLostOrUnpayable(t *testing.T) {
 	t.Parallel()
-	notFound := fmt.Errorf("billing: subscription sub_1: %w", billing.ErrNotFound)
+	notFound := fmt.Errorf("billing: subscription sub_1: %w", billing.ErrSubscriptionNotFound)
 	refused := connect.NewError(connect.CodeFailedPrecondition, "invoice cannot be collected")
 	void := connect.NewError(connect.CodeFailedPrecondition, "invoice is void")
 	oldBilling := billing.BillingSubscription{ID: "sub_1", PlanID: "bp_kes", State: billing.BillingStateActive,
@@ -301,4 +301,18 @@ func TestRenewer_EndedLostOrUnpayable(t *testing.T) {
 			require.Equal(t, "sub_1", f.mirror.changes[0].SubscriptionID)
 		})
 	}
+}
+
+// An old pay link's invoice refused with billing's in-flight answer is a
+// payment in progress, not "nothing to pay".
+func TestRenewer_OldPayLinkWithAPaymentInFlight(t *testing.T) {
+	t.Parallel()
+	f := newRenewFixture(billing.BillingSubscription{ID: "sub_1", PlanID: "bp_kes", State: billing.BillingStateActive,
+		CurrentPeriodEnd: renewNow.AddDate(0, 0, -3)})
+	f.r.Pending = pendingInvoice("inv_old")
+	f.coll.collectErr = connect.NewError(connect.CodeFailedPrecondition,
+		"a payment request is pending: approve the request on your phone or retry in a few minutes")
+	_, err := f.r.Renew(context.Background(), renewTarget)
+	require.ErrorIs(t, err, billing.ErrRenewalInFlight)
+	require.NotErrorIs(t, err, billing.ErrNoOutstandingRenewal)
 }

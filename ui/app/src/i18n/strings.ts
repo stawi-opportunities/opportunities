@@ -1070,7 +1070,7 @@ const en: Strings = {
   'pausedCancel.success': 'Your plan is cancelled',
   'pausedCancel.successBody':
     "You won't be charged. You are on the free plan, and you can subscribe again any time.",
-  'pausedCancel.error': "We couldn't cancel your plan. Nothing has changed; try again shortly.",
+  'pausedCancel.error': "We couldn't confirm the cancellation. Please try again in a moment.",
   'dash.perMonthRenewing': 'a month',
   'dash.buyNextMonth': 'Buy next month',
   'dash.changePlanOrCancel': 'Change plan or cancel →',

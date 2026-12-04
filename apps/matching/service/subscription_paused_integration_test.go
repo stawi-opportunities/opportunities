@@ -3,6 +3,7 @@
 package service_test
 
 import (
+	"fmt"
 	"net/http"
 	"testing"
 	"time"
@@ -280,10 +281,24 @@ func TestSubscriptionPaused_EndedOrLostInBillingIsReleased(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, domain.SubscriptionPastDue, e.row(cand2.ID).Subscription)
 	e.bill.set(func(f *billingFake) { delete(f.subs, billingSub2) })
+	// One NotFound is recorded, never acted on.
 	res, err := e.rec.Run(e.ctx)
 	require.NoError(t, err)
 	require.Zero(t, res.Errors, "a lost subscription is handled, not an error")
+	row := e.row(cand2.ID)
+	require.Equal(t, domain.SubscriptionPastDue, row.Subscription, "not released on a single NotFound")
+	require.NotNil(t, row.BillingNotFoundSince)
+	first := *row.BillingNotFoundSince
+	_, err = e.rec.Run(e.ctx)
+	require.NoError(t, err)
+	require.True(t, first.Equal(*e.row(cand2.ID).BillingNotFoundSince), "the first NotFound is kept")
+	require.Equal(t, domain.SubscriptionPastDue, e.row(cand2.ID).Subscription)
+	// Persisting past the grace: released.
+	e.exec(`UPDATE candidate_profiles SET billing_not_found_since = now() - interval '25 hours' WHERE id = $1`, cand2.ID)
+	_, err = e.rec.Run(e.ctx)
+	require.NoError(t, err)
 	e.requireReleased(cand2.ID, synced)
+	require.Nil(t, e.row(cand2.ID).BillingNotFoundSince)
 	e.requireCheckoutOpens(synced)
 
 	// The reconciler reads CANCELLED and EXPIRED (their events were lost).
@@ -352,4 +367,75 @@ func TestSubscriptionPaused_VoidedPayLinkIsNotInProgress(t *testing.T) {
 	require.Contains(t, raw, "no_outstanding_invoice")
 	require.NotContains(t, raw, "payment_in_progress")
 	require.Equal(t, domain.SubscriptionPastDue, e.row(cand.ID).Subscription, "still paused: billing still holds it")
+}
+
+// A NotFound that clears (billing answered again) resets the clock.
+func TestSubscriptionPaused_NotFoundThatClearsIsForgotten(t *testing.T) {
+	e := newSubsEnv(t)
+	const sub = "prof_paused_blip"
+	cand, billingSub, _ := e.subscribe(sub)
+	e.suspendAtPeriodEnd(cand, billingSub, "inv_blip")
+	_, err := e.rec.Run(e.ctx)
+	require.NoError(t, err)
+	var kept billing.BillingSubscription
+	e.bill.set(func(f *billingFake) {
+		kept = f.subs[billingSub]
+		delete(f.subs, billingSub)
+	})
+	_, err = e.rec.Run(e.ctx)
+	require.NoError(t, err)
+	require.NotNil(t, e.row(cand.ID).BillingNotFoundSince)
+	e.bill.set(func(f *billingFake) { f.subs[billingSub] = kept })
+	_, err = e.rec.Run(e.ctx)
+	require.NoError(t, err)
+	row := e.row(cand.ID)
+	require.Nil(t, row.BillingNotFoundSince, "a successful read clears it")
+	require.Equal(t, domain.SubscriptionPastDue, row.Subscription)
+}
+
+// When billing answers NotFound for most of a batch the reads are wrong,
+// not the subscriptions gone: nothing is released and the run reports it.
+func TestSubscriptionPaused_MostlyNotFoundReleasesNothing(t *testing.T) {
+	e := newSubsEnv(t)
+	var ids []string
+	for i := range 5 {
+		profile := "prof_paused_breaker_" + string(rune('a'+i))
+		c, s, _ := e.subscribe(profile)
+		e.suspendAtPeriodEnd(c, s, "inv_breaker")
+		ids = append(ids, c.ID)
+	}
+	_, err := e.rec.Run(e.ctx)
+	require.NoError(t, err)
+	e.bill.set(func(f *billingFake) { f.subs = map[string]billing.BillingSubscription{} })
+	e.exec(`UPDATE candidate_profiles SET billing_not_found_since = now() - interval '25 hours' WHERE billing_subscription_id <> ''`)
+	res, err := e.rec.Run(e.ctx)
+	require.NoError(t, err)
+	require.Positive(t, res.Errors, "the run reports the suspect batch")
+	for _, id := range ids {
+		require.Equal(t, domain.SubscriptionPastDue, e.row(id).Subscription, "nothing released")
+	}
+}
+
+// Cancelling a paused plan billing no longer has ends it locally (200).
+func TestSubscriptionPaused_CancelWhenBillingLostIt(t *testing.T) {
+	e := newSubsEnv(t)
+	const sub = "prof_paused_cancel_lost"
+	cand, billingSub, _ := e.subscribe(sub)
+	e.suspendAtPeriodEnd(cand, billingSub, "inv_cl")
+	_, err := e.rec.Run(e.ctx)
+	require.NoError(t, err)
+	e.bill.set(func(f *billingFake) {
+		f.cancelErr = fmt.Errorf("billing: cancel subscription %s: %w", billingSub, billing.ErrSubscriptionNotFound)
+	})
+	code, _, raw := e.call(http.MethodPost, "/billing/cancel", sub, map[string]string{})
+	require.Equal(t, http.StatusOK, code, raw)
+	e.requireReleased(cand.ID, sub)
+
+	// A paid plan's cancel that billing cannot find is still an error.
+	const paidSub = "prof_paid_cancel_lost"
+	e.bill.set(func(f *billingFake) { f.cancelErr = nil })
+	_, _, _ = e.subscribe(paidSub)
+	e.bill.set(func(f *billingFake) { f.cancelErr = fmt.Errorf("x: %w", billing.ErrSubscriptionNotFound) })
+	code, _, raw = e.call(http.MethodPost, "/billing/cancel", paidSub, map[string]string{})
+	require.Equal(t, http.StatusBadGateway, code, raw)
 }

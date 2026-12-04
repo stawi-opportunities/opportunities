@@ -8,6 +8,7 @@ import (
 
 	collectionv1 "buf.build/gen/go/antinvestor/billing/protocolbuffers/go/collection/v1"
 	billingv1 "buf.build/gen/go/antinvestor/billing/protocolbuffers/go/v1"
+	"connectrpc.com/connect/v2"
 	"github.com/pitabwire/util"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/types/known/structpb"
@@ -193,4 +194,30 @@ func TestIsSuspendedState(t *testing.T) {
 	for _, tc := range tests {
 		require.Equal(t, tc.want, billing.IsSuspendedState(tc.state, tc.suspendedAt), "%q/%q", tc.state, tc.suspendedAt)
 	}
+}
+
+type notFoundBilling struct{ billing.CatalogAdmin }
+
+func (notFoundBilling) GetSubscription(context.Context, *billingv1.GetSubscriptionRequest) (*billingv1.GetSubscriptionResponse, error) {
+	return nil, connect.NewError(connect.CodeNotFound, "no such subscription")
+}
+
+type notFoundCollection struct{ tenancyCollection }
+
+func (*notFoundCollection) CancelSubscription(context.Context, *collectionv1.CancelSubscriptionRequest) (*collectionv1.CancelSubscriptionResponse, error) {
+	return nil, connect.NewError(connect.CodeNotFound, "no such subscription")
+}
+
+// Billing's NotFound for a subscription is ErrSubscriptionNotFound, never
+// the checkout ledger's ErrNotFound.
+func TestConnectBilling_SubscriptionNotFound(t *testing.T) {
+	t.Parallel()
+	cb, err := billing.NewConnectBilling(&notFoundCollection{}, notFoundBilling{}, billing.Partition{TenantID: "t", PartitionID: "p"})
+	require.NoError(t, err)
+	_, err = cb.GetSubscription(context.Background(), "sub_1")
+	require.ErrorIs(t, err, billing.ErrSubscriptionNotFound)
+	require.NotErrorIs(t, err, billing.ErrNotFound)
+	_, err = cb.CancelSubscription(context.Background(), "sub_1")
+	require.ErrorIs(t, err, billing.ErrSubscriptionNotFound)
+	require.True(t, billing.CancelDone(err))
 }

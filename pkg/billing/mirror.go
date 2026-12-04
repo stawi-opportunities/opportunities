@@ -152,8 +152,13 @@ type SubscriptionMirror interface {
 	// subscription that has not ended (entitled or paused, or its period
 	// ended less than BillingSyncAfterEnd ago), least recently synced first.
 	ListBillingSubscribers(ctx context.Context, limit int) ([]BillingSubscriber, error)
-	// TouchBillingSynced records a GetSubscription read of the candidate.
+	// TouchBillingSynced records a successful GetSubscription read of the
+	// candidate (and clears a recorded NotFound).
 	TouchBillingSynced(ctx context.Context, candidateID string) error
+	// MarkBillingNotFound records a GetSubscription NotFound for the
+	// candidate's subscriptionID (the first one is kept) and the read, and
+	// returns since when billing has answered NotFound.
+	MarkBillingNotFound(ctx context.Context, candidateID, subscriptionID string) (time.Time, error)
 	// ApplyFullRefund ends what the paid pass checkout promptID bought,
 	// once: it claims the checkout's refund marker and changes the
 	// candidate in one transaction. A billing subscription checkout is only
@@ -171,6 +176,12 @@ type SubscriptionMirror interface {
 // late renewal payment or billing's own cancel to be mirrored, after which
 // the subscription is over and no longer polled.
 const BillingSyncAfterEnd = 30 * 24 * time.Hour
+
+// BillingNotFoundGrace is how long billing must keep answering NotFound
+// for a paused row's subscription before the reconciler releases the row:
+// one answer (a misrouted call, a partition mix-up, a restore in
+// progress) never ends a plan.
+const BillingNotFoundGrace = 24 * time.Hour
 
 // CancelDuplicateSubscription cancels a duplicate billing subscription (see
 // ErrDuplicateSubscription) so it never renews, and counts it. A

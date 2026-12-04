@@ -88,6 +88,18 @@ func RenewHandler(deps RenewDeps) http.HandlerFunc {
 				"your renewal is not ready to pay yet — try again in a few minutes")
 			return
 		case errors.Is(err, billing.ErrPlanEnded):
+			// The row may have been restored meanwhile (a payment landed):
+			// the stored plan, read again, has the last word.
+			if now, rErr := loadCandidateByProfileID(ctx, deps.Candidates, profileID); rErr == nil &&
+				now != nil && billing.Entitled(string(now.Subscription)) {
+				out := renewResponse{Status: billing.RenewActive}
+				if now.CurrentPeriodEnd != nil {
+					out.AccessUntil = now.CurrentPeriodEnd.UTC().Format(time.RFC3339)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(out)
+				return
+			}
 			httpmw.ProblemJSON(w, http.StatusConflict, "plan_ended",
 				"this plan has ended — choose a plan to subscribe again")
 			return

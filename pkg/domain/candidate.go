@@ -115,7 +115,12 @@ type CandidateProfile struct {
 	// BillingSyncedAt is when the reconciler last read the billing
 	// subscription (rotates the GetSubscription sweep).
 	BillingSyncedAt *time.Time `json:"-"`
-	PlanID          string     `gorm:"type:varchar(100)" json:"plan_id"`
+	// BillingNotFoundSince is when the reconciler first read billing's
+	// NotFound for BillingSubscriptionID (nil once a read succeeds). A
+	// paused row is released only after NotFound persists
+	// (billing.BillingNotFoundGrace), never on a single answer.
+	BillingNotFoundSince *time.Time `json:"-"`
+	PlanID               string     `gorm:"type:varchar(100)" json:"plan_id"`
 	// CurrentPeriodEnd is when the paid period ends: the end of a one-month
 	// pass (a new pass checkout extends it from max(now, CurrentPeriodEnd)),
 	// or the billing subscription's current period end (renews monthly).

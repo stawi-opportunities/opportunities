@@ -322,28 +322,48 @@ func (r *Reconciler) syncSubscriptions(ctx context.Context, res *ReconcileResult
 		return
 	}
 	now := r.clock()
+	// Read the whole batch first: when billing answers NotFound for most
+	// of it, the reads are wrong (partition or URI misconfigured), not the
+	// subscriptions gone, and nothing is released.
+	type read struct {
+		s   BillingSubscriber
+		sub BillingSubscription
+		err error
+	}
+	reads := make([]read, 0, len(subs))
+	notFound := 0
 	for _, s := range subs {
 		if ctx.Err() != nil {
 			return
 		}
-		l := log.WithField("candidate_id", s.CandidateID).WithField("subscription_id", s.BillingSubscriptionID)
 		sub, getErr := r.subReader.GetSubscription(ctx, s.BillingSubscriptionID)
-		var ch SubscriptionChange
-		var ok bool
-		switch {
-		case errors.Is(getErr, ErrNotFound):
-			// Billing has no such subscription: a paused row is released so
-			// the seeker can subscribe again; a paid one keeps its period.
-			l.Warn("billing: reconcile: billing has no such subscription")
-			ch, ok = SubscriptionChange{Kind: ChangeGone, CandidateKey: s.CandidateID, SubscriptionID: s.BillingSubscriptionID}, true
-		case getErr != nil:
-			res.Errors++
-			l.WithError(getErr).Warn("billing: reconcile: get subscription failed")
-			continue
-		default:
-			ch, ok = changeFromSubscription(s, sub, now)
+		if errors.Is(getErr, ErrSubscriptionNotFound) {
+			notFound++
 		}
-		if ok {
+		reads = append(reads, read{s: s, sub: sub, err: getErr})
+	}
+	suspect := len(reads) >= notFoundBreakerMin && 2*notFound > len(reads)
+	if suspect {
+		res.Errors++
+		log.WithField("not_found", notFound).WithField("read", len(reads)).
+			Error("billing: reconcile: billing answered NotFound for most subscriptions; misconfigured? nothing released this run")
+	}
+	for _, rd := range reads {
+		if ctx.Err() != nil {
+			return
+		}
+		s := rd.s
+		l := log.WithField("candidate_id", s.CandidateID).WithField("subscription_id", s.BillingSubscriptionID)
+		switch {
+		case errors.Is(rd.err, ErrSubscriptionNotFound):
+			r.billingNotFound(ctx, l, s, suspect, now, res)
+			continue
+		case rd.err != nil:
+			res.Errors++
+			l.WithError(rd.err).Warn("billing: reconcile: get subscription failed")
+			continue
+		}
+		if ch, ok := changeFromSubscription(s, rd.sub, now); ok {
 			if _, applyErr := r.mirror.ApplySubscriptionChange(ctx, ch); applyErr != nil {
 				res.Errors++
 				l.WithError(applyErr).Warn("billing: reconcile: mirror subscription failed")
@@ -356,6 +376,38 @@ func (r *Reconciler) syncSubscriptions(ctx context.Context, res *ReconcileResult
 			continue
 		}
 		res.SubscriptionsSynced++
+	}
+}
+
+// notFoundBreakerMin is the smallest batch the NotFound circuit breaker
+// judges (more than half NotFound releases nothing).
+const notFoundBreakerMin = 5
+
+// billingNotFound records billing's NotFound for s and, once it has
+// persisted for BillingNotFoundGrace (and the batch is not suspect),
+// releases the row if it is paused (ChangeGone; a paid row keeps its
+// period). A single NotFound never ends a plan.
+func (r *Reconciler) billingNotFound(ctx context.Context, l *util.LogEntry, s BillingSubscriber, suspect bool, now time.Time, res *ReconcileResult) {
+	since, err := r.mirror.MarkBillingNotFound(ctx, s.CandidateID, s.BillingSubscriptionID)
+	if err != nil {
+		res.Errors++
+		l.WithError(err).Warn("billing: reconcile: record billing NotFound failed")
+		return
+	}
+	res.SubscriptionsSynced++
+	if suspect || now.Sub(since) < BillingNotFoundGrace {
+		l.WithField("not_found_since", since).Warn("billing: reconcile: billing has no such subscription")
+		return
+	}
+	applied, err := r.mirror.ApplySubscriptionChange(ctx, SubscriptionChange{
+		Kind: ChangeGone, CandidateKey: s.CandidateID, SubscriptionID: s.BillingSubscriptionID})
+	if err != nil {
+		res.Errors++
+		l.WithError(err).Warn("billing: reconcile: release a lost subscription failed")
+		return
+	}
+	if applied {
+		l.WithField("not_found_since", since).Warn("billing: reconcile: billing lost the subscription; paused plan released")
 	}
 }
 
@@ -481,7 +533,7 @@ func (r *Reconciler) applyDeferredRefunds(ctx context.Context, res *ReconcileRes
 		switch {
 		case sErr == nil:
 			current = sub.CurrentPeriodEnd
-		case errors.Is(sErr, ErrNotFound):
+		case errors.Is(sErr, ErrSubscriptionNotFound):
 			// Gone from billing: no period to tell apart; the held one ends.
 		default:
 			res.Errors++
@@ -574,7 +626,7 @@ func CancelDone(err error) bool {
 	case connect.CodeFailedPrecondition, connect.CodeNotFound:
 		return true
 	}
-	return errors.Is(err, ErrNotFound)
+	return errors.Is(err, ErrSubscriptionNotFound)
 }
 
 // cancelRefundedSubscriptions cancels the billing subscription of every

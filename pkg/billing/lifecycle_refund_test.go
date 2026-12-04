@@ -3,6 +3,7 @@ package billing_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -209,6 +210,8 @@ func TestCancelDone(t *testing.T) {
 	require.True(t, billing.CancelDone(nil))
 	require.True(t, billing.CancelDone(connect.NewError(connect.CodeFailedPrecondition, "not active")))
 	require.True(t, billing.CancelDone(connect.NewError(connect.CodeNotFound, "gone")))
+	require.True(t, billing.CancelDone(fmt.Errorf("billing: cancel subscription s: %w", billing.ErrSubscriptionNotFound)))
+	require.False(t, billing.CancelDone(billing.ErrNotFound), "a missing checkout row is not a missing subscription")
 	require.False(t, billing.CancelDone(connect.NewError(connect.CodeUnavailable, "down")))
 	require.False(t, billing.CancelDone(errors.New("boom")))
 }
