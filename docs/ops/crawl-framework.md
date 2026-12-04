@@ -379,7 +379,7 @@ deny list, and callers (recipes, connectors) cannot set `User-Agent` or
     date on the page; the sitemap lists every posting, so passes
     reconcile.
   - **Not crawled.** UN Careers / Inspira and every un.org host (terms:
-    personal, non-commercial use only; `crawlpolicy` brand `un`);
+    personal, non-commercial use only; `crawlpolicy` domains `un.org` and `un.int`, with their subdomains);
     unjobs.org (robots `Disallow: /`); Civil Service Jobs UK (captcha);
     MI5, SIS, Met Police, gov.il (Cloudflare); Mossad (Radware); GCHQ's
     ApplicationTrack (unreachable); CIA (no public job data, own

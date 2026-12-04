@@ -47,7 +47,7 @@ func exemptEndpoint(rawURL string) (*url.URL, bool) {
 	}
 	return u, strings.EqualFold(u.Hostname(), reliefWebAPIHost) &&
 		strings.EqualFold(u.Scheme, "https") &&
-		strings.TrimSuffix(u.Path, "/") == reliefWebJobsPath
+		u.User == nil && strings.TrimSuffix(u.EscapedPath(), "/") == reliefWebJobsPath
 }
 
 const (

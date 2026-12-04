@@ -20,15 +20,33 @@ var ErrTermsForbidden = errors.New("site terms forbid automated collection")
 // their listings (Fuzu, ZoomTanzania, Great Uganda Jobs, Job in Rwanda,
 // Ethiojobs, GeezJobs; owner's list, 2026-11-30), and The Ugandan
 // Jobline, whose terms say its content "may not be copied or reused
-// without permission" (read 2026-12-02), and the United Nations
-// (un.org: UN Careers at careers.un.org, whose terms of use grant use "for
-// the User's personal, non-commercial use, without any right to resell or
-// redistribute them or to compile or create derivative works therefrom",
-// read 2026-12-04): every domain of the brand, in every country.
+// without permission" (read 2026-12-02): every domain of the brand, in
+// every country.
 var termsForbiddenBrands = []string{
 	"jobberman", "brightermonday", "linkedin", "indeed", "oneacrefund",
 	"fuzu", "zoomtanzania", "greatugandajobs", "jobinrwanda", "ethiojobs", "geezjobs",
-	"theugandanjobline", "un",
+	"theugandanjobline",
+}
+
+// termsForbiddenDomains are registrable domains (and their subdomains)
+// whose terms forbid reuse, where the name is too short to be a brand in
+// every country: the United Nations (un.org, un.int: UN Careers at
+// careers.un.org, whose terms of use grant use "for the User's personal,
+// non-commercial use, without any right to resell or redistribute them or
+// to compile or create derivative works therefrom", read 2026-12-04). A
+// "un" label elsewhere (un.ac.ke, un.edu.co) is not the UN.
+var termsForbiddenDomains = []string{"un.org", "un.int"}
+
+// domainForbidden reports whether host is one of termsForbiddenDomains or
+// a subdomain of one.
+func domainForbidden(host string) bool {
+	host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
+	for _, d := range termsForbiddenDomains {
+		if host == d || strings.HasSuffix(host, "."+d) {
+			return true
+		}
+	}
+	return false
 }
 
 // TermsForbidden reports whether rawURL (or a bare host) belongs to a board
@@ -48,6 +66,9 @@ func TermsForbidden(rawURL string) bool {
 			return false
 		}
 		host = u.Hostname()
+	}
+	if domainForbidden(host) {
+		return true
 	}
 	labels := strings.Split(strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), "."), ".")
 	for i, l := range labels {

@@ -55,6 +55,7 @@ func TestCredentialIsHostScopedAndNeverSentElsewhere(t *testing.T) {
 		"http://data.usajobs.gov/api/search",
 		"https://data.usajobs.gov:8443/api/search",
 		"https://data.usajobs.gov.evil.test/api/search",
+		"https://evil.example@data.usajobs.gov/api/search",
 		"https://api.reliefweb.int/v2/jobs?appname=stawicv",
 	} {
 		_, _, err := c.Get(context.Background(), u, hdr)
@@ -138,6 +139,8 @@ func TestUSAJobsRefusesRedirectsOut(t *testing.T) {
 	require.ErrorIs(t, publicRedirectPolicy(mk("http://data.usajobs.gov/api/search"), []*http.Request{mk("https://data.usajobs.gov/api/other")}), ErrExemptRedirect)
 	assert.True(t, RobotsExemptEndpoint("https://data.usajobs.gov/api/search?JobCategoryCode=0083"), "verification does not report the Search API as closed")
 	assert.False(t, RobotsExemptEndpoint("https://data.usajobs.gov/api/historicjoa"))
+	assert.False(t, RobotsExemptEndpoint("https://data.usajobs.gov/api%2fsearch"), "an encoded path is not the endpoint")
+	assert.False(t, RobotsExemptEndpoint("https://u@data.usajobs.gov/api/search"), "userinfo is refused")
 
 	d := redirectedDoer{to: "https://elsewhere.example/jobs"}
 	_, _, err := NewClientFromDoer(d, botUA).RespectRobots().WithUSAJobs(testUSAJobsKey, testUSAJobsEmail).

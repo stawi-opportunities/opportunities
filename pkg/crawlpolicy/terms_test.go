@@ -45,6 +45,12 @@ func TestTermsForbidden(t *testing.T) {
 		{"https://api.reliefweb.int/v2/jobs?appname=stawicv", false},
 		{"https://www.undp.org/careers", false},
 		{"https://un.example.com/jobs", false},
+		{"https://un.int", true},
+		{"https://www.un.org.", true},
+		{"https://un.ac.ke/careers", false},
+		{"https://www.un.edu.co", false},
+		{"https://notun.org", false},
+		{"https://un.org.evil.test", false},
 		{"https://www.theugandanjobline.com", true},
 		{"https://fuzu.example.org", false},
 	}

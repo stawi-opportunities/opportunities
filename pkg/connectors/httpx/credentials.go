@@ -103,7 +103,8 @@ func (c *Client) resolveSecrets(rawURL string, headers map[string]string) (map[s
 			return nil, err
 		}
 		u, perr := url.Parse(rawURL)
-		if perr != nil || !strings.EqualFold(u.Scheme, "https") || !strings.EqualFold(u.Hostname(), secretHosts[name]) || u.Port() != "" {
+		if perr != nil || !strings.EqualFold(u.Scheme, "https") || !strings.EqualFold(u.Hostname(), secretHosts[name]) ||
+			u.Port() != "" || u.User != nil {
 			return nil, fmt.Errorf("%w: %s is bound to https://%s", ErrCredentialRefused, name, secretHosts[name])
 		}
 		val := c.secrets[name]
@@ -143,7 +144,7 @@ func usajobsSearchEndpoint(rawURL string) bool {
 		return false
 	}
 	return strings.EqualFold(u.Scheme, "https") && strings.EqualFold(u.Hostname(), usajobsAPIHost) &&
-		u.Port() == "" && strings.EqualFold(strings.TrimSuffix(u.Path, "/"), usajobsSearchPath)
+		u.Port() == "" && u.User == nil && strings.EqualFold(strings.TrimSuffix(u.EscapedPath(), "/"), usajobsSearchPath)
 }
 
 // usajobsAuthorized reports whether a request is an authorised USAJOBS
