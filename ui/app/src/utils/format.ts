@@ -14,6 +14,13 @@ const CATEGORY_LABELS: Record<string, string> = {
   management: 'Management & Executive',
   engineering: 'Engineering & Architecture',
   beauty: 'Beauty & Personal Care',
+  security: 'Security & Defence',
+  aviation: 'Aviation & Airlines',
+  maritime: 'Maritime & Shipping',
+  energy: 'Oil, Gas, Energy & Mining',
+  logistics: 'Logistics & Supply Chain',
+  driving: 'Driving & Transport',
+  hospitality: 'Hospitality & Tourism',
   other: 'Other',
 };
 

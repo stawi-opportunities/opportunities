@@ -48,6 +48,10 @@ var groups = []group{
 	{en: "teacher", sw: "mwalimu", aliases: []string{"walimu"}},
 	{en: "nurse", sw: "muuguzi", aliases: []string{"wauguzi"}},
 	{en: "doctor", sw: "daktari", aliases: []string{"madaktari"}},
+	{en: "soldier", sw: "mwanajeshi", aliases: []string{"wanajeshi"}},
+	{en: "police officer", sw: "polisi", aliases: []string{"police constable", "policeman", "policewoman"}},
+	{en: "seafarer", sw: "baharia", aliases: []string{"mabaharia", "seaman", "seamen"}},
+	{en: "pilot", sw: "rubani", aliases: []string{"marubani"}},
 }
 
 // Occupations returns every occupation's names, its English name first

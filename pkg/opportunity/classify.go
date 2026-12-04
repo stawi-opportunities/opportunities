@@ -49,6 +49,7 @@ var categoryRules = map[string][]categoryRule{
 			"IT admin", "IT support", "IT technician", "IT officer", "ict support", "ict technician", "ict officer",
 			"network engineer", "security engineer", "security analyst", "soc analyst",
 			"cyber security", "cybersecurity", "information security", "IT security", "network security",
+			"threat intelligence analyst", "cyber threat intelligence",
 			// Architects in IT, so the engineering rule's bare "architect"
 			// does not take them (the earlier-starting phrase wins).
 			"cloud architect", "security architect", "infrastructure architect", "network architect", "systems architect",
@@ -78,10 +79,14 @@ var categoryRules = map[string][]categoryRule{
 		// sales engineer sells. IT architects are named in the IT rules.
 		{"engineering", []string{"civil engineer", "civil engineers", "structural engineer", "electrical engineer",
 			"electrical engineers", "mechanical engineer", "mechanical engineers", "electromechanical engineer",
-			"water engineer", "geotechnical engineer", "highway engineer", "roads engineer", "mining engineer",
+			"water engineer", "geotechnical engineer", "highway engineer", "roads engineer",
 			"chemical engineer", "process engineer", "biomedical engineer", "agricultural engineer", "telecom engineer",
 			"telecommunications engineer", "electronics engineer", "power engineer", "site engineer", "maintenance engineer",
 			"project engineer", "building services engineer", "hvac engineer", "plant engineer",
+			"automotive engineer", "industrial engineer", "manufacturing engineer", "environmental engineer",
+			"instrumentation engineer", "control engineer", "controls engineer", "commissioning engineer",
+			"piping engineer", "design engineer", "reliability engineer", "materials engineer", "metallurgical engineer",
+			"nuclear engineer", "geomatics engineer",
 			"engineering technician", "engineering technologist", "engineering assistant",
 			"architect", "architects", "architectural assistant", "architectural technician", "architectural technologist",
 			"landscape architect", "quantity surveyor", "quantity surveyors", "land surveyor", "surveyor", "surveyors",
@@ -95,13 +100,67 @@ var categoryRules = map[string][]categoryRule{
 			"dental technologist", "nutritionist", "physiotherapist", "occupational therapist", "health records officer",
 			"community health promoter", "community health promoters", "community health volunteer", "community health volunteers",
 			"community health worker", "community health workers", "CHP", "CHPs", "CHV", "CHVs",
+			"health worker", "health workers", "paramedic", "paramedics", "EMT", "EMTs", "emergency medical technician",
+			"caregiver", "caregivers", "care giver", "care givers", "care assistant", "care assistants", "care worker",
+			"care workers", "healthcare assistant", "health care assistant", "nursing assistant", "nursing aide",
+			"ward attendant", "patient attendant", "dental assistant", "dental hygienist", "psychologist", "psychiatrist",
+			"pathologist", "epidemiologist", "phlebotomist", "biomedical scientist", "medical laboratory scientist",
+			"obstetrician", "gynaecologist", "gynecologist", "paediatrician", "pediatrician", "cardiologist", "oncologist",
+			"physician assistant", "medical practitioner", "general practitioner", "GP", "dietitian", "dietician",
+			"speech therapist", "audiologist", "public health officer",
 			"daktari", "madaktari", "muuguzi", "wauguzi"}},
 		{"education", []string{"teacher", "teachers", "tutor", "tutors", "lecturer", "lecturers", "instructor", "trainer",
 			"headteacher", "head teacher", "headmaster", "headmistress", "deputy principal", "school principal", "professor",
-			"teaching assistant", "ECDE", "ECD teacher", "mwalimu", "walimu"}},
+			"teaching assistant", "ECDE", "ECD teacher", "educator", "educators", "early childhood educator",
+			"teaching fellow", "mwalimu", "walimu"}},
 		{"operations", []string{"operations manager", "operations officer", "operations analyst", "procurement officer",
-			"procurement analyst", "supply chain analyst", "logistics officer", "logistics coordinator", "storekeeper", "warehouse",
-			"office administrator", "office manager", "administrative assistant", "admin assistant", "administrator"}},
+			"procurement analyst", "office administrator", "office manager", "administrative assistant", "admin assistant",
+			"administrator"}},
+		// Sector categories (owner, 2026-12-04: airlines, oil and gas, the
+		// sea, trucking and logistics, security services). Each holds every
+		// level of its sector's work: the deckhand and the master mariner,
+		// the baggage handler and the pilot, the roustabout and the
+		// petroleum engineer. A sector role beats the general one starting at
+		// the same word because these rules come first ("Mhudumu wa ndege"
+		// is cabin crew, not a waiter).
+		{"aviation", []string{"pilot", "pilots", "first officer", "co pilot", "copilot", "cabin crew",
+			"flight attendant", "flight attendants", "air hostess", "air hostesses", "air steward", "air stewardess",
+			"purser", "aircraft engineer", "aircraft engineers", "aircraft maintenance engineer",
+			"aircraft maintenance technician", "aircraft technician", "aircraft technicians", "aircraft mechanic",
+			"aircraft mechanics", "avionics technician", "avionics engineer", "licensed aircraft engineer",
+			"aerospace engineer", "aeronautical engineer", "air traffic controller", "air traffic controllers",
+			"flight dispatcher", "flight operations officer", "ground handling agent", "ground handler", "ground handlers",
+			"ramp agent", "ramp agents", "ramp officer", "ramp handler", "baggage handler", "baggage handlers",
+			"check in agent", "passenger service agent", "passenger service agents", "aviation security officer",
+			"aviation security screener", "flight instructor", "loadmaster", "load controller",
+			"rubani", "marubani", "mhudumu wa ndege", "wahudumu wa ndege"}},
+		{"maritime", []string{"seafarer", "seafarers", "seaman", "seamen", "able seaman", "able seamen",
+			"ordinary seaman", "deckhand", "deckhands", "deck hand", "deck hands", "deck officer", "deck officers",
+			"deck cadet", "deck cadets", "engine cadet", "engine cadets", "deck rating", "deck ratings", "engine rating",
+			"engine ratings", "bosun", "boatswain", "marine engineer", "marine engineers", "ship engineer",
+			"master mariner", "ship captain", "ship master", "vessel master", "skipper", "skippers", "boat captain",
+			"boat operator", "coxswain", "marine pilot", "harbour pilot", "harbor pilot", "marine surveyor",
+			"naval architect", "stevedore", "stevedores", "dock worker", "dock workers", "dockworker", "dockworkers",
+			"longshoreman", "longshoremen", "ship chandler", "tally clerk", "tally clerks", "reach stacker operator",
+			"straddle carrier operator", "marine technician", "baharia", "mabaharia", "nahodha"}},
+		{"energy", []string{"roustabout", "roustabouts", "roughneck", "roughnecks", "driller", "drillers",
+			"assistant driller", "derrickman", "derrick hand", "floorman", "floorhand", "toolpusher", "tool pusher",
+			"rig manager", "rig supervisor", "offshore installation manager", "drilling engineer", "drilling supervisor",
+			"petroleum engineer", "petroleum engineers", "reservoir engineer", "completions engineer", "subsea engineer",
+			"pipeline engineer", "pipeline technician", "wellsite geologist", "mud logger", "mudlogger",
+			"well test operator", "production operator", "refinery operator", "power plant operator",
+			"geologist", "geologists", "geophysicist", "geophysicists", "geoscientist", "geoscientists",
+			"miner", "miners", "mine worker", "mine workers", "underground miner", "mining engineer", "mining engineers",
+			"mine surveyor", "blaster", "shot firer", "metallurgist", "wind turbine technician",
+			"lineman", "linemen", "lineworker", "lineworkers"}},
+		{"logistics", []string{"warehouse", "storekeeper", "store keeper", "stores clerk", "stores assistant",
+			"logistics officer", "logistics coordinator", "logistics assistant", "logistician", "logisticians",
+			"supply chain analyst", "freight forwarder", "freight forwarders", "freight agent", "clearing agent",
+			"clearing agents", "clearing and forwarding", "customs clerk", "customs broker", "shipping clerk",
+			"dispatch clerk", "dispatcher", "dispatchers", "fleet manager", "fleet coordinator", "fleet controller",
+			"transport officer", "transport coordinator", "transport manager", "loader", "loaders", "truck loader",
+			"order picker", "order pickers", "forklift operator", "forklift operators", "forklift driver",
+			"inventory controller", "inventory clerk", "stock controller", "stock clerk"}},
 		// Informal and frontline work, in English and Swahili as East
 		// African ads write it ("Tunatafuta mpishi", "Askari wanahitajika").
 		// Plurals are listed: ads say "Drivers wanted".
@@ -115,16 +174,33 @@ var categoryRules = map[string][]categoryRule{
 			"house maid", "housemaid", "housemaids", "maid", "maids", "nanny", "nannies", "babysitter", "au pair",
 			"domestic worker", "domestic workers", "domestic staff", "domestic manager", "house manager", "housekeeper",
 			"mfanyakazi wa nyumbani", "wafanyakazi wa nyumbani", "msichana wa kazi", "dada wa kazi", "yaya"}},
+		// Private security, and the uniformed and intelligence services:
+		// armed forces, police, prisons, intelligence agencies, fire
+		// services.
 		{"security", []string{"security guard", "security guards", "security officer", "security officers",
 			"security personnel", "security supervisor", "guard", "guards", "night guard", "watchman", "watchmen",
-			"gateman", "gatemen", "bouncer", "bouncers", "askari", "mlinzi", "walinzi"}},
+			"gateman", "gatemen", "bouncer", "bouncers", "bodyguard", "bodyguards", "close protection officer",
+			"CCTV operator", "CCTV operators", "patrol officer", "patrol officers",
+			"soldier", "soldiers", "military officer", "army officer", "naval officer", "officer cadet", "officer cadets",
+			"military cadet", "army cadet", "police cadet",
+			"police officer", "police officers", "police constable", "police constables", "constable", "constables",
+			"policeman", "policemen", "policewoman", "policewomen", "detective", "detectives", "criminal investigator",
+			"special agent", "special agents", "intelligence officer", "intelligence officers", "intelligence analyst",
+			"intelligence analysts", "counterintelligence", "prison officer", "prison officers", "prison warder",
+			"warder", "warders", "corrections officer", "correctional officer", "correctional officers",
+			"border patrol agent", "border guard", "firefighter", "firefighters", "fire fighter", "fire fighters",
+			"fireman", "firemen", "peacekeeper", "peacekeepers", "ranger", "rangers", "wildlife ranger",
+			"askari", "mlinzi", "walinzi", "polisi", "mwanajeshi", "wanajeshi"}},
 		{"hospitality", []string{"cook", "cooks", "chef", "chefs", "sous chef", "commis chef", "kitchen staff",
 			"kitchen hand", "kitchen assistant", "kitchen porter", "waiter", "waiters", "waitress", "waitresses",
 			"waiting staff", "bartender", "bartenders", "barman", "barista", "baristas", "room attendant", "housekeeping", "caterer", "catering assistant", "baker", "bakers",
+			"food and beverage", "dishwasher", "dishwashers", "sommelier", "concierge", "bellboy", "bellman",
+			"bell attendant", "room steward", "cabin steward", "tour guide", "tour guides", "safari guide",
+			"safari guides", "tour leader", "travel consultant", "travel agent",
 			"mpishi", "wapishi", "mhudumu", "wahudumu"}},
 		{"driving", []string{"driver", "drivers", "dereva", "madereva", "chauffeur", "chauffeurs", "boda boda",
 			"boda", "motorcycle rider", "delivery rider", "delivery riders", "turn boy", "matatu conductor", "bus conductor",
-			"forklift operator"}},
+			"courier", "couriers", "dispatch rider", "dispatch riders"}},
 		{"construction", []string{"mason", "masons", "bricklayer", "bricklayers", "plasterer", "plasterers", "construction worker",
 			"construction workers", "carpenter", "carpenters", "painter", "painters", "tiler", "tilers", "steel fixer", "foreman",
 			"site foreman", "site supervisor", "mjengo", "fundi wa mjengo", "mwashi", "seremala", "fundi seremala"}},
@@ -202,10 +278,20 @@ var jobDomainRules = []categoryRule{
 	{"legal", []string{"legal", "compliance"}},
 	{"healthcare", []string{"medical", "nursing", "pharmacy", "health", "healthcare", "clinical"}},
 	{"education", []string{"teaching", "early years", "education", "school"}},
-	{"operations", []string{"operations", "logistics", "supply chain", "procurement", "administration", "admin"}},
+	{"operations", []string{"operations", "procurement", "administration", "admin"}},
+	{"aviation", []string{"aviation", "airline", "airlines", "airways", "airport", "airports", "aircraft", "aerospace", "flight"}},
+	{"maritime", []string{"maritime", "marine", "vessel", "vessels", "ship", "ships", "seafaring", "harbour", "harbor",
+		"port authority", "ports authority", "container terminal"}},
+	{"energy", []string{"oil and gas", "oil gas", "petroleum", "oilfield", "oil field", "drilling", "offshore", "refinery",
+		"petrochemical", "petrochemicals", "LNG", "geothermal", "mining", "mine", "mines", "energy",
+		"power generation", "renewable energy", "renewables"}},
+	{"logistics", []string{"logistics", "supply chain", "freight", "warehousing", "haulage", "transport"}},
 	{"agriculture", []string{"agriculture", "agricultural", "farm", "farming", "agribusiness", "horticulture", "poultry", "livestock"}},
-	{"hospitality", []string{"hospitality", "hotel", "restaurant", "catering", "kitchen"}},
-	{"security", []string{"security"}},
+	{"hospitality", []string{"hospitality", "hotel", "restaurant", "catering", "kitchen", "resort", "resorts", "lodge",
+		"tourism", "cruise"}},
+	{"security", []string{"security", "police", "military", "army", "navy", "air force", "armed forces", "defence forces",
+		"defense forces", "defence", "defense", "law enforcement", "peacekeeping", "prisons", "correctional",
+		"intelligence service", "jeshi"}},
 	{"engineering", []string{"civil engineering", "electrical engineering", "mechanical engineering", "structural engineering"}},
 	{"construction", []string{"construction"}},
 	{"beauty", []string{"salon", "barbershop", "barber shop", "beauty salon", "beauty parlour", "spa"}},
@@ -216,8 +302,18 @@ var jobDomainRules = []categoryRule{
 // jobRuleUnless are phrases that rule a job category out wherever they
 // appear: a food security officer runs a nutrition programme, not a gate.
 var jobRuleUnless = map[string][]string{
-	"security": {"food security", "nutrition security", "water security", "social security", "job security", "income security"},
-	"devops":   {"food security", "nutrition security", "water security"},
+	"security": {"food security", "nutrition security", "water security", "social security", "job security", "income security",
+		// Intelligence in business and computing is not an agency's.
+		"business intelligence", "market intelligence", "competitive intelligence", "customer intelligence",
+		"commercial intelligence", "sales intelligence", "revenue intelligence", "artificial intelligence",
+		"threat intelligence"},
+	// A recruitment drive of the forces or the police is their job ad, not
+	// a recruiter's: "Kenya Defence Forces Recruitment", "Police
+	// Recruitment 2026".
+	"hr": {"defence forces", "defense forces", "armed forces", "police", "army", "military", "navy", "air force",
+		"prisons service", "prisons services", "national youth service"},
+	"devops": {"food security", "nutrition security", "water security"},
+	"energy": {"data mining", "text mining", "process mining"},
 	// Retail banking and credit are a bank's consumer business, not shops.
 	"retail": {"retail banking", "retail bank", "retail banker", "retail credit", "retail lending", "retail loans",
 		"retail finance", "retail insurance", "retail investor", "retail investors"},
@@ -305,7 +401,31 @@ var itArchitectWords = []string{"software", "data", "solution", "solutions", "en
 var jobPhraseUnless = map[string][]string{
 	"architect":  itArchitectWords,
 	"architects": itArchitectWords,
+	// A pilot project, programme or study is a trial, not a flight crew.
+	"pilot":  pilotTrialWords,
+	"pilots": pilotTrialWords,
+	// A park or forest ranger is a uniformed service; a "Ranger" product
+	// or a "Power Ranger" costume is not.
+	"ranger":  {"product", "costume"},
+	"rangers": {"product", "costume"},
+	// A data or boot loader is software.
+	"loader":  {"data", "boot", "bulk", "file", "software", "ETL"},
+	"loaders": {"data", "boot", "bulk", "file", "software", "ETL"},
+	// A data or CI pipeline is software; a data or crypto miner is not
+	// underground.
+	"pipeline engineer":   softwarePipelineWords,
+	"pipeline technician": softwarePipelineWords,
+	"miner":               {"data", "crypto", "bitcoin", "text"},
+	"miners":              {"data", "crypto", "bitcoin", "text"},
 }
+
+// softwarePipelineWords mark a pipeline of software or sales, not of oil,
+// gas or water.
+var softwarePipelineWords = []string{"data", "CI", "CD", "ML", "build", "deployment", "software", "devops", "sales", "ETL"}
+
+// pilotTrialWords mark "pilot" as a trial ("Pilot Project Officer").
+var pilotTrialWords = []string{"project", "projects", "programme", "program", "study", "phase", "scheme", "testing",
+	"trial", "initiative"}
 
 // blankNames returns words with every occurrence of names blanked (the
 // positions kept), so no rule phrase matches inside them.

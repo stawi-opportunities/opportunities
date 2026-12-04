@@ -6,7 +6,7 @@ url_prefix: jobs
 universal_required: [title, description, apply_url]
 kind_required: []
 kind_optional: [employment_type, remote_type, seniority, skills, benefits, geo_restrictions, ats_platform]
-categories: [Programming, DevOps, Data, Design, Product, Marketing, Sales, Customer-Support, Finance, HR, Legal, Engineering, Healthcare, Education, Operations, Management, Agriculture, Domestic-Work, Security, Hospitality, Driving, Construction, Cleaning, Retail, Beauty, Trades, Casual-Labour, Other]
+categories: [Programming, DevOps, Data, Design, Product, Marketing, Sales, Customer-Support, Finance, HR, Legal, Engineering, Healthcare, Education, Operations, Management, Agriculture, Domestic-Work, Security, Hospitality, Driving, Construction, Cleaning, Retail, Beauty, Trades, Casual-Labour, Aviation, Maritime, Energy, Logistics, Other]
 search_facets: [employment_type, remote_type, seniority]
 extraction_prompt: |
   Extract job posting details from the page. Output JSON with fields:

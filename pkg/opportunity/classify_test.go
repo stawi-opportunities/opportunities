@@ -284,7 +284,7 @@ func TestClassifyCategory_InformalJobs(t *testing.T) {
 		{"Pharmacy Technician", "healthcare"},
 		{"Shop Steward", ""},
 		{"Website Builder", ""},
-		{"Transport Manager", "management"},
+		{"Transport Manager", "logistics"},
 		{"Data Loader Developer", "programming"},
 		{"Shop Floor Manager", "management"},
 		{"Retail Banking Officer", ""},
@@ -345,7 +345,7 @@ func TestClassifyCategory_OccupationCategories(t *testing.T) {
 		{"Senior Architect - Residential Projects", "engineering"},
 		// An employer's name is not the role; neither are look-alikes.
 		{"Doctors Without Borders Driver", "driving"},
-		{"Médecins Sans Frontières Logistician", ""},
+		{"Médecins Sans Frontières Logistician", "logistics"},
 		{"Doctors Without Borders Medical Doctor", "healthcare"},
 		{"Tree Surgeon", "agriculture"},
 		{"Insurance Surveyor", "finance"},
@@ -414,6 +414,125 @@ func TestClassifyCategory_RolesVocabularyInSync(t *testing.T) {
 			if got := ClassifyCategory("job", n); got != want {
 				t.Errorf("%q (a name of %q) = %q, want %q", n, names[0], got, want)
 			}
+		}
+	}
+}
+
+// The sector categories (owner, 2026-12-04) hold every level of the
+// sector's work, and the look-alikes elsewhere stay where they were.
+func TestClassifyCategory_SectorCategories(t *testing.T) {
+	for _, c := range []struct{ title, want string }{
+		// Security and defence: private security, forces, police,
+		// intelligence, prisons, fire services.
+		{"Security Guard", "security"},
+		{"Soldier - General Duties", "security"},
+		{"Kenya Defence Forces Recruitment 2026", "security"},
+		{"Police Recruitment", "security"},
+		{"Recruitment of Police Constables", "security"},
+		{"Police Constable", "security"},
+		{"FBI Special Agent", "security"},
+		{"Intelligence Officer", "security"},
+		{"Intelligence Analyst", "security"},
+		{"Officer Cadet Intake", "security"},
+		{"Prison Warder", "security"},
+		{"Correctional Officer", "security"},
+		{"Firefighter", "security"},
+		{"Wildlife Ranger", "security"},
+		{"Close Protection Officer", "security"},
+		{"Ministry of Defence Analyst", "security"},
+		{"Wanajeshi wanahitajika", "security"},
+		{"Polisi", "security"},
+		// Intelligence in business and computing is not an agency's.
+		{"Business Intelligence Analyst", "data"},
+		{"Market Intelligence Analyst", ""},
+		{"Threat Intelligence Analyst", "devops"},
+		{"Food Security Officer", ""},
+		{"HR Recruitment Officer", "hr"},
+		// Aviation, from the ramp to the flight deck.
+		{"Airline Pilot", "aviation"},
+		{"First Officer - B787", "aviation"},
+		{"Cabin Crew", "aviation"},
+		{"Flight Attendant (Open Day, Nairobi)", "aviation"},
+		{"Aircraft Maintenance Engineer B1", "aviation"},
+		{"Licensed Aircraft Engineer", "aviation"},
+		{"Air Traffic Controller", "aviation"},
+		{"Ramp Agent", "aviation"},
+		{"Baggage Handlers", "aviation"},
+		{"Aviation Security Officer", "aviation"},
+		{"Mhudumu wa ndege", "aviation"},
+		{"Airport Operations Supervisor", "aviation"},
+		{"Kenya Airways Accountant", "finance"},
+		{"Pilot Project Officer", ""},
+		{"Pilot Programme Coordinator", ""},
+		// Maritime and shipping.
+		{"Able Seaman", "maritime"},
+		{"Deckhand", "maritime"},
+		{"Deck Cadet", "maritime"},
+		{"Marine Engineer", "maritime"},
+		{"Ship Captain", "maritime"},
+		{"Harbour Pilot", "maritime"},
+		{"Stevedores", "maritime"},
+		{"Naval Architect", "maritime"},
+		{"Port Authority Clerk", "maritime"},
+		{"Mabaharia wanahitajika", "maritime"},
+		{"Accountant - Port Harcourt", "finance"},
+		// Oil, gas, energy and mining.
+		{"Roustabout", "energy"},
+		{"Offshore Driller", "energy"},
+		{"Petroleum Engineer", "energy"},
+		{"Mining Engineer", "energy"},
+		{"Geologist", "energy"},
+		{"Underground Miner", "energy"},
+		{"Oil and Gas Technician", "energy"},
+		{"Oil & Gas Analyst", "energy"},
+		{"Geothermal Plant Supervisor", "energy"},
+		{"Solar Technician", "trades"},
+		{"Pipeline Engineer (Gas)", "energy"},
+		{"Data Pipeline Engineer", ""},
+		{"CI/CD Pipeline Engineer", ""},
+		{"Data Miner", ""},
+		{"Data Mining Specialist", ""},
+		{"Gold Mine Accountant", "finance"},
+		{"Chief Engineer (Marine)", "maritime"},
+		// Logistics and trucking.
+		{"Warehouse Assistant", "logistics"},
+		{"Storekeeper", "logistics"},
+		{"Forklift Operator", "logistics"},
+		{"Freight Forwarder", "logistics"},
+		{"Clearing and Forwarding Agent", "logistics"},
+		{"Fleet Manager", "logistics"},
+		{"Dispatcher", "logistics"},
+		{"Supply Chain Manager", "logistics"},
+		{"Loaders needed", "logistics"},
+		{"Data Loader Developer", "programming"},
+		{"Truck Driver", "driving"},
+		{"Long Haul Truck Drivers", "driving"},
+		{"Courier", "driving"},
+		{"Procurement Officer", "operations"},
+		// Hospitality and tourism.
+		{"Food and Beverage Supervisor", "hospitality"},
+		{"Cruise Ship Waiter", "hospitality"},
+		{"Tour Guide", "hospitality"},
+		{"Safari Lodge Manager", "hospitality"},
+		{"Resort Receptionist", "hospitality"},
+		// Health and teaching.
+		{"Registered Nurse", "healthcare"},
+		{"Medical Doctor", "healthcare"},
+		{"Paramedic", "healthcare"},
+		{"Caregiver", "healthcare"},
+		{"Healthcare Assistant", "healthcare"},
+		{"Psychologist", "healthcare"},
+		{"Paediatrician", "healthcare"},
+		{"Early Childhood Educator", "education"},
+		{"Primary School Teacher", "education"},
+		// Engineering.
+		{"Instrumentation Engineer", "engineering"},
+		{"Industrial Engineer", "engineering"},
+		{"Site Reliability Engineer", "devops"},
+		{"Reliability Engineer", "engineering"},
+	} {
+		if got := ClassifyCategory("job", c.title); got != c.want {
+			t.Errorf("ClassifyCategory(%q) = %q, want %q", c.title, got, c.want)
 		}
 	}
 }

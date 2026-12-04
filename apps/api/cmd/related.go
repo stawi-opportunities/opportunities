@@ -277,6 +277,8 @@ var categoryCluster = map[string]string{
 	// site.
 	"domestic-work": "household", "cleaning": "household",
 	"construction": "site", "trades": "site", "casual-labour": "site", "engineering": "site",
+	// A truck driver and a warehouse hand move the same freight.
+	"driving": "transport", "logistics": "transport",
 }
 
 // genericCategories say little about the work itself ("management" covers
