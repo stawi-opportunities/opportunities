@@ -60,7 +60,7 @@ What the research and the market say (sources at the end):
 | $2 ATS report: score /100 on 5 parts, priority fixes with a reason, keyword fit vs matched jobs (shortlist only for an unpaid buyer), emailed | Yes | `apps/matching/service/http/v1/ats_report.go`, `pkg/cv/scorer.go`, `pkg/cv/fixes.go` |
 | ATS report rewrites (before/after) | **No** (`AttachRewrites` never called) | |
 | Free CV ATS score | **No.** The free tool is the job-fit check (paste a job advert) | `apps/matching/service/http/v1/tools.go` |
-| Payment | Card, on a hosted checkout (provider-neutral copy: the payment provider may change), USD only. **No mobile money / M-Pesa.** | `pkg/billing/route.go`, `payment_gateway.go` |
+| Payment | Hosted checkout (provider-neutral copy: the payment provider may change), in the payer's currency by country: Kenya, Ghana, Uganda by mobile money (or card in USD); Nigeria by card (mobile money on the checkout page where our pawaPay account offers it; never promised in copy); South Africa by card; elsewhere card in USD | `ui/data/plans.json` `localPrices`, `pkg/billing/pricing.go`, `payment_gateway.go` |
 | Renewal | One payment = one month; **no auto-renewal**; cancel any time | `pkg/repository/candidate.go` |
 | Alert channels | **Email only** (WhatsApp/Telegram/SMS flags exist but nothing sends) | `pkg/notify` |
 | Localisation | English only, so no hreflang | `ui/app/src/i18n/strings.ts` |

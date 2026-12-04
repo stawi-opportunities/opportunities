@@ -29,7 +29,7 @@ export default function HowToApplySection({
   const authed = hasSession;
   const sub = useSubscription();
   const st = sub.data?.status;
-  const active = st === 'active' || st === 'past_due' || st === 'trial';
+  const active = st === 'active' || st === 'trial';
 
   const q = useQuery({
     queryKey: ['apply-details', opportunityId || slug],

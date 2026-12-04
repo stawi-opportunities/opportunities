@@ -6,6 +6,8 @@ import { paymentMethodsSentence } from '@/utils/paymentMethods';
 import { useProductPrice } from '@/utils/localPrice';
 import { UsdCardOption } from '@/components/billing/UsdCardOption';
 import type { TierAccess } from '@/utils/freeTier';
+import { PausedRenewAction } from '@/components/dashboard/PausedRenewAction';
+import { useI18n } from '@/i18n/I18nProvider';
 
 /**
  * The subscription step after onboarding: a free seeker has seen their top
@@ -13,7 +15,7 @@ import type { TierAccess } from '@/utils/freeTier';
  * from the plan catalog (utils/plans.ts mirrors pkg/billing.Catalog), priced
  * for the visitor's country by GET /billing/plans; checkout is the existing
  * hosted checkout (startCheckoutAndNavigate).
- * Paid seekers never see it.
+ * Paid seekers never see it; a paused plan is offered its renewal instead.
  */
 export function SubscribePrompt({
   tier,
@@ -30,6 +32,7 @@ export function SubscribePrompt({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   if (tier.paid || !plan) return null;
+  if (tier.paused) return <PausedPrompt />;
 
   async function subscribe(currency?: string) {
     if (!plan || busy) return;
@@ -67,7 +70,7 @@ export function SubscribePrompt({
       </ul>
       <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center">
         <Button
-          onClick={() => void subscribe()}
+          onClick={() => void subscribe(price.currency || undefined)}
           loading={busy}
           disabled={busy}
           data-testid="subscribe-now"
@@ -91,6 +94,29 @@ export function SubscribePrompt({
           {error}
         </p>
       )}
+    </section>
+  );
+}
+
+/**
+ * A paused monthly plan on the free shortlist: renew it (the outstanding
+ * renewal's pay page) to get the full plan back at once.
+ */
+function PausedPrompt() {
+  const { t } = useI18n();
+  return (
+    <section
+      aria-labelledby="paused-prompt-h"
+      data-testid="paused-prompt"
+      className="rounded-xl border-[1.5px] border-warning bg-warning-soft px-4 py-5 sm:px-6"
+    >
+      <h3 id="paused-prompt-h" className="text-xl font-bold text-main">
+        {t('dash.planPaused')}
+      </h3>
+      <p className="mt-2 text-main">{t('dash.planPausedHint')}</p>
+      <div className="mt-4">
+        <PausedRenewAction />
+      </div>
     </section>
   );
 }

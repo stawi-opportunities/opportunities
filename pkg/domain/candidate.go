@@ -25,7 +25,9 @@ const (
 	SubscriptionTrial     SubscriptionTier = "trial"
 	SubscriptionPaid      SubscriptionTier = "paid"
 	SubscriptionCancelled SubscriptionTier = "cancelled"
-	// SubscriptionPastDue is set when rebill fails after dunning (billing SoT).
+	// SubscriptionPastDue is the paused tier: a billing subscription whose
+	// paid period ended without a renewal (free tier until it is renewed;
+	// plan and billing ids kept). billing.Paused.
 	SubscriptionPastDue SubscriptionTier = "past_due"
 )
 
@@ -113,7 +115,12 @@ type CandidateProfile struct {
 	// BillingSyncedAt is when the reconciler last read the billing
 	// subscription (rotates the GetSubscription sweep).
 	BillingSyncedAt *time.Time `json:"-"`
-	PlanID          string     `gorm:"type:varchar(100)" json:"plan_id"`
+	// BillingNotFoundSince is when the reconciler first read billing's
+	// NotFound for BillingSubscriptionID (nil once a read succeeds). A
+	// paused row is released only after NotFound persists
+	// (billing.BillingNotFoundGrace), never on a single answer.
+	BillingNotFoundSince *time.Time `json:"-"`
+	PlanID               string     `gorm:"type:varchar(100)" json:"plan_id"`
 	// CurrentPeriodEnd is when the paid period ends: the end of a one-month
 	// pass (a new pass checkout extends it from max(now, CurrentPeriodEnd)),
 	// or the billing subscription's current period end (renews monthly).

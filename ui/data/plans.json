@@ -63,7 +63,7 @@
     ]
   },
   "localPrices": {
-    "_comment": "Prices by the payer's country (the edge's CF-IPCountry). A country listed here is charged in its currency, in whole units, at these prices; any other country, or a product missing from prices, is charged the USD price above with the USD paymentMethods. usdCard adds 'Pay by card in USD instead' where the provider takes no card in the local currency. paymentMethods are the hosted checkout methods a local-currency payment offers. Starter and the CV report are the owner's table; every job post price is derived from the Starter ratio (and packs at the pack discount), rounded to a friendly step. PRICES AWAIT OWNER CONFIRMATION. Changing a Starter price makes the matching setup Job publish a new billing catalog version for that currency; existing subscribers keep renewing at the price they subscribed at.",
+    "_comment": "Prices by the payer's country (the edge's CF-IPCountry). A country listed here is charged in its currency, in whole units, at these prices; any other country, or a product missing from prices, is charged the USD price above with the USD paymentMethods. usdCard adds 'Pay by card in USD instead' where the provider takes no card in the local currency. paymentMethods are the hosted checkout methods a local-currency payment asks for, in checkout's default order (checkout reorders by the payer's contact). liveMethods lists those checkout offers only where the provider's live capability says (channels enabled and allowed on our account; e.g. pawaPay mobile money in Nigeria): sessions ask for them but the pages never name them, so the copy promises only what checkout always offers. Starter and the CV report are the owner's table; every job post price is derived from the Starter ratio (and packs at the pack discount), rounded to a friendly step. PRICES AWAIT OWNER CONFIRMATION. Changing a Starter price makes the matching setup Job publish a new billing catalog version for that currency; existing subscribers keep renewing at the price they subscribed at.",
     "localities": [
       {
         "country": "KE",
@@ -87,7 +87,8 @@
       {
         "country": "NG",
         "currency": "NGN",
-        "paymentMethods": ["card"],
+        "paymentMethods": ["mobile_money", "card"],
+        "liveMethods": ["mobile_money"],
         "usdCard": false,
         "prices": {
           "starter": 15000,

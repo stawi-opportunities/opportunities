@@ -3,6 +3,7 @@ package billing_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -170,23 +171,38 @@ func TestRefundedPeriodEnd(t *testing.T) {
 		return &v
 	}
 	tests := []struct {
-		name   string
-		paidAt *time.Time
-		want   time.Time
+		name          string
+		paidAt        *time.Time
+		paidPeriodEnd *time.Time
+		current       time.Time
+		want          time.Time
 	}{
-		{"signup two periods ago: its first month", at(1, 10, 11, 59), time.Date(2027, 2, 10, 12, 0, 0, 0, time.UTC)},
-		{"renewal paid at the boundary: the month it opened", at(2, 10, 12, 1), current},
-		{"renewal paid days late on its hosted page", at(2, 14, 8, 0), current},
-		{"unknown payment time", nil, time.Time{}},
+		{"signup two periods ago: its first month", at(1, 10, 11, 59), nil, current,
+			time.Date(2027, 2, 10, 12, 0, 0, 0, time.UTC)},
+		{"renewal paid at the boundary: the month it opened", at(2, 10, 12, 1), nil, current, current},
+		{"renewal paid days late on its hosted page", at(2, 14, 8, 0), nil, current, current},
+		// Billing reactivates a late renewal for a full month from payment:
+		// paid 25 days after the period ended on 02-10, it runs to 04-07,
+		// and the next month (to 05-07) was paid too.
+		{"renewal paid 25 days late, the next month paid too", at(3, 7, 12, 0), nil,
+			time.Date(2027, 5, 7, 12, 0, 0, 0, time.UTC), time.Date(2027, 4, 7, 12, 0, 0, 0, time.UTC)},
+		// Older billing back-dated a late renewal to the ended period
+		// (02-10 to 03-10): no rule on the payment time tells it from the
+		// next month, the period recorded from billing's billed event does.
+		{"back-dated late renewal: the recorded period", at(3, 7, 12, 0), at(3, 10, 12, 0),
+			time.Date(2027, 4, 10, 12, 0, 0, 0, time.UTC), time.Date(2027, 3, 10, 12, 0, 0, 0, time.UTC)},
+		{"recorded period without a current one", at(3, 7, 12, 0), at(3, 10, 12, 0), time.Time{},
+			time.Date(2027, 3, 10, 12, 0, 0, 0, time.UTC)},
+		{"unknown payment time", nil, nil, current, time.Time{}},
+		{"no current period", at(2, 10, 12, 1), nil, time.Time{}, time.Time{}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			require.True(t, tc.want.Equal(billing.RefundedPeriodEnd(tc.paidAt, current)),
-				"got %s", billing.RefundedPeriodEnd(tc.paidAt, current))
+			got := billing.RefundedPeriodEnd(tc.paidAt, tc.paidPeriodEnd, tc.current)
+			require.True(t, tc.want.Equal(got), "got %s, want %s", got, tc.want)
 		})
 	}
-	require.True(t, billing.RefundedPeriodEnd(at(2, 10, 12, 1), time.Time{}).IsZero(), "no current period")
 }
 
 func TestCancelDone(t *testing.T) {
@@ -194,6 +210,8 @@ func TestCancelDone(t *testing.T) {
 	require.True(t, billing.CancelDone(nil))
 	require.True(t, billing.CancelDone(connect.NewError(connect.CodeFailedPrecondition, "not active")))
 	require.True(t, billing.CancelDone(connect.NewError(connect.CodeNotFound, "gone")))
+	require.True(t, billing.CancelDone(fmt.Errorf("billing: cancel subscription s: %w", billing.ErrSubscriptionNotFound)))
+	require.False(t, billing.CancelDone(billing.ErrNotFound), "a missing checkout row is not a missing subscription")
 	require.False(t, billing.CancelDone(connect.NewError(connect.CodeUnavailable, "down")))
 	require.False(t, billing.CancelDone(errors.New("boom")))
 }

@@ -18,12 +18,23 @@ const (
 	// ChangePaid: the subscription is paid up to PeriodEnd (activated,
 	// billed, or read ACTIVE from billing with a future period end).
 	ChangePaid ChangeKind = "paid"
-	// ChangePastDue: billing could not collect the renewal; access goes on
-	// in the past_due tier until billing settles or cancels it.
+	// ChangePastDue: billing could not collect the renewal (past_due, or
+	// read SUSPENDED). The row is paused (stored past_due: free tier, plan
+	// and billing ids kept) only once both billing's period (PeriodEnd, or
+	// the row's when unknown) and the row's own paid period have ended; a
+	// past_due while paid time remains changes nothing (the period-end
+	// sweep pauses the row when that time runs out).
 	ChangePastDue ChangeKind = "past_due"
 	// ChangeCancelled: the subscription will not renew. Access runs to the
-	// period end (Ended=false) or is over now (Ended=true).
+	// period end (Ended=false) or is over now (Ended=true). A paused row is
+	// released at once (see ChangeGone).
 	ChangeCancelled ChangeKind = "cancelled"
+	// ChangeGone: billing no longer has the subscription (GetSubscription
+	// NotFound). A paused row is released: free plan, plan and billing ids
+	// cleared, free caps, so the seeker can start a new subscription. An
+	// entitled row keeps its paid period (the sweep pauses it at its end,
+	// and the next read releases it).
+	ChangeGone ChangeKind = "gone"
 )
 
 // SubscriptionChange is one billing subscription change mirrored onto the
@@ -41,6 +52,12 @@ type SubscriptionChange struct {
 	PeriodEnd         time.Time
 	CancelAtPeriodEnd bool
 	Ended             bool
+	// PaidInvoiceID, on a paid change whose PeriodEnd billing stated (not
+	// estimated), is the invoice whose payment opened that period: its
+	// checkout rows record PeriodEnd as the period they paid to
+	// (CheckoutRecord.PaidPeriodEnd), which the missed-refund fallback
+	// reads.
+	PaidInvoiceID string
 	// Receipt, when its Key is set, makes the change at most once: the
 	// receipt is inserted in the same transaction and a replay is a no-op.
 	Receipt Receipt
@@ -132,11 +149,16 @@ type SubscriptionMirror interface {
 	// HasReceipt reports whether a receipt with key exists.
 	HasReceipt(ctx context.Context, key string) (bool, error)
 	// ListBillingSubscribers returns up to limit candidates with a billing
-	// subscription that has not ended (entitled, or its period ended less
-	// than BillingSyncAfterEnd ago), least recently synced first.
+	// subscription that has not ended (entitled or paused, or its period
+	// ended less than BillingSyncAfterEnd ago), least recently synced first.
 	ListBillingSubscribers(ctx context.Context, limit int) ([]BillingSubscriber, error)
-	// TouchBillingSynced records a GetSubscription read of the candidate.
+	// TouchBillingSynced records a successful GetSubscription read of the
+	// candidate (and clears a recorded NotFound).
 	TouchBillingSynced(ctx context.Context, candidateID string) error
+	// MarkBillingNotFound records a GetSubscription NotFound for the
+	// candidate's subscriptionID (the first one is kept) and the read, and
+	// returns since when billing has answered NotFound.
+	MarkBillingNotFound(ctx context.Context, candidateID, subscriptionID string) (time.Time, error)
 	// ApplyFullRefund ends what the paid pass checkout promptID bought,
 	// once: it claims the checkout's refund marker and changes the
 	// candidate in one transaction. A billing subscription checkout is only
@@ -154,6 +176,12 @@ type SubscriptionMirror interface {
 // late renewal payment or billing's own cancel to be mirrored, after which
 // the subscription is over and no longer polled.
 const BillingSyncAfterEnd = 30 * 24 * time.Hour
+
+// BillingNotFoundGrace is how long billing must keep answering NotFound
+// for a paused row's subscription before the reconciler releases the row:
+// one answer (a misrouted call, a partition mix-up, a restore in
+// progress) never ends a plan.
+const BillingNotFoundGrace = 24 * time.Hour
 
 // CancelDuplicateSubscription cancels a duplicate billing subscription (see
 // ErrDuplicateSubscription) so it never renews, and counts it. A

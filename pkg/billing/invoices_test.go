@@ -432,3 +432,53 @@ func TestConnectBilling_VoidInvoice(t *testing.T) {
 	require.Error(t, cb.VoidInvoice(context.Background(), " "), "an invoice id is required")
 	require.Len(t, srv.voided, 1)
 }
+
+// An invoiced local-currency purchase links card in USD on billing's
+// checkout page, as the hosted session did: the link carries the purchase
+// id the dashboard resolves. USD purchases, job posts and countries not
+// offered USD carry none.
+func TestPaymentGateway_InvoiceCheckoutCarriesCardAlternative(t *testing.T) {
+	t.Parallel()
+	post, ok := billing.PostingProductByID("post_14d_x5")
+	require.True(t, ok)
+	tests := []struct {
+		name     string
+		plan     billing.Plan
+		country  string
+		currency string
+		want     bool
+	}{
+		{name: "KES CV report", plan: billing.ATSReportProduct(), country: "KE", want: true},
+		{name: "the same report in USD", plan: billing.ATSReportProduct(), country: "KE", currency: "USD"},
+		{name: "Nigeria is not offered USD", plan: billing.ATSReportProduct(), country: "NG"},
+		{name: "job posts use the post page", plan: post.Plan, country: "KE"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			inv := &fakeInvoices{collect: billing.StartSubscriptionResult{
+				PageURL: "https://pay.stawi.org/c/sess_9", SessionRef: "sess_9"}}
+			g := billing.NewPaymentGatewayWithCheckout(nil, &fakeCheckout{}, billing.GatewayOptions{
+				PublicSiteURL: "https://stawicv.com", Invoices: inv,
+			})
+
+			res, err := g.CreateCheckout(context.Background(), billing.CheckoutRequest{
+				CandidateID: "cand_1", Plan: tt.plan, Country: tt.country, Currency: tt.currency,
+			})
+
+			require.NoError(t, err)
+			require.Equal(t, billing.KindInvoice, res.Kind)
+			require.Len(t, inv.collects, 1)
+			alts := inv.collects[0].Alternatives
+			if !tt.want {
+				require.Empty(t, alts)
+				return
+			}
+			require.Equal(t, []billing.HostedAlternative{{
+				MethodType: "card",
+				Label:      "Pay by card in USD (US$2)",
+				URL:        "https://stawicv.com/dashboard/?checkout_alternative=card&checkout_ref=" + res.PromptID,
+			}}, alts)
+		})
+	}
+}

@@ -71,6 +71,7 @@ describe('productPriceFrom', () => {
   it('charges a Kenyan visitor KES by mobile money, with card in USD instead', () => {
     expect(productPriceFrom(kenya, 'starter')).toEqual({
       display: 'KES 1,300',
+      currency: 'KES',
       methods: ['mobile_money'],
       usdCard: 'US$10',
     });
@@ -83,8 +84,66 @@ describe('productPriceFrom', () => {
   it('charges a French visitor USD by card, with no second option', () => {
     expect(productPriceFrom(france, 'starter')).toEqual({
       display: 'US$10',
+      currency: 'USD',
       methods: ['card'],
       usdCard: '',
+    });
+  });
+
+  it('defaults a signed-in Kenyan who prefers USD to US$ by card', () => {
+    const preferUSD: BillingPlansResponse = {
+      ...kenya,
+      currency: 'USD',
+      preferred_currency: 'USD',
+      plans: [
+        plan({
+          price: { ...USD10, preferred: true },
+          prices: [
+            {
+              amount_minor: 130000,
+              currency: 'KES',
+              display: 'KES 1,300',
+              methods: ['mobile_money'],
+            },
+            { ...USD10, preferred: true },
+          ],
+        }),
+      ],
+    };
+    expect(productPriceFrom(preferUSD, 'starter')).toEqual({
+      display: 'US$10',
+      currency: 'USD',
+      methods: ['card'],
+      usdCard: '',
+    });
+  });
+
+  it('follows the marked price even when an older field order puts the local price first', () => {
+    const marked: BillingPlansResponse = {
+      ...kenya,
+      plans: [
+        plan({
+          price: {
+            amount_minor: 130000,
+            currency: 'KES',
+            display: 'KES 1,300',
+            methods: ['mobile_money'],
+          },
+          prices: [
+            {
+              amount_minor: 130000,
+              currency: 'KES',
+              display: 'KES 1,300',
+              methods: ['mobile_money'],
+            },
+            { ...USD10, preferred: true },
+          ],
+        }),
+      ],
+    };
+    expect(productPriceFrom(marked, 'starter')).toMatchObject({
+      display: 'US$10',
+      currency: 'USD',
     });
   });
 
@@ -103,7 +162,7 @@ describe('productPriceFrom', () => {
   });
 
   it('falls back to the static US$ catalog until the API answers (or from an older API)', () => {
-    const fallback = { methods: ['card'], usdCard: '' };
+    const fallback = { currency: '', methods: ['card'], usdCard: '' };
     expect(productPriceFrom(null, 'starter')).toEqual({ display: 'US$10', ...fallback });
     expect(productPriceFrom(null, 'ats_report')).toEqual({ display: 'US$2', ...fallback });
     const older: BillingPlansResponse = { country: 'KE', route: 'CHECKOUT', plans: [plan({})] };

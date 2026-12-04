@@ -172,13 +172,14 @@ func (g *paymentGateway) createHostedCheckout(ctx context.Context, req CheckoutR
 		OrderRef:    sessionID,
 		ReturnURL:   returnURL,
 		// GetById(profileID): contacts[].detail = email/phone; properties.au_name.
-		ProfileID:   profileID,
-		Email:       req.Email,
-		Phone:       req.Phone,
-		Methods:     price.Methods,
-		Metadata:    meta,
-		TenantID:    tenantID,
-		PartitionID: partitionID,
+		ProfileID:    profileID,
+		Email:        req.Email,
+		Phone:        req.Phone,
+		Methods:      price.Methods,
+		Metadata:     meta,
+		TenantID:     tenantID,
+		PartitionID:  partitionID,
+		Alternatives: g.cardAlternatives(req, price, sessionID),
 	})
 	if err != nil {
 		return CheckoutResult{}, fmt.Errorf("billing: create checkout session: %w", err)
@@ -260,9 +261,10 @@ func (g *paymentGateway) createInvoiceCheckout(
 		return CheckoutResult{}, err
 	}
 	collected, err := g.opts.Invoices.CollectPayment(ctx, CollectPaymentRequest{
-		InvoiceID: inv.ID,
-		ReturnURL: g.returnURL(req.Plan.ID, purchaseID),
-		Methods:   price.Methods,
+		InvoiceID:    inv.ID,
+		ReturnURL:    g.returnURL(req.Plan.ID, purchaseID),
+		Methods:      price.Methods,
+		Alternatives: g.cardAlternatives(req, price, purchaseID),
 	})
 	if err != nil {
 		g.voidUnpaidInvoice(ctx, inv.ID)
@@ -304,6 +306,38 @@ func (g *paymentGateway) voidUnpaidInvoice(ctx context.Context, invoiceID string
 		util.Log(ctx).WithError(err).WithField("invoice_id", invoiceID).
 			Warn("billing: could not void the invoice of a purchase whose checkout failed")
 	}
+}
+
+// CardAlternativeParam / CardAlternativeRefParam are the query the web
+// app reads to start a card-in-USD checkout for one of the payer's pending
+// checkouts (checkout's hand-back uses the same names).
+const (
+	CardAlternativeParam    = "checkout_alternative"
+	CardAlternativeRefParam = "checkout_ref"
+)
+
+// cardAlternatives offers card in USD on a local-currency session where the
+// payer's country may pay that way, as a link back to the dashboard that
+// starts the USD checkout (the page shows it when it has no card itself).
+// Job posts are left out: their checkout needs the post, so the post page's
+// own "Pay by card in USD" option serves them.
+func (g *paymentGateway) cardAlternatives(req CheckoutRequest, price Price, checkoutID string) []HostedAlternative {
+	site := strings.TrimRight(strings.TrimSpace(g.opts.PublicSiteURL), "/")
+	if site == "" || price.Currency == CurrencyUSD || IsPostingProduct(req.Plan.ID) {
+		return nil
+	}
+	usd, err := PriceIn(req.Plan, req.Country, CurrencyUSD)
+	if err != nil {
+		return nil
+	}
+	q := url.Values{}
+	q.Set(CardAlternativeParam, "card")
+	q.Set(CardAlternativeRefParam, checkoutID)
+	return []HostedAlternative{{
+		MethodType: "card",
+		Label:      "Pay by card in USD (" + FormatPrice(usd.AmountMinor, usd.Currency) + ")",
+		URL:        site + "/dashboard/?" + q.Encode(),
+	}}
 }
 
 // payerTenancy is the tenancy a session is opened in: the configured

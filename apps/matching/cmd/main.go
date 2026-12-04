@@ -65,6 +65,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
 	"github.com/stawi-opportunities/opportunities/pkg/outbound"
 	"github.com/stawi-opportunities/opportunities/pkg/placement"
+	"github.com/stawi-opportunities/opportunities/pkg/preferences"
 	"github.com/stawi-opportunities/opportunities/pkg/profilecontacts"
 	"github.com/stawi-opportunities/opportunities/pkg/queueurl"
 	"github.com/stawi-opportunities/opportunities/pkg/redact"
@@ -333,6 +334,9 @@ func main() {
 		PassEndingSoon:   cfg.MessageTemplatePassEndingSoon,
 		PassEnded:        cfg.MessageTemplatePassEnded,
 	}
+	// Send asks for a recipient's language only where these templates
+	// have text in it (English otherwise); the catalog says which.
+	notify.RegisterCatalog(notifyTemplates)
 	// Soft ensure at runtime so a missed setup Job can self-heal without
 	// blocking boot. Setup path still fails hard if ensure fails.
 	if notificationCli != nil {
@@ -1136,14 +1140,37 @@ func main() {
 		log.Fatal("billing: payment gateway enabled but BILLING_WEBHOOK_SECRET is empty ΓÇö refusing to start (the activation webhook would be unauthenticated)")
 	}
 
-	// Public: catalog only (no identity). Checkout and the rest use authMW.
-	mux.HandleFunc("GET /billing/plans", httpv1.PlansHandler())
+	// Payment currency + message language on the caller's own profile
+	// (service-profile, read and written with the caller's token). Without
+	// PROFILE_SERVICE_URI prices follow the country only and
+	// /me/preferences answers 503.
+	var prefs httpv1.CurrencyPreference
+	prefStore := preferences.NewStore(ctx, cfg.ProfileServiceURI)
+	if prefStore != nil {
+		prefs = prefStore
+	} else {
+		log.Info("preferences: PROFILE_SERVICE_URI unset — prices follow the country only")
+	}
+	var prefHandlerStore httpv1.PreferenceStore
+	if prefStore != nil {
+		prefHandlerStore = prefStore
+	}
+	mux.Handle("GET /me/preferences", authMW(httpv1.MePreferencesHandler(prefHandlerStore)))
+	mux.Handle("PUT /me/preferences", authMW(httpv1.MePreferencesHandler(prefHandlerStore)))
+	mux.Handle("GET /api/me/preferences", authMW(httpv1.MePreferencesHandler(prefHandlerStore)))
+	mux.Handle("PUT /api/me/preferences", authMW(httpv1.MePreferencesHandler(prefHandlerStore)))
+
+	// Public: the catalog answers anyone; a signed-in caller's preferred
+	// currency is the default where their country is offered it.
+	mux.Handle("GET /billing/plans", httpmw.OptionalCandidateAuth(authenticator)(
+		httpv1.PlansHandler(httpv1.PlansDeps{Preferences: prefs})))
 	mux.Handle("POST /billing/checkout", authMW(
 		httpv1.CheckoutHandler(httpv1.CheckoutDeps{
 			Gateway:       billingGateway,
 			Store:         checkoutStore,
 			Candidates:    candidateRepo,
 			Subscriptions: subscriptionCheckout,
+			Preferences:   prefs,
 		}),
 	))
 	// Status enforces ownership via the stored checkout, so it requires the
@@ -1171,8 +1198,28 @@ func main() {
 		lifecycle.Invoices = billingSubs
 	}
 	mux.Handle("POST /billing/cancel", authMW(httpv1.CancelHandler(lifecycle)))
+	// A paused subscription (period ended unpaid) pays its outstanding
+	// renewal here and is restored at once.
+	renewDeps := httpv1.RenewDeps{Candidates: candidateRepo}
+	if billingSubs != nil {
+		renewer := &billing.Renewer{
+			Reader:     billingSubs,
+			Collection: billingSubs,
+			Mirror:     candidateRepo,
+			Plans:      billing.NewBindingStore(dbFn),
+			ReturnURL:  subscriptionCheckout.ReturnURL(),
+		}
+		if checkoutStore != nil {
+			renewer.Ledger, renewer.Pending = checkoutStore, checkoutStore
+		}
+		renewDeps.Renewer = renewer
+	}
+	mux.Handle("POST /billing/renew", authMW(httpv1.RenewHandler(renewDeps)))
 	mux.Handle("POST /billing/change-plan", authMW(httpv1.ChangePlanHandler(lifecycle)))
 	mux.Handle("GET /billing/invoices", authMW(httpv1.InvoicesHandler(lifecycle)))
+	// The hosted checkout hands a payer back to pay by card in USD: what to
+	// start for one of their own pending checkouts.
+	mux.Handle("GET /billing/checkout/alternative", authMW(httpv1.CardAlternativeHandler(lifecycle)))
 	// Usage history reuses the same match summarizer as /me/subscription.
 	mux.Handle("GET /billing/usage-history", authMW(httpv1.UsageHistoryHandler(meSubMatches)))
 	// Webhook carries no candidate JWT (the provider can't); it is gated

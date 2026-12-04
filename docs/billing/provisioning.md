@@ -59,7 +59,9 @@ Prices follow the payer's country, read from the edge's `CF-IPCountry`
 header (Cloudflare sets it and overwrites any client value; the API is
 reachable only through the Cloudflare tunnel, deploy repo docs/edge.md). The
 table is `ui/data/plans.json` → `localPrices`: per country its currency, the
-hosted checkout methods a local payment offers, whether card in USD is
+hosted checkout methods a local payment asks for (`liveMethods` among them
+are offered only where the provider's live capability says; see below),
+whether card in USD is
 offered beside it (`usdCard`: KE, GH, UG, where Fincra takes no local-currency
 card) and whole-unit prices per product. Any other country pays the USD price
 by card. Ledger rows (`candidate_checkouts.amount_cents`, `currency`) record
@@ -68,8 +70,14 @@ invoices are service-billing's; the product sends none of its own.
 
 Checkout sessions are opened in the Stawi CV partition (`tenant_id` /
 `partition_id` on `POST /internal/v1/sessions`). The deployment's checkout
-must route `mobile_money` to Fincra for KES, GHS and UGX (a `CHECKOUT_METHODS`
-entry), and `card` for USD, NGN and ZAR.
+must offer `mobile_money` for KES, GHS and UGX (pawaPay where its live
+capability says, Fincra's mobile money as the fallback; a `CHECKOUT_METHODS`
+entry each), and `card` for USD, NGN and ZAR. NGN sessions also ask for
+`mobile_money`, which is live-only there (`liveMethods`): checkout offers it
+only once pawaPay's capability lists Nigeria for our account (channels enabled
+and allowed), and the pages never name it; until then Nigerians see card.
+Fincra's mobile money (`mobile_money_fincra`, KES/GHS/UGX) is a separate key
+that NGN sessions never ask for, so NGN mobile money is pawaPay only.
 
 ## Monthly seeker subscriptions (service-billing)
 
@@ -96,7 +104,8 @@ checkout    POST /billing/checkout → CollectionService.StartSubscription on th
             subscription renews in that currency
             (profile_id = JWT sub, external_entity_id = candidate id,
             external_entity_type stawi_cv_seeker, methods = the currency's
-            (KES/GHS/UGX mobile_money; NGN/ZAR/USD card),
+            (KES/GHS/UGX mobile_money; NGN mobile_money (live-only),
+            card; ZAR/USD card),
             return_url /dashboard/?billing=success) → redirect to page_url;
             candidate_checkouts row keyed by billing's session_ref (kind=subscription)
 confirm     status poll / reconciler: session completed → ConfirmPayment(session_ref)
@@ -106,9 +115,36 @@ lifecycle   queue consumer (BILLING_LIFECYCLE_QUEUE_URI): activated/billed → p
             (no_saved_instrument) → CollectPayment(invoice) + renewal email with
             the pay link (pass reminder template, pay_url branch), once per
             invoice; the pay session becomes a ledger row (confirmed like the
-            first payment, covered by the refund watch); past_due → past_due; cancelled → no renewal, plan ends at
-            period end; refunded (full refund of one invoice) → that paid period
-            ends now + CancelSubscription, once per invoice
+            first payment, covered by the refund watch); past_due (or
+            SUSPENDED) → paused once the paid period has ended, never earlier;
+            cancelled → no renewal, plan ends at period end (EXPIRED /
+            CANCELLED, any cancel of a paused plan, soft or not, and
+            GetSubscription NotFound release a paused plan: free, plan and
+            billing link cleared, so a new subscription can start;
+            /billing/renew then answers 409 plan_ended. The reconciler
+            releases on NotFound only after it persists 24h
+            (billing_not_found_since), and releases nothing in a run where
+            most of a batch of 5+ reads is NotFound (misconfiguration);
+            renew releases at once); refunded (full refund of one
+            invoice) → that paid period ends now + CancelSubscription, once
+            per invoice
+pause       no grace: at current_period_end (with any carried pass days) an
+            unrenewed subscription is paused by the period-end sweep
+            (subscription='past_due', shown as "paused"): free tier and free
+            match caps, plan_id and billing ids kept. GET /me/subscription →
+            status "paused", kind "subscription", renews false, paused_since.
+            POST /billing/renew → CollectPayment(the outstanding renewal
+            invoice, GetSubscription data.lastRenewInvoiceID) → pay page,
+            ledger row (kind=subscription) the status poll confirms; already
+            paid → restored now; a PIN prompt in flight → 409
+            payment_in_progress. On payment billing reactivates for a full
+            month from the payment: activated/billed (or the reconciler's
+            GetSubscription read) restore the plan at once. POST
+            /billing/checkout while paused → 409 plan_paused. Billing charges
+            a renewal from period end − 24h, so an on-time renewal is normally
+            billed before the sweep; a payment landing after the period end
+            shows a brief pause until billed (or the reconciler) restores it.
+            That is intended: there is no grace
 reconciler  also reads every billing subscriber with GetSubscription (events are
             best-effort) and watches refunds of seeker plan payments for 30 days
             (checkout GET /internal/v1/sessions/{ref}?include=refunds): full →

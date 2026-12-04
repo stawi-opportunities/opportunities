@@ -37,6 +37,10 @@ type billingFake struct {
 	starts    []billing.StartSubscriptionRequest
 	sessionOf map[string]string // session ref -> subscription id
 	cancelErr error             // CancelSubscription answer (recorded either way)
+	// collectErr fails CollectPayment; collectDone answers it with
+	// AlreadyComplete (the renewal was already paid).
+	collectErr  error
+	collectDone bool
 }
 
 func newBillingFake() *billingFake {
@@ -91,6 +95,12 @@ func (f *billingFake) CollectPayment(_ context.Context, in billing.CollectPaymen
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.collects = append(f.collects, in.InvoiceID)
+	if f.collectErr != nil {
+		return billing.StartSubscriptionResult{}, f.collectErr
+	}
+	if f.collectDone {
+		return billing.StartSubscriptionResult{AlreadyComplete: true, InvoiceID: in.InvoiceID}, nil
+	}
 	return billing.StartSubscriptionResult{PageURL: "https://pay.test/c/renew_" + in.InvoiceID, SessionRef: "sess_r_" + in.InvoiceID}, nil
 }
 
@@ -99,7 +109,7 @@ func (f *billingFake) GetSubscription(_ context.Context, id string) (billing.Bil
 	defer f.mu.Unlock()
 	s, ok := f.subs[id]
 	if !ok {
-		return billing.BillingSubscription{}, billing.ErrNotFound
+		return billing.BillingSubscription{}, billing.ErrSubscriptionNotFound
 	}
 	return s, nil
 }
@@ -156,6 +166,9 @@ func newSubsEnv(t *testing.T) *subsEnv {
 	mux.Handle("POST /billing/cancel", auth(httpv1.CancelHandler(life)))
 	mux.Handle("POST /billing/change-plan", auth(httpv1.ChangePlanHandler(life)))
 	mux.Handle("GET /me/subscription", auth(httpv1.SubscriptionHandler(httpv1.SubscriptionDeps{Candidates: repo})))
+	mux.Handle("POST /billing/renew", auth(httpv1.RenewHandler(httpv1.RenewDeps{Candidates: repo,
+		Renewer: &billing.Renewer{Reader: bill, Collection: bill, Mirror: repo, Plans: bindings,
+			Ledger: store, Pending: store, ReturnURL: subCheckout.ReturnURL()}})))
 
 	e := &subsEnv{
 		lifecycleEnv: &lifecycleEnv{t: t, ctx: ctx, db: db, repo: repo, gw: gw, mux: mux,
@@ -290,14 +303,15 @@ func TestSubscriptionLifecycle_CheckoutConfirmEventsCancel(t *testing.T) {
 	require.Equal(t, []string{billing.KindSubscription, billingSub, "inv_renew_2", cand.ID}, []string{rKind, rSub, rInv, rCand})
 	require.EqualValues(t, 1000, rAmount)
 
-	// Past due keeps access in the dunning tier.
+	// Billing gives up collecting before the period ends (dunning): the
+	// paid period is never cut short.
 	pastDue := failed
 	pastDue.Event = billing.LifecyclePastDue
 	e.deliver(pastDue)
-	require.Equal(t, domain.SubscriptionPastDue, e.row(cand.ID).Subscription)
+	require.Equal(t, domain.SubscriptionPaid, e.row(cand.ID).Subscription)
 	code, body, _ = e.call(http.MethodGet, "/me/subscription", sub, nil)
 	require.Equal(t, http.StatusOK, code)
-	require.Equal(t, "past_due", body["status"])
+	require.Equal(t, "active", body["status"])
 
 	// The renewal is paid after all.
 	paidLate := billed

@@ -53,6 +53,8 @@ describe('exempt dashboard routes', () => {
     ['', '?tab=subscription'],
     ['', '?billing=success'],
     ['', '?billing=pending&prompt_id=x'],
+    ['', '?checkout_alternative=card&checkout_ref=chk_1'],
+    ['#cv', '?checkout_alternative=card&checkout_ref=chk_1'],
   ])('%s%s stays open to an incomplete seeker', (hash, search) => {
     expect(isOnboardingExemptDashboardRoute(hash, search)).toBe(true);
   });
@@ -150,7 +152,7 @@ describe('dashboard gate', () => {
   };
 
   it('incomplete: redirect to onboarding (free or paid)', () => {
-    for (const status of ['none', 'active', 'past_due']) {
+    for (const status of ['none', 'active', 'paused']) {
       const a = evaluateSubscriptionAccess({ ...base, status, onboardingComplete: false });
       expect(a.allowed).toBe(false);
       expect(a.shouldRedirect).toBe(true);

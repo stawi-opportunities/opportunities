@@ -17,7 +17,7 @@ var ErrNotFound = errors.New("billing: checkout not found")
 const checkoutColumns = `prompt_id, candidate_id, plan_id, route, status, subscription_id,
        amount_cents, currency, country, redirect_url, error, created_at, updated_at,
        activated_at, paid_at, kind, billing_subscription_id, billing_invoice_id,
-       refund_state, refund_applied_at, billing_session_ref`
+       refund_state, refund_applied_at, billing_session_ref, paid_period_end`
 
 // KindSubscription marks a checkout that started a service-billing
 // subscription: its prompt id is the billing checkout session ref, and
@@ -63,6 +63,10 @@ type Checkout struct {
 	// (a seeker plan: claimed with the candidate change; a refunded job
 	// post: set once the withdrawal completed, retried while nil).
 	RefundAppliedAt *time.Time
+	// PaidPeriodEnd is the end of the billing period this subscription
+	// payment opened, recorded from billing's activated / billed events of
+	// its invoice (nil: not recorded).
+	PaidPeriodEnd *time.Time
 }
 
 // IsSubscription reports whether the checkout started a billing subscription.
@@ -432,6 +436,27 @@ LIMIT 1`
 	return c, true, nil
 }
 
+// LatestPendingRenewalInvoice implements PendingRenewals: the billing
+// invoice of the newest open (pending) checkout of subscriptionID that
+// names one, "" when there is none. A subscription's signup checkout is
+// paid once it is active, so an open one pays a renewal.
+func (s *Store) LatestPendingRenewalInvoice(ctx context.Context, subscriptionID string) (string, error) {
+	const q = `
+SELECT billing_invoice_id FROM candidate_checkouts
+WHERE billing_subscription_id = $1 AND kind = $2 AND status = 'pending' AND billing_invoice_id <> ''
+ORDER BY created_at DESC
+LIMIT 1`
+	var inv string
+	err := s.db.QueryRowContext(ctx, q, subscriptionID, KindSubscription).Scan(&inv)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("billing: latest pending renewal invoice of %s: %w", subscriptionID, err)
+	}
+	return inv, nil
+}
+
 // CountStuckActivations counts paid checkouts whose activation exhausted its
 // retries. Non-zero needs an operator (paying user without entitlement).
 func (s *Store) CountStuckActivations(ctx context.Context) (int64, error) {
@@ -607,7 +632,7 @@ func scanRow(row rowScanner) (Checkout, error) {
 		&c.PromptID, &c.CandidateID, &c.PlanID, &c.Route, &status, &c.SubscriptionID,
 		&c.AmountCents, &c.Currency, &c.Country, &c.RedirectURL, &c.Error, &c.CreatedAt, &c.UpdatedAt,
 		&c.ActivatedAt, &c.PaidAt, &c.Kind, &c.BillingSubscriptionID, &c.BillingInvoiceID,
-		&c.RefundState, &c.RefundAppliedAt, &c.BillingSessionRef,
+		&c.RefundState, &c.RefundAppliedAt, &c.BillingSessionRef, &c.PaidPeriodEnd,
 	)
 	c.Status = Status(status)
 	return c, err

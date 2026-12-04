@@ -234,11 +234,11 @@ func applyOnboarding(c *domain.CandidateProfile, in onboardPayload, contactIDs [
 		}
 	}
 	c.WantsATSReport = c.WantsATSReport || in.WantsATSReport
-	// The plan the seeker picked is what checkout will sell them. An
-	// entitled candidate (paid, trial, past_due) keeps the plan and tier
-	// they hold: onboarding never downgrades a purchase. The store writes
+	// The plan the seeker picked is what checkout will sell them. A
+	// candidate holding a plan (paid, trial, or paused awaiting renewal)
+	// keeps it: onboarding never downgrades a purchase. The store writes
 	// neither billing column (see SaveOnboarding).
-	if !billing.Entitled(string(c.Subscription)) {
+	if !billing.HoldsPlan(string(c.Subscription)) {
 		c.PlanID = in.Plan
 	}
 	c.Status = domain.CandidateActive

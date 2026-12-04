@@ -85,7 +85,7 @@ export function OpportunityCard({
   const { hasSession } = useAuth();
   const sub = useSubscription();
   const st = sub.data?.status;
-  const active = hasSession && (st === 'active' || st === 'past_due' || st === 'trial');
+  const active = hasSession && (st === 'active' || st === 'trial');
   const title = snapshot?.title ?? item.opportunity_id;
   const company = snapshot?.company ?? '';
   const location = snapshot?.location ?? '';

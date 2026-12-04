@@ -49,7 +49,7 @@ function stageBadgeVariant(
     case 'dashboard_ready':
       return 'success';
     case 'dashboard_setup':
-    case 'dashboard_past_due':
+    case 'dashboard_paused':
       return 'warning';
     case 'confirming_payment':
       return 'info';

@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import { fetchBillingPlans, type BillingPlan, type BillingPlansResponse } from '@/api/billing';
+import { authRuntime } from '@/auth/runtime';
+import { isSessionPresent } from '@/auth/session';
 import { getConfig } from '@/utils/config';
 import { formatMoney } from '@/utils/money';
 import { ATS_REPORT_USD_CENTS, planById, type PlanId } from '@/utils/plans';
@@ -16,6 +18,12 @@ export type PricedProduct = PlanId | 'ats_report';
 export interface ProductPrice {
   /** What the visitor is charged by default: "KES 1,300", "US$10". */
   display: string;
+  /**
+   * The currency of display, for checkout to charge exactly what is shown
+   * (the signed-in visitor's preferred one where offered); "" for the
+   * static fallback price (checkout then charges the country default).
+   */
+  currency: string;
   /** The checkout methods of that price ("mobile_money", "card"). */
   methods: string[];
   /** "US$10" where the visitor may pay by card in USD instead; else "". */
@@ -36,10 +44,12 @@ export function productPriceFrom(
 ): ProductPrice {
   const plan: BillingPlan | undefined =
     id === 'ats_report' ? res?.ats_report : res?.plans?.find((p) => p.id === id);
-  const price = plan?.price;
-  if (!price || !price.currency || !(price.amount_minor > 0)) {
+  const preferred = (plan?.prices ?? []).find((p) => p.preferred);
+  const price = preferred ?? plan?.price;
+  if (!plan || !price || !price.currency || !(price.amount_minor > 0)) {
     return {
       display: formatMoney(staticUsdCents(id), 'USD'),
+      currency: '',
       methods: getConfig().paymentMethods,
       usdCard: '',
     };
@@ -48,24 +58,42 @@ export function productPriceFrom(
     price.currency !== 'USD' ? (plan.prices ?? []).find((p) => p.currency === 'USD') : undefined;
   return {
     display: priceText(price),
+    currency: price.currency,
     methods: price.methods?.length ? price.methods : getConfig().paymentMethods,
     usdCard: usd ? priceText(usd) : '',
   };
 }
 
-let plansPromise: Promise<BillingPlansResponse | null> | null = null;
+const plansPromises = new Map<boolean, Promise<BillingPlansResponse | null>>();
 
-/** GET /billing/plans once per page load; null when it fails. */
-export function loadBillingPlans(): Promise<BillingPlansResponse | null> {
-  plansPromise ??= Promise.resolve()
-    .then(() => fetchBillingPlans())
-    .catch(() => null);
-  return plansPromise;
+function signedIn(): boolean {
+  try {
+    return isSessionPresent(authRuntime().getState());
+  } catch {
+    return false;
+  }
 }
 
-/** Test hook: forget the cached answer. */
+/**
+ * GET /billing/plans once per page load (once signed out, once signed in:
+ * a signed-in visitor's default is their preferred currency); null when it
+ * fails.
+ */
+export function loadBillingPlans(): Promise<BillingPlansResponse | null> {
+  const authed = signedIn();
+  let p = plansPromises.get(authed);
+  if (!p) {
+    p = Promise.resolve()
+      .then(() => fetchBillingPlans(authed))
+      .catch(() => null);
+    plansPromises.set(authed, p);
+  }
+  return p;
+}
+
+/** Forget the cached answers (after the preferred currency changes; tests). */
 export function resetBillingPlansCache(): void {
-  plansPromise = null;
+  plansPromises.clear();
 }
 
 /** The /billing/plans answer; null until it arrives (or when it fails). */

@@ -25,21 +25,28 @@ beforeEach(() => {
 afterEach(() => window.history.replaceState(null, '', '/'));
 
 describe('useRenewLink', () => {
-  it.each(['active', 'past_due'] as const)(
-    'a %s monthly subscriber is never sent to a second checkout',
-    async (status) => {
-      // Even inside the last week, when a pass would be sold its next month.
-      const until = new Date(Date.now() + 2 * DAY).toISOString();
-      const { result } = renderHook(() =>
-        useRenewLink(sub({ kind: 'subscription', renews: true, status, access_until: until }))
-      );
-      await waitFor(() =>
-        expect(result.current.state).toEqual({ kind: 'subscribed', plan: 'starter' })
-      );
-      expect(startCheckout).not.toHaveBeenCalled();
-      expect(window.location.search).toBe('');
-    }
-  );
+  it('an active monthly subscriber is never sent to a second checkout', async () => {
+    // Even inside the last week, when a pass would be sold its next month.
+    const until = new Date(Date.now() + 2 * DAY).toISOString();
+    const { result } = renderHook(() =>
+      useRenewLink(sub({ kind: 'subscription', renews: true, access_until: until }))
+    );
+    await waitFor(() =>
+      expect(result.current.state).toEqual({ kind: 'subscribed', plan: 'starter' })
+    );
+    expect(startCheckout).not.toHaveBeenCalled();
+    expect(window.location.search).toBe('');
+  });
+
+  it('a paused monthly plan is renewed from the billing panel, never bought again', async () => {
+    const ended = new Date(Date.now() - 3 * DAY).toISOString();
+    const { result } = renderHook(() =>
+      useRenewLink(sub({ kind: 'subscription', status: 'paused', access_until: ended }))
+    );
+    await waitFor(() => expect(result.current.state).toEqual({ kind: 'paused', plan: 'starter' }));
+    expect(startCheckout).not.toHaveBeenCalled();
+    expect(window.location.search).toBe('');
+  });
 
   it('a legacy pass in its last week opens checkout for the next month', async () => {
     const until = new Date(Date.now() + 2 * DAY).toISOString();

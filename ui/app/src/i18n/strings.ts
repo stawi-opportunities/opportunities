@@ -277,7 +277,25 @@ export interface Strings {
   'dash.onePass': string;
   'dash.monthlySubscription': string;
   'dash.renewalCancelledUntil': string;
-  'dash.renewalDue': string;
+  'dash.planPaused': string;
+  'dash.planPausedHint': string;
+  'dash.pausedSince': string;
+  'dash.renewNow': string;
+  'dash.renewOpening': string;
+  'dash.renewInProgress': string;
+  'dash.renewNotReady': string;
+  'dash.renewEnded': string;
+  'dash.renewFailed': string;
+  'dash.renewConfirming': string;
+  'dash.renewDone': string;
+  'pausedCancel.button': string;
+  'pausedCancel.title': string;
+  'pausedCancel.body': string;
+  'pausedCancel.keep': string;
+  'pausedCancel.confirm': string;
+  'pausedCancel.success': string;
+  'pausedCancel.successBody': string;
+  'pausedCancel.error': string;
   'dash.perMonthRenewing': string;
   'dash.buyNextMonth': string;
   'dash.changePlanOrCancel': string;
@@ -500,6 +518,7 @@ export interface Strings {
   'settings.sectionLanguage': string;
   'settings.sectionTheme': string;
   'settings.sectionSubscription': string;
+  'settings.sectionPayments': string;
   'settings.profile': string;
   'settings.name': string;
   'settings.email': string;
@@ -1030,7 +1049,28 @@ const en: Strings = {
   'dash.onePass': 'one-month pass',
   'dash.monthlySubscription': 'Monthly subscription',
   'dash.renewalCancelledUntil': 'Renewal cancelled. Access until',
-  'dash.renewalDue': 'Your renewal payment is due. Check your email for the pay link.',
+  'dash.planPaused': 'Your plan is paused — renew to continue',
+  'dash.planPausedHint':
+    'Your month ended without a renewal, so you are on the free plan for now. Renew and your plan is back at once, for a full month from the day you pay.',
+  'dash.pausedSince': 'Paused since',
+  'dash.renewNow': 'Renew',
+  'dash.renewOpening': 'Opening payment…',
+  'dash.renewInProgress':
+    'A payment request for your renewal is waiting. Approve it on your phone, or try again in a few minutes.',
+  'dash.renewNotReady': 'Your renewal is not ready to pay yet. Try again in a few minutes.',
+  'dash.renewEnded': 'This plan has ended. Choose a plan to subscribe again.',
+  'dash.renewFailed': "We couldn't open the payment. You have not been charged.",
+  'dash.renewConfirming': 'Your payment is being confirmed. Your plan is back in a moment.',
+  'dash.renewDone': 'Your plan is active again.',
+  'pausedCancel.button': 'Cancel plan',
+  'pausedCancel.title': 'Cancel your paused plan?',
+  'pausedCancel.body': "It ends now and you won't be charged. You can subscribe again any time.",
+  'pausedCancel.keep': 'Keep my plan',
+  'pausedCancel.confirm': 'Cancel plan',
+  'pausedCancel.success': 'Your plan is cancelled',
+  'pausedCancel.successBody':
+    "You won't be charged. You are on the free plan, and you can subscribe again any time.",
+  'pausedCancel.error': "We couldn't confirm the cancellation. Please try again in a moment.",
   'dash.perMonthRenewing': 'a month',
   'dash.buyNextMonth': 'Buy next month',
   'dash.changePlanOrCancel': 'Change plan or cancel →',
@@ -1150,6 +1190,7 @@ const en: Strings = {
   'settings.sectionLanguage': 'Language',
   'settings.sectionTheme': 'Theme',
   'settings.sectionSubscription': 'Subscription',
+  'settings.sectionPayments': 'Payments & language',
   'settings.profile': 'Profile',
   'settings.name': 'Full name',
   'settings.email': 'Email address',

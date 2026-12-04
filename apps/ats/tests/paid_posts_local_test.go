@@ -31,7 +31,7 @@ func (h hireServer) asIn(profile, country string) atsv1connect.AtsServiceClient 
 
 // A Kenyan poster sees and pays job posts in KES (mobile money), may pay a
 // pack by card in USD instead.
-// Nigeria (local cards) is not offered USD.
+// Nigeria pays in NGN (mobile money or card) and is not offered USD.
 func (s *PostSuite) TestPaidPost_LocalPrices() {
 	t := s.T()
 	ctx, deps, srv := s.start(t)
@@ -95,11 +95,17 @@ func (s *PostSuite) TestPaidPost_LocalPrices() {
 		require.EqualValues(t, p.GetUsdCents(), p.GetAmountMinor())
 	}
 
-	// Nigeria pays NGN by card; USD is not offered.
+	// Nigeria pays NGN (mobile money or card); USD is not offered.
 	ng := "poster-ng-" + util.IDString()
 	deps.Emails.VerifyPhone(ng, newPhone())
 	opened := deps.Checkout.Opened()
 	_, err = srv.asIn(ng, "NG").BuyPostPack(ctx, &atsv1.BuyPostPackRequest{ProductId: "post_7d", Currency: "USD"})
 	require.Equal(t, connect.CodeInvalidArgument, code(err), "%v", err)
 	require.Equal(t, opened, deps.Checkout.Opened(), "no checkout opened")
+	ngPack, err := srv.asIn(ng, "NG").BuyPostPack(ctx, &atsv1.BuyPostPackRequest{ProductId: "post_7d_x5"})
+	require.NoError(t, err)
+	require.Equal(t, "NGN", ngPack.GetPayment().GetCurrency())
+	require.EqualValues(t, 3200000, ngPack.GetPayment().GetAmountMinor())
+	require.Equal(t, "NG", deps.Checkout.Last().Country)
+	require.Equal(t, "NGN", deps.Checkout.Last().Currency)
 }

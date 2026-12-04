@@ -1,6 +1,17 @@
-import { describe, expect, it } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import * as billing from '@/api/billing';
+import * as checkout from '@/utils/checkout';
 import { CompletePaymentPanel } from './CompletePaymentPanel';
+
+// Billing and hosted checkout are external services: the boundaries are stubbed.
+vi.mock('@/api/billing', () => ({ renewPausedPlan: vi.fn() }));
+vi.mock('@/utils/checkout', () => ({
+  startCheckoutAndNavigate: vi.fn(),
+  stashPendingPrompt: vi.fn(),
+}));
+const renewPausedPlan = billing.renewPausedPlan as ReturnType<typeof vi.fn>;
 
 describe('CompletePaymentPanel', () => {
   it('offers plans calmly to a free user, with no warning', () => {
@@ -13,8 +24,23 @@ describe('CompletePaymentPanel', () => {
     );
   });
 
-  it('still warns when a payment failed', () => {
-    render(<CompletePaymentPanel plan="starter" status="past_due" />);
-    expect(screen.getByText(/didn't go through/)).toBeInTheDocument();
-  });
+  it.each(['paused', 'past_due'])(
+    'a %s plan is renewed, never sent to a second checkout',
+    async (status) => {
+      renewPausedPlan.mockRejectedValueOnce(new Error('409 no_outstanding_invoice'));
+      render(
+        <QueryClientProvider client={new QueryClient()}>
+          <CompletePaymentPanel plan="starter" status={status} />
+        </QueryClientProvider>
+      );
+      expect(screen.getByText('Your plan is paused')).toBeInTheDocument();
+      expect(screen.queryByText(/^Pay /)).toBeNull();
+      fireEvent.click(screen.getByTestId('renew-paused'));
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'Your renewal is not ready to pay yet.'
+      );
+      expect(renewPausedPlan).toHaveBeenCalled();
+      expect(checkout.startCheckoutAndNavigate).not.toHaveBeenCalled();
+    }
+  );
 });

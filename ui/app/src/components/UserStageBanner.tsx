@@ -2,7 +2,7 @@ import type { UserStageInfo } from '@/utils/userStage';
 
 /**
  * Actionable stage notice only — hidden when the seeker is ready so the
- * dashboard stays quiet. Keeps setup / payment / past-due messaging clear.
+ * dashboard stays quiet. Keeps setup / payment / paused-plan messaging clear.
  */
 export function UserStageBanner({
   stage,
@@ -66,7 +66,7 @@ function toneFor(stage: UserStageInfo['stage']): { box: string; chip: string; te
         chip: 'bg-warning text-white',
         text: 'text-warning-ink',
       };
-    case 'dashboard_past_due':
+    case 'dashboard_paused':
       return {
         box: 'border-warning/80 bg-warning-soft',
         chip: 'bg-warning text-white',

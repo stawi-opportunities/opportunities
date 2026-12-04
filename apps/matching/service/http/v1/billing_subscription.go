@@ -1,6 +1,7 @@
 package v1
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -17,9 +18,20 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/repository"
 )
 
+// LifecycleCandidates is the candidate store cancel / change-plan /
+// history use. *repository.CandidateRepository implements it.
+type LifecycleCandidates interface {
+	CandidateProfileReader
+	ScheduleCancelAtPeriodEnd(ctx context.Context, candidateID string) (time.Time, error)
+	ApplySubscriptionChange(ctx context.Context, ch billing.SubscriptionChange) (bool, error)
+	ChangePlan(ctx context.Context, candidateID, newPlanID string, immediate bool) error
+}
+
+var _ LifecycleCandidates = (*repository.CandidateRepository)(nil)
+
 // BillingLifecycleDeps powers cancel / change-plan / history.
 type BillingLifecycleDeps struct {
-	Candidates *repository.CandidateRepository
+	Candidates LifecycleCandidates
 	Store      *billing.Store
 	// Collection cancels billing subscriptions (renewal). nil: a billing
 	// subscriber's cancel is refused (503) rather than only flagged locally.
@@ -88,7 +100,7 @@ func CancelHandler(deps BillingLifecycleDeps) http.HandlerFunc {
 		var in cancelInput
 		_ = json.Unmarshal(body, &in)
 
-		if cand.HasBillingSubscription() && billing.Entitled(string(cand.Subscription)) {
+		if cand.HasBillingSubscription() && billing.HoldsPlan(string(cand.Subscription)) {
 			cancelBillingSubscription(w, r, deps, cand, in.Reason)
 			return
 		}
@@ -117,7 +129,7 @@ func CancelHandler(deps BillingLifecycleDeps) http.HandlerFunc {
 
 // cancelBillingSubscription cancels a billing subscription's renewal and
 // mirrors the cancel flag at once (the cancelled lifecycle event and the
-// reconciler confirm it later).
+// reconciler confirm it later). A paused subscription ends at once.
 func cancelBillingSubscription(w http.ResponseWriter, r *http.Request, deps BillingLifecycleDeps, cand *domain.CandidateProfile, reason string) {
 	ctx := r.Context()
 	log := util.Log(ctx).WithField("candidate_id", cand.ID).WithField("subscription_id", cand.BillingSubscriptionID)
@@ -125,16 +137,34 @@ func cancelBillingSubscription(w http.ResponseWriter, r *http.Request, deps Bill
 		httpmw.ProblemJSON(w, http.StatusServiceUnavailable, "billing_unavailable", "subscriptions are not available right now — try again shortly")
 		return
 	}
-	if _, err := deps.Collection.CancelSubscription(ctx, cand.BillingSubscriptionID); err != nil {
-		log.WithError(err).Error("billing/cancel: billing cancel failed")
-		httpmw.ProblemJSON(w, http.StatusBadGateway, "cancel_failed", "could not cancel — try again shortly")
-		return
-	}
-	if _, err := deps.Candidates.ApplySubscriptionChange(ctx, billing.SubscriptionChange{
+	// A paused subscription is over now (billing cancels a suspended one at
+	// once, or no longer has it); an active one runs to its period end.
+	paused := billing.Paused(string(cand.Subscription))
+	ch := billing.SubscriptionChange{
 		Kind:           billing.ChangeCancelled,
 		CandidateKey:   cand.ID,
 		SubscriptionID: cand.BillingSubscriptionID,
-	}); err != nil {
+		Ended:          paused,
+	}
+	if _, err := deps.Collection.CancelSubscription(ctx, cand.BillingSubscriptionID); err != nil {
+		if !paused || !errors.Is(err, billing.ErrSubscriptionNotFound) {
+			log.WithError(err).Error("billing/cancel: billing cancel failed")
+			httpmw.ProblemJSON(w, http.StatusBadGateway, "cancel_failed", "could not cancel — try again shortly")
+			return
+		}
+		// Billing has no such subscription: nothing will renew it; release
+		// the paused plan so a new one can be bought.
+		log.WithError(err).Warn("billing/cancel: billing has no such subscription; releasing the paused plan")
+		ch = billing.SubscriptionChange{Kind: billing.ChangeGone, CandidateKey: cand.ID, SubscriptionID: cand.BillingSubscriptionID}
+	}
+	if _, err := deps.Candidates.ApplySubscriptionChange(ctx, ch); err != nil {
+		if paused {
+			// The seeker is told it ended now: it must have, or they stay
+			// paused with nothing to renew. Retrying is safe.
+			log.WithError(err).Error("billing/cancel: paused plan not ended locally")
+			httpmw.ProblemJSON(w, http.StatusBadGateway, "cancel_failed", "could not cancel — try again shortly")
+			return
+		}
 		// Billing has cancelled it; the lifecycle event / reconciler mirror it.
 		log.WithError(err).Warn("billing/cancel: local cancel flag not written")
 	}

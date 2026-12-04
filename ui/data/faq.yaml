@@ -46,7 +46,7 @@ categories:
       - q: "Can I get a refund?"
         a: "Yes. Every payment has a 14-day money-back guarantee: ask within 14 days and we refund it in full, no questions asked, whether or not you found a job. Card refunds go back to the original card, usually within 5 to 10 business days. Read the [refund policy](/refunds/)."
       - q: "Will I be charged again automatically?"
-        a: "Yes. Starter is a monthly subscription: it renews every month until you cancel. Where we cannot take the payment automatically (for example mobile money), we email you a reminder with a link to pay. Cancel any time from your dashboard (Settings, Subscription, \"Cancel renewal\"): you keep access to the end of the month you paid for and are not charged again."
+        a: "Yes. Starter is a monthly subscription: it renews every month until you cancel. Where we cannot take the payment automatically (for example mobile money), we email you a reminder with a link to pay. If the month ends before it is paid, your plan pauses (you keep the free shortlist) and comes back the moment you pay, for a full month from that day: renew from your dashboard. Cancel any time from your dashboard (Settings, Subscription, \"Cancel renewal\"): you keep access to the end of the month you paid for and are not charged again."
       - q: "How much does it cost to post a job?"
         a: "Your first job post is free for {freePostDays} days. After that a post costs {post7} for 7 days, {post14} for 14 days or {post30} for 30 days, paid once on our secure checkout. Buying 5 or 10 posts of one length at once is cheaper: see the [pricing page](/pricing/). You can add days to a live post at the same prices, and nothing renews on its own."
       - q: "Can I get a refund for a job post?"

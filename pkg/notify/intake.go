@@ -58,6 +58,7 @@ func IntakeCatalog(linkName, helpName, siteURL string) []Definition {
 // EnsureDefinitions saves each of defs that service-notification does not
 // have yet (in its language).
 func EnsureDefinitions(ctx context.Context, cli TemplateAdmin, defs []Definition) error {
+	RegisterTemplates(defs)
 	if cli == nil {
 		return fmt.Errorf("notify: ensure templates: notification client is nil")
 	}

@@ -121,7 +121,7 @@ Requires JWT (OIDC). Gateway may strip a `/matching` prefix.
 | `PUT /me/cv` | CV → files service + sync placement summary; AI sectioning queued (see below) |
 | `GET /me/cv` | File-id ref + qualifications + the latest upload's sectioning state |
 | `POST /billing/checkout` | Start payment: `{"plan_id","currency"?}`. `currency` `"USD"` pays by card in USD where the caller's country offers it; empty is the local price. Answers `amount_minor`, `amount`, `currency` (what is charged). Switching currency closes the open checkout in the other one. 400 `currency_not_offered`, 409 `payment_in_progress` (the other-currency checkout is already paid) |
-| `GET /billing/plans` | Plan catalog (public), priced for the caller's `CF-IPCountry`: `currency`, and per plan (and `ats_report`) `price` and `prices` (`amount_minor`, `currency`, `display`, `methods`; default first, then card in USD where offered). USD fields (`amount`, `usd_cents`) unchanged |
+| `GET /billing/plans` | Plan catalog (public), priced for the caller's `CF-IPCountry`: `currency`, and per plan (and `ats_report`) `price` and `prices` (`amount_minor`, `currency`, `display`, `methods`; default first, then card in USD where offered). `methods` are the ones the pages may name: live-only methods (NG `mobile_money`) are left out, though checkout sessions ask for them. USD fields (`amount`, `usd_cents`) unchanged |
 | `POST /me/tools/ats-report` | Start the CV report checkout: optional `{"currency":"USD"}` as above; answers `amount_minor`, `currency`, `display` |
 
 ### CV upload and sectioning

@@ -22,7 +22,16 @@ export function freeTierDashboardEnabled(): boolean {
 
 /** True when matching billing entitlement grants product access. */
 export function isPaidSubscriptionStatus(status: string | undefined | null): boolean {
-  return status === 'active' || status === 'past_due';
+  return status === 'active';
+}
+
+/**
+ * True for a paused monthly plan: its month ended without a renewal. The
+ * free tier applies until it is renewed; the plan is kept. "past_due" is
+ * what older servers sent for it.
+ */
+export function isPausedSubscriptionStatus(status: string | undefined | null): boolean {
+  return status === 'paused' || status === 'past_due';
 }
 
 /** Checkout return / recovery on the dashboard URL. */
@@ -49,7 +58,7 @@ export type UserStage =
   | 'onboarding_paywall'
   | 'dashboard_setup'
   | 'dashboard_ready'
-  | 'dashboard_past_due';
+  | 'dashboard_paused';
 
 export type UserStageInput = {
   authReady: boolean;
@@ -135,9 +144,10 @@ const LABELS: Record<UserStage, { label: string; summary: string; homePath: stri
     summary: 'Subscription ready — browse matches. Refine preferences anytime under CV.',
     homePath: '/dashboard/',
   },
-  dashboard_past_due: {
-    label: 'Payment past due',
-    summary: 'Update payment details to keep matching uninterrupted.',
+  dashboard_paused: {
+    label: 'Plan paused',
+    summary:
+      'Your plan is paused because this month was not renewed. Renew to continue: your plan is back the moment you pay.',
     homePath: '/dashboard/',
   },
 };
@@ -191,10 +201,12 @@ export function resolveUserStage(input: UserStageInput): UserStageInfo {
     return pack('confirming_payment');
   }
 
+  // A paused plan keeps its dashboard (free tier) with the renewal offer.
+  if (isPausedSubscriptionStatus(subscriptionStatus)) {
+    return pack('dashboard_paused');
+  }
+
   if (entitled) {
-    if (subscriptionStatus === 'past_due') {
-      return pack('dashboard_past_due');
-    }
     if (profileLoading || profileReady == null) {
       // Entitled: stay on dashboard while profile loads; do not send to onboarding.
       return pack('dashboard_setup');
@@ -225,10 +237,7 @@ function packStage(
   const meta = LABELS[stage];
   const required = stage === 'onboarding_required';
   const entitled =
-    stage === 'dashboard_ready' ||
-    stage === 'dashboard_setup' ||
-    stage === 'dashboard_past_due' ||
-    (required && paidStatus);
+    stage === 'dashboard_ready' || stage === 'dashboard_setup' || (required && paidStatus);
   const onboardingAllowed =
     required || stage === 'onboarding_intake' || stage === 'onboarding_paywall';
   return {
@@ -242,6 +251,7 @@ function packStage(
     homePath: freeTierDashboard && onboardingAllowed && !required ? '/dashboard/' : meta.homePath,
     dashboardAllowed:
       (entitled && !required) ||
+      stage === 'dashboard_paused' ||
       stage === 'confirming_payment' ||
       stage === 'subscription_error' ||
       (freeTierDashboard && onboardingAllowed && !required),

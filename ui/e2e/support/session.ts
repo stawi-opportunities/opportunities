@@ -27,7 +27,8 @@ export interface PortfolioState {
  * (what was posted) and change (e.g. make checkout fail).
  */
 export interface CandidateState {
-  subscription: 'none' | 'active' | 'past_due' | 'cancelled';
+  /** 'paused': a monthly plan whose month ended unrenewed (free tier, plan kept). */
+  subscription: 'none' | 'active' | 'paused' | 'cancelled';
   plan: string | null;
   /** Ranked matches returned by GET /matching/me/opportunities?filter=matches. */
   matches: unknown[];
@@ -256,11 +257,24 @@ async function candidateApi(route: Route, s: CandidateState) {
   }
   if (path === '/me/matches/refresh') return json(200, { ok: true, matches_written: 0, opps_scanned: 10, reason: 'below_threshold' });
   if (path === '/billing/cancel' && method === 'POST') {
+    if (s.subscription === 'paused') {
+      // A paused plan ends now: free plan, a new one can be bought.
+      s.subscription = 'none';
+      s.plan = null;
+      return json(200, { success: true, effective_date: '', access_until: '' });
+    }
     s.remindersOff = true;
     const until = iso(NOW + (s.passDaysLeft ?? 30) * DAY);
     return json(200, s.legacyPassShape ? { success: true, effective_date: until } : { success: true, effective_date: until, access_until: until });
   }
+  if (path === '/billing/renew' && method === 'POST') {
+    if (s.subscription !== 'paused') return json(409, { code: 'not_paused', detail: 'you have no paused plan to renew' });
+    return json(200, { status: 'redirect', prompt_id: 'pr-renew', redirect_url: s.checkout.redirect_url });
+  }
   if (path === '/billing/checkout' && method === 'POST') {
+    if (s.subscription === 'paused') {
+      return json(409, { code: 'plan_paused', detail: 'your plan is paused; renew it from your dashboard to continue' });
+    }
     // PR 259: a pass holder can only buy the next month in its last 7 days.
     if (paid(s) && (s.passDaysLeft ?? 30) > 7) {
       return json(409, { code: 'already_subscribed', detail: 'your pass is active; buy the next month in the last week of this one' });
@@ -446,5 +460,5 @@ async function portfolioApi(route: Route, s: CandidateState, path: string, metho
 }
 
 function paid(s: CandidateState): boolean {
-  return s.subscription === 'active' || s.subscription === 'past_due';
+  return s.subscription === 'active';
 }

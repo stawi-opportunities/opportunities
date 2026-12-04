@@ -18,6 +18,9 @@ import (
 // ui/data/plans.json ("localPrices"), next to the USD prices, so the price
 // shown is the price charged and changing one is an edit to that file.
 
+// methodCard is the hosted checkout's card method key.
+const methodCard = "card"
+
 // CurrencyUSD is the catalog currency and the charge currency outside the
 // listed localities.
 const CurrencyUSD = "USD"
@@ -37,7 +40,8 @@ type Price struct {
 	AmountMinor int64
 	// Currency is the ISO 4217 code.
 	Currency string
-	// Methods are the hosted checkout method keys offered for the price.
+	// Methods are the hosted checkout method keys a session for the price
+	// asks for; the pages name only AdvertisedMethods.
 	Methods []string
 }
 
@@ -52,6 +56,12 @@ type Locality struct {
 	Country        string   `json:"country"`
 	Currency       string   `json:"currency"`
 	PaymentMethods []string `json:"paymentMethods"`
+	// LiveMethods are the PaymentMethods checkout offers only where the
+	// provider's live capability says (channels enabled and allowed on our
+	// account, e.g. pawaPay mobile money in a market that needs local
+	// registration). Sessions ask for them; the pages never name them, so a
+	// payer is promised only what checkout always offers.
+	LiveMethods []string `json:"liveMethods"`
 	// USDCard offers card in USD beside the local price (the provider takes
 	// no card in the local currency there).
 	USDCard bool `json:"usdCard"`
@@ -67,7 +77,8 @@ type LocalPrices struct {
 // ParseLocalPrices reads the "localPrices" section of a plans.json document.
 // Countries are ISO 3166-1 alpha-2 and distinct; a currency is a 3-letter
 // code other than USD and belongs to one country; every locality offers at
-// least one payment method and prices are positive whole units.
+// least one payment method that is not live-only, a card path (local card
+// or usdCard), and prices are positive whole units.
 func ParseLocalPrices(raw []byte) (LocalPrices, error) {
 	var doc struct {
 		LocalPrices *LocalPrices `json:"localPrices"`
@@ -93,6 +104,19 @@ func ParseLocalPrices(raw []byte) (LocalPrices, error) {
 		}
 		if len(l.PaymentMethods) == 0 {
 			return LocalPrices{}, fmt.Errorf("local prices: %s: no payment methods", l.Country)
+		}
+		for _, m := range l.LiveMethods {
+			if !slices.Contains(l.PaymentMethods, m) {
+				return LocalPrices{}, fmt.Errorf("local prices: %s: live method %q is not a payment method", l.Country, m)
+			}
+		}
+		if len(l.advertised(l.PaymentMethods)) == 0 {
+			return LocalPrices{}, fmt.Errorf("local prices: %s: every payment method is live-only", l.Country)
+		}
+		// Every payer has a card path the pages can name: card in the local
+		// currency, or card in USD instead.
+		if !slices.Contains(l.advertised(l.PaymentMethods), methodCard) && !l.USDCard {
+			return LocalPrices{}, fmt.Errorf("local prices: %s: no card path (local card or usdCard)", l.Country)
 		}
 		for id, units := range l.Prices {
 			if units <= 0 {
@@ -146,6 +170,31 @@ func (l Locality) price(plan Plan) (Price, bool) {
 		return Price{}, false
 	}
 	return Price{AmountMinor: units * minorPerMajor, Currency: l.Currency, Methods: slices.Clone(l.PaymentMethods)}, true
+}
+
+// advertised is methods without the locality's live-only ones.
+func (l Locality) advertised(methods []string) []string {
+	out := make([]string, 0, len(methods))
+	for _, m := range methods {
+		if !slices.Contains(l.LiveMethods, m) {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// AdvertisedMethods are the methods the pages may name for p: Methods
+// without the locality's live-only ones (LiveMethods), which checkout
+// offers only where the provider's live capability allows. The hosted
+// checkout page shows what is actually offered.
+//
+// The locality is found by currency: each local currency belongs to one
+// country and USD to none.
+func (p Price) AdvertisedMethods() []string {
+	if l, ok := localityOfCurrency(p.Currency); ok {
+		return l.advertised(p.Methods)
+	}
+	return slices.Clone(p.Methods)
 }
 
 // PriceFor is what a payer in country is charged by default: the local
@@ -204,8 +253,9 @@ func PriceInCurrency(plan Plan, currency string) (Price, bool) {
 	return Price{}, false
 }
 
-// MethodsFor lists the hosted checkout methods a payment in currency
-// offers: the locality's methods for a local currency, else the USD ones.
+// MethodsFor lists the hosted checkout methods a payment in currency asks
+// for: the locality's methods (live-only ones included) for a local
+// currency, else the USD ones. For sessions, not copy (AdvertisedMethods).
 func MethodsFor(currency string) []string {
 	if l, ok := localityOfCurrency(currency); ok {
 		return slices.Clone(l.PaymentMethods)

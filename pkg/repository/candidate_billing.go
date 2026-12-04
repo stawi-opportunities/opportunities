@@ -95,6 +95,9 @@ func (r *CandidateRepository) ApplySubscriptionChange(ctx context.Context, ch bi
 		if err := lockCandidate(tx, cand.ID); err != nil {
 			return err
 		}
+		if err := recordPaidPeriod(tx, ch); err != nil {
+			return err
+		}
 		if ch.Receipt.Key != "" {
 			rc := ch.Receipt
 			if rc.CandidateID == "" {
@@ -138,21 +141,66 @@ func (r *CandidateRepository) ApplySubscriptionChange(ctx context.Context, ch bi
 	return applied, nil
 }
 
+// recordPaidPeriod stores on the checkout rows of ch.PaidInvoiceID the
+// period end its payment opened (only forward: billing's first billed of a
+// hosted renewal may still carry the old period end). Rows of other
+// subscriptions are never touched.
+func recordPaidPeriod(tx *gorm.DB, ch billing.SubscriptionChange) error {
+	inv := strings.TrimSpace(ch.PaidInvoiceID)
+	if ch.Kind != billing.ChangePaid || inv == "" || ch.PeriodEnd.IsZero() {
+		return nil
+	}
+	end := ch.PeriodEnd.UTC()
+	if err := tx.Model(&billing.CheckoutRecord{}).
+		Where("billing_invoice_id = ? AND billing_subscription_id = ?", inv, ch.SubscriptionID).
+		Updates(map[string]any{
+			"paid_period_end": gorm.Expr("GREATEST(COALESCE(paid_period_end, ?::timestamptz), ?::timestamptz)", end, end),
+			"updated_at":      gorm.Expr("now()"),
+		}).Error; err != nil {
+		return fmt.Errorf("repository: record paid period of invoice %s: %w", inv, err)
+	}
+	return nil
+}
+
+// applyPaused pauses the row on the subscription billing could not renew,
+// only once the paid period is over: billing's (ch.PeriodEnd, when known)
+// and the row's own (carried pass days run past billing's). A past_due
+// while paid time remains changes nothing; the period-end sweep pauses the
+// row when it runs out. An opted-out row is left to the sweep, which
+// cancels it. The match caps fall back to the free ones.
+func applyPaused(tx *gorm.DB, cand *domain.CandidateProfile, ch billing.SubscriptionChange) (bool, error) {
+	now := time.Now()
+	if !ch.PeriodEnd.IsZero() && ch.PeriodEnd.After(now) {
+		return false, nil
+	}
+	if cand.CurrentPeriodEnd == nil || cand.CurrentPeriodEnd.After(now) {
+		return false, nil
+	}
+	res := tx.Model(&domain.CandidateProfile{}).
+		Where("id = ? AND billing_subscription_id = ? AND subscription IN ? AND cancel_at_period_end = false AND current_period_end <= now()",
+			cand.ID, ch.SubscriptionID, billing.EntitledTiers()).
+		Updates(map[string]any{"subscription": domain.SubscriptionPastDue, "auto_apply": false})
+	if res.Error != nil {
+		return false, fmt.Errorf("repository: pause subscription for %s: %w", cand.ID, res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return false, nil
+	}
+	return true, syncIndexCaps(tx, matchKeys(cand), freeDailyCap, freeWeeklyCap)
+}
+
 func applyChange(tx *gorm.DB, cand *domain.CandidateProfile, ch billing.SubscriptionChange) (applied, duplicate bool, err error) {
 	switch ch.Kind {
 	case billing.ChangePaid:
 		return applyPaid(tx, cand, ch)
 	case billing.ChangePastDue:
-		res := tx.Model(&domain.CandidateProfile{}).
-			Where("id = ? AND billing_subscription_id = ? AND subscription IN ?",
-				cand.ID, ch.SubscriptionID, billing.EntitledTiers()).
-			Updates(map[string]any{"subscription": domain.SubscriptionPastDue})
-		if res.Error != nil {
-			return false, false, fmt.Errorf("repository: mark past due %s: %w", cand.ID, res.Error)
-		}
-		return res.RowsAffected > 0, false, nil
+		applied, err := applyPaused(tx, cand, ch)
+		return applied, false, err
 	case billing.ChangeCancelled:
 		applied, err := applyCancelled(tx, cand, ch)
+		return applied, false, err
+	case billing.ChangeGone:
+		applied, err := releasePaused(tx, cand, ch.SubscriptionID)
 		return applied, false, err
 	default:
 		return false, false, fmt.Errorf("repository: unknown subscription change %q", ch.Kind)
@@ -169,6 +217,9 @@ func applyChange(tx *gorm.DB, cand *domain.CandidateProfile, ch billing.Subscrip
 //     subscription was paid (two pending checkouts). Nothing is granted; its
 //     checkout is flagged OutcomeDuplicateSubscription for a refund and
 //     duplicate is returned so the caller cancels it in billing;
+//   - a paused row on the same subscription: the renewal was paid late;
+//     the plan is restored at once with billing's new period end (a full
+//     month from payment). The carried days were used before it paused.
 //   - no subscription or an ended one: the subscription takes over. An
 //     entitled one-month pass it replaces is not lost: the days left on it
 //     become the carry, added to every period end of the subscription.
@@ -183,6 +234,12 @@ func applyPaid(tx *gorm.DB, cand *domain.CandidateProfile, ch billing.Subscripti
 			return false, false, err
 		}
 		return false, true, nil
+	}
+	if !entitled && !ch.PeriodEnd.After(time.Now()) {
+		// A late replay of an older period (e.g. billing's first billed of
+		// a hosted renewal, which still carries the ended period) does not
+		// restore a paused or ended row: only a period still to come does.
+		return false, false, nil
 	}
 	carry := cand.BillingCarrySeconds
 	if !entitled {
@@ -254,11 +311,25 @@ func flagDuplicateSubscription(tx *gorm.DB, subscriptionID string) error {
 
 // applyCancelled records that the subscription will not renew. When the
 // period is already over (Ended) the row leaves the paid plan now, the
-// way the period-end sweep ends a cancelled pass; a row whose access runs
+// way the period-end sweep ends a cancelled pass (a paused row included:
+// billing expired it unpaid, or it was cancelled while suspended); a row
+// whose access runs
 // on past billing's period end on carried pass days is only flagged, and
 // the sweep ends it at its own period end.
+//
+// A paused row (its period is already over, read under the lock) is
+// released instead, on any cancel, soft or not: billing voided its
+// renewal, so nothing can restore it and the seeker must be free to start
+// a new subscription.
 func applyCancelled(tx *gorm.DB, cand *domain.CandidateProfile, ch billing.SubscriptionChange) (bool, error) {
+	if billing.Paused(string(cand.Subscription)) && cand.BillingSubscriptionID == ch.SubscriptionID {
+		return releasePaused(tx, cand, ch.SubscriptionID)
+	}
 	q := tx.Model(&domain.CandidateProfile{}).Where("id = ? AND billing_subscription_id = ?", cand.ID, ch.SubscriptionID)
+	// cand is the row read under the candidate lock: whether it is paused,
+	// and its carried days, are decided from it, not from the caller's
+	// earlier read. ch.Ended is billing's state (CANCELLED / EXPIRED with
+	// its period over).
 	carried := cand.BillingCarrySeconds > 0 && cand.CurrentPeriodEnd != nil && cand.CurrentPeriodEnd.After(time.Now())
 	if !ch.Ended || carried {
 		res := q.Updates(map[string]any{"cancel_at_period_end": true})
@@ -267,7 +338,7 @@ func applyCancelled(tx *gorm.DB, cand *domain.CandidateProfile, ch billing.Subsc
 		}
 		return res.RowsAffected > 0, nil
 	}
-	res := q.Where("subscription IN ?", billing.EntitledTiers()).Updates(map[string]any{
+	res := q.Where("subscription IN ?", billing.HeldTiers()).Updates(map[string]any{
 		"subscription":         domain.SubscriptionCancelled,
 		"plan_id":              "",
 		"cancel_at_period_end": false,
@@ -275,6 +346,35 @@ func applyCancelled(tx *gorm.DB, cand *domain.CandidateProfile, ch billing.Subsc
 	})
 	if res.Error != nil {
 		return false, fmt.Errorf("repository: end cancelled subscription for %s: %w", cand.ID, res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return false, nil
+	}
+	return true, syncIndexCaps(tx, matchKeys(cand), freeDailyCap, freeWeeklyCap)
+}
+
+// releasePaused ends a paused row on subscriptionID whose subscription
+// billing has ended or lost: free plan, plan_id and the billing link
+// (subscription id, period end, carried days) cleared, free match caps.
+// The checkout rows keep the subscription id for refunds and history.
+func releasePaused(tx *gorm.DB, cand *domain.CandidateProfile, subscriptionID string) (bool, error) {
+	if strings.TrimSpace(subscriptionID) == "" {
+		return false, nil
+	}
+	res := tx.Model(&domain.CandidateProfile{}).
+		Where("id = ? AND billing_subscription_id = ? AND subscription = ?", cand.ID, subscriptionID, domain.SubscriptionPastDue).
+		Updates(map[string]any{
+			"subscription":            domain.SubscriptionFree,
+			"plan_id":                 "",
+			"billing_subscription_id": "",
+			"billing_period_end":      nil,
+			"billing_carry_seconds":   0,
+			"billing_not_found_since": nil,
+			"cancel_at_period_end":    false,
+			"auto_apply":              false,
+		})
+	if res.Error != nil {
+		return false, fmt.Errorf("repository: release paused subscription for %s: %w", cand.ID, res.Error)
 	}
 	if res.RowsAffected == 0 {
 		return false, nil
@@ -300,9 +400,10 @@ func (r *CandidateRepository) HasReceipt(ctx context.Context, key string) (bool,
 	return receiptExists(r.db(ctx, false), key)
 }
 
-// ListBillingSubscribers implements billing.SubscriptionMirror. A
-// subscription that has ended (the row is no longer entitled and its
-// period ended more than billing.BillingSyncAfterEnd ago) is not listed.
+// ListBillingSubscribers implements billing.SubscriptionMirror. A paused
+// subscription is listed until billing cancels or expires it; one that
+// has ended (the row holds no plan and its period ended more than
+// billing.BillingSyncAfterEnd ago) is not.
 func (r *CandidateRepository) ListBillingSubscribers(ctx context.Context, limit int) ([]billing.BillingSubscriber, error) {
 	if limit <= 0 {
 		limit = 100
@@ -312,7 +413,7 @@ func (r *CandidateRepository) ListBillingSubscribers(ctx context.Context, limit 
 		Select("id AS candidate_id, COALESCE(profile_id, '') AS profile_id, COALESCE(plan_id, '') AS plan_id, billing_subscription_id").
 		Where("billing_subscription_id <> ''").
 		Where("subscription IN ? OR current_period_end IS NULL OR current_period_end > ?",
-			billing.EntitledTiers(), time.Now().UTC().Add(-billing.BillingSyncAfterEnd)).
+			billing.HeldTiers(), time.Now().UTC().Add(-billing.BillingSyncAfterEnd)).
 		Order("billing_synced_at ASC NULLS FIRST, id").
 		Limit(limit).
 		Scan(&out).Error
@@ -322,10 +423,31 @@ func (r *CandidateRepository) ListBillingSubscribers(ctx context.Context, limit 
 	return out, nil
 }
 
+// MarkBillingNotFound implements billing.SubscriptionMirror. The first
+// NotFound for the held subscription is kept; a row that moved to another
+// subscription meanwhile is only touched.
+func (r *CandidateRepository) MarkBillingNotFound(ctx context.Context, candidateID, subscriptionID string) (time.Time, error) {
+	var row struct{ BillingNotFoundSince *time.Time }
+	err := r.db(ctx, false).Raw(`
+UPDATE candidate_profiles
+   SET billing_synced_at = now(),
+       billing_not_found_since = CASE WHEN billing_subscription_id = ?
+                                      THEN COALESCE(billing_not_found_since, now()) ELSE NULL END
+ WHERE id = ?
+RETURNING billing_not_found_since`, subscriptionID, candidateID).Scan(&row).Error
+	if err != nil {
+		return time.Time{}, fmt.Errorf("repository: mark billing not found %s: %w", candidateID, err)
+	}
+	if row.BillingNotFoundSince == nil {
+		return time.Now().UTC(), nil
+	}
+	return row.BillingNotFoundSince.UTC(), nil
+}
+
 // TouchBillingSynced implements billing.SubscriptionMirror.
 func (r *CandidateRepository) TouchBillingSynced(ctx context.Context, candidateID string) error {
 	if err := r.db(ctx, false).Model(&domain.CandidateProfile{}).Where("id = ?", candidateID).
-		UpdateColumn("billing_synced_at", time.Now().UTC()).Error; err != nil {
+		UpdateColumns(map[string]any{"billing_synced_at": time.Now().UTC(), "billing_not_found_since": nil}).Error; err != nil {
 		return fmt.Errorf("repository: touch billing synced %s: %w", candidateID, err)
 	}
 	return nil
@@ -518,9 +640,11 @@ func refundBillingSubscription(tx *gorm.DB, cand *domain.CandidateProfile, sub, 
 	return endRefundedPeriod(tx, cand)
 }
 
-// endRefundedPeriod moves an entitled candidate to the free plan now.
+// endRefundedPeriod moves a candidate holding a plan (entitled or paused:
+// a refunded subscription is never restored, so it is not left paused) to
+// the free plan now.
 func endRefundedPeriod(tx *gorm.DB, cand *domain.CandidateProfile) (bool, error) {
-	upd := tx.Model(&domain.CandidateProfile{}).Where("id = ? AND subscription IN ?", cand.ID, billing.EntitledTiers()).
+	upd := tx.Model(&domain.CandidateProfile{}).Where("id = ? AND subscription IN ?", cand.ID, billing.HeldTiers()).
 		Updates(map[string]any{
 			"subscription":          domain.SubscriptionFree,
 			"plan_id":               "",

@@ -31,8 +31,13 @@ export interface BillingPrice {
   currency: string;
   /** The amount as the payer reads it: "KES 1,300", "US$10". */
   display: string;
-  /** Hosted checkout methods: "mobile_money", "card". */
+  /**
+   * Methods the pages may name ("mobile_money", "card"): those checkout
+   * always offers; live-only ones (Nigeria's mobile money) are left out.
+   */
   methods: string[];
+  /** The signed-in caller's preferred currency (offered where they are). */
+  preferred?: boolean;
 }
 
 /**
@@ -44,8 +49,10 @@ export type BillingRoute = 'CHECKOUT' | 'FLUTTERWAVE';
 
 export interface BillingPlansResponse {
   country: string;
-  /** The caller's default charge currency. */
+  /** The caller's default charge currency (their preferred one when offered). */
   currency?: string;
+  /** Signed in: the preferred currency, when the caller's country is offered it. */
+  preferred_currency?: string;
   route: BillingRoute;
   plans: BillingPlan[];
   /** The one-time CV ATS report, priced like a plan. */
@@ -53,11 +60,20 @@ export interface BillingPlansResponse {
 }
 
 /**
- * GET /matching/billing/plans (legacy /billing/plans) — public; no auth.
- * Uses native fetch() so the call bypasses the auth runtime entirely (no
- * token needed). Prices follow the caller's country.
+ * GET /matching/billing/plans (legacy /billing/plans) — public. Prices
+ * follow the caller's country. With `signedIn` the call carries the
+ * session's token so the default price is the caller's preferred currency
+ * (where offered); if that fails it falls back to the anonymous call.
+ * Anonymous calls use native fetch() and bypass the auth runtime.
  */
-export async function fetchBillingPlans(): Promise<BillingPlansResponse> {
+export async function fetchBillingPlans(signedIn = false): Promise<BillingPlansResponse> {
+  if (signedIn) {
+    try {
+      return await authRuntime().fetch<BillingPlansResponse>('/matching/billing/plans');
+    } catch {
+      /* fall back to the anonymous prices */
+    }
+  }
   const base = getCandidatesOrigin();
   let res = await fetch(`${base}/matching/billing/plans`, { credentials: 'omit' });
   if (res.status === 404) res = await fetch(`${base}/billing/plans`, { credentials: 'omit' });
@@ -145,6 +161,40 @@ export async function pollCheckoutStatus(promptId: string): Promise<CheckoutStat
   }
 }
 
+// ── Card instead (hand-back from the hosted checkout) ─────────────
+
+/** What to start to pay one of the caller's own pending checkouts by card in USD. */
+export interface CardAlternative {
+  prompt_id: string;
+  /** "plan" → POST /billing/checkout {plan_id, currency}; "ats_report" → POST /me/tools/ats-report {currency}. */
+  product: 'plan' | 'ats_report';
+  plan_id: string;
+  currency: string;
+  /** "US$10" */
+  display: string;
+}
+
+/**
+ * GET /billing/checkout/alternative?ref=… — auth'd. Resolves the ref the
+ * hosted checkout hands back with (?checkout_alternative=card&checkout_ref=)
+ * among the caller's own checkouts only: 404 not theirs, 409 paid or no card
+ * in USD.
+ */
+export async function fetchCardAlternative(ref: string): Promise<CardAlternative> {
+  const path = `/billing/checkout/alternative?ref=${encodeURIComponent(ref)}`;
+  try {
+    return await authRuntime().fetch(`/matching${path}`);
+  } catch (err) {
+    const code =
+      err && typeof err === 'object' && 'code' in err
+        ? String((err as { code: unknown }).code)
+        : '';
+    const msg = err instanceof Error ? err.message : String(err);
+    if (code !== 'API_NOT_FOUND' && !/404|not found/i.test(msg)) throw err;
+    return authRuntime().fetch(path);
+  }
+}
+
 // ── Plan change ──────────────────────────────────────────────────
 
 export interface ChangePlanInput {
@@ -206,6 +256,32 @@ export interface CancelResponse {
 export async function cancelSubscription(input: CancelInput): Promise<CancelResponse> {
   const res = await postBilling<CancelResponse & LegacySubscriptionFields>('cancel', input);
   return { success: Boolean(res.success), access_until: passEnd(res) ?? '' };
+}
+
+// ── Renewal of a paused plan ─────────────────────────────────────
+
+/**
+ * POST /billing/renew answer. "redirect": pay the outstanding renewal on
+ * redirect_url (prompt_id is polled on return, like a checkout). "active":
+ * the plan is back (access_until is the new period end). "confirming":
+ * billing has the payment and restores the plan within moments.
+ */
+export interface RenewResponse {
+  status: 'redirect' | 'active' | 'confirming';
+  redirect_url?: string;
+  prompt_id?: string;
+  access_until?: string;
+}
+
+/**
+ * POST /billing/renew — auth'd. Pays the outstanding renewal of a paused
+ * monthly subscription; billing restores the plan at once for a full month
+ * from the payment. 409 payment_in_progress while a phone payment request
+ * awaits approval, no_outstanding_invoice when there is nothing to pay
+ * yet, plan_ended when the plan can no longer be renewed.
+ */
+export async function renewPausedPlan(): Promise<RenewResponse> {
+  return postBilling<RenewResponse>('renew', {});
 }
 
 // ── Invoice history ──────────────────────────────────────────────

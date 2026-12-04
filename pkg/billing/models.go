@@ -46,6 +46,11 @@ type CheckoutRecord struct {
 	// purchase invoiced in billing (kind "invoice"); prompt_id is then the
 	// purchase id, which is the invoice's source_ref.
 	BillingSessionRef string `gorm:"type:text;not null;default:'';uniqueIndex:uidx_candidate_checkouts_session_ref,where:billing_session_ref <> ''"`
+	// PaidPeriodEnd is the end of the billing period the paid invoice
+	// (BillingInvoiceID) opened, set from billing's activated / billed
+	// events of that invoice (only moved forward). The missed-refund
+	// fallback reads it to end exactly the refunded period.
+	PaidPeriodEnd *time.Time `gorm:"type:timestamptz"`
 	// RefundState is the checkout refund signal last read for the paid
 	// session: '' (none), partial or full; RefundedAmount its amount.
 	RefundState    string `gorm:"type:text;not null;default:''"`

@@ -2,6 +2,11 @@ import { createCheckout, type CheckoutCreateInput, type CheckoutResponse } from 
 
 export const PENDING_PROMPT_KEY = 'stawi.billing.pending_prompt_id';
 
+/** Open a hosted checkout page (one place, so tests can stub navigation). */
+export function openPayPage(url: string): void {
+  window.location.assign(url);
+}
+
 export function stashPendingPrompt(promptId: string | undefined | null): void {
   if (!promptId) return;
   try {

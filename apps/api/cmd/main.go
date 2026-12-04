@@ -68,6 +68,12 @@ type apiConfig struct {
 	// http://opportunities-matching.<ns>.svc. Empty disables the tool.
 	MatchingAdminURL string `env:"MATCHING_ADMIN_URL" envDefault:""`
 
+	// ProfileServiceURI is service-profile, dialled with this service's own
+	// credentials for the admin payer-name review
+	// (/admin/payer-reviews). The service account needs service_profile
+	// profile_view and profile_update. Empty: the review answers 503.
+	ProfileServiceURI string `env:"PROFILE_SERVICE_URI" envDefault:""`
+
 	// AdminTenantID and AdminPartitionID are the operator tenancy: only a
 	// verified admin token issued for this tenancy may use the admin surface
 	// (an admin of any other partition, e.g. a Hire workspace, may not).
@@ -351,6 +357,7 @@ func main() {
 			return mgr.Emit(emitCtx, eventsv1.TopicRecipeGenerate, env)
 		}
 		registerSourcesAdmin(ctx, mux, &cfg, reg, loader, emitSchedulingChanged, dispatchCrawl, generateRecipe)
+		registerPayerReviewsAdmin(mux, payerReviewProfiles(ctx, &cfg))
 	}
 
 	// Report-a-listing is public on every api; only its triage routes

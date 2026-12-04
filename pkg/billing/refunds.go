@@ -131,7 +131,7 @@ LIMIT $2
 			&c.PromptID, &c.CandidateID, &c.PlanID, &c.Route, &status, &c.SubscriptionID,
 			&c.AmountCents, &c.Currency, &c.Country, &c.RedirectURL, &c.Error, &c.CreatedAt, &c.UpdatedAt,
 			&c.ActivatedAt, &c.PaidAt, &c.Kind, &c.BillingSubscriptionID, &c.BillingInvoiceID,
-			&c.RefundState, &c.RefundAppliedAt, &c.BillingSessionRef, &pass, &k,
+			&c.RefundState, &c.RefundAppliedAt, &c.BillingSessionRef, &c.PaidPeriodEnd, &pass, &k,
 		); err != nil {
 			return nil, fmt.Errorf("billing: scan refund sweep row: %w", err)
 		}

@@ -49,11 +49,41 @@ type BillingSubscription struct {
 	ProfileID        string
 	PlanID           string
 	CatalogVersionID string
-	// State is ACTIVE, PENDING, CANCELLED or EXPIRED.
+	// State is ACTIVE, PENDING, CANCELLED, EXPIRED or SUSPENDED (read as
+	// "4" through stubs that predate it).
 	State string
 	// CurrentPeriodEnd is the end of the paid period (zero when unknown).
+	// While suspended it is the period that ended unpaid.
 	CurrentPeriodEnd  time.Time
 	CancelAtPeriodEnd bool
+	// SuspendedAt is when billing suspended the subscription at the end of
+	// an unpaid period ("" when it is not suspended).
+	SuspendedAt string
+	// LastRenewInvoiceID is the outstanding renewal invoice while
+	// suspended: the one the payer settles to reactivate.
+	LastRenewInvoiceID string
+}
+
+// Suspended reports whether billing suspended the subscription (its period
+// ended without a renewal; paying the renewal reactivates it). The state
+// decides when it is one of the four the product knows; an unknown state
+// is suspended when billing says SUSPENDED (or its enum number, 4, through
+// older stubs) or stamped suspendedAt.
+func (s BillingSubscription) Suspended() bool {
+	return IsSuspendedState(s.State, s.SuspendedAt)
+}
+
+// IsSuspendedState applies the Suspended rule to a raw billing state (any
+// of "SUSPENDED", "SUBSCRIPTION_SUSPENDED", "4") and its suspendedAt.
+func IsSuspendedState(state, suspendedAt string) bool {
+	switch st := subscriptionState(state); st {
+	case BillingStateSuspended, billingStateSuspendedNumber:
+		return true
+	case BillingStateActive, BillingStatePending, BillingStateCancelled, BillingStateExpired:
+		return false
+	default:
+		return strings.TrimSpace(suspendedAt) != ""
+	}
 }
 
 // Billing subscription states (billing.v1.SubscriptionState, short form).
@@ -62,7 +92,16 @@ const (
 	BillingStatePending   = "PENDING"
 	BillingStateCancelled = "CANCELLED"
 	BillingStateExpired   = "EXPIRED"
+	BillingStateSuspended = "SUSPENDED"
+	// billingStateSuspendedNumber is SUBSCRIPTION_SUSPENDED (4) as stubs
+	// that predate it print it.
+	billingStateSuspendedNumber = "4"
 )
+
+// ErrSubscriptionNotFound means billing has no such subscription
+// (GetSubscription or CancelSubscription answered NotFound). It is not the
+// checkout ledger's ErrNotFound.
+var ErrSubscriptionNotFound = errors.New("billing: subscription not found")
 
 // SubscriptionReader reads billing subscriptions (BillingService).
 type SubscriptionReader interface {
@@ -198,6 +237,9 @@ func (c *ConnectBilling) CancelSubscription(ctx context.Context, subscriptionID 
 		return CancelSubscriptionResult{}, err
 	}
 	resp, err := c.collection.CancelSubscription(c.partition.ctx(ctx), &collectionv1.CancelSubscriptionRequest{SubscriptionId: subscriptionID})
+	if connect.CodeOf(err) == connect.CodeNotFound {
+		return CancelSubscriptionResult{}, fmt.Errorf("billing: cancel subscription %s: %w: %w", subscriptionID, ErrSubscriptionNotFound, err)
+	}
 	if err != nil {
 		return CancelSubscriptionResult{}, fmt.Errorf("billing: cancel subscription %s: %w", subscriptionID, err)
 	}
@@ -215,9 +257,10 @@ func (c *ConnectBilling) CollectPayment(ctx context.Context, in CollectPaymentRe
 		return StartSubscriptionResult{}, err
 	}
 	resp, err := c.collection.CollectPayment(c.partition.ctx(ctx), &collectionv1.CollectPaymentRequest{
-		InvoiceId: in.InvoiceID,
-		ReturnUrl: in.ReturnURL,
-		Methods:   in.Methods,
+		InvoiceId:            in.InvoiceID,
+		ReturnUrl:            in.ReturnURL,
+		Methods:              in.Methods,
+		CheckoutAlternatives: checkoutAlternativesToProto(in.Alternatives),
 	})
 	if err != nil {
 		return StartSubscriptionResult{}, fmt.Errorf("billing: collect payment %s: %w", in.InvoiceID, err)
@@ -232,6 +275,19 @@ func (c *ConnectBilling) CollectPayment(ctx context.Context, in CollectPaymentRe
 	}, nil
 }
 
+// checkoutAlternativesToProto maps hosted alternatives onto
+// CollectPaymentRequest.checkout_alternatives (nil when there are none).
+func checkoutAlternativesToProto(alts []HostedAlternative) []*collectionv1.CheckoutAlternative {
+	if len(alts) == 0 {
+		return nil
+	}
+	out := make([]*collectionv1.CheckoutAlternative, 0, len(alts))
+	for _, a := range alts {
+		out = append(out, &collectionv1.CheckoutAlternative{MethodType: a.MethodType, Label: a.Label, Url: a.URL})
+	}
+	return out
+}
+
 // GetSubscription implements SubscriptionReader.
 func (c *ConnectBilling) GetSubscription(ctx context.Context, id string) (BillingSubscription, error) {
 	if err := c.needBilling(); err != nil {
@@ -240,7 +296,7 @@ func (c *ConnectBilling) GetSubscription(ctx context.Context, id string) (Billin
 	resp, err := c.billing.GetSubscription(c.partition.ctx(ctx), &billingv1.GetSubscriptionRequest{Id: id})
 	if err != nil {
 		if connect.CodeOf(err) == connect.CodeNotFound {
-			return BillingSubscription{}, fmt.Errorf("billing: subscription %s: %w", id, ErrNotFound)
+			return BillingSubscription{}, fmt.Errorf("billing: subscription %s: %w: %w", id, ErrSubscriptionNotFound, err)
 		}
 		return BillingSubscription{}, fmt.Errorf("billing: get subscription %s: %w", id, err)
 	}
@@ -296,6 +352,8 @@ func subscriptionFromProto(s *billingv1.Subscription) BillingSubscription {
 	data := s.GetData().AsMap()
 	out.CurrentPeriodEnd = periodEndFromData(data)
 	out.CancelAtPeriodEnd = boolFromData(data, "cancelAtPeriodEnd")
+	out.SuspendedAt = stringFromData(data, "suspendedAt")
+	out.LastRenewInvoiceID = stringFromData(data, "lastRenewInvoiceID")
 	return out
 }
 

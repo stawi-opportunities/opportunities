@@ -40,11 +40,14 @@ type billingPlan struct {
 // billingPrice mirrors ui/app/src/api/billing.ts BillingPrice: a charge in
 // one currency. AmountMinor is hundredths of the currency unit; Display is
 // the amount as the payer reads it ("KES 1,300", "US$10").
+// Preferred marks the price in the signed-in caller's preferred currency
+// (when their country is offered it).
 type billingPrice struct {
 	AmountMinor int64    `json:"amount_minor"`
 	Currency    string   `json:"currency"`
 	Display     string   `json:"display"`
 	Methods     []string `json:"methods"`
+	Preferred   bool     `json:"preferred,omitempty"`
 }
 
 func priceOf(p billing.Price) billingPrice {
@@ -52,15 +55,28 @@ func priceOf(p billing.Price) billingPrice {
 		AmountMinor: p.AmountMinor,
 		Currency:    p.Currency,
 		Display:     billing.FormatPrice(p.AmountMinor, p.Currency),
-		Methods:     p.Methods,
+		Methods:     p.AdvertisedMethods(),
 	}
 }
 
-func planOf(p billing.Plan, country string) billingPlan {
+// planOf prices p for a caller in country. Price is what a checkout that
+// names no currency charges: the caller's preferred currency when their
+// country is offered it, else the country's default. Prices keep the
+// default first.
+func planOf(p billing.Plan, country, preferred string) billingPlan {
 	options := billing.PriceOptions(p, country)
 	prices := make([]billingPrice, len(options))
 	for i, o := range options {
 		prices[i] = priceOf(o)
+	}
+	def := prices[0]
+	if choice, err := billing.ChoosePrice(p, country, "", preferred); err == nil && choice.Preferred {
+		for i := range prices {
+			if prices[i].Currency == choice.Currency {
+				prices[i].Preferred = true
+				def = prices[i]
+			}
+		}
 	}
 	return billingPlan{
 		ID:          string(p.ID),
@@ -70,20 +86,53 @@ func planOf(p billing.Plan, country string) billingPlan {
 		Amount:      p.Amount,
 		Currency:    p.Currency,
 		USDCents:    p.USDCents,
-		Price:       prices[0],
+		Price:       def,
 		Prices:      prices,
 	}
 }
 
 // billingPlansResponse mirrors ui/app/src/api/billing.ts BillingPlansResponse.
 // Currency is the caller's default charge currency; ATSReport is the
-// one-time CV report priced for the caller.
+// one-time CV report priced for the caller. PreferredCurrency is the
+// signed-in caller's preferred currency when their country is offered it
+// (and then Currency too), else empty.
 type billingPlansResponse struct {
-	Country   string        `json:"country"`
-	Currency  string        `json:"currency"`
-	Route     string        `json:"route"`
-	Plans     []billingPlan `json:"plans"`
-	ATSReport billingPlan   `json:"ats_report"`
+	Country           string        `json:"country"`
+	Currency          string        `json:"currency"`
+	PreferredCurrency string        `json:"preferred_currency,omitempty"`
+	Route             string        `json:"route"`
+	Plans             []billingPlan `json:"plans"`
+	ATSReport         billingPlan   `json:"ats_report"`
+}
+
+// CurrencyPreference is the signed-in caller's preferred currency: "" when
+// they have none or it cannot be read (pricing then falls back to the
+// country default; a failed read never fails the request).
+// *preferences.Store implements it.
+type CurrencyPreference interface {
+	PreferredCurrency(ctx context.Context, profileID string) string
+}
+
+// PlansDeps bundles what the plans handler needs; the zero value serves
+// everyone the country prices.
+type PlansDeps struct {
+	// Preferences reads the signed-in caller's preferred currency. The
+	// route is public: wrap it in httpmw.OptionalCandidateAuth so a caller
+	// with a token is known. nil: country prices only.
+	Preferences CurrencyPreference
+}
+
+// preferredCurrency is the signed-in caller's preferred currency ("" for
+// an anonymous caller or none).
+func preferredCurrency(ctx context.Context, prefs CurrencyPreference) string {
+	if prefs == nil {
+		return ""
+	}
+	profileID, ok := httpmw.ProfileIDFromContextOptional(ctx)
+	if !ok {
+		return ""
+	}
+	return prefs.PreferredCurrency(ctx, profileID)
 }
 
 // EdgeCountry is the payer's country as the edge reports it (CF-IPCountry,
@@ -94,15 +143,17 @@ func EdgeCountry(r *http.Request) string {
 	return strings.ToUpper(strings.TrimSpace(r.Header.Get("CF-IPCountry")))
 }
 
-// PlansHandler serves GET /billing/plans. Public (no auth) — the UI fetches
-// it with credentials omitted. Returns the plan catalog priced for the
-// caller's country (CF-IPCountry) plus the payment route (always the hosted
-// checkout).
-func PlansHandler() http.HandlerFunc {
+// PlansHandler serves GET /billing/plans. Public — anonymous callers get
+// the plan catalog priced for their country (CF-IPCountry); a signed-in
+// caller (bearer token) gets the same, with their preferred currency as
+// the default where their country is offered it. Also returns the payment
+// route (always the hosted checkout).
+func PlansHandler(deps PlansDeps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		country := EdgeCountry(r)
+		preferred := preferredCurrency(r.Context(), deps.Preferences)
 		plans := billing.Catalog()
-		ats := planOf(billing.ATSReportProduct(), country)
+		ats := planOf(billing.ATSReportProduct(), country, preferred)
 		out := billingPlansResponse{
 			Country:   country,
 			Route:     string(billing.RouteCheckout),
@@ -110,17 +161,20 @@ func PlansHandler() http.HandlerFunc {
 			ATSReport: ats,
 		}
 		for _, p := range plans {
-			out.Plans = append(out.Plans, planOf(p, country))
+			out.Plans = append(out.Plans, planOf(p, country, preferred))
 		}
-		out.Currency = billing.PriceFor(billing.ATSReportProduct(), country).Currency
+		out.Currency = ats.Price.Currency
 		if len(out.Plans) > 0 {
 			out.Currency = out.Plans[0].Price.Currency
 		}
+		if len(out.Plans) > 0 && out.Plans[0].Price.Preferred {
+			out.PreferredCurrency = out.Plans[0].Price.Currency
+		}
 		w.Header().Set("Content-Type", "application/json")
-		// Priced per caller country: shared caches must not serve one
-		// country's prices to another.
+		// Priced per caller country (and, signed in, per caller): shared
+		// caches must not serve one caller's prices to another.
 		w.Header().Set("Cache-Control", "private")
-		w.Header().Set("Vary", "CF-IPCountry")
+		w.Header().Set("Vary", "CF-IPCountry, Authorization")
 		_ = json.NewEncoder(w).Encode(out)
 	}
 }
@@ -144,6 +198,10 @@ type CheckoutDeps struct {
 	// plans are sold as one-month passes on Gateway (billing subscriptions
 	// not configured on this deploy).
 	Subscriptions *billing.SubscriptionCheckout
+	// Preferences reads the caller's preferred currency, the default of a
+	// checkout that names none (when their country is offered it). nil:
+	// the country default.
+	Preferences CurrencyPreference
 }
 
 // CandidateEnsurer returns the job-seeker row for a profile, creating it
@@ -154,7 +212,8 @@ type CandidateEnsurer interface {
 
 // checkoutInput is the SPA body for POST /billing/checkout. Currency is
 // optional: "USD" pays by card in USD where the caller's country offers it
-// (the prices of /billing/plans); empty is the country's default.
+// (the prices of /billing/plans); empty is the caller's preferred currency
+// where their country is offered it, else the country's default.
 type checkoutInput struct {
 	PlanID   string `json:"plan_id"`
 	Email    string `json:"email"`
@@ -210,6 +269,13 @@ func CheckoutHandler(deps CheckoutDeps) http.HandlerFunc {
 				return
 			}
 			candidateID = cand.ID
+			if cand.HasBillingSubscription() && billing.Paused(string(cand.Subscription)) {
+				// Paying the paused subscription's renewal restores it; a
+				// second subscription would charge the payer twice.
+				httpmw.ProblemJSON(w, http.StatusConflict, "plan_paused",
+					"your plan is paused; renew it from your dashboard to continue")
+				return
+			}
 			if cand.HasBillingSubscription() && billing.Entitled(string(cand.Subscription)) {
 				httpmw.ProblemJSON(w, http.StatusConflict, "already_subscribed",
 					"your plan renews every month; manage it under Billing on your dashboard")
@@ -243,7 +309,12 @@ func CheckoutHandler(deps CheckoutDeps) http.HandlerFunc {
 		// Checkout calls ProfileService.GetById(profile_id); contacts[].detail
 		// holds email/phone. Do not invent contact fields here.
 		country := EdgeCountry(r)
-		price, perr := billing.PriceIn(plan, country, in.Currency)
+		preferred := ""
+		if strings.TrimSpace(in.Currency) == "" {
+			preferred = preferredCurrency(ctx, deps.Preferences)
+		}
+		choice, perr := billing.ChoosePrice(plan, country, in.Currency, preferred)
+		price := choice.Price
 		if perr != nil {
 			httpmw.ProblemJSON(w, http.StatusBadRequest, "currency_not_offered",
 				"pay in "+billing.PriceFor(plan, country).Currency+" or, where offered, by card in USD")

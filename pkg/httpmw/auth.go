@@ -152,3 +152,32 @@ func CandidateFromContextOptional(ctx context.Context) (string, bool) {
 func ProfileIDFromContextOptional(ctx context.Context) (string, bool) {
 	return CandidateFromContextOptional(ctx)
 }
+
+// OptionalCandidateAuth is the authentication of a public route that
+// answers anyone but personalises its answer for a signed-in caller (the
+// plan prices in their preferred currency). A request with a valid bearer
+// token gets the profile_id on its context, as CandidateAuth sets it; a
+// request without one, or with one that does not verify, is served
+// anonymously (never refused). With a nil authenticator (dev/tests only)
+// X-Profile-ID is trusted, as NewCandidateAuth(nil) does.
+func OptionalCandidateAuth(authenticator security.Authenticator) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ctx := r.Context()
+			id := ""
+			if authenticator == nil {
+				id = r.Header.Get("X-Profile-ID")
+			} else if token := bearerToken(r); token != "" {
+				if authed, err := authenticator.Authenticate(ctx, token); err == nil {
+					if claims := security.ClaimsFromContext(authed); claims != nil && claims.Subject != "" {
+						ctx, id = authed, claims.Subject
+					}
+				}
+			}
+			if id != "" {
+				ctx = context.WithValue(ctx, candidateKey{}, id)
+			}
+			next.ServeHTTP(w, r.WithContext(ctx))
+		})
+	}
+}

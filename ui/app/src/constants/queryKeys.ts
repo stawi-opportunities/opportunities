@@ -34,4 +34,7 @@ export const QUERY_KEYS = {
 
   // Billing plans (/billing/plans)
   BILLING_PLANS: ['billing-plans'] as const,
+
+  // Payment currency + message language (GET /me/preferences)
+  ME_PREFERENCES: ['me-preferences'] as const,
 } as const;

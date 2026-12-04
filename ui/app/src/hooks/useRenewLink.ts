@@ -3,6 +3,7 @@ import type { MeSubscription } from '@/api/profile';
 import { startCheckoutAndNavigate } from '@/utils/checkout';
 import { offeredPlan, type PlanId } from '@/utils/plans';
 import { isSubscription, renewalOpen, renewPlanFrom, withoutRenew } from '@/utils/pass';
+import { isPaidSubscriptionStatus, isPausedSubscriptionStatus } from '@/utils/userStage';
 
 export type RenewState =
   | { kind: 'idle' }
@@ -10,6 +11,8 @@ export type RenewState =
   | { kind: 'too_early'; plan: PlanId }
   /** A monthly subscriber: the plan renews itself, so no second checkout. */
   | { kind: 'subscribed'; plan: PlanId }
+  /** A paused monthly plan: it is renewed ("Renew"), never bought again. */
+  | { kind: 'paused'; plan: PlanId }
   | { kind: 'error'; plan: PlanId; message: string };
 
 /**
@@ -17,7 +20,8 @@ export type RenewState =
  * once the subscription is known, opens checkout for that plan, or explains
  * that the next month can only be bought in the last week of a pass. A
  * monthly subscriber who is still entitled is never sent to a second
- * checkout: their plan renews on its own. The param is removed first, so it
+ * checkout: their plan renews on its own, and a paused one is renewed from
+ * the billing panel instead. The param is removed first, so it
  * acts once. `renew(plan)` is the same action for the "Buy next month" button.
  */
 export function useRenewLink(sub: MeSubscription | undefined): {
@@ -39,6 +43,10 @@ export function useRenewLink(sub: MeSubscription | undefined): {
         setState({ kind: 'too_early', plan });
         return;
       }
+      if (/plan_paused/i.test(msg)) {
+        setState({ kind: 'paused', plan });
+        return;
+      }
       setState({
         kind: 'error',
         plan,
@@ -53,7 +61,11 @@ export function useRenewLink(sub: MeSubscription | undefined): {
     if (!plan) return;
     done.current = true;
     window.history.replaceState(window.history.state, '', withoutRenew(window.location.href));
-    const entitled = sub.status === 'active' || sub.status === 'past_due';
+    const entitled = isPaidSubscriptionStatus(sub.status);
+    if (isPausedSubscriptionStatus(sub.status) && isSubscription(sub)) {
+      setState({ kind: 'paused', plan });
+      return;
+    }
     if (entitled && isSubscription(sub)) {
       setState({ kind: 'subscribed', plan });
       return;

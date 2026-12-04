@@ -144,7 +144,7 @@ export function evaluateSubscriptionAccess(input: {
       };
     case 'dashboard_ready':
     case 'dashboard_setup':
-    case 'dashboard_past_due':
+    case 'dashboard_paused':
       return {
         allowed: true,
         block: false,
@@ -198,7 +198,11 @@ export function evaluateSubscriptionAccess(input: {
  * (or the just-completed marker) says complete, so the two cannot cycle.
  */
 export function useSubscriptionGate(
-  options: { onboardingExempt?: boolean } = {}
+  options: {
+    onboardingExempt?: boolean;
+    /** Never redirect (the page hands the payer to a checkout itself). */
+    suppressRedirect?: boolean;
+  } = {}
 ): SubscriptionAccess & { checking: boolean } {
   const { hasSession, ready: authReady } = useAuth();
   const subQ = useSubscription();
@@ -216,11 +220,11 @@ export function useSubscriptionGate(
   });
 
   useEffect(() => {
-    if (!access.shouldRedirect || redirecting) return;
+    if (!access.shouldRedirect || redirecting || options.suppressRedirect) return;
     setRedirecting(true);
     // Always stage homePath — unpaid stages resolve to /onboarding/.
     safeReplace(access.redirectPath ?? '/onboarding/');
-  }, [access.shouldRedirect, access.redirectPath, redirecting]);
+  }, [access.shouldRedirect, access.redirectPath, redirecting, options.suppressRedirect]);
 
   const block = access.block || redirecting;
 

@@ -8,8 +8,10 @@ import (
 
 	collectionv1 "buf.build/gen/go/antinvestor/billing/protocolbuffers/go/collection/v1"
 	billingv1 "buf.build/gen/go/antinvestor/billing/protocolbuffers/go/v1"
+	"connectrpc.com/connect/v2"
 	"github.com/pitabwire/util"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/structpb"
 
 	"github.com/stawi-opportunities/opportunities/pkg/billing"
@@ -17,8 +19,9 @@ import (
 
 // tenancyCollection records the tenancy of each call's context.
 type tenancyCollection struct {
-	tenancies []string
-	last      *collectionv1.StartSubscriptionRequest
+	tenancies   []string
+	last        *collectionv1.StartSubscriptionRequest
+	lastCollect *collectionv1.CollectPaymentRequest
 }
 
 func (c *tenancyCollection) seen(ctx context.Context) {
@@ -46,8 +49,9 @@ func (c *tenancyCollection) CancelSubscription(ctx context.Context, _ *collectio
 	return &collectionv1.CancelSubscriptionResponse{}, nil
 }
 
-func (c *tenancyCollection) CollectPayment(ctx context.Context, _ *collectionv1.CollectPaymentRequest) (*collectionv1.CollectPaymentResponse, error) {
+func (c *tenancyCollection) CollectPayment(ctx context.Context, req *collectionv1.CollectPaymentRequest) (*collectionv1.CollectPaymentResponse, error) {
 	c.seen(ctx)
+	c.lastCollect = req
 	return &collectionv1.CollectPaymentResponse{Data: &collectionv1.CollectionResult{PageUrl: "https://pay.test/c/r"}}, nil
 }
 
@@ -154,4 +158,109 @@ func TestSubscriptionCheckout_Refusals(t *testing.T) {
 	_, err = billing.NewSubscriptionCheckout(coll, binds, "https://x").Start(context.Background(),
 		billing.CheckoutRequest{CandidateID: "c", Plan: starter})
 	require.Error(t, err)
+}
+
+func TestConnectBilling_GetSubscriptionReadsSuspension(t *testing.T) {
+	t.Parallel()
+	data, err := structpb.NewStruct(map[string]any{"currentPeriodEnd": "2027-01-03T10:00:00Z",
+		"suspendedAt": "2027-01-03T10:01:00Z", "lastRenewInvoiceID": "inv_r"})
+	require.NoError(t, err)
+	// SUBSCRIPTION_SUSPENDED (4) through stubs that predate it.
+	cb, err := billing.NewConnectBilling(nil, subOnlyBilling{sub: &billingv1.Subscription{
+		Id: "sub_1", State: billingv1.SubscriptionState(4), Data: data,
+	}}, billing.Partition{TenantID: "t", PartitionID: "p"})
+	require.NoError(t, err)
+	got, err := cb.GetSubscription(context.Background(), "sub_1")
+	require.NoError(t, err)
+	require.True(t, got.Suspended())
+	require.Equal(t, "inv_r", got.LastRenewInvoiceID)
+	require.Equal(t, time.Date(2027, 1, 3, 10, 0, 0, 0, time.UTC), got.CurrentPeriodEnd)
+}
+
+func TestIsSuspendedState(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		state, suspendedAt string
+		want               bool
+	}{
+		{"SUSPENDED", "", true},
+		{"SUBSCRIPTION_SUSPENDED", "", true},
+		{"4", "", true},
+		{"MYSTERY", "2027-01-03T10:01:00Z", true},
+		{"MYSTERY", "", false},
+		{"ACTIVE", "2027-01-03T10:01:00Z", false},
+		{"ACTIVE", "", false},
+		{"PENDING", "", false},
+		{"CANCELLED", "2027-01-03T10:01:00Z", false},
+		{"EXPIRED", "", false},
+	}
+	for _, tc := range tests {
+		require.Equal(t, tc.want, billing.IsSuspendedState(tc.state, tc.suspendedAt), "%q/%q", tc.state, tc.suspendedAt)
+	}
+}
+
+type notFoundBilling struct{ billing.BillingAPI }
+
+func (notFoundBilling) GetSubscription(context.Context, *billingv1.GetSubscriptionRequest) (*billingv1.GetSubscriptionResponse, error) {
+	return nil, connect.NewError(connect.CodeNotFound, "no such subscription")
+}
+
+type notFoundCollection struct{ tenancyCollection }
+
+func (*notFoundCollection) CancelSubscription(context.Context, *collectionv1.CancelSubscriptionRequest) (*collectionv1.CancelSubscriptionResponse, error) {
+	return nil, connect.NewError(connect.CodeNotFound, "no such subscription")
+}
+
+// Billing's NotFound for a subscription is ErrSubscriptionNotFound, never
+// the checkout ledger's ErrNotFound.
+func TestConnectBilling_SubscriptionNotFound(t *testing.T) {
+	t.Parallel()
+	cb, err := billing.NewConnectBilling(&notFoundCollection{}, notFoundBilling{}, billing.Partition{TenantID: "t", PartitionID: "p"})
+	require.NoError(t, err)
+	_, err = cb.GetSubscription(context.Background(), "sub_1")
+	require.ErrorIs(t, err, billing.ErrSubscriptionNotFound)
+	require.NotErrorIs(t, err, billing.ErrNotFound)
+	_, err = cb.CancelSubscription(context.Background(), "sub_1")
+	require.ErrorIs(t, err, billing.ErrSubscriptionNotFound)
+	require.True(t, billing.CancelDone(err))
+}
+
+// CollectPayment hands the product's alternatives to billing as
+// checkout_alternatives, and sends none when there are none.
+func TestConnectBilling_CollectPaymentPassesAlternatives(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		alts []billing.HostedAlternative
+		want []*collectionv1.CheckoutAlternative
+	}{
+		{name: "none"},
+		{
+			name: "card in USD",
+			alts: []billing.HostedAlternative{{MethodType: "card", Label: "Pay by card in USD (US$2)", URL: "https://stawicv.com/dashboard/?checkout_alternative=card&checkout_ref=chk_1"}},
+			want: []*collectionv1.CheckoutAlternative{{MethodType: "card", Label: "Pay by card in USD (US$2)", Url: "https://stawicv.com/dashboard/?checkout_alternative=card&checkout_ref=chk_1"}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			coll := &tenancyCollection{}
+			cb, err := billing.NewConnectBilling(coll, nil, billing.Partition{TenantID: "t", PartitionID: "p"})
+			require.NoError(t, err)
+
+			_, err = cb.CollectPayment(context.Background(), billing.CollectPaymentRequest{
+				InvoiceID: "inv_1", ReturnURL: "https://stawicv.com/r", Methods: []string{"mpesa"}, Alternatives: tt.alts,
+			})
+
+			require.NoError(t, err)
+			require.NotNil(t, coll.lastCollect)
+			require.Equal(t, "inv_1", coll.lastCollect.GetInvoiceId())
+			require.Equal(t, []string{"mpesa"}, coll.lastCollect.GetMethods())
+			got := coll.lastCollect.GetCheckoutAlternatives()
+			require.Len(t, got, len(tt.want))
+			for i := range tt.want {
+				require.True(t, proto.Equal(tt.want[i], got[i]), "alternative %d: want %v, got %v", i, tt.want[i], got[i])
+			}
+		})
+	}
 }

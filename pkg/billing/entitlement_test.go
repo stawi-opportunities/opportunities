@@ -17,8 +17,8 @@ func TestDashboardStatusAndEntitled(t *testing.T) {
 		{"paid", "", "active", true},
 		{"PAID ", "sub_1", "active", true},
 		{"trial", "", "active", true},
-		{"active", "", "active", true}, // legacy rows
-		{"past_due", "sub_1", "past_due", true},
+		{"active", "", "active", true},         // legacy rows
+		{"past_due", "sub_1", "paused", false}, // paused: period ended unpaid, free tier
 		{"cancelled", "sub_1", "cancelled", false},
 		{"canceled", "", "cancelled", false},
 		{"free", "", "none", false},
@@ -42,5 +42,21 @@ func TestEntitledTiers(t *testing.T) {
 	for _, v := range []string{"free", "cancelled", "canceled", "", "x"} {
 		require.NotContains(t, billing.EntitledTiers(), v)
 		require.False(t, billing.Entitled(v), v)
+	}
+}
+
+// HeldTiers is the entitled tiers plus the paused one: a paused row keeps
+// its plan and billing subscription but is not entitled.
+func TestHeldTiersAndPaused(t *testing.T) {
+	require.ElementsMatch(t, append(billing.EntitledTiers(), "past_due"), billing.HeldTiers())
+	require.True(t, billing.Paused("past_due"))
+	require.True(t, billing.HoldsPlan("past_due"))
+	require.False(t, billing.Entitled("past_due"))
+	for _, v := range []string{"paid", "trial", "active"} {
+		require.False(t, billing.Paused(v), v)
+		require.True(t, billing.HoldsPlan(v), v)
+	}
+	for _, v := range []string{"free", "cancelled", ""} {
+		require.False(t, billing.HoldsPlan(v), v)
 	}
 }

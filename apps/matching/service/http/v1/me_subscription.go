@@ -27,6 +27,12 @@ import (
 // one-month pass bought before subscriptions (Kind "pass"; never renews,
 // CancelAtPeriodEnd means its reminders are off). AccessUntil is the end
 // of the paid period either way.
+//
+// A paused plan (Status "paused", Kind "subscription", Renews false) is a
+// monthly subscription whose period ended without a renewal: the free tier
+// applies and the plan is kept; POST /billing/renew pays the outstanding
+// renewal and restores it at once for a full month. PausedSince is when
+// paid access ended.
 type MeSubscription struct {
 	Plan              *string `json:"plan"`
 	Status            string  `json:"status"`
@@ -39,7 +45,10 @@ type MeSubscription struct {
 	// NextChargeAt is when billing charges the next renewal (set only
 	// when Renews). It can be earlier than AccessUntil: carried pass days
 	// extend access past billing's period end.
-	NextChargeAt      *string  `json:"next_charge_at,omitempty"`
+	NextChargeAt *string `json:"next_charge_at,omitempty"`
+	// PausedSince is when a paused plan's paid access ended (Status
+	// "paused" only).
+	PausedSince       *string  `json:"paused_since,omitempty"`
 	Agent             *MeAgent `json:"agent,omitempty"`
 	QueuedMatches     int      `json:"queued_matches"`
 	DeliveredThisWeek int      `json:"delivered_this_week"`
@@ -134,6 +143,9 @@ func SubscriptionHandler(deps SubscriptionDeps) http.HandlerFunc {
 		if resp.Renews {
 			resp.NextChargeAt = nextChargeOf(cand)
 		}
+		if resp.Status == billing.StatusPaused {
+			resp.PausedSince = resp.AccessUntil
+		}
 		if deps.Matches != nil {
 			queued, delivered, sumErr := deps.Matches.SubscriptionSummary(ctx, matchKeyOf(cand, profileID))
 			if sumErr != nil {
@@ -154,10 +166,17 @@ func SubscriptionHandler(deps SubscriptionDeps) http.HandlerFunc {
 	}
 }
 
-// planKindOf reports whether the candidate's paid plan is a billing
-// subscription or a one-month pass, and whether it renews.
+// planKindOf reports whether the candidate's plan is a billing
+// subscription (active or paused) or a one-month pass, and whether it
+// renews (a paused plan renews only when its renewal is paid).
 func planKindOf(c *domain.CandidateProfile) (kind string, renews bool) {
-	if c == nil || !billing.Entitled(string(c.Subscription)) {
+	if c == nil || !billing.HoldsPlan(string(c.Subscription)) {
+		return "", false
+	}
+	if billing.Paused(string(c.Subscription)) {
+		if c.HasBillingSubscription() {
+			return "subscription", false
+		}
 		return "", false
 	}
 	if c.HasBillingSubscription() {
