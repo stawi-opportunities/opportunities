@@ -59,6 +59,10 @@ var oracleSitesForbidden = []OracleSite{
 		Terms: `unwomen.org/en/terms-of-use: "personal, non-commercial use, without any right to resell or redistribute them"`},
 	{Host: "estm.fa.em2.oraclecloud.com", Site: "CX_2003", Employer: "UNFPA",
 		Terms: `unfpa.org/terms-use: "personal, non-commercial use … without any right to resell, redistribute, compile or create derivative works"`},
+	// The PureHealth group's pod also serves SSMC, Salma and the PHG
+	// companies (recruitingCESites, 2026-12-04): deny SEHA's site only.
+	{Host: "fa-eutv-saasfaprod1.fa.ocs.oraclecloud.com", Site: "CX_1", Employer: "SEHA (Abu Dhabi Health Services)",
+		Terms: `seha.ae/terms-conditions (read 2026-12-04): "Unauthorized reproduction of the content of the website /mobile application in any form (partial or full) is not permitted without obtaining our written permission"`},
 }
 
 // ForbiddenOracleSites returns a copy of the deny list.

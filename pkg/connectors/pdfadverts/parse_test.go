@@ -421,6 +421,23 @@ func TestParseDocument_CountyBoardAdverts(t *testing.T) {
 			positions: []int{1, 1, 1, 1, 1, 1, 1, 1},
 			apply:     "recruitment.merucountypublicserviceboard.or.ke",
 		},
+		{
+			profile: "kutrrh", file: "kutrrh-empanelled-specialists-2026-11.pdf",
+			url:     "https://www.kutrrh.go.ke/wp-content/uploads/2026/11/Job-Person-Specifications-for-Advertised-Empannelled-positions-Nov-2026.pdf",
+			ref:     "V-EMP-26-2026",
+			before:  time.Date(2026, 11, 20, 9, 0, 0, 0, nairobi),
+			closing: time.Date(2026, 11, 30, 23, 59, 0, 0, nairobi),
+			titles: []string{
+				"Rheumatologist",
+				"Obstetrician & Gynaecologist",
+				"Neurosurgeon",
+				"Adult Infectious Disease Specialist",
+				"Cardiologist",
+			},
+			grades:    []string{"", "", "", "", ""},
+			positions: []int{1, 1, 1, 1, 1},
+			apply:     "https://recruitment.kutrrh.go.ke/",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.profile, func(t *testing.T) {

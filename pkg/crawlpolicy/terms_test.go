@@ -66,6 +66,14 @@ func TestTermsForbidden(t *testing.T) {
 		{"https://www.amazon.jobs/en/search.json", false},
 		{"https://qatarairways.com.evil.test", false},
 		{"https://notdsv.com", false},
+		{"https://careers.nordanglia.com/job/x/1/", true},
+		{"https://careers.nordangliaeducation.com", true},
+		{"https://jobs.inspirededu.com/sitemap.xml", true},
+		{"https://careers.mediclinic.com/SouthernAfrica/job/x/1/", true},
+		{"https://www.mediclinic.co.za", true},
+		{"https://www.teachaway.com/teaching-jobs-abroad", true},
+		{"https://www.schrole.com/jobs-for-teachers/africa/", true},
+		{"https://mediclinic.example.org", false},
 	}
 	for _, tc := range cases {
 		if got := TermsForbidden(tc.in); got != tc.want {

@@ -35,11 +35,20 @@ var ErrTermsForbidden = errors.New("site terms forbid automated collection")
 // of non-authorized scripting technologies to obtain information from
 // fedex.com ... is strictly prohibited") and All Cruise Jobs (terms: "You
 // may not otherwise copy, display, transmit or distribute any material
-// from the site").
+// from the site"). The health and education employers and boards read the
+// same day follow: Nord Anglia Education (content "may not be copied,
+// reproduced, republished … without our express, advance, written
+// consent"), Inspired Education (no reuse or "second or subsequent
+// publications" for public or commercial purposes), Mediclinic
+// (information for "personal and non-commercial use" only, not to be made
+// available to third parties), Teach Away (users shall not "harvest,
+// collect" its materials) and Schrole (no "bots, site scraping or screen
+// scraping").
 var termsForbiddenBrands = []string{
 	"jobberman", "brightermonday", "linkedin", "indeed", "oneacrefund",
 	"fuzu", "zoomtanzania", "greatugandajobs", "jobinrwanda", "ethiojobs", "geezjobs",
 	"theugandanjobline",
+	"nordanglia", "nordangliaeducation", "inspirededu", "mediclinic", "teachaway", "schrole",
 	"emiratesgroupcareers", "qatarairways", "royalcaribbeangroup", "royalcaribbean",
 	"dsv", "fedex", "allcruisejobs",
 }

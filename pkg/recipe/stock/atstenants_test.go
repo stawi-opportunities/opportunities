@@ -84,6 +84,12 @@ func TestBatch4ATSTenantsKeepTheirAfricanRoles(t *testing.T) {
 		{"greenhouse-africa", "newglobesandbox", "greenhouse-newglobesandbox.json", "/v1/boards/", []string{
 			"Katsina, Katsina, Nigeria|NG", "Katsina, Katsina, Nigeria|NG", "Lagos, Nigeria|NG", "Lagos, Nigeria|NG",
 		}},
+		// Educate! (education NGO, 2026-12-04): "East Africa" and
+		// "Global" are kept as an African employer's unrecognised places;
+		// the US West Coast philanthropy role is dropped.
+		{"greenhouse-africa", "educate", "greenhouse-educate.json", "/v1/boards/", []string{
+			"East Africa|", "Global|", "Kampala - Uganda|UG", "Tanzania|TZ", "Uganda|UG",
+		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.tenant, func(t *testing.T) {
@@ -95,5 +101,21 @@ func TestBatch4ATSTenantsKeepTheirAfricanRoles(t *testing.T) {
 				assert.True(t, strings.HasPrefix(it.ApplyURL, "https://"), it.ApplyURL)
 			}
 		})
+	}
+}
+
+// Teach For All (2026-12-04) posts remote roles open to a list of
+// countries: a role whose list names an African country is kept (five of
+// eight); the Asia-Pacific, Americas and Europe roles are dropped.
+func TestTeachForAllKeepsRemoteRolesOpenToAfrica(t *testing.T) {
+	items := runTenant(t, "greenhouse-africa", "teachforall", "greenhouse-teachforall.json", "/v1/boards/")
+
+	require.Len(t, items, 5)
+	for _, it := range items {
+		assert.Contains(t, it.LocationText, "Kenya", it.Title)
+		assert.NotContains(t, it.Title, "Asia Pacific")
+		assert.NotContains(t, it.Title, "Americas")
+		assert.NotContains(t, it.Title, "(Europe)")
+		assert.Equal(t, "Teach For All", it.IssuingEntity)
 	}
 }

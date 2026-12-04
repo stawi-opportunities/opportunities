@@ -454,8 +454,15 @@ func (it *iter) listStep(ctx context.Context) bool {
 	return true
 }
 
-// classify queues a market requisition for its detail.
+// classify queues a market requisition for its detail; on a worldwide site
+// every requisition is queued.
 func (it *iter) classify(ctx context.Context, r summary) {
+	if it.board.Worldwide() {
+		// Every requisition is wanted whatever its locations, so a row
+		// without its secondaryLocations loses nothing.
+		it.cur.Pending = append(it.cur.Pending, r.ID)
+		return
+	}
 	if r.SecondaryLocations == nil {
 		it.truncate(TruncatedLocationsMissing)
 	}

@@ -1,0 +1,97 @@
+{
+  "version": 1,
+  "acquisition": "structured_data",
+  "kind": {
+    "mode": "fixed",
+    "fixed": "job"
+  },
+  "list": {
+    "mode": "selector",
+    "endpoint": "/apply",
+    "item_selector": "li.list-group-item",
+    "link": {
+      "from": [
+        "selector"
+      ],
+      "selector": "h3.list-group-item-heading a",
+      "attr": "href",
+      "transform": [
+        "absolute_url"
+      ]
+    },
+    "detail_pattern": "^https://[a-z0-9-]+\\.applytojob\\.com/apply/[A-Za-z0-9]{6,16}/[^/?#]+$",
+    "pagination": {
+      "mode": "none",
+      "delay_ms": 2000
+    }
+  },
+  "detail": {
+    "record_source": "json_ld",
+    "title": {
+      "from": [
+        "json_ld"
+      ],
+      "json_path": "$.title",
+      "required": true,
+      "transform": [
+        "html_to_text",
+        "collapse_ws"
+      ]
+    },
+    "description": {
+      "from": [
+        "json_ld"
+      ],
+      "json_path": "$.description",
+      "required": true,
+      "transform": [
+        "html_to_text"
+      ]
+    },
+    "issuing_entity": {
+      "from": [
+        "json_ld"
+      ],
+      "json_path": "$.hiringOrganization.name",
+      "required": true,
+      "transform": [
+        "html_to_text",
+        "collapse_ws"
+      ]
+    },
+    "apply_url": {
+      "from": [
+        "page_url"
+      ]
+    },
+    "location_text": {
+      "from": [
+        "json_ld"
+      ],
+      "json_path": "$.jobLocation.address.addressLocality",
+      "transform": [
+        "collapse_ws"
+      ]
+    },
+    "anchor_country": {
+      "from": [
+        "json_ld",
+        "selector"
+      ],
+      "json_path": "$.jobLocation.address.addressLocality",
+      "selector": "title",
+      "transform": [
+        "african_country"
+      ]
+    },
+    "posted_at": {
+      "from": [
+        "json_ld"
+      ],
+      "json_path": "$.datePosted",
+      "transform": [
+        "parse_date"
+      ]
+    }
+  }
+}

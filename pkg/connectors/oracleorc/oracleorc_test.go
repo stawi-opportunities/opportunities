@@ -948,3 +948,80 @@ func TestEngineURLsAgainstTheDenyList(t *testing.T) {
 		}
 	}
 }
+
+// Sites on worldwideSites keep every requisition, whatever its country.
+func TestBoardWorldwide(t *testing.T) {
+	cases := []struct {
+		base string
+		want bool
+	}{
+		{"https://eiby.fa.em2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1", true},
+		{"https://EIBY.fa.em2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1/jobs", true},
+		{"https://hcdtgccprod-iayeqy.fa.ocs.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX", true},
+		{"https://eiby.fa.em2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1001", false},
+		{"https://eiby.fa.em2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/cx_1", true},
+		{"https://hcdtgccprod-iayeqy.fa.ocs.oraclecloud.com/hcmUI/CandidateExperience/en/sites/Cx", true},
+		{siteURL, false},
+	}
+	for _, tc := range cases {
+		b, err := ParseBoard(tc.base)
+		require.NoError(t, err, tc.base)
+		assert.Equal(t, tc.want, b.Worldwide(), tc.base)
+	}
+}
+
+// A worldwide site fetches and emits every requisition: Gulf postings (out
+// of the launch market) and rows with no location at all, which on a
+// market-filtered site would truncate the pass as location_unknown.
+func TestWorldwideSiteKeepsEveryRequisition(t *testing.T) {
+	const nmc = "https://eiby.fa.em2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1"
+	f := newFake(t, 12, func(int) bool { return false })
+	for i := range f.rows {
+		switch i % 3 {
+		case 0:
+			f.rows[i].PrimaryLocation, f.rows[i].PrimaryLocationCountry = "Abu Dhabi, United Arab Emirates", "AE"
+		case 1:
+			f.rows[i].PrimaryLocation, f.rows[i].PrimaryLocationCountry = "Nairobi, Kenya", "KE"
+		default:
+			f.rows[i].PrimaryLocation, f.rows[i].PrimaryLocationCountry = "", ""
+		}
+	}
+	// A row listed without its secondaryLocations: on a market site that
+	// truncates the pass (locations_missing); here every row is wanted.
+	f.rows[1].SecondaryLocations = nil
+	ctx := context.Background()
+	it := newConnector(f).Crawl(ctx, domain.Source{BaseURL: nmc, Name: "NMC Healthcare"})
+	got := drain(ctx, it, 10)
+	require.NoError(t, it.Err())
+	require.Len(t, got, 12, "every requisition emitted")
+	_, details := f.counts()
+	assert.Equal(t, 12, details)
+	complete, reason := connectors.Completeness(it)
+	assert.True(t, complete, reason)
+
+	countries := map[string]int{}
+	for _, j := range got {
+		if j.AnchorLocation != nil {
+			countries[j.AnchorLocation.Country]++
+		}
+	}
+	assert.Equal(t, map[string]int{"AE": 4, "KE": 4}, countries)
+}
+
+// The same rows on a market-filtered site keep only the Kenyan ones.
+func TestMarketSiteDropsGulfRequisitions(t *testing.T) {
+	f := newFake(t, 6, everyOther)
+	for i := range f.rows {
+		if i%2 == 1 {
+			f.rows[i].PrimaryLocation, f.rows[i].PrimaryLocationCountry = "Dubai, United Arab Emirates", "AE"
+		}
+	}
+	ctx := context.Background()
+	it := newConnector(f).Crawl(ctx, nrc)
+	got := drain(ctx, it, 10)
+	require.NoError(t, it.Err())
+	require.Len(t, got, 3)
+	for _, j := range got {
+		assert.Equal(t, "KE", j.AnchorLocation.Country)
+	}
+}
