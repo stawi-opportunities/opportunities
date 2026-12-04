@@ -1,0 +1,75 @@
+{
+  "version": 1,
+  "acquisition": "api",
+  "kind": {
+    "mode": "fixed",
+    "fixed": "job"
+  },
+  "list": {
+    "mode": "api",
+    "endpoint": "/positions_saipem.json",
+    "method": "GET",
+    "headers": {
+      "Accept": "application/json"
+    },
+    "items_path": "$.data.Positions.*[*]",
+    "complete_response": true,
+    "pagination": {
+      "mode": "none",
+      "delay_ms": 2000
+    }
+  },
+  "detail": {
+    "record_source": "record",
+    "title": {
+      "from": ["record"],
+      "json_path": "$.title",
+      "required": true,
+      "transform": ["collapse_ws"]
+    },
+    "description": {
+      "from": ["record"],
+      "json_path": "$.description",
+      "required": true,
+      "transform": ["trim"]
+    },
+    "issuing_entity": {
+      "from": ["record"],
+      "json_path": "$[\"root-node\"]",
+      "required": true,
+      "transform": ["collapse_ws"]
+    },
+    "apply_url": {
+      "from": ["record"],
+      "json_path": "$.url",
+      "required": true,
+      "transform": ["trim"]
+    },
+    "location_text": {
+      "from": ["record"],
+      "json_path": "$.countryText",
+      "transform": ["collapse_ws"]
+    },
+    "anchor_country": {
+      "from": ["record"],
+      "json_path": "$.country",
+      "transform": ["country_code"]
+    },
+    "posted_at": {
+      "from": ["record"],
+      "json_path": "$.orderDate",
+      "transform": ["parse_date"]
+    },
+    "deadline": {
+      "from": ["record"],
+      "json_path": "$.closingDate",
+      "transform": ["parse_date"]
+    },
+    "attributes": {
+      "sector": {
+        "from": ["record"],
+        "json_path": "$.sectorText"
+      }
+    }
+  }
+}

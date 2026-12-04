@@ -431,11 +431,34 @@ func TestAfricaFilteredBoards(t *testing.T) {
 		"https://maersk.wd3.myworkdayjobs.com/Maersk_Careers":                true,
 		"https://msd.wd5.myworkdayjobs.com/SearchJobs":                       true,
 		"https://theirc.wd1.myworkdayjobs.com/Other_Site":                    false,
+		"https://eacop.wd3.myworkdayjobs.com/EACOP":                          true,
+		"https://shell.wd3.myworkdayjobs.com/ShellCareers":                   false,
 	}
 	for base, want := range cases {
 		b, err := ParseBoard(base)
 		require.NoError(t, err, base)
 		assert.Equal(t, want, b.AfricaFiltered(), base)
+	}
+}
+
+// The sector boards read worldwide are named by tenant and site, never
+// both worldwide and Africa-filtered.
+func TestWorldwideSectorBoards(t *testing.T) {
+	cases := map[string]bool{
+		"https://shell.wd3.myworkdayjobs.com/ShellCareers":                     true,
+		"https://shell.wd3.myworkdayjobs.com/en-US/shellcareers":               true,
+		"https://deepwater.wd1.myworkdayjobs.com/GlobalExternalCareerSite":     true,
+		"https://deepwater.wd1.myworkdayjobs.com/WestAfricaExternalCareerSite": false,
+		"https://shell.wd3.myworkdayjobs.com/Fasttrack":                        false,
+		"https://theirc.wd1.myworkdayjobs.com/External_Careers":                false,
+	}
+	for base, want := range cases {
+		b, err := ParseBoard(base)
+		require.NoError(t, err, base)
+		assert.Equal(t, want, b.WorldwideSector(), base)
+	}
+	for key := range worldwideSectorBoards {
+		assert.False(t, africaFilteredBoards[key], key)
 	}
 }
 

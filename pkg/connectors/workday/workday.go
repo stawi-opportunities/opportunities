@@ -533,6 +533,28 @@ var africaFilteredBoards = map[string]bool{
 	"pwc/global_campus_careers":                   true, // PwC
 	"unilever/unilever_experienced_professionals": true, // Unilever
 	"mastercard/corporatecareers":                 true, // Mastercard
+	// Sector sources (2026-12-04): African boards of energy and engineering employers.
+	"eacop/eacop":                            true, // EACOP (Uganda, Tanzania)
+	"deepwater/westafricaexternalcareersite": true, // Transocean West Africa
+	"deepwater/angolaexternalcareersite":     true, // Transocean Angola
+	"surbanajurong/careersatsmec":            true, // SMEC (Surbana Jurong)
+}
+
+// worldwideSectorBoards are boards seeded for the sectors the owner asked
+// to cover worldwide (owner request, 2026-12-04: oil and gas, offshore
+// drilling and the like), whose roles are open to international and
+// rotational hires and whose boards are modest (under about 3,000
+// postings): they keep every posting, like the boards crawled before the
+// Africa filter. Large boards of national-only hiring stay Africa-filtered.
+var worldwideSectorBoards = map[string]bool{
+	"shell/shellcareers":                 true, // Shell
+	"deepwater/globalexternalcareersite": true, // Transocean
+}
+
+// WorldwideSector reports whether the board was seeded for worldwide
+// sector coverage (worldwideSectorBoards) and so keeps every posting.
+func (b Board) WorldwideSector() bool {
+	return worldwideSectorBoards[strings.ToLower(b.Tenant+"/"+b.Site)]
 }
 
 // AfricaFiltered reports whether the board keeps only postings someone in

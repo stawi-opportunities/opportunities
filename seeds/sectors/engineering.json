@@ -1,0 +1,16 @@
+[
+  {
+    "source_type": "workday",
+    "base_url": "https://surbanajurong.wd3.myworkdayjobs.com/careersatsmec",
+    "name": "SMEC (Surbana Jurong) careers (Africa)",
+    "country": "",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "status": "paused"
+  }
+]

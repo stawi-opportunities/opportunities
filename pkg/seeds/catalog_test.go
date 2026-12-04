@@ -270,7 +270,8 @@ func TestGlobalBoardsAlreadyLiveAreKept(t *testing.T) {
 // Africa first, not only: the Workday boards crawled before the Africa
 // filter keep every posting; every board seeded since (global employers
 // added for their African postings) is Africa-filtered, so its postings
-// elsewhere, never crawled, stay out.
+// elsewhere, never crawled, stay out, except the sector boards the owner
+// asked to read worldwide (workday.worldwideSectorBoards).
 func TestWorkdayAfricaFilterOnlyOnBoardsAddedForAfrica(t *testing.T) {
 	before := map[string]bool{
 		"https://absa.wd3.myworkdayjobs.com/ABSAcareersite":                  true,
@@ -292,6 +293,11 @@ func TestWorkdayAfricaFilterOnlyOnBoardsAddedForAfrica(t *testing.T) {
 		}
 		b, err := workday.ParseBoard(s.BaseURL)
 		require.NoError(t, err)
+		if b.WorldwideSector() {
+			// Sector boards read worldwide (owner request, 2026-12-04).
+			require.Falsef(t, b.AfricaFiltered(), "%s: a worldwide sector board is not Africa-filtered", s.BaseURL)
+			continue
+		}
 		require.Equalf(t, !before[s.BaseURL], b.AfricaFiltered(), "%s: Africa filter", s.BaseURL)
 	}
 }

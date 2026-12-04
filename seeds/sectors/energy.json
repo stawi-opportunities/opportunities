@@ -1,0 +1,102 @@
+[
+  {
+    "source_type": "api",
+    "base_url": "https://jobs.saipem.com",
+    "name": "Saipem careers",
+    "country": "",
+    "language": "en",
+    "region": "global",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "recipe": "saipem-jobs",
+    "status": "active"
+  },
+  {
+    "source_type": "sitemap",
+    "base_url": "https://careers.anglogoldashanti.com",
+    "name": "AngloGold Ashanti careers",
+    "country": "",
+    "language": "en",
+    "region": "global",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "recipe": "successfactors-sitemap-worldwide",
+    "status": "active"
+  },
+  {
+    "source_type": "workday",
+    "base_url": "https://eacop.wd3.myworkdayjobs.com/EACOP",
+    "name": "EACOP (East African Crude Oil Pipeline) careers",
+    "country": "",
+    "language": "en",
+    "region": "east_africa",
+    "crawl_interval_sec": 43200,
+    "priority": "high",
+    "kinds": [
+      "job"
+    ],
+    "status": "active"
+  },
+  {
+    "source_type": "workday",
+    "base_url": "https://deepwater.wd1.myworkdayjobs.com/WestAfricaExternalCareerSite",
+    "name": "Transocean careers (West Africa)",
+    "country": "",
+    "language": "en",
+    "region": "west_africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "status": "paused"
+  },
+  {
+    "source_type": "workday",
+    "base_url": "https://deepwater.wd1.myworkdayjobs.com/AngolaExternalCareerSite",
+    "name": "Transocean careers (Angola)",
+    "country": "",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "status": "paused"
+  },
+  {
+    "source_type": "workday",
+    "base_url": "https://deepwater.wd1.myworkdayjobs.com/GlobalExternalCareerSite",
+    "name": "Transocean careers",
+    "country": "",
+    "language": "en",
+    "region": "global",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "status": "paused"
+  },
+  {
+    "source_type": "workday",
+    "base_url": "https://shell.wd3.myworkdayjobs.com/ShellCareers",
+    "name": "Shell careers",
+    "country": "",
+    "language": "en",
+    "region": "global",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "status": "paused"
+  }
+]
