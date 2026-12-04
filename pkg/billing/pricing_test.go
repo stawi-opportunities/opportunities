@@ -3,6 +3,7 @@ package billing_test
 import (
 	"context"
 	"math"
+	"slices"
 	"testing"
 
 	"github.com/pitabwire/frame/v3/security"
@@ -204,6 +205,11 @@ func TestLocalPrices_PlansJSON(t *testing.T) {
 	for _, l := range lp.Localities {
 		t.Run(l.Country, func(t *testing.T) {
 			require.Len(t, l.Prices, len(products), "a price for every product, nothing else")
+			// A card path the pages name: local card, else card in USD instead.
+			opts := billing.PriceOptions(starterPlan(t), l.Country)
+			localCard := slices.Contains(opts[0].AdvertisedMethods(), "card")
+			usdCard := len(opts) == 2 && opts[1].Currency == billing.CurrencyUSD && slices.Contains(opts[1].AdvertisedMethods(), "card")
+			require.True(t, localCard || usdCard, "%s: no card path", l.Country)
 			ratio := float64(l.Prices["starter"]) * 100 / float64(starterPlan(t).USDCents)
 			for _, p := range products {
 				units, ok := l.Prices[string(p.ID)]
@@ -225,6 +231,8 @@ func TestParseLocalPrices_Rejects(t *testing.T) {
 		"repeat currency":     `{"localPrices":{"localities":[{"country":"KE","currency":"KES","paymentMethods":["card"]},{"country":"TZ","currency":"KES","paymentMethods":["card"]}]}}`,
 		"no methods":          `{"localPrices":{"localities":[{"country":"KE","currency":"KES","paymentMethods":[],"prices":{}}]}}`,
 		"unknown live method": `{"localPrices":{"localities":[{"country":"NG","currency":"NGN","paymentMethods":["card"],"liveMethods":["mobile_money"],"prices":{}}]}}`,
+		"no card path":        `{"localPrices":{"localities":[{"country":"KE","currency":"KES","paymentMethods":["mobile_money"],"usdCard":false,"prices":{}}]}}`,
+		"card only live":      `{"localPrices":{"localities":[{"country":"NG","currency":"NGN","paymentMethods":["mobile_money","card"],"liveMethods":["card"],"prices":{}}]}}`,
 		"only live methods":   `{"localPrices":{"localities":[{"country":"NG","currency":"NGN","paymentMethods":["mobile_money"],"liveMethods":["mobile_money"],"prices":{}}]}}`,
 		"zero price":          `{"localPrices":{"localities":[{"country":"KE","currency":"KES","paymentMethods":["card"],"prices":{"starter":0}}]}}`,
 		"not json":            `{`,

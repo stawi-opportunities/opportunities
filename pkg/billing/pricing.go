@@ -18,6 +18,9 @@ import (
 // ui/data/plans.json ("localPrices"), next to the USD prices, so the price
 // shown is the price charged and changing one is an edit to that file.
 
+// methodCard is the hosted checkout's card method key.
+const methodCard = "card"
+
 // CurrencyUSD is the catalog currency and the charge currency outside the
 // listed localities.
 const CurrencyUSD = "USD"
@@ -74,7 +77,8 @@ type LocalPrices struct {
 // ParseLocalPrices reads the "localPrices" section of a plans.json document.
 // Countries are ISO 3166-1 alpha-2 and distinct; a currency is a 3-letter
 // code other than USD and belongs to one country; every locality offers at
-// least one payment method and prices are positive whole units.
+// least one payment method that is not live-only, a card path (local card
+// or usdCard), and prices are positive whole units.
 func ParseLocalPrices(raw []byte) (LocalPrices, error) {
 	var doc struct {
 		LocalPrices *LocalPrices `json:"localPrices"`
@@ -108,6 +112,11 @@ func ParseLocalPrices(raw []byte) (LocalPrices, error) {
 		}
 		if len(l.advertised(l.PaymentMethods)) == 0 {
 			return LocalPrices{}, fmt.Errorf("local prices: %s: every payment method is live-only", l.Country)
+		}
+		// Every payer has a card path the pages can name: card in the local
+		// currency, or card in USD instead.
+		if !slices.Contains(l.advertised(l.PaymentMethods), methodCard) && !l.USDCard {
+			return LocalPrices{}, fmt.Errorf("local prices: %s: no card path (local card or usdCard)", l.Country)
 		}
 		for id, units := range l.Prices {
 			if units <= 0 {
