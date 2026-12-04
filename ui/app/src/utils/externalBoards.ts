@@ -41,18 +41,27 @@ function ringier(origin: string) {
   return (q: string, town: string) => withParams(`${origin}/jobs`, { q, where: town });
 }
 
-// Sector keywords: what a seeker types when looking for that sector's work.
+// Sector keywords: what a seeker types when looking for that sector's work,
+// in English and Swahili. Narrow on purpose: an everyday search (a school
+// driver, a county government job, cooking oil sales, a security guard)
+// must not pull in a board for another trade.
 const AVIATION =
-  /\b(pilots?|cabin crew|flight attendants?|air hostess|airlines?|aviation|aircraft|airport|rubani)\b/i;
-const CRUISE = /\b(cruise|ship|seafarers?|seaman|deckhand|marine|maritime|baharia)\b/i;
-const OIL_GAS = /\b(oil|petroleum|drilling|driller|rig|roustabout|offshore|refinery)\b/i;
+  /\b(pilots?|cabin crew|flight attendants?|air hostess(es)?|airlines?|aviation|aircraft|rubani|marubani|(m|wa)hudumu wa ndege)\b/i;
+const CRUISE = /\b(cruise|seafarers?|seam[ae]n|deckhands?|maritime|baharia|mabaharia)\b/i;
+const OIL_GAS =
+  /\b(oil (and|&) gas|oil ?field|oil rigs?|offshore rigs?|petroleum|drilling|drillers?|roustabouts?|refinery)\b/i;
 const HEALTH_ABROAD =
-  /\b(nurses?|nursing|doctors?|physicians?|midwi(fe|ves)|caregivers?|healthcare|clinical|muuguzi|daktari)\b/i;
-const TEACHING = /\b(teachers?|teaching|tutors?|lecturers?|schools?|educators?|mwalimu|walimu)\b/i;
-const GOVERNMENT_SECURITY =
-  /\b(intelligence (officer|agency|service)|police|military|army|defen[cs]e|fbi|cia|mi5|mi6|mossad|spy|special agent|civil service|government|united nations|peacekeep\w*)\b/i;
-const HOTELS = /\b(hotels?|hospitality|housekeep\w*|concierge|resorts?)\b/i;
-const FREIGHT = /\b(logistics|freight|warehouse|forwarding|supply chain|clearing)\b/i;
+  /\b(nurses?|nursing|doctors?|physicians?|midwi(fe|ves)|caregivers?|healthcare|muuguzi|wauguzi|daktari|madaktari)\b/i;
+const TEACHING = /\b(teachers?|teaching|tutors?|lecturers?|educators?|mwalimu|walimu)\b/i;
+const UN = /\b(united nations|un careers|peacekeep\w*|police officers?|military officers?)\b/i;
+const FBI = /\b(fbi|special agents?)\b/i;
+const CIA = /\b(cia|intelligence (officer|agency|service)s?)\b/i;
+const UK_CIVIL_SERVICE = /\b(civil service|civil servants?)\b/i;
+const UK_INTELLIGENCE = /\b(mi5|mi6|sis|gchq)\b/i;
+const MOSSAD = /\b(mossad)\b/i;
+const HOTELS = /\b(hotels?|hoteli|hospitality|housekeep\w*|concierge|resorts?)\b/i;
+const FREIGHT =
+  /\b(logistics|freight|warehouse|forwarding|supply chain|clearing (and|&) forwarding|clearing agents?)\b/i;
 
 /**
  * Sector boards whose terms forbid copying their listings (read
@@ -82,7 +91,9 @@ const SECTOR_BOARDS: readonly ExternalBoard[] = [
     name: 'All Cruise Jobs',
     countries: [],
     sector: CRUISE,
-    search: (q) => `https://www.allcruisejobs.com/search/${encodeURIComponent(q)}/`,
+    // The term is a path segment: a slash in it would be another segment.
+    search: (q) =>
+      `https://www.allcruisejobs.com/search/${encodeURIComponent(q.replace(/\//g, ' '))}/`,
     landing: 'https://www.allcruisejobs.com/',
   },
   {
@@ -126,49 +137,49 @@ const SECTOR_BOARDS: readonly ExternalBoard[] = [
     id: 'un-careers',
     name: 'UN Careers',
     countries: [],
-    sector: GOVERNMENT_SECURITY,
+    sector: UN,
     landing: 'https://careers.un.org/',
   },
   {
     id: 'fbi',
     name: 'FBI Jobs (US)',
     countries: [],
-    sector: GOVERNMENT_SECURITY,
+    sector: FBI,
     landing: 'https://www.fbijobs.gov/openings',
   },
   {
     id: 'cia',
     name: 'CIA Careers (US)',
     countries: [],
-    sector: GOVERNMENT_SECURITY,
+    sector: CIA,
     landing: 'https://www.cia.gov/careers/',
   },
   {
     id: 'uk-civil-service',
     name: 'Civil Service Jobs (UK)',
     countries: [],
-    sector: GOVERNMENT_SECURITY,
+    sector: UK_CIVIL_SERVICE,
     landing: 'https://www.civilservicejobs.service.gov.uk/csr/index.cgi',
   },
   {
     id: 'mi5',
     name: 'MI5 Careers (UK)',
     countries: [],
-    sector: GOVERNMENT_SECURITY,
+    sector: UK_INTELLIGENCE,
     landing: 'https://www.mi5.gov.uk/careers',
   },
   {
     id: 'sis',
     name: 'SIS Careers (UK)',
     countries: [],
-    sector: GOVERNMENT_SECURITY,
+    sector: UK_INTELLIGENCE,
     landing: 'https://www.sis.gov.uk/careers',
   },
   {
     id: 'mossad',
     name: 'Mossad Careers (Israel)',
     countries: [],
-    sector: GOVERNMENT_SECURITY,
+    sector: MOSSAD,
     landing: 'https://www.mossad.gov.il/jobs-lobby',
   },
   {
@@ -344,19 +355,28 @@ export function boardLinks(query: LinkOutQuery, max = 6): BoardLink[] {
   const out: BoardLink[] = [];
   const seen = new Set<string>();
   const general = EXTERNAL_BOARDS.filter((b) => !b.sector);
-  const local = general.filter((b) => b.countries.some((c) => countries.includes(c)));
   const global = general.filter((b) => b.countries.length === 0);
   // Sector boards follow the keyword, not the country (a nurse in Kenya
-  // may look at NHS Jobs); one with countries still needs one of them.
-  const sector = q
+  // may look at NHS Jobs); one with countries still needs one of them. One
+  // board per sector first, so "teacher hotel" gets Tes and Four Seasons.
+  const matching = q
     ? EXTERNAL_BOARDS.filter(
         (b) =>
           b.sector?.test(q) &&
           (b.countries.length === 0 || b.countries.some((c) => countries.includes(c)))
-      ).slice(0, MAX_SECTOR_LINKS)
+      )
     : [];
+  const firstPerSector = matching.filter(
+    (b, i) => matching.findIndex((o) => o.sector === b.sector) === i
+  );
+  const sector = [...new Set([...firstPerSector, ...matching])].slice(0, MAX_SECTOR_LINKS);
+  // Local boards fill what is left, keeping room for the sector and global
+  // ones.
+  const local = general.filter((b) => b.countries.some((c) => countries.includes(c)));
+  const localRoom = Math.max(0, max - sector.length - global.length);
   for (const b of [...local, ...sector, ...global]) {
     if (seen.has(b.name)) continue;
+    if (local.includes(b) && out.length >= localRoom) continue;
     seen.add(b.name);
     // Town only makes sense on a board for that one country.
     const t = countries.length === 1 ? town : '';

@@ -164,34 +164,75 @@ describe('sector boards', () => {
   it.each([
     { q: 'cabin crew', want: 'emirates-group' },
     { q: 'pilot', want: 'qatar-airways' },
+    { q: 'mhudumu wa ndege', want: 'emirates-group' },
     { q: 'cruise ship waiter', want: 'allcruisejobs' },
+    { q: 'mabaharia', want: 'allcruisejobs' },
     { q: 'offshore driller', want: 'rigzone' },
+    { q: 'oil and gas technician', want: 'rigzone' },
     { q: 'nurse', want: 'nhs-jobs' },
+    { q: 'wauguzi', want: 'nhs-jobs' },
     { q: 'teacher', want: 'tes' },
     { q: 'police officer', want: 'un-careers' },
-    { q: 'intelligence officer', want: 'fbi' },
+    { q: 'fbi special agent', want: 'fbi' },
+    { q: 'cia', want: 'cia' },
+    { q: 'intelligence officer', want: 'cia' },
+    { q: 'civil service', want: 'uk-civil-service' },
+    { q: 'mi6', want: 'sis' },
+    { q: 'mi5', want: 'mi5' },
+    { q: 'mossad', want: 'mossad' },
     { q: 'hotel housekeeping', want: 'four-seasons' },
+    { q: 'mpishi wa hoteli', want: 'four-seasons' },
     { q: 'freight forwarding', want: 'dsv' },
+    { q: 'clearing and forwarding', want: 'dsv' },
   ])('$q offers $want', ({ q, want }) => {
     expect(ids(q)).toContain(want);
   });
 
-  it('follows the keyword, never a plain search', () => {
-    expect(ids('')).not.toContain('emirates-group');
-    expect(ids('driver')).toEqual(
-      expect.not.arrayContaining(['emirates-group', 'nhs-jobs', 'rigzone', 'fbi'])
-    );
-    expect(ids('security guard')).not.toContain('fbi');
-    expect(ids('business intelligence analyst')).not.toContain('cia');
-    expect(ids('cook')).not.toContain('four-seasons');
+  it.each([
+    'driver',
+    'security guard',
+    'business intelligence analyst',
+    'cook',
+    'school driver',
+    'school cook',
+    'county government driver',
+    'defence lawyer',
+    'army worm',
+    'palm oil factory worker',
+    'cooking oil sales',
+    'land clearing casual',
+    'airport taxi driver',
+    'shipping clerk',
+  ])('%s gets no sector board', (q) => {
+    const got = ids(q);
+    const sector = got.filter((id) => EXTERNAL_BOARDS.find((b) => b.id === id)?.sector);
+    expect(sector).toEqual([]);
   });
 
-  it('keeps local boards first and offers at most two sector boards', () => {
+  it('offers nothing sector-wise for an empty keyword', () => {
+    expect(ids('')).not.toContain('emirates-group');
+  });
+
+  it('keeps local boards first, at most two sector boards, and always room for LinkedIn', () => {
     const got = ids('nurse', ['KE']);
     expect(got[0]).toBe('brightermonday-ke');
-    const sector = got.filter((id) => EXTERNAL_BOARDS.find((b) => b.id === id)?.sector);
-    expect(sector.length).toBeLessThanOrEqual(2);
-    expect(ids('fbi special agent')).toContain('linkedin');
+    for (const [q, countries] of [
+      ['police officer', ['NG']],
+      ['police officer', ['KE', 'UG']],
+      ['fbi special agent', ['KE']],
+      ['nurse', ['KE', 'UG', 'TZ']],
+    ] as const) {
+      const links = ids(q, [...countries]);
+      const sector = links.filter((id) => EXTERNAL_BOARDS.find((b) => b.id === id)?.sector);
+      expect(sector.length).toBeGreaterThan(0);
+      expect(sector.length).toBeLessThanOrEqual(2);
+      expect(links).toContain('linkedin');
+      expect(links.length).toBeLessThanOrEqual(6);
+    }
+  });
+
+  it('takes one board per sector first', () => {
+    expect(ids('teacher hotel')).toEqual(expect.arrayContaining(['tes', 'four-seasons']));
   });
 
   it('a sector board with countries needs one of them', () => {
@@ -200,9 +241,13 @@ describe('sector boards', () => {
   });
 
   it('carries the keyword into a sector search', () => {
-    const href = boardLinks({ q: 'cabin crew', countries: ['KE'] }).find(
-      (l) => l.id === 'emirates-group'
-    )?.href;
-    expect(href).toBe('https://www.emiratesgroupcareers.com/search-and-apply/?keyword=cabin+crew');
+    const href = (q: string, id: string) =>
+      boardLinks({ q, countries: ['KE'] }).find((l) => l.id === id)?.href;
+    expect(href('cabin crew', 'emirates-group')).toBe(
+      'https://www.emiratesgroupcareers.com/search-and-apply/?keyword=cabin+crew'
+    );
+    expect(href('waiter/waitress cruise', 'allcruisejobs')).toBe(
+      'https://www.allcruisejobs.com/search/waiter%20waitress%20cruise/'
+    );
   });
 });
