@@ -11,6 +11,7 @@ import { SavedJobsPanel } from '@/components/dashboard/SavedJobsPanel';
 import { ApplicationsPanel } from '@/components/dashboard/ApplicationsPanel';
 import { CompletePaymentPanel } from '@/components/dashboard/CompletePaymentPanel';
 import { PendingCheckoutPoller } from '@/components/dashboard/PendingCheckoutPoller';
+import { CardAlternativeLauncher } from '@/components/dashboard/CardAlternativeLauncher';
 import { MatchesPanel } from '@/components/dashboard/MatchesPanel';
 import { CVPanel } from '@/components/dashboard/CVPanel';
 import {
@@ -252,6 +253,9 @@ export default function Dashboard() {
             </a>
           </p>
         )}
+        {/* Before the poller: a "pay by card instead" return replaces the
+            checkout-return query the poller would otherwise act on. */}
+        <CardAlternativeLauncher />
         <PendingCheckoutPoller />
         {/* Renew link for someone without an active plan: the billing panel
             is not shown to them, so say what is happening here. */}

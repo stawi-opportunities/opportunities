@@ -1207,6 +1207,9 @@ func main() {
 	mux.Handle("POST /billing/renew", authMW(httpv1.RenewHandler(renewDeps)))
 	mux.Handle("POST /billing/change-plan", authMW(httpv1.ChangePlanHandler(lifecycle)))
 	mux.Handle("GET /billing/invoices", authMW(httpv1.InvoicesHandler(lifecycle)))
+	// The hosted checkout hands a payer back to pay by card in USD: what to
+	// start for one of their own pending checkouts.
+	mux.Handle("GET /billing/checkout/alternative", authMW(httpv1.CardAlternativeHandler(lifecycle)))
 	// Usage history reuses the same match summarizer as /me/subscription.
 	mux.Handle("GET /billing/usage-history", authMW(httpv1.UsageHistoryHandler(meSubMatches)))
 	// Webhook carries no candidate JWT (the provider can't); it is gated

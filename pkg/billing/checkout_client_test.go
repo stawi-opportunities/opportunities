@@ -32,6 +32,8 @@ func TestHTTPCheckoutClient_CreateSessionSendsTenancyAndPrice(t *testing.T) {
 	res, err := c.CreateSession(context.Background(), billing.CreateHostedSessionRequest{
 		Name: "Stawi CV Starter", Amount: "1300.00", Currency: "KES", OrderRef: "chk_1",
 		Methods: []string{"mobile_money"}, TenantID: "ten_cv", PartitionID: "part_cv",
+		Alternatives: []billing.HostedAlternative{{MethodType: "card", Label: "Pay by card in USD (US$10)",
+			URL: "https://stawicv.com/dashboard/?checkout_alternative=card&checkout_ref=chk_1"}},
 	})
 	require.NoError(t, err)
 	require.Equal(t, "sess_1", res.Ref)
@@ -46,6 +48,9 @@ func TestHTTPCheckoutClient_CreateSessionSendsTenancyAndPrice(t *testing.T) {
 	require.Equal(t, []any{"mobile_money"}, bodies[0]["methods"])
 	require.Equal(t, "ten_cv", bodies[0]["tenant_id"])
 	require.Equal(t, "part_cv", bodies[0]["partition_id"])
+	require.Equal(t, []any{map[string]any{"method_type": "card", "label": "Pay by card in USD (US$10)",
+		"url": "https://stawicv.com/dashboard/?checkout_alternative=card&checkout_ref=chk_1"}}, bodies[0]["alternatives"])
+	require.NotContains(t, bodies[1], "alternatives")
 	require.NotContains(t, bodies[1], "tenant_id", "no tenancy: checkout uses its own")
 	require.NotContains(t, bodies[1], "partition_id")
 }

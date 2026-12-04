@@ -48,6 +48,8 @@ export function PendingCheckoutPoller() {
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
+    // A "pay by card instead" return is CardAlternativeLauncher's.
+    if (params.get('checkout_alternative') === 'card') return;
     const billing = params.get('billing');
     const urlPromptId = params.get('prompt_id');
     const stashed = readStash();
