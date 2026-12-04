@@ -40,6 +40,11 @@ func TestTermsForbidden(t *testing.T) {
 		{"https://ethiojobs.net", true},
 		{"https://www.geezjobs.com", true},
 		{"https://theugandanjobline.com/2026/12/human-resource-officer.html", true},
+		{"https://careers.un.org/api/public/opening/jo/list/filteredV2/en", true},
+		{"https://peacekeeping.un.org/en/work-with-us", true},
+		{"https://api.reliefweb.int/v2/jobs?appname=stawicv", false},
+		{"https://www.undp.org/careers", false},
+		{"https://un.example.com/jobs", false},
 		{"https://www.theugandanjobline.com", true},
 		{"https://fuzu.example.org", false},
 	}

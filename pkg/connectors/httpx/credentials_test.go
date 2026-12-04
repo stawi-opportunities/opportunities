@@ -132,6 +132,13 @@ func TestUSAJobsRefusesRedirectsOut(t *testing.T) {
 	require.ErrorIs(t, publicRedirectPolicy(mk("https://data.usajobs.gov/api/historicjoa"), []*http.Request{mk(usajobsSearch)}), ErrExemptRedirect)
 	require.NoError(t, publicRedirectPolicy(mk("https://data.usajobs.gov/api/Search?Page=1"), []*http.Request{mk(usajobsSearch)}))
 
+	// Any request to the credential's host: a redirect elsewhere is
+	// refused (Go forwards custom headers such as Authorization-Key).
+	require.ErrorIs(t, publicRedirectPolicy(mk("https://evil.example/collect"), []*http.Request{mk("https://data.usajobs.gov/api/other")}), ErrExemptRedirect)
+	require.ErrorIs(t, publicRedirectPolicy(mk("http://data.usajobs.gov/api/search"), []*http.Request{mk("https://data.usajobs.gov/api/other")}), ErrExemptRedirect)
+	assert.True(t, RobotsExemptEndpoint("https://data.usajobs.gov/api/search?JobCategoryCode=0083"), "verification does not report the Search API as closed")
+	assert.False(t, RobotsExemptEndpoint("https://data.usajobs.gov/api/historicjoa"))
+
 	d := redirectedDoer{to: "https://elsewhere.example/jobs"}
 	_, _, err := NewClientFromDoer(d, botUA).RespectRobots().WithUSAJobs(testUSAJobsKey, testUSAJobsEmail).
 		Get(context.Background(), usajobsSearch, map[string]string{"Authorization-Key": keyRef})

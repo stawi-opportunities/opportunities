@@ -27,9 +27,11 @@ func TestGovernmentSecuritySeeds(t *testing.T) {
 		require.Falsef(t, s.Informal, "%s: informal", s.BaseURL)
 		u, err := url.Parse(s.BaseURL)
 		require.NoError(t, err)
-		if u.Host != "data.usajobs.gov" {
+		if u.Host == "jobs.au.int" {
+			require.Equal(t, "african-union-careers", s.Recipe)
 			continue
 		}
+		require.Equalf(t, "data.usajobs.gov", u.Host, "unexpected source %s", s.BaseURL)
 		usajobs++
 		require.Equal(t, "usajobs-search", s.Recipe)
 		require.Equal(t, "paused", s.Status, "USAJOBS waits for the owner's key")

@@ -365,7 +365,8 @@ func (c *Client) doRequest(ctx context.Context, method, url string, reqBody []by
 	defer func() { _ = resp.Body.Close() }()
 	// Whatever doer is used: a robots-exempt request answered from
 	// somewhere the exemption does not cover is not used.
-	if exemptURL(url) && resp.Request != nil && resp.Request.URL != nil && !exemptURL(resp.Request.URL.String()) {
+	if resp.Request != nil && resp.Request.URL != nil && (exemptURL(url) && !exemptURL(resp.Request.URL.String()) ||
+		req.URL != nil && leavesCredentialHost(req.URL, resp.Request.URL)) {
 		return nil, resp.StatusCode, resp.Header, fmt.Errorf("%s: %w", url, ErrExemptRedirect)
 	}
 

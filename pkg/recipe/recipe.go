@@ -453,7 +453,13 @@ func (r *Recipe) Validate() error {
 		}
 	}
 
+	seenHeaders := map[string]bool{}
 	for h, v := range r.List.Headers {
+		if n := strings.ToLower(strings.TrimSpace(h)); seenHeaders[n] {
+			errs = append(errs, fmt.Errorf("list.headers: %q is set twice (header names are case-insensitive)", h))
+		} else {
+			seenHeaders[n] = true
+		}
 		// The crawler identifies itself; a recipe cannot disguise it.
 		if n := strings.ToLower(strings.TrimSpace(h)); n == "user-agent" || strings.HasPrefix(n, "sec-") {
 			errs = append(errs, fmt.Errorf("list.headers: %q may not be set by a recipe (the crawler's identity is fixed)", h))

@@ -1,5 +1,20 @@
 [
   {
+    "source_type": "sitemap",
+    "base_url": "https://jobs.au.int",
+    "name": "African Union careers",
+    "country": "",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "hot",
+    "kinds": [
+      "job"
+    ],
+    "recipe": "african-union-careers",
+    "status": "active"
+  },
+  {
     "source_type": "api",
     "base_url": "https://data.usajobs.gov/api/search?JobCategoryCode=0025%3B0080%3B0081%3B0083%3B0085%3B0086%3B0132%3B1801%3B1802%3B1811%3B1895",
     "name": "USAJOBS: security, law enforcement and intelligence",
@@ -8,7 +23,9 @@
     "region": "global",
     "crawl_interval_sec": 43200,
     "priority": "normal",
-    "kinds": ["job"],
+    "kinds": [
+      "job"
+    ],
     "recipe": "usajobs-search",
     "status": "paused"
   },
@@ -21,7 +38,9 @@
     "region": "global",
     "crawl_interval_sec": 43200,
     "priority": "normal",
-    "kinds": ["job"],
+    "kinds": [
+      "job"
+    ],
     "recipe": "usajobs-search",
     "status": "paused"
   },
@@ -34,7 +53,9 @@
     "region": "global",
     "crawl_interval_sec": 43200,
     "priority": "low",
-    "kinds": ["job"],
+    "kinds": [
+      "job"
+    ],
     "recipe": "usajobs-search",
     "status": "paused"
   }

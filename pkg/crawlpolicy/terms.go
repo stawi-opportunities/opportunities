@@ -20,12 +20,15 @@ var ErrTermsForbidden = errors.New("site terms forbid automated collection")
 // their listings (Fuzu, ZoomTanzania, Great Uganda Jobs, Job in Rwanda,
 // Ethiojobs, GeezJobs; owner's list, 2026-11-30), and The Ugandan
 // Jobline, whose terms say its content "may not be copied or reused
-// without permission" (read 2026-12-02): every domain of the brand, in
-// every country.
+// without permission" (read 2026-12-02), and the United Nations
+// (un.org: UN Careers at careers.un.org, whose terms of use grant use "for
+// the User's personal, non-commercial use, without any right to resell or
+// redistribute them or to compile or create derivative works therefrom",
+// read 2026-12-04): every domain of the brand, in every country.
 var termsForbiddenBrands = []string{
 	"jobberman", "brightermonday", "linkedin", "indeed", "oneacrefund",
 	"fuzu", "zoomtanzania", "greatugandajobs", "jobinrwanda", "ethiojobs", "geezjobs",
-	"theugandanjobline",
+	"theugandanjobline", "un",
 }
 
 // TermsForbidden reports whether rawURL (or a bare host) belongs to a board

@@ -352,6 +352,46 @@ deny list, and callers (recipes, connectors) cannot set `User-Agent` or
 
 ### Board-specific notes
 
+- **Government, security and international organisations** (owner
+  request, 2026-12-04: "security/military/police/fbi/CIA/Mossad
+  opportunities around the world"; seeds in
+  `seeds/sectors/government-security.json`). Worldwide rule for sector
+  work: boards open to international applicants are crawled with no
+  Africa filter while modest (under ~3,000 postings); very large or
+  national-only boards are Africa-filtered. USAJOBS is national-only (US
+  citizens) but scoped by job series to a few thousand postings, and its
+  overseas posts (embassies, bases) are anchored in their own country, so
+  matching shows them only where a seeker can take them.
+  - **USAJOBS** (`usajobs-search`, api, `Page`/`ResultsPerPage=500`,
+    `max_pages` 20 = the API's 10,000-row cap, 2s pacing): three paused
+    seeds by `JobCategoryCode` (security, law enforcement and intelligence
+    0025 0080 0081 0083 0085 0086 0132 1801 1802 1811 1895; aviation 1825
+    2152 2181 8852; education 1701 1710, which includes DoD schools
+    overseas). Health series (0602 0610 0620 0640) are not seeded: several
+    thousand mostly VA postings, national-only. Codes are written `%3B` in
+    the base URL (Go drops a query pair with a bare `;`). A pass ending
+    on an empty page is `ambiguous_end` (never reconciled); listings
+    expire by `ApplicationCloseDate`. Needs `USAJOBS_API_KEY` and
+    `USAJOBS_CONTACT_EMAIL` (see Politeness above).
+  - **African Union** (`jobs.au.int`, SAP SuccessFactors,
+    `african-union-careers`): sitemap + microdata; employer is the AU,
+    duty station from the "Location:" line, else the URL slug. No closing
+    date on the page; the sitemap lists every posting, so passes
+    reconcile.
+  - **Not crawled.** UN Careers / Inspira and every un.org host (terms:
+    personal, non-commercial use only; `crawlpolicy` brand `un`);
+    unjobs.org (robots `Disallow: /`); Civil Service Jobs UK (captcha);
+    MI5, SIS, Met Police, gov.il (Cloudflare); Mossad (Radware); GCHQ's
+    ApplicationTrack (unreachable); CIA (no public job data, own
+    system); FBI (fbijobs.gov lists 33 postings, but each detail is on a
+    PeopleSoft Candidate Gateway that loops on redirects, and the list
+    carries no description). EPSO and NATO are allowed (RSS/HTML, PDF
+    notices) but their pages carry metadata only, the body being a PDF
+    notice: follow-ups. East African uniformed services (KDF, NPS, NYS)
+    publish two- and three-column poster PDFs that the `pdf_adverts`
+    row layout interleaves; Kenya Prisons and Rwanda MoD post scans (no
+    OCR); see the PR for each verdict.
+
 - **Corporate Staffing (KE)** and **Jobweb Kenya** are read from the
   newest pages of their own listing, as window feeds (`list.window`),
   never reconciled; listings expire by their closing date or MaxAge.

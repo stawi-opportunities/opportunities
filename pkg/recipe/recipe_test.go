@@ -201,3 +201,12 @@ func validRecipeForHeaders() Recipe {
 		},
 	}
 }
+
+// Header names are case-insensitive: one spelled twice is ambiguous.
+func TestValidateRejectsDuplicateHeaders(t *testing.T) {
+	r := validRecipeForHeaders()
+	r.List.Headers = map[string]string{"Authorization-Key": "{{secret:usajobs_api_key}}", "authorization-key": "x"}
+	if err := r.Validate(); err == nil || !strings.Contains(err.Error(), "set twice") {
+		t.Errorf("Validate() = %v, want a rejection", err)
+	}
+}

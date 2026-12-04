@@ -32,9 +32,12 @@ func robotsExempt(rawURL string) bool {
 // the recipe adds the registered appname when it fetches. Source and recipe
 // verification use it, so they do not report a URL the crawler may fetch as
 // disallowed.
+//
+// The USAJOBS Search API counts too: the crawler reads it only with the
+// configured key (usajobsAuthorized), which verification does not hold.
 func RobotsExemptEndpoint(rawURL string) bool {
 	_, ok := exemptEndpoint(rawURL)
-	return ok
+	return ok || usajobsSearchEndpoint(rawURL)
 }
 
 func exemptEndpoint(rawURL string) (*url.URL, bool) {

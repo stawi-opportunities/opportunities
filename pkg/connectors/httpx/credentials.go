@@ -73,7 +73,9 @@ func SecretRef(value string) (name string, ok bool, err error) {
 // API that carries the key identifies with that email instead of the bot's
 // product token: the one, host-scoped identity exception (see
 // usajobsAuthorized). Both must be set; with either empty the credential
-// stays unconfigured. Returns the receiver for chaining.
+// stays unconfigured. Configure before the client is shared (it is not
+// safe to call concurrently with requests). Returns the receiver for
+// chaining.
 func (c *Client) WithUSAJobs(apiKey, contactEmail string) *Client {
 	apiKey, contactEmail = strings.TrimSpace(apiKey), strings.TrimSpace(contactEmail)
 	if apiKey == "" || contactEmail == "" || !strings.Contains(contactEmail, "@") {
@@ -120,6 +122,18 @@ func (c *Client) resolveSecrets(rawURL string, headers map[string]string) (map[s
 		return headers, nil
 	}
 	return out, nil
+}
+
+// leavesCredentialHost reports whether a redirect goes from a host a
+// credential is bound to anywhere else (another host, scheme or port).
+func leavesCredentialHost(from, to *url.URL) bool {
+	for _, host := range secretHosts {
+		if strings.EqualFold(from.Hostname(), host) &&
+			(!strings.EqualFold(to.Hostname(), host) || !strings.EqualFold(to.Scheme, "https") || to.Port() != "") {
+			return true
+		}
+	}
+	return false
 }
 
 // usajobsSearchEndpoint reports whether rawURL is the USAJOBS Search API.
