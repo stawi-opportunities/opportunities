@@ -20,6 +20,12 @@ export interface ExternalBoard {
   search?: (q: string, town: string, country: string) => string;
   /** Jobs landing page, used when there is no keyword or no search URL. */
   landing: string;
+  /**
+   * A sector board (airlines, the sea, oil and gas, health, teaching,
+   * government and security): offered only when the seeker's keyword
+   * matches, whatever their country.
+   */
+  sector?: RegExp;
 }
 
 function withParams(base: string, params: Record<string, string>): string {
@@ -34,6 +40,158 @@ function withParams(base: string, params: Record<string, string>): string {
 function ringier(origin: string) {
   return (q: string, town: string) => withParams(`${origin}/jobs`, { q, where: town });
 }
+
+// Sector keywords: what a seeker types when looking for that sector's work.
+const AVIATION =
+  /\b(pilots?|cabin crew|flight attendants?|air hostess|airlines?|aviation|aircraft|airport|rubani)\b/i;
+const CRUISE = /\b(cruise|ship|seafarers?|seaman|deckhand|marine|maritime|baharia)\b/i;
+const OIL_GAS = /\b(oil|petroleum|drilling|driller|rig|roustabout|offshore|refinery)\b/i;
+const HEALTH_ABROAD =
+  /\b(nurses?|nursing|doctors?|physicians?|midwi(fe|ves)|caregivers?|healthcare|clinical|muuguzi|daktari)\b/i;
+const TEACHING = /\b(teachers?|teaching|tutors?|lecturers?|schools?|educators?|mwalimu|walimu)\b/i;
+const GOVERNMENT_SECURITY =
+  /\b(intelligence (officer|agency|service)|police|military|army|defen[cs]e|fbi|cia|mi5|mi6|mossad|spy|special agent|civil service|government|united nations|peacekeep\w*)\b/i;
+const HOTELS = /\b(hotels?|hospitality|housekeep\w*|concierge|resorts?)\b/i;
+const FREIGHT = /\b(logistics|freight|warehouse|forwarding|supply chain|clearing)\b/i;
+
+/**
+ * Sector boards whose terms forbid copying their listings (read
+ * 2026-12-04 while onboarding sector sources): employers' own career sites
+ * and specialist boards, linked so a seeker can carry the search over.
+ * Patterns opened once by hand 2026-12-04.
+ */
+const SECTOR_BOARDS: readonly ExternalBoard[] = [
+  {
+    id: 'emirates-group',
+    name: 'Emirates Group Careers',
+    countries: [],
+    sector: AVIATION,
+    search: (q) =>
+      withParams('https://www.emiratesgroupcareers.com/search-and-apply/', { keyword: q }),
+    landing: 'https://www.emiratesgroupcareers.com/search-and-apply/',
+  },
+  {
+    id: 'qatar-airways',
+    name: 'Qatar Airways Careers',
+    countries: [],
+    sector: AVIATION,
+    landing: 'https://careers.qatarairways.com/global/SearchJobs',
+  },
+  {
+    id: 'allcruisejobs',
+    name: 'All Cruise Jobs',
+    countries: [],
+    sector: CRUISE,
+    search: (q) => `https://www.allcruisejobs.com/search/${encodeURIComponent(q)}/`,
+    landing: 'https://www.allcruisejobs.com/',
+  },
+  {
+    id: 'rigzone',
+    name: 'Rigzone',
+    countries: [],
+    sector: OIL_GAS,
+    landing: 'https://www.rigzone.com/oil/jobs/search/',
+  },
+  {
+    id: 'nhs-jobs',
+    name: 'NHS Jobs (UK)',
+    countries: [],
+    sector: HEALTH_ABROAD,
+    search: (q) => withParams('https://www.jobs.nhs.uk/candidate/search/results', { keyword: q }),
+    landing: 'https://www.jobs.nhs.uk/candidate/search',
+  },
+  {
+    id: 'mediclinic',
+    name: 'Mediclinic Careers',
+    countries: ['ZA', 'NA', 'BW'],
+    sector: HEALTH_ABROAD,
+    landing: 'https://careers.mediclinic.com/SouthernAfrica/',
+  },
+  {
+    id: 'tes',
+    name: 'Tes',
+    countries: [],
+    sector: TEACHING,
+    search: (q) => withParams('https://www.tes.com/jobs/search', { keywords: q }),
+    landing: 'https://www.tes.com/jobs',
+  },
+  {
+    id: 'teachaway',
+    name: 'Teach Away',
+    countries: [],
+    sector: TEACHING,
+    landing: 'https://www.teachaway.com/teaching-jobs-abroad',
+  },
+  {
+    id: 'un-careers',
+    name: 'UN Careers',
+    countries: [],
+    sector: GOVERNMENT_SECURITY,
+    landing: 'https://careers.un.org/',
+  },
+  {
+    id: 'fbi',
+    name: 'FBI Jobs (US)',
+    countries: [],
+    sector: GOVERNMENT_SECURITY,
+    landing: 'https://www.fbijobs.gov/openings',
+  },
+  {
+    id: 'cia',
+    name: 'CIA Careers (US)',
+    countries: [],
+    sector: GOVERNMENT_SECURITY,
+    landing: 'https://www.cia.gov/careers/',
+  },
+  {
+    id: 'uk-civil-service',
+    name: 'Civil Service Jobs (UK)',
+    countries: [],
+    sector: GOVERNMENT_SECURITY,
+    landing: 'https://www.civilservicejobs.service.gov.uk/csr/index.cgi',
+  },
+  {
+    id: 'mi5',
+    name: 'MI5 Careers (UK)',
+    countries: [],
+    sector: GOVERNMENT_SECURITY,
+    landing: 'https://www.mi5.gov.uk/careers',
+  },
+  {
+    id: 'sis',
+    name: 'SIS Careers (UK)',
+    countries: [],
+    sector: GOVERNMENT_SECURITY,
+    landing: 'https://www.sis.gov.uk/careers',
+  },
+  {
+    id: 'mossad',
+    name: 'Mossad Careers (Israel)',
+    countries: [],
+    sector: GOVERNMENT_SECURITY,
+    landing: 'https://www.mossad.gov.il/jobs-lobby',
+  },
+  {
+    id: 'four-seasons',
+    name: 'Four Seasons Careers',
+    countries: [],
+    sector: HOTELS,
+    search: (q) =>
+      withParams('https://careers.fourseasons.com/us/en/search-results', { keywords: q }),
+    landing: 'https://careers.fourseasons.com/us/en/search-results',
+  },
+  {
+    id: 'dsv',
+    name: 'DSV Careers',
+    countries: [],
+    sector: FREIGHT,
+    search: (q) => withParams('https://jobs.dsv.com/search/', { q }),
+    landing: 'https://jobs.dsv.com/search/',
+  },
+];
+
+/** Most sector boards offered for one search. */
+const MAX_SECTOR_LINKS = 2;
 
 /**
  * The registry. Local boards come before the global ones so a seeker sees
@@ -135,6 +293,7 @@ export const EXTERNAL_BOARDS: readonly ExternalBoard[] = [
       }),
     landing: 'https://www.linkedin.com/jobs/',
   },
+  ...SECTOR_BOARDS,
 ];
 
 /** A ready link: what the seeker sees and where it goes. */
@@ -163,7 +322,9 @@ export function clean(s: string | undefined): string {
 /**
  * Outbound links for a search. Only boards serving the given countries are
  * returned (global boards always), at most one link per board name, local
- * boards first. With no country nothing country-specific is guessed.
+ * boards first, then up to two sector boards the keyword names (a pilot
+ * search gets airline careers sites), then the global ones. With no country
+ * nothing country-specific is guessed.
  */
 export function boardLinks(query: LinkOutQuery, max = 6): BoardLink[] {
   const q = clean(query.q);
@@ -182,9 +343,19 @@ export function boardLinks(query: LinkOutQuery, max = 6): BoardLink[] {
 
   const out: BoardLink[] = [];
   const seen = new Set<string>();
-  const local = EXTERNAL_BOARDS.filter((b) => b.countries.some((c) => countries.includes(c)));
-  const global = EXTERNAL_BOARDS.filter((b) => b.countries.length === 0);
-  for (const b of [...local, ...global]) {
+  const general = EXTERNAL_BOARDS.filter((b) => !b.sector);
+  const local = general.filter((b) => b.countries.some((c) => countries.includes(c)));
+  const global = general.filter((b) => b.countries.length === 0);
+  // Sector boards follow the keyword, not the country (a nurse in Kenya
+  // may look at NHS Jobs); one with countries still needs one of them.
+  const sector = q
+    ? EXTERNAL_BOARDS.filter(
+        (b) =>
+          b.sector?.test(q) &&
+          (b.countries.length === 0 || b.countries.some((c) => countries.includes(c)))
+      ).slice(0, MAX_SECTOR_LINKS)
+    : [];
+  for (const b of [...local, ...sector, ...global]) {
     if (seen.has(b.name)) continue;
     seen.add(b.name);
     // Town only makes sense on a board for that one country.

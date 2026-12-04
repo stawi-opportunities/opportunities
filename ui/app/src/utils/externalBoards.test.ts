@@ -156,3 +156,53 @@ describe('countryFromPlace', () => {
     expect(countryFromPlace(place)).toBe(cc);
   });
 });
+
+describe('sector boards', () => {
+  const ids = (q: string, countries: string[] = ['KE']) =>
+    boardLinks({ q, countries }).map((l) => l.id);
+
+  it.each([
+    { q: 'cabin crew', want: 'emirates-group' },
+    { q: 'pilot', want: 'qatar-airways' },
+    { q: 'cruise ship waiter', want: 'allcruisejobs' },
+    { q: 'offshore driller', want: 'rigzone' },
+    { q: 'nurse', want: 'nhs-jobs' },
+    { q: 'teacher', want: 'tes' },
+    { q: 'police officer', want: 'un-careers' },
+    { q: 'intelligence officer', want: 'fbi' },
+    { q: 'hotel housekeeping', want: 'four-seasons' },
+    { q: 'freight forwarding', want: 'dsv' },
+  ])('$q offers $want', ({ q, want }) => {
+    expect(ids(q)).toContain(want);
+  });
+
+  it('follows the keyword, never a plain search', () => {
+    expect(ids('')).not.toContain('emirates-group');
+    expect(ids('driver')).toEqual(
+      expect.not.arrayContaining(['emirates-group', 'nhs-jobs', 'rigzone', 'fbi'])
+    );
+    expect(ids('security guard')).not.toContain('fbi');
+    expect(ids('business intelligence analyst')).not.toContain('cia');
+    expect(ids('cook')).not.toContain('four-seasons');
+  });
+
+  it('keeps local boards first and offers at most two sector boards', () => {
+    const got = ids('nurse', ['KE']);
+    expect(got[0]).toBe('brightermonday-ke');
+    const sector = got.filter((id) => EXTERNAL_BOARDS.find((b) => b.id === id)?.sector);
+    expect(sector.length).toBeLessThanOrEqual(2);
+    expect(ids('fbi special agent')).toContain('linkedin');
+  });
+
+  it('a sector board with countries needs one of them', () => {
+    expect(ids('nurse', ['ZA'])).toContain('mediclinic');
+    expect(ids('nurse', ['KE'])).not.toContain('mediclinic');
+  });
+
+  it('carries the keyword into a sector search', () => {
+    const href = boardLinks({ q: 'cabin crew', countries: ['KE'] }).find(
+      (l) => l.id === 'emirates-group'
+    )?.href;
+    expect(href).toBe('https://www.emiratesgroupcareers.com/search-and-apply/?keyword=cabin+crew');
+  });
+});
