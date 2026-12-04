@@ -170,6 +170,56 @@ describe('BillingPanel: paused monthly subscription', () => {
   });
 });
 
+describe('BillingPanel: cancelling a paused plan', () => {
+  const ENDED = '2026-12-20T00:00:00Z';
+  const paused = (onRestored = vi.fn()) => {
+    panel({
+      kind: 'subscription',
+      renews: false,
+      status: 'paused',
+      accessUntil: ENDED,
+      pausedSince: ENDED,
+      onRestored,
+    });
+    return onRestored;
+  };
+
+  it('asks first; keeping the plan changes nothing', () => {
+    paused();
+    fireEvent.click(screen.getByTestId('cancel-paused'));
+    const dialog = screen.getByRole('dialog', { name: 'Cancel your paused plan?' });
+    expect(dialog).toHaveTextContent("It ends now and you won't be charged.");
+    fireEvent.click(screen.getByRole('button', { name: 'Keep my plan' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(cancelSubscription).not.toHaveBeenCalled();
+  });
+
+  it('cancels now and refreshes the subscription when closed', async () => {
+    cancelSubscription.mockResolvedValue({ success: true, access_until: ENDED });
+    const onRestored = paused();
+    fireEvent.click(screen.getByTestId('cancel-paused'));
+    fireEvent.click(screen.getByTestId('confirm-cancel-paused'));
+    await waitFor(() =>
+      expect(screen.getByRole('dialog')).toHaveTextContent('Your plan is cancelled')
+    );
+    expect(cancelSubscription).toHaveBeenCalledWith({ reason: 'paused' });
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(onRestored).toHaveBeenCalledOnce();
+  });
+
+  it('a failed cancel says nothing changed and can be retried', async () => {
+    cancelSubscription.mockRejectedValueOnce(new Error('502'));
+    const onRestored = paused();
+    fireEvent.click(screen.getByTestId('cancel-paused'));
+    fireEvent.click(screen.getByTestId('confirm-cancel-paused'));
+    await waitFor(() =>
+      expect(screen.getByRole('dialog')).toHaveTextContent("We couldn't cancel your plan.")
+    );
+    expect(onRestored).not.toHaveBeenCalled();
+    expect(screen.getByTestId('confirm-cancel-paused')).not.toBeDisabled();
+  });
+});
+
 describe('BillingPanel: legacy one-month pass', () => {
   it.each([['pass' as const], [undefined]])(
     'kind %s keeps the pass copy, "Buy next month" and "Stop reminders"',

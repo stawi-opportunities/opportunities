@@ -288,6 +288,14 @@ export interface Strings {
   'dash.renewFailed': string;
   'dash.renewConfirming': string;
   'dash.renewDone': string;
+  'pausedCancel.button': string;
+  'pausedCancel.title': string;
+  'pausedCancel.body': string;
+  'pausedCancel.keep': string;
+  'pausedCancel.confirm': string;
+  'pausedCancel.success': string;
+  'pausedCancel.successBody': string;
+  'pausedCancel.error': string;
   'dash.perMonthRenewing': string;
   'dash.buyNextMonth': string;
   'dash.changePlanOrCancel': string;
@@ -1054,6 +1062,15 @@ const en: Strings = {
   'dash.renewFailed': "We couldn't open the payment. You have not been charged.",
   'dash.renewConfirming': 'Your payment is being confirmed. Your plan is back in a moment.',
   'dash.renewDone': 'Your plan is active again.',
+  'pausedCancel.button': 'Cancel plan',
+  'pausedCancel.title': 'Cancel your paused plan?',
+  'pausedCancel.body': "It ends now and you won't be charged. You can subscribe again any time.",
+  'pausedCancel.keep': 'Keep my plan',
+  'pausedCancel.confirm': 'Cancel plan',
+  'pausedCancel.success': 'Your plan is cancelled',
+  'pausedCancel.successBody':
+    "You won't be charged. You are on the free plan, and you can subscribe again any time.",
+  'pausedCancel.error': "We couldn't cancel your plan. Nothing has changed; try again shortly.",
   'dash.perMonthRenewing': 'a month',
   'dash.buyNextMonth': 'Buy next month',
   'dash.changePlanOrCancel': 'Change plan or cancel →',

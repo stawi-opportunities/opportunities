@@ -9,6 +9,7 @@ import type { StringKey } from '@/i18n/strings';
 import { passDate, renewalOpen } from '@/utils/pass';
 import type { RenewState } from '@/hooks/useRenewLink';
 import { usePausedRenewal } from '@/hooks/usePausedRenewal';
+import { PausedCancelAction } from './PausedCancelAction';
 import type { MeSubscription, SubscriptionKind } from '@/api/profile';
 import { isPausedSubscriptionStatus } from '@/utils/userStage';
 
@@ -19,7 +20,7 @@ import { isPausedSubscriptionStatus } from '@/utils/userStage';
  * never renews: it offers the next month in its last week and "Stop
  * reminders". A paused subscription (its month ended without a renewal)
  * says so and offers "Renew", which pays the outstanding renewal and
- * brings the plan back at once.
+ * brings the plan back at once, and "Cancel plan", which ends it now.
  */
 export function BillingPanel({
   plan,
@@ -55,7 +56,7 @@ export function BillingPanel({
   status?: MeSubscription['status'];
   renewState?: RenewState;
   onRenew: (plan: PlanId) => void;
-  /** A paused plan was renewed (or ended) without leaving the page: refetch it. */
+  /** A paused plan was renewed, cancelled or ended without leaving the page: refetch it. */
   onRestored?: () => void;
   onOpenPlanChange: () => void;
   onOpenCancel: () => void;
@@ -141,6 +142,7 @@ export function BillingPanel({
             >
               {renewing ? t('dash.renewOpening') : t('dash.renewNow')}
             </Button>
+            <PausedCancelAction onCancelled={onRestored} />
           </div>
         </Panel>
 
