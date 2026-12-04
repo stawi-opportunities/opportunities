@@ -54,6 +54,11 @@ type Client struct {
 	// robots, when set, refuses URLs the host's robots.txt disallows for
 	// userAgent (RespectRobots).
 	robots *robots.Cache
+	// secrets holds the API credentials recipes may name by reference
+	// (credentials.go); usajobsContact is the email registered with the
+	// USAJOBS key (WithUSAJobs).
+	secrets        map[string]string
+	usajobsContact string
 }
 
 // RespectRobots makes every request check the host's robots.txt for the
@@ -220,11 +225,19 @@ func (c *Client) Post(ctx context.Context, url string, body []byte, headers map[
 }
 
 func (c *Client) send(ctx context.Context, method, url string, reqBody []byte, headers map[string]string) ([]byte, int, error) {
+	// Credentials first: a request naming one that is not configured, or
+	// that is bound to another host, is never sent (not even robots.txt).
+	headers, err := c.resolveSecrets(url, headers)
+	if err != nil {
+		return nil, 0, fmt.Errorf("%s: %w", url, err)
+	}
 	if err := checkTerms(url); err != nil {
 		return nil, 0, err
 	}
-	if err := c.checkRobots(ctx, url); err != nil {
-		return nil, 0, err
+	if !c.usajobsAuthorized(url, headers) {
+		if err := c.checkRobots(ctx, url); err != nil {
+			return nil, 0, err
+		}
 	}
 	// Bound the whole retry sequence. If the caller already set a
 	// deadline we respect it; otherwise impose overallBudget so the
@@ -339,6 +352,11 @@ func (c *Client) doRequest(ctx context.Context, method, url string, reqBody []by
 	}
 
 	c.applyHeaders(req, headers)
+	if c.usajobsAuthorized(url, headers) {
+		// USAJOBS requires the email registered with the key as the
+		// User-Agent of an authorised Search API request (WithUSAJobs).
+		req.Header.Set("User-Agent", c.usajobsContact)
+	}
 
 	resp, err := c.http.Do(req)
 	if err != nil {
@@ -347,7 +365,7 @@ func (c *Client) doRequest(ctx context.Context, method, url string, reqBody []by
 	defer func() { _ = resp.Body.Close() }()
 	// Whatever doer is used: a robots-exempt request answered from
 	// somewhere the exemption does not cover is not used.
-	if robotsExempt(url) && resp.Request != nil && resp.Request.URL != nil && !robotsExempt(resp.Request.URL.String()) {
+	if exemptURL(url) && resp.Request != nil && resp.Request.URL != nil && !exemptURL(resp.Request.URL.String()) {
 		return nil, resp.StatusCode, resp.Header, fmt.Errorf("%s: %w", url, ErrExemptRedirect)
 	}
 

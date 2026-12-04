@@ -7,7 +7,11 @@ import (
 
 // robotsExempt reports whether a URL is exempt from the robots.txt gate.
 //
-// There is exactly one exemption: ReliefWeb's official jobs API, by the
+// There are two exemptions. One is by URL alone and is this function. The
+// other is the USAJOBS Search API, and only for a request that carries the
+// configured USAJOBS key (Client.usajobsAuthorized, credentials.go).
+//
+// This one is ReliefWeb's official jobs API, by the
 // owner's explicit decision ("Allow ReliefWeb's API by exception"). It is
 // ReliefWeb's documented, registered interface for programmatic access:
 // requests identify with an appname ReliefWeb approved for us ("stawicv"),
@@ -48,3 +52,11 @@ const (
 	reliefWebJobsPath = "/v2/jobs"
 	reliefWebAppName  = "stawicv"
 )
+
+// exemptURL reports whether rawURL is one a robots.txt exemption can cover
+// (ReliefWeb's jobs API with its appname, or the USAJOBS Search API): a
+// redirect from such a URL to any other is refused, so an exemption never
+// carries a request (or the credential it holds) past robots.txt.
+func exemptURL(rawURL string) bool {
+	return robotsExempt(rawURL) || usajobsSearchEndpoint(rawURL)
+}

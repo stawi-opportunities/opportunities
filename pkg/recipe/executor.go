@@ -334,6 +334,12 @@ func (e *Executor) apiBody(page int) []byte {
 func (e *Executor) apiPage(ctx context.Context, src domain.Source, pageURL, tenant string, body []byte) (items []domain.ExternalOpportunity, raw []byte, status int, root any, err error) {
 	e.pageRecords = 0
 	raw, status, err = e.fetchAPI(ctx, pageURL, body)
+	if errors.Is(err, httpx.ErrCredentialMissing) {
+		// The recipe names an API key the crawler is not configured with
+		// (nothing was requested): the source waits for it like a key the
+		// provider has not approved yet.
+		return nil, raw, status, nil, fmt.Errorf("%w: %w", ErrAuthorizationPending, err)
+	}
 	if err != nil {
 		return nil, raw, status, nil, err
 	}

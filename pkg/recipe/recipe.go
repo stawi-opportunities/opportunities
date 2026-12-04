@@ -15,6 +15,7 @@ import (
 	"github.com/andybalholm/cascadia"
 	"github.com/antchfx/xpath"
 
+	"github.com/stawi-opportunities/opportunities/pkg/connectors/httpx"
 	"github.com/stawi-opportunities/opportunities/pkg/robots"
 )
 
@@ -145,7 +146,10 @@ type ListRule struct {
 	// Headers are custom request headers applied to every fetch (list + detail
 	// pages). Needed by APIs that gate on an auth/JWT/app-id header (e.g.
 	// ethiojobs' x-custom-header). Sent verbatim; the production HTTP fetcher
-	// forwards them, test fetchers ignore them.
+	// forwards them, test fetchers ignore them. A value "{{secret:<name>}}"
+	// names a credential the crawler holds in its own configuration (the
+	// USAJOBS key); the HTTP client fills it in for that credential's host
+	// only (httpx credentials.go), so the recipe never holds the secret.
 	Headers      map[string]string `json:"headers,omitempty"`
 	ItemsPath    string            `json:"items_path,omitempty"`
 	ItemSelector string            `json:"item_selector,omitempty"`
@@ -449,10 +453,15 @@ func (r *Recipe) Validate() error {
 		}
 	}
 
-	for h := range r.List.Headers {
+	for h, v := range r.List.Headers {
 		// The crawler identifies itself; a recipe cannot disguise it.
 		if n := strings.ToLower(strings.TrimSpace(h)); n == "user-agent" || strings.HasPrefix(n, "sec-") {
 			errs = append(errs, fmt.Errorf("list.headers: %q may not be set by a recipe (the crawler's identity is fixed)", h))
+		}
+		// A credential is named, never held: "{{secret:<known name>}}"
+		// exactly, resolved by the HTTP client for its own host only.
+		if _, _, err := httpx.SecretRef(v); err != nil {
+			errs = append(errs, fmt.Errorf("list.headers[%q]: %w", h, err))
 		}
 	}
 

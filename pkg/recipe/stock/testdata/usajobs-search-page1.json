@@ -1,0 +1,343 @@
+{
+ "LanguageCode": "EN",
+ "SearchParameters": {},
+ "SearchResult": {
+  "SearchResultCount": 3,
+  "SearchResultCountAll": 5,
+  "SearchResultItems": [
+   {
+    "MatchedObjectId": "829514600",
+    "MatchedObjectDescriptor": {
+     "PositionID": "FBI-SA-2026-0001",
+     "PositionTitle": "Special Agent - Patent Law",
+     "PositionURI": "https://www.usajobs.gov/job/829514600",
+     "ApplyURI": [
+      "https://www.usajobs.gov:443/job/829514600/apply?PostingChannelID=RESTAPI"
+     ],
+     "PositionLocationDisplay": "Multiple Locations",
+     "PositionLocation": [
+      {
+       "LocationName": "Washington, District of Columbia",
+       "CountryCode": "United States",
+       "CountrySubDivisionCode": "District of Columbia",
+       "CityName": "Washington, District of Columbia",
+       "Longitude": -77.03,
+       "Latitude": 38.89
+      },
+      {
+       "LocationName": "New York, New York",
+       "CountryCode": "United States",
+       "CountrySubDivisionCode": "New York",
+       "CityName": "New York, New York",
+       "Longitude": -74.0,
+       "Latitude": 40.7
+      }
+     ],
+     "OrganizationName": "Federal Bureau of Investigation",
+     "DepartmentName": "Department of Justice",
+     "JobCategory": [
+      {
+       "Name": "Criminal Investigation",
+       "Code": "1811"
+      }
+     ],
+     "JobGrade": [
+      {
+       "Code": "GS"
+      }
+     ],
+     "PositionSchedule": [
+      {
+       "Name": "Full-time",
+       "Code": "1"
+      }
+     ],
+     "PositionOfferingType": [
+      {
+       "Name": "Permanent",
+       "Code": "15317"
+      }
+     ],
+     "QualificationSummary": "Applicants must be between 23 and 36 years old, hold a bachelor's degree, and pass the FBI Physical Fitness Test.",
+     "PositionRemuneration": [
+      {
+       "MinimumRange": "99461.0",
+       "MaximumRange": "176300.0",
+       "RateIntervalCode": "PA",
+       "Description": "Per Year"
+      }
+     ],
+     "PositionStartDate": "2026-11-20T00:00:00.0000",
+     "PositionEndDate": "2026-12-19T23:59:59.9970",
+     "PublicationStartDate": "2026-11-20T00:00:00.0000",
+     "ApplicationCloseDate": "2026-12-19T23:59:59.9970",
+     "PositionFormattedDescription": [
+      {
+       "Content": "The FBI is hiring Special Agents with patent law experience to investigate violations of federal law, including intellec",
+       "Label": "Dynamic Teaser",
+       "LabelDescription": "Hit highlighting for keyword searches."
+      }
+     ],
+     "UserArea": {
+      "Details": {
+       "JobSummary": "The FBI is hiring Special Agents with patent law experience to investigate violations of federal law, including intellectual property theft and economic espionage.",
+       "WhoMayApply": {
+        "Name": "United States Citizens",
+        "Code": ""
+       },
+       "LowGrade": "07",
+       "HighGrade": "09",
+       "SubAgencyName": "Federal Bureau of Investigation",
+       "OrganizationCodes": "",
+       "MajorDuties": [
+        "Conduct patrols and respond to incidents.",
+        "Prepare reports."
+       ],
+       "KeyRequirements": [
+        "U.S. Citizenship required.",
+        "Must pass a background investigation."
+       ],
+       "Education": "",
+       "Requirements": "",
+       "Evaluations": "",
+       "HowToApply": "Apply online at USAJOBS.",
+       "WhatToExpectNext": "",
+       "RequiredDocuments": "",
+       "Benefits": "",
+       "BenefitsUrl": "",
+       "OtherInformation": "",
+       "RemoteIndicator": false,
+       "TeleworkEligible": false,
+       "SecurityClearance": "Top Secret",
+       "AgencyMarketingStatement": "",
+       "TravelCode": "1",
+       "DrugTestRequired": "True",
+       "PositionSensitivitiy": "",
+       "TotalOpenings": "Many"
+      },
+      "IsRadialSearch": false
+     }
+    },
+    "RelevanceRank": 0
+   },
+   {
+    "MatchedObjectId": "830114200",
+    "MatchedObjectDescriptor": {
+     "PositionID": "DOS-DS-2026-0042",
+     "PositionTitle": "Security Protective Specialist",
+     "PositionURI": "https://www.usajobs.gov/job/830114200",
+     "ApplyURI": [
+      "https://www.usajobs.gov:443/job/830114200/apply?PostingChannelID=RESTAPI"
+     ],
+     "PositionLocationDisplay": "Nairobi, Kenya",
+     "PositionLocation": [
+      {
+       "LocationName": "Nairobi, Kenya",
+       "CountryCode": "Kenya",
+       "CountrySubDivisionCode": "",
+       "CityName": "Nairobi, Kenya",
+       "Longitude": 36.82,
+       "Latitude": -1.29
+      }
+     ],
+     "OrganizationName": "Bureau of Diplomatic Security",
+     "DepartmentName": "Department of State",
+     "JobCategory": [
+      {
+       "Name": "Security Administration",
+       "Code": "0080"
+      }
+     ],
+     "JobGrade": [
+      {
+       "Code": "GS"
+      }
+     ],
+     "PositionSchedule": [
+      {
+       "Name": "Full-time",
+       "Code": "1"
+      }
+     ],
+     "PositionOfferingType": [
+      {
+       "Name": "Term",
+       "Code": "15317"
+      }
+     ],
+     "QualificationSummary": "One year of specialized experience in protective security operations.",
+     "PositionRemuneration": [
+      {
+       "MinimumRange": "84624.0",
+       "MaximumRange": "110000.0",
+       "RateIntervalCode": "PA",
+       "Description": "Per Year"
+      }
+     ],
+     "PositionStartDate": "2026-11-28T00:00:00Z",
+     "PositionEndDate": "2027-01-05T23:59:59Z",
+     "PublicationStartDate": "2026-11-28T00:00:00Z",
+     "ApplicationCloseDate": "2027-01-05T23:59:59Z",
+     "PositionFormattedDescription": [
+      {
+       "Content": "Security Protective Specialists plan and carry out protective security for U.S. diplomats at high-threat overseas posts,",
+       "Label": "Dynamic Teaser",
+       "LabelDescription": "Hit highlighting for keyword searches."
+      }
+     ],
+     "UserArea": {
+      "Details": {
+       "JobSummary": "Security Protective Specialists plan and carry out protective security for U.S. diplomats at high-threat overseas posts, including the U.S. Embassy in Nairobi.",
+       "WhoMayApply": {
+        "Name": "United States Citizens",
+        "Code": ""
+       },
+       "LowGrade": "07",
+       "HighGrade": "09",
+       "SubAgencyName": "Bureau of Diplomatic Security",
+       "OrganizationCodes": "",
+       "MajorDuties": [
+        "Conduct patrols and respond to incidents.",
+        "Prepare reports."
+       ],
+       "KeyRequirements": [
+        "U.S. Citizenship required.",
+        "Must pass a background investigation."
+       ],
+       "Education": "",
+       "Requirements": "",
+       "Evaluations": "",
+       "HowToApply": "Apply online at USAJOBS.",
+       "WhatToExpectNext": "",
+       "RequiredDocuments": "",
+       "Benefits": "",
+       "BenefitsUrl": "",
+       "OtherInformation": "",
+       "RemoteIndicator": false,
+       "TeleworkEligible": false,
+       "SecurityClearance": "Secret",
+       "AgencyMarketingStatement": "",
+       "TravelCode": "1",
+       "DrugTestRequired": "True",
+       "PositionSensitivitiy": "",
+       "TotalOpenings": "Many"
+      },
+      "IsRadialSearch": false
+     }
+    },
+    "RelevanceRank": 0
+   },
+   {
+    "MatchedObjectId": "829900300",
+    "MatchedObjectDescriptor": {
+     "PositionID": "TSA-2026-HCF-0917",
+     "PositionTitle": "Transportation Security Officer",
+     "PositionURI": "https://www.usajobs.gov/job/829900300",
+     "ApplyURI": [
+      "https://www.usajobs.gov:443/job/829900300/apply?PostingChannelID=RESTAPI"
+     ],
+     "PositionLocationDisplay": "Honolulu, Hawaii",
+     "PositionLocation": [
+      {
+       "LocationName": "Honolulu, Hawaii",
+       "CountryCode": "United States",
+       "CountrySubDivisionCode": "Hawaii",
+       "CityName": "Honolulu, Hawaii",
+       "Longitude": -157.86,
+       "Latitude": 21.31
+      }
+     ],
+     "OrganizationName": "Transportation Security Administration",
+     "DepartmentName": "Department of Homeland Security",
+     "JobCategory": [
+      {
+       "Name": "Compliance Inspection And Support",
+       "Code": "1802"
+      }
+     ],
+     "JobGrade": [
+      {
+       "Code": "GS"
+      }
+     ],
+     "PositionSchedule": [
+      {
+       "Name": "Multiple Schedules",
+       "Code": "1"
+      }
+     ],
+     "PositionOfferingType": [
+      {
+       "Name": "Permanent",
+       "Code": "15317"
+      }
+     ],
+     "QualificationSummary": "Applicants must be U.S. citizens, at least 18 years old, and hold a high school diploma or GED or one year of security or aviation screening experience.",
+     "PositionRemuneration": [
+      {
+       "MinimumRange": "20.32",
+       "MaximumRange": "29.16",
+       "RateIntervalCode": "PH",
+       "Description": "Per Hour"
+      }
+     ],
+     "PositionStartDate": "2026-11-25T00:00:00.0000",
+     "PositionEndDate": "2026-12-08T23:59:59.9970",
+     "PublicationStartDate": "2026-11-25T00:00:00.0000",
+     "ApplicationCloseDate": "2026-12-08T23:59:59.9970",
+     "PositionFormattedDescription": [
+      {
+       "Content": "Transportation Security Officers screen passengers and baggage at airport checkpoints to keep travelers safe. No experie",
+       "Label": "Dynamic Teaser",
+       "LabelDescription": "Hit highlighting for keyword searches."
+      }
+     ],
+     "UserArea": {
+      "Details": {
+       "JobSummary": "Transportation Security Officers screen passengers and baggage at airport checkpoints to keep travelers safe. No experience is required; training is provided.",
+       "WhoMayApply": {
+        "Name": "United States Citizens",
+        "Code": ""
+       },
+       "LowGrade": "07",
+       "HighGrade": "09",
+       "SubAgencyName": "Transportation Security Administration",
+       "OrganizationCodes": "",
+       "MajorDuties": [
+        "Conduct patrols and respond to incidents.",
+        "Prepare reports."
+       ],
+       "KeyRequirements": [
+        "U.S. Citizenship required.",
+        "Must pass a background investigation."
+       ],
+       "Education": "",
+       "Requirements": "",
+       "Evaluations": "",
+       "HowToApply": "Apply online at USAJOBS.",
+       "WhatToExpectNext": "",
+       "RequiredDocuments": "",
+       "Benefits": "",
+       "BenefitsUrl": "",
+       "OtherInformation": "",
+       "RemoteIndicator": false,
+       "TeleworkEligible": false,
+       "SecurityClearance": "Not Applicable",
+       "AgencyMarketingStatement": "",
+       "TravelCode": "1",
+       "DrugTestRequired": "True",
+       "PositionSensitivitiy": "",
+       "TotalOpenings": "Many"
+      },
+      "IsRadialSearch": false
+     }
+    },
+    "RelevanceRank": 0
+   }
+  ],
+  "UserArea": {
+   "NumberOfPages": "2",
+   "IsRadialSearch": false
+  }
+ }
+}

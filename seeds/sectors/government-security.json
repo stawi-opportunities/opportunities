@@ -1,0 +1,41 @@
+[
+  {
+    "source_type": "api",
+    "base_url": "https://data.usajobs.gov/api/search?JobCategoryCode=0025%3B0080%3B0081%3B0083%3B0085%3B0086%3B0132%3B1801%3B1802%3B1811%3B1895",
+    "name": "USAJOBS: security, law enforcement and intelligence",
+    "country": "",
+    "language": "en",
+    "region": "global",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": ["job"],
+    "recipe": "usajobs-search",
+    "status": "paused"
+  },
+  {
+    "source_type": "api",
+    "base_url": "https://data.usajobs.gov/api/search?JobCategoryCode=1825%3B2152%3B2181%3B8852",
+    "name": "USAJOBS: aviation",
+    "country": "",
+    "language": "en",
+    "region": "global",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": ["job"],
+    "recipe": "usajobs-search",
+    "status": "paused"
+  },
+  {
+    "source_type": "api",
+    "base_url": "https://data.usajobs.gov/api/search?JobCategoryCode=1701%3B1710",
+    "name": "USAJOBS: education (teachers, incl. overseas DoD schools)",
+    "country": "",
+    "language": "en",
+    "region": "global",
+    "crawl_interval_sec": 43200,
+    "priority": "low",
+    "kinds": ["job"],
+    "recipe": "usajobs-search",
+    "status": "paused"
+  }
+]
