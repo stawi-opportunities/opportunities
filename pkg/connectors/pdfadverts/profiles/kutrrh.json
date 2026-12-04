@@ -1,0 +1,49 @@
+{
+  "id": "kutrrh",
+  "base_url": "https://www.kutrrh.go.ke/careers/",
+  "employer": "Kenyatta University Teaching, Referral and Research Hospital",
+  "country": "KE",
+  "time_zone": "Africa/Nairobi",
+  "location": "Nairobi",
+  "industry": "Healthcare",
+  "delay_ms": 5000,
+  "discover": [
+    {
+      "link_pattern": "^https://(?:www\\.)?kutrrh\\.go\\.ke/wp-content/uploads/\\d{4}/\\d{2}/[^/?#]*(?i:advert|position|vacanc|job)[^/?#]*\\.pdf$",
+      "exclude": "(?i)form|shortlist|interview|successful|results|tender|policy",
+      "max": 3
+    }
+  ],
+  "max_pages": 60,
+  "layout": "rows",
+  "drop_lines": [
+    "^\\s*Page \\d+ of \\d+\\s*$",
+    "^\\s*(?:st|nd|rd|th)\\s*$",
+    "^\\s*\\d{1,3}\\s*$"
+  ],
+  "tail": "(?mi)^\\s*HOW TO APPLY\\b",
+  "post": {
+    "pattern": "(?m)^[ \\t]*(?P<number>\\d{1,2})[ \\t]*[.)][ \\t]*Position[ \\t]*:[ \\t]*(?P<heading>[A-Z])",
+    "title_cut": "(?i)\\s*;?\\s*\\[\\s*REF\\b",
+    "positions": "(?i)\\]\\s*(\\d{1,3})\\s*POSTS?\\b",
+    "reference": "(?i)\\[\\s*REF\\s*No\\s*:?\\s*([A-Z]/[A-Z]+/\\d{1,3}/\\d{4})\\s*\\]",
+    "contract": "(?i)\\bcontract\\b"
+  },
+  "labels": [
+    {
+      "field": "purpose",
+      "pattern": "(?mi)^[ \\t]*Job Purpose\\b:?"
+    },
+    {
+      "field": "duties",
+      "pattern": "(?mi)^[ \\t]*Duties and Responsibilities\\b:?"
+    },
+    {
+      "field": "requirements",
+      "pattern": "(?mi)^[ \\t]*(?:Qualifications\\s*(?:&|and)\\s*Requirements|Core Competencies)\\b:?"
+    }
+  ],
+  "closing_date": "(?i)not later than\\s+((?:[A-Za-z]+day,?\\s+)?\\d{1,2}(?:st|nd|rd|th)?\\s+[A-Za-z]+,?\\s+\\d{4})",
+  "advert_ref": "\\[\\s*REF\\s*No\\s*:?\\s*([A-Z])/([A-Z]+)/(\\d{1,3})/(\\d{4})\\s*\\]",
+  "preserve_lines": true
+}

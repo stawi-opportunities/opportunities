@@ -20,12 +20,20 @@ var ErrTermsForbidden = errors.New("site terms forbid automated collection")
 // their listings (Fuzu, ZoomTanzania, Great Uganda Jobs, Job in Rwanda,
 // Ethiojobs, GeezJobs; owner's list, 2026-11-30), and The Ugandan
 // Jobline, whose terms say its content "may not be copied or reused
-// without permission" (read 2026-12-02): every domain of the brand, in
-// every country.
+// without permission" (read 2026-12-02), and the health and education
+// employers and boards read 2026-12-04: Nord Anglia Education (content
+// "may not be copied, reproduced, republished … without our express,
+// advance, written consent"), Inspired Education (no reuse or "second or
+// subsequent publications" for public or commercial purposes), Mediclinic
+// (information for "personal and non-commercial use" only, not to be made
+// available to third parties), Teach Away (users shall not "harvest,
+// collect" its materials) and Schrole (no "bots, site scraping or screen
+// scraping"): every domain of the brand, in every country.
 var termsForbiddenBrands = []string{
 	"jobberman", "brightermonday", "linkedin", "indeed", "oneacrefund",
 	"fuzu", "zoomtanzania", "greatugandajobs", "jobinrwanda", "ethiojobs", "geezjobs",
 	"theugandanjobline",
+	"nordanglia", "nordangliaeducation", "inspirededu", "mediclinic", "teachaway", "schrole",
 }
 
 // TermsForbidden reports whether rawURL (or a bare host) belongs to a board

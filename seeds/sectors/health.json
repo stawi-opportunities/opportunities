@@ -1,0 +1,77 @@
+[
+  {
+    "source_type": "pdf_adverts",
+    "base_url": "https://www.kutrrh.go.ke/careers/",
+    "name": "Kenyatta University Teaching, Referral and Research Hospital",
+    "country": "KE",
+    "language": "en",
+    "region": "east_africa",
+    "crawl_interval_sec": 86400,
+    "priority": "normal",
+    "kinds": ["job"],
+    "status": "active"
+  },
+  {
+    "source_type": "oracle_orc",
+    "base_url": "https://eiby.fa.em2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1",
+    "name": "NMC Healthcare",
+    "country": "AE",
+    "language": "en",
+    "region": "mena",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": ["job"],
+    "status": "active"
+  },
+  {
+    "source_type": "oracle_orc",
+    "base_url": "https://hcdtgccprod-iayeqy.fa.ocs.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX",
+    "name": "Aster DM Healthcare (GCC)",
+    "country": "",
+    "language": "en",
+    "region": "mena",
+    "crawl_interval_sec": 86400,
+    "priority": "normal",
+    "kinds": ["job"],
+    "status": "active"
+  },
+  {
+    "source_type": "generic_html",
+    "base_url": "https://livinggoods.applytojob.com",
+    "name": "Living Goods",
+    "country": "",
+    "language": "en",
+    "region": "east_africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": ["job"],
+    "recipe": "jazzhr-board",
+    "status": "active"
+  },
+  {
+    "source_type": "generic_html",
+    "base_url": "https://lastmilehealth.applytojob.com",
+    "name": "Last Mile Health",
+    "country": "",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": ["job"],
+    "recipe": "jazzhr-board",
+    "status": "active"
+  },
+  {
+    "source_type": "sitemap",
+    "base_url": "https://careers.icrc.org",
+    "name": "International Committee of the Red Cross (ICRC)",
+    "country": "",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": ["job"],
+    "recipe": "successfactors-sitemap",
+    "status": "paused"
+  }
+]

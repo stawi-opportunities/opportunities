@@ -42,6 +42,8 @@ const (
 	meruPage     = "https://meru.go.ke/resource/2203-external-job-advertisement-in-meru-county-public-service-board"
 	meruAdvert   = "https://meru.go.ke/assets/file/ed86b155-external-job-advertisement-in-meru-c.pdf"
 	knhAdvertPDF = "https://knh.or.ke/wp-content/uploads/2026/08/READVERTISEMENT-MEDICAL-SPECIALISTS-INDENT-July-2026.pdf"
+	kutrrhIndex  = "https://www.kutrrh.go.ke/careers/"
+	kutrrhAdvert = "https://www.kutrrh.go.ke/wp-content/uploads/2026/11/Job-Person-Specifications-for-Advertised-Empannelled-positions-Nov-2026.pdf"
 )
 
 type response struct {
@@ -126,6 +128,8 @@ func (s *ConnectorSuite) SetupTest() {
 		meruIndex:    ok("meru-jobs-vacancies.html"),
 		meruPage:     ok("meru-resource-2203.html"),
 		meruAdvert:   ok("meru-mcpsb-07-2026.pdf"),
+		kutrrhIndex:  ok("kutrrh-careers.html"),
+		kutrrhAdvert: ok("kutrrh-empanelled-specialists-2026-11.pdf"),
 	}}
 }
 
@@ -488,6 +492,30 @@ func (s *ConnectorSuite) TestCrawl_MeruFollowsAdvertPagesToTheirEmbeddedPDF() {
 	}
 	s.Len(p.jobs, 8)
 	s.Equal("meru-cpsb:MCPSB-07-2026:01", p.jobs[0].ExternalID)
+}
+
+// KUTRRH's careers page links the advert's job and person specifications;
+// the booking form and quality policy in the page's footer are not read.
+// After the closing date the same pass emits nothing.
+func (s *ConnectorSuite) TestCrawl_KUTRRHReadsTheAdvertOnly() {
+	ctx := context.Background()
+
+	open := drain(ctx, s.connector(time.Date(2026, 11, 20, 6, 0, 0, 0, time.UTC)).Crawl(ctx, source(kutrrhIndex)))
+	closed := drain(ctx, s.connector(time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)).Crawl(ctx, source(kutrrhIndex)))
+
+	s.Require().NoError(open.it.Err())
+	s.Require().NoError(closed.it.Err())
+	s.Equal(2, s.web.count(kutrrhAdvert))
+	for _, r := range s.web.requests {
+		s.NotContains(r, "Booking-Form")
+		s.NotContains(r, "Quality_Policy")
+	}
+	s.Require().Len(open.jobs, 5)
+	s.Equal("kutrrh:V-EMP-26-2026:1", open.jobs[0].ExternalID)
+	s.Equal("Rheumatologist", open.jobs[0].Title)
+	s.Equal("Kenyatta University Teaching, Referral and Research Hospital", open.jobs[0].IssuingEntity)
+	s.Equal(kutrrhAdvert+"#page=2", open.jobs[0].ApplyURL, "page 1 is the cover")
+	s.Empty(closed.jobs)
 }
 
 func TestSelectLinks_ReadsEmbeddedDocumentsAndBaseHref(t *testing.T) {

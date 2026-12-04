@@ -24,7 +24,9 @@
       "luno",
       "branch",
       "thunes",
-      "newglobesandbox"
+      "newglobesandbox",
+      "educate",
+      "teachforall"
     ],
     "location_filter": "africa",
     "location_filter_skip": [
@@ -37,7 +39,8 @@
       "alxafrica",
       "jumia",
       "moniepoint",
-      "ozow"
+      "ozow",
+      "educate"
     ],
     "pagination": {
       "mode": "none",

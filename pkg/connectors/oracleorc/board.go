@@ -59,6 +59,24 @@ func ParseBoard(baseURL string) (Board, error) {
 	return b, nil
 }
 
+// worldwideSites are the career sites crawled worldwide, every requisition
+// whatever its country, by host and site: employers whose jobs are open to
+// international applicants (owner's request of 2026-12-04 for sector
+// coverage worldwide: health workers recruited abroad). Every other site
+// keeps only the launch market (pkg/market). Gulf hospital groups:
+// NMC Healthcare (UAE; its CX_1001 site of UAE-national posts is not
+// seeded) and Aster DM Healthcare's GCC hospitals and clinics.
+var worldwideSites = map[string]bool{
+	"eiby.fa.em2.oraclecloud.com/CX_1":             true,
+	"hcdtgccprod-iayeqy.fa.ocs.oraclecloud.com/CX": true,
+}
+
+// Worldwide reports whether the site is crawled worldwide (worldwideSites)
+// rather than for the launch market only.
+func (b Board) Worldwide() bool {
+	return worldwideSites[strings.TrimPrefix(b.Origin, "https://")+"/"+b.Site]
+}
+
 const apiPrefix = "/hcmRestApi/resources/latest/"
 
 // ListURL is the requisition search for one page. The paging parameters sit

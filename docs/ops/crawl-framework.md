@@ -50,9 +50,10 @@ The crawler takes no shortcuts round a site's signals:
   the robots.txt and terms check it was added on.
 - **Terms.** Boards whose terms forbid automated collection are refused at
   the HTTP client for every caller (`pkg/crawlpolicy`: Jobberman,
-  BrighterMonday, LinkedIn and Indeed, every domain; and the Oracle
+  BrighterMonday, LinkedIn and Indeed, every domain, and the brands listed
+  under the boards below; and the Oracle
   Recruiting Cloud career sites of IOM, Save the Children, Mr Price,
-  Ecobank, Hilton and Marriott by host, UNDP, UN Women and UNFPA by host and site), and their
+  Ecobank, Hilton and Marriott by host, UNDP, UN Women, UNFPA and SEHA by host and site), and their
   seeds insert paused. The admin create, verify and dry-run paths and source
   discovery refuse them too (`sourceverify.IsBlockedURL`). On a host denied
   by site, the path is decoded and cleaned (`//`, `.` and `..`) before the
@@ -481,6 +482,40 @@ deny list, and callers (recipes, connectors) cannot set `User-Agent` or
   house helps and drivers for the Gulf, the kind of post scams use. A
   seed edit only reaches new environments; set it on the live row through
   the admin.
+- **Health and education sources** (2026-12-04; owner: "teachers, doctor &
+  nurses … all fair meaningful jobs", worldwide, Africa first). Rule for
+  sector boards (coordinator's decision, same day): employers whose jobs
+  are open to international applicants (Gulf hospital groups, NGOs,
+  international schools) are crawled worldwide when the board is modest
+  (under about 3,000 postings); national-only boards and anything larger
+  keep the Africa filter. robots.txt and terms read with the
+  opportunities-bot UA for every source below.
+
+  | Source | Engine | robots.txt | Terms | Verdict |
+  |---|---|---|---|---|
+  | KUTRRH (`kutrrh.go.ke/careers/`, KE) | `pdf_adverts` profile `kutrrh` | allow (wp-admin only) | none found | **Added** |
+  | NMC Healthcare (`eiby.fa.em2`, `CX_1`, UAE) | `oracle_orc`, worldwide | 404 (allow) | nmc.ae/en/terms: every section heading empty | **Added**; `CX_1001` (UAE nationals only) not seeded |
+  | Aster DM Healthcare GCC (`hcdtgccprod-iayeqy`, `CX`) | `oracle_orc`, worldwide | 404 (allow) | none found | **Added** (about 80% of its postings have no body and are refused by the accept gate) |
+  | Living Goods, Last Mile Health (JazzHR, `{tenant}.applytojob.com`) | `generic_html` + `jazzhr-board` | allow (`/cb` only) | livinggoods.org terms and JazzHR's customer terms silent; Last Mile Health has none | **Added** |
+  | Educate!, Teach For All (Greenhouse) | `greenhouse-africa` tenants (Africa filter; Educate! keeps unknown places) | allow | none found | **Added** |
+  | ICRC (`careers.icrc.org`, SuccessFactors) | `successfactors-sitemap`, worldwide | allow | icrc.org/en/copyright-and-terms-use: "Commercial use or publication of all or part of documents, photos … is strictly prohibited without prior express authorization" | **Paused**: owner to decide whether job adverts are "documents" |
+  | SEHA (`fa-eutv-saasfaprod1`, `CX_1`) | - | 404 | seha.ae/terms-conditions: "Unauthorized reproduction of the content … in any form (partial or full) is not permitted" | **Not added**: ORC deny list by site |
+  | Nord Anglia, Inspired Education (Brookhouse), Mediclinic, Teach Away, Schrole | - | allow | content "may not be copied, reproduced, republished"; no reuse or "second publications"; "personal and non-commercial use" only; no "harvest, collect"; no "bots, site scraping" | **Not added**: brand deny list |
+  | Netcare, Room to Read (Workday) | - | Cloudflare 429 challenge on the day | "personal, educational and/or non-commercial purposes only"; no reproduction "for commercial purposes" | **Not added** |
+  | NHS Jobs, Tes, Kenyatta University careers | - | allow | not to "copy, reproduce, distribute, republish"; no part "copied, posted … republished"; no "bots, scrapers" | **Not added**: link-out only (not on the brand list: `nhs` and `tes` would catch unrelated hosts) |
+  | WHO (Taleo), Amref, PSI, EGPAF (SmartRecruiters), AKDN (Brassring) | - | - | - | **Not added**: engine not supported or robots-closed |
+  | TSC Kenya, University of Nairobi, Strathmore, Makerere jobs, KUTRRH recruitment portal | - | no answer from this network | - | not added |
+  | Uganda Education Service Commission e-recruitment | - | robots.txt answers 500 (closed) | - | not added |
+  | KMTC jobs portal (`recruit.kmtc.ac.ke`) | - | http only | - | not added (newest advert July 2025) |
+
+  **JazzHR**: `/apply` lists every open job (an item per `li.list-group-item`),
+  each page with JobPosting JSON-LD. JazzHR prints `validThrough` as
+  `datePosted` plus 90 days on every job, a placeholder, so no deadline is
+  read; the country is the African country the town or page title names.
+  The one unpaginated list is never a complete pass.
+  **KUTRRH** posts one Word PDF per advert ("N. Position: Title; [REF No:
+  V/EMP/26/2026] 1 Post"), closing "not later than Monday, 30th November
+  2026"; the advert ref is the first post's reference.
 - **SAP SuccessFactors career sites** (`successfactors-sitemap`, and
   `successfactors-sitemap-africa` with the Africa filter for global
   employers): the site's own sitemap and the microdata on each job page
@@ -508,7 +543,8 @@ deny list, and callers (recipes, connectors) cannot set `User-Agent` or
   Khan University forbid reuse, WHO and FAO allow only non-commercial use,
   and Equity Bank's board answers the bot with an Incapsula challenge).
 - PDF adverts are crawled by the `pdf_adverts` engine (below): the DPSA
-  weekly circular, Kenyatta National Hospital, and the Nandi and Meru
+  weekly circular, Kenyatta National Hospital, Kenyatta University
+  Teaching, Referral and Research Hospital (KUTRRH), and the Nandi and Meru
   county public service boards; design notes in
   [pdf-adverts-design.md](./pdf-adverts-design.md).
 
@@ -543,7 +579,12 @@ lists only that location, server side). The host must be on
   ZA. Only requisitions located there (primary or secondary location; a
   pseudo-code such as UN's `U2` falls back to the country in the location
   text), or remote / home-based and naming Africa, a market country or a
-  market nationality ("Kenyan nationals"), are fetched and emitted. "Remote" comes from the workplace type or a location;
+  market nationality ("Kenyan nationals"), are fetched and emitted. A
+  career site on `worldwideSites` (`pkg/connectors/oracleorc/board.go`,
+  by host and site) is crawled worldwide instead: every requisition is
+  fetched whatever its country (employers who recruit internationally,
+  owner's request of 2026-12-04; NMC Healthcare and Aster DM Healthcare's
+  GCC hospitals). "Remote" comes from the workplace type or a location;
   a title saying "remote" or "homebased" counts only for a role with no
   concrete location, and such a role that names no market country is
   `location_unknown` (it may be an on-site role whose location is missing).
@@ -591,7 +632,7 @@ lists only that location, server side). The host must be on
   career-site page, a script-only page with no structured data.
 - **Terms.** Seed every employer whose terms do not clearly forbid it
   (the rule under Politeness and honesty). IOM, Save the
-  Children, UNDP, UN Women, UNFPA, Mr Price and Ecobank (and Hilton and Marriott, 2026-12-02) forbid commercial
+  Children, UNDP, UN Women, UNFPA, Mr Price and Ecobank (and Hilton and Marriott, 2026-12-02, and SEHA by site, 2026-12-04) forbid commercial
   reuse or robots (read 2026-11-30): they are on the `crawlpolicy` deny list
   (`ForbiddenOracleSites`), so the shared client refuses them at fetch time
   and the admin refuses to create or verify them; the seed guard test
