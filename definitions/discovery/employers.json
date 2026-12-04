@@ -135,11 +135,6 @@
     "country": "ET"
   },
   {
-    "host": "kaa.go.ke",
-    "name": "Kenya Airports Authority",
-    "country": "KE"
-  },
-  {
     "host": "rwandair.com",
     "name": "RwandAir",
     "country": "RW"
@@ -165,8 +160,8 @@
     "country": "TZ"
   },
   {
-    "host": "sgr.co.ke",
-    "name": "Kenya Railways SGR",
+    "host": "krc.co.ke",
+    "name": "Kenya Railways",
     "country": "KE"
   },
   {

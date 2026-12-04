@@ -117,8 +117,8 @@ func TestLoadEmployers(t *testing.T) {
 }
 
 // The curated employer list names each host once, as a bare lower-case
-// host, and none whose terms forbid crawling (discovery would skip it every
-// run).
+// host, and no job board or ATS (curated hosts skip the board filter) and
+// none whose terms forbid crawling (discovery would skip it every run).
 func TestCuratedEmployersAreDistinctCrawlableHosts(t *testing.T) {
 	raw, err := os.ReadFile("../../definitions/discovery/employers.json")
 	require.NoError(t, err)
@@ -135,6 +135,7 @@ func TestCuratedEmployersAreDistinctCrawlableHosts(t *testing.T) {
 		require.Falsef(t, strings.HasPrefix(r.Host, "www."), "%s: without www.", r.Host)
 		require.Falsef(t, seen[r.Host], "%s listed twice", r.Host)
 		require.Falsef(t, crawlpolicy.TermsForbidden("https://"+r.Host), "%s: terms forbid crawling", r.Host)
+		require.Falsef(t, isBoardHost(r.Host), "%s: a job board or ATS, not an employer", r.Host)
 		seen[r.Host] = true
 	}
 }
