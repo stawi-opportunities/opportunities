@@ -3,8 +3,8 @@
 {{/* Signed-in visitors go straight to their shortlist. */}}
 <div id="mount-home-redirect"></div>
 
-<section id="home-hero" class="block-inset block-brand mt-3" aria-labelledby="hero-h">
-  <div class="container-page grid gap-10 py-12 sm:py-16 lg:grid-cols-[1.25fr_1fr] lg:items-end lg:gap-16 lg:py-20">
+<section id="home-hero" class="block-inset block-brand mt-1.5" aria-labelledby="hero-h">
+  <div class="container-page grid gap-10 py-8 sm:py-10 lg:grid-cols-[1.25fr_1fr] lg:items-end lg:gap-16 lg:py-12">
     <div>
       <h1 id="hero-h" class="text-5xl text-white sm:text-6xl"><span class="tone-light tone-mint">Jobs that fit your CV,</span><br>without the search.</h1>
       <p class="mt-5 max-w-xl text-lg text-white sm:text-xl">{{ $brand.name }} gathers jobs from job boards and employers across Kenya, Nigeria, Ghana, Uganda, South Africa and beyond, removes the duplicates and closed adverts, and shows you the ones that fit.</p>
@@ -21,8 +21,21 @@
       <h2 id="countries-h" class="text-2xl text-inverse-on">Open jobs by country</h2>
       <div id="mount-home-countries" class="mt-1">
         <p class="text-sm text-inverse-on-2">Open jobs, checked every morning.</p>
-        <ul class="mt-5 grid gap-3.5" aria-hidden="true">
-          {{ range seq 5 }}<li class="grid min-h-[2.25rem] grid-cols-[6.5rem_minmax(0,1fr)_3.5rem] items-center gap-3"><span class="h-3.5 w-20 rounded bg-white/10"></span><span class="h-3 rounded-full bg-white/10"></span><span class="ml-auto h-3.5 w-8 rounded bg-white/10"></span></li>{{ end }}
+        <ul class="mt-5 grid gap-3.5">
+          {{- $hubs := slice
+            (dict "code" "ke" "name" "Kenya" "w" "100%")
+            (dict "code" "ng" "name" "Nigeria" "w" "82%")
+            (dict "code" "za" "name" "South Africa" "w" "74%")
+            (dict "code" "ug" "name" "Uganda" "w" "64%")
+            (dict "code" "gh" "name" "Ghana" "w" "42%")
+          -}}
+          {{- range $hubs }}
+          <li class="grid min-h-[2.25rem] grid-cols-[6.5rem_minmax(0,1fr)_3.5rem] items-center gap-3 text-sm">
+            <a href="/l/{{ .code }}/" class="truncate font-semibold text-inverse-on underline-offset-[3px] hover:underline">{{ .name }}</a>
+            <span class="h-3 rounded-full bg-white/10" aria-hidden="true"><span class="block h-full rounded-full bg-mint" style="width: {{ .w }}"></span></span>
+            <span class="text-right text-xs text-inverse-on-2">Explore</span>
+          </li>
+          {{- end }}
         </ul>
       </div>
     </aside>

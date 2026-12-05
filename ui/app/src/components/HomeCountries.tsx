@@ -1,12 +1,15 @@
-import { useQuery } from '@tanstack/react-query';
+﻿import { useQuery } from '@tanstack/react-query';
 import { searchJobs } from '@/api/search';
 import { countryName } from '@/utils/listing';
 
-/**
- * Home: open jobs by country (Shamba's country panel), from the search
- * facets. Each bar is the share of the busiest country. The static panel
- * reserves the same rows, so the counts arrive without moving anything.
- */
+const FEATURED_COUNTRIES = [
+  { code: 'ke', name: 'Kenya', width: '100%' },
+  { code: 'ng', name: 'Nigeria', width: '82%' },
+  { code: 'za', name: 'South Africa', width: '74%' },
+  { code: 'ug', name: 'Uganda', width: '64%' },
+  { code: 'gh', name: 'Ghana', width: '42%' },
+];
+
 export default function HomeCountries() {
   const q = useQuery({
     queryKey: ['home-countries'],
@@ -39,40 +42,52 @@ export default function HomeCountries() {
           ? `${total.toLocaleString()} open jobs, checked this morning.`
           : 'Open jobs, checked every morning.'}
       </p>
-      <ul className="mt-5 grid gap-3.5">
-        {(rows.length ? rows : Array.from({ length: 5 }, () => null)).map((r, i) => (
-          <li
-            key={r?.name ?? i}
-            className="grid min-h-[2.25rem] grid-cols-[6.5rem_minmax(0,1fr)_3.5rem] items-center gap-3 text-sm"
-          >
-            {r ? (
-              <>
-                <a
-                  href={r.code ? `/search/?country=${r.code}` : '/jobs/'}
-                  className="truncate font-semibold text-inverse-on underline-offset-[3px] hover:underline"
-                >
-                  {r.name}
-                </a>
-                <span className="h-3 rounded-full bg-white/10" aria-hidden="true">
-                  <span
-                    className="block h-full rounded-full bg-mint"
-                    style={{ width: `${Math.max(4, (r.count / max) * 100)}%` }}
-                  />
-                </span>
-                <span className="text-right tabular-nums text-inverse-on">
-                  {r.count.toLocaleString()}
-                </span>
-              </>
-            ) : (
-              <>
-                <span className="h-3.5 w-20 rounded bg-white/10" />
-                <span className="h-3 rounded-full bg-white/10" />
-                <span className="ml-auto h-3.5 w-8 rounded bg-white/10" />
-              </>
-            )}
-          </li>
-        ))}
-      </ul>
+      {rows.length > 0 ? (
+        <ul className="mt-5 grid gap-3.5">
+          {rows.map((r) => (
+            <li
+              key={r.name}
+              className="grid min-h-[2.25rem] grid-cols-[6.5rem_minmax(0,1fr)_3.5rem] items-center gap-3 text-sm"
+            >
+              <a
+                href={r.code ? `/l/${r.code.toLowerCase()}/` : '/jobs/'}
+                className="truncate font-semibold text-inverse-on underline-offset-[3px] hover:underline"
+              >
+                {r.name}
+              </a>
+              <span className="h-3 rounded-full bg-white/10" aria-hidden="true">
+                <span
+                  className="block h-full rounded-full bg-mint"
+                  style={{ width: `${Math.max(4, (r.count / max) * 100)}%` }}
+                />
+              </span>
+              <span className="text-right tabular-nums text-inverse-on">
+                {r.count.toLocaleString()}
+              </span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <ul className="mt-5 grid gap-3.5">
+          {FEATURED_COUNTRIES.map((c) => (
+            <li
+              key={c.code}
+              className="grid min-h-[2.25rem] grid-cols-[6.5rem_minmax(0,1fr)_3.5rem] items-center gap-3 text-sm"
+            >
+              <a
+                href={`/l/${c.code}/`}
+                className="truncate font-semibold text-inverse-on underline-offset-[3px] hover:underline"
+              >
+                {c.name}
+              </a>
+              <span className="h-3 rounded-full bg-white/10" aria-hidden="true">
+                <span className="block h-full rounded-full bg-mint" style={{ width: c.width }} />
+              </span>
+              <span className="text-right text-xs text-inverse-on-2">Explore</span>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }
