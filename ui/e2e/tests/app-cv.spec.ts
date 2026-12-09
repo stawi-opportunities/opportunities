@@ -60,6 +60,7 @@ for (const c of [
   { status: 413, body: { title: 'document_too_large', code: 'document_too_large' }, text: /too large/ },
   { status: 429, body: { title: 'rate_limited', detail: 'too many uploads', retry_after_seconds: 120 }, text: /Try again in about 2 minutes/ },
   { status: 503, body: { title: 'enqueue_failed', code: 'enqueue_failed' }, text: /could not start reading/ },
+  { status: 422, body: { title: 'unsupported_document' }, text: /Save it as PDF or \.docx and try again/ },
 ]) {
   test(`upload answered ${c.status} reads plainly`, async ({ page }) => {
     const state = candidateState({
