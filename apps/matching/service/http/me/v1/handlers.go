@@ -1218,20 +1218,32 @@ func putProfileFields(d *Deps) http.HandlerFunc {
 			httpmw.ProblemJSON(w, http.StatusServiceUnavailable, "unavailable", "database not configured")
 			return
 		}
-		var body candidatestore.ProfileFields
-		if err := json.NewDecoder(io.LimitReader(r.Body, 2<<20)).Decode(&body); err != nil {
+		raw, err := io.ReadAll(io.LimitReader(r.Body, 2<<20))
+		if err != nil {
+			httpmw.ProblemJSON(w, http.StatusBadRequest, "invalid_json", "invalid profile-fields body")
+			return
+		}
+		var contacts struct {
+			ContactDetails []string `json:"contact_details"`
+		}
+		if err := json.Unmarshal(raw, &contacts); err != nil {
 			httpmw.ProblemJSON(w, http.StatusBadRequest, "invalid_json", "invalid profile-fields body")
 			return
 		}
 		// Transient contact_details → CreateContact + store IDs only.
-		ensureCVBodyContacts(r.Context(), d, cand, &body)
-		body.ContactDetails = nil
-		if err := candidatestore.PutProfileFields(r.Context(), d.DB, cand, &body); err != nil {
-			if errors.Is(err, candidatestore.ErrProfileNotFound) {
+		ensureCVBodyContacts(r.Context(), d, cand, &candidatestore.ProfileFields{ContactDetails: contacts.ContactDetails})
+		// Only the fields the body sends change (UpdateProfileFields).
+		if _, err := candidatestore.UpdateProfileFields(r.Context(), d.DB, cand, raw); err != nil {
+			switch {
+			case errors.Is(err, candidatestore.ErrProfileNotFound):
 				httpmw.ProblemJSON(w, http.StatusNotFound, "not_found", "profile not found")
-				return
+			case errors.Is(err, candidatestore.ErrInvalidProfileFields):
+				httpmw.ProblemJSON(w, http.StatusBadRequest, "invalid_json", "invalid profile-fields body")
+			case errors.Is(err, candidatestore.ErrProfileChanged):
+				httpmw.ProblemJSON(w, http.StatusConflict, "conflict", "your profile changed while saving; try again")
+			default:
+				ProblemFromError(w, err)
 			}
-			ProblemFromError(w, err)
 			return
 		}
 		pf, etag, err := candidatestore.GetProfileFields(r.Context(), d.DB, cand)

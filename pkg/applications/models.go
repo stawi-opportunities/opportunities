@@ -6,17 +6,22 @@ import (
 )
 
 type ApplicationRecord struct {
-	ApplicationID string          `gorm:"primaryKey;type:text"`
-	CandidateID   string          `gorm:"type:text;not null;uniqueIndex:applications_candidate_opportunity,priority:1;index:applications_candidate_status_idx,priority:1"`
-	OpportunityID string          `gorm:"type:text;not null;uniqueIndex:applications_candidate_opportunity,priority:2"`
-	MatchID       string          `gorm:"type:text;not null"`
-	Status        string          `gorm:"type:text;not null;index:applications_candidate_status_idx,priority:2"`
-	CurrentStage  *string         `gorm:"type:text"`
-	Metadata      json.RawMessage `gorm:"type:jsonb;not null;default:'{}'"`
-	SubmittedAt   *time.Time
-	LastEventID   *string   `gorm:"type:text"`
-	CreatedAt     time.Time `gorm:"not null;default:now();index:applications_candidate_status_idx,priority:3,sort:desc"`
-	UpdatedAt     time.Time `gorm:"not null;default:now()"`
+	ApplicationID string  `gorm:"primaryKey;type:text"`
+	CandidateID   string  `gorm:"type:text;not null;uniqueIndex:applications_candidate_opportunity,priority:1;index:applications_candidate_status_idx,priority:1"`
+	OpportunityID string  `gorm:"type:text;not null;uniqueIndex:applications_candidate_opportunity,priority:2"`
+	MatchID       string  `gorm:"type:text;not null"`
+	Status        string  `gorm:"type:text;not null;index:applications_candidate_status_idx,priority:2"`
+	CurrentStage  *string `gorm:"type:text"`
+	// SeekerStage is where the seeker says it stands (SeekerStage values);
+	// kept apart from Status and CurrentStage, which the platform drives.
+	SeekerStage *string `gorm:"type:text"`
+	// Channel is how the seeker applied: online, phone or in_person.
+	Channel     *string         `gorm:"type:text"`
+	Metadata    json.RawMessage `gorm:"type:jsonb;not null;default:'{}'"`
+	SubmittedAt *time.Time
+	LastEventID *string   `gorm:"type:text"`
+	CreatedAt   time.Time `gorm:"not null;default:now();index:applications_candidate_status_idx,priority:3,sort:desc"`
+	UpdatedAt   time.Time `gorm:"not null;default:now()"`
 }
 
 func (ApplicationRecord) TableName() string { return "applications" }

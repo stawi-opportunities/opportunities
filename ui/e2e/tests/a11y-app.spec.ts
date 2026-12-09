@@ -53,6 +53,20 @@ const SCREENS: { name: string; next: string; state: () => CandidateState; ready:
     },
   },
   {
+    name: 'CV preferences, informal work (driver, no CV)',
+    next: '/dashboard/#cv',
+    state: () =>
+      candidateState({
+        cvPresent: false,
+        portfolio: { photos: [], work: [], links: [] },
+        profileFields: { target_job_title: 'Driver', preferred_countries: ['KE'], work_details: { years: '3to5' } },
+      }),
+    ready: async (p) => {
+      await p.getByRole('button', { name: 'Preferences', exact: true }).click();
+      await expect(p.getByTestId('work-preferences')).toBeVisible();
+    },
+  },
+  {
     name: 'CV, My work (photos, past work, links)',
     next: '/dashboard/#cv',
     state: () =>

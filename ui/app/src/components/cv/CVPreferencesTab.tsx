@@ -7,10 +7,14 @@ import { Button } from '@/components/ui/Button';
 import { useToast } from '@/hooks/useToast';
 import { useMatchingProfileGate } from '@/hooks/useMatchingProfileGate';
 import { QUERY_KEYS } from '@/constants/queryKeys';
+import { isInformalSeeker } from '@/utils/occupation';
+import { WorkPreferences } from './WorkPreferences';
 
 /**
  * Matching preferences — every onboarding-critical field that drives match quality,
- * plus opportunity-kind filters.
+ * plus opportunity-kind filters. A seeker in informal work (house help,
+ * cook, rider…) sees plain questions that fit the work instead of the office
+ * fields; "Show more options" opens those if they want them.
  */
 export function CVPreferencesTab() {
   const { push: toast } = useToast();
@@ -20,12 +24,17 @@ export function CVPreferencesTab() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
+  // Decided from the saved profile, so the form does not switch while typing.
+  const [informal, setInformal] = useState(false);
+  const [showAll, setShowAll] = useState(false);
+  const simple = informal && !showAll;
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
       const data = await fetchProfileFields();
       setPf(data ?? {});
+      setInformal(isInformalSeeker(data ?? {}));
       setDirty(false);
     } finally {
       setLoading(false);
@@ -72,7 +81,8 @@ export function CVPreferencesTab() {
         current_title: pf.current_title,
         experience_level: pf.experience_level,
         seniority: pf.seniority,
-        years_experience: pf.years_experience,
+        // The simple form sets years through its answer (the server floors it).
+        years_experience: simple ? undefined : pf.years_experience,
         job_search_status: pf.job_search_status,
         preferred_roles: pf.preferred_roles,
         preferred_countries: pf.preferred_countries,
@@ -86,6 +96,7 @@ export function CVPreferencesTab() {
         currency: pf.currency,
         us_work_auth: pf.us_work_auth,
         needs_sponsorship: pf.needs_sponsorship,
+        work_details: pf.work_details,
       });
       setDirty(false);
       // The matches page link-out reads these preferences.
@@ -106,167 +117,206 @@ export function CVPreferencesTab() {
 
   return (
     <div className="space-y-6">
-      <Panel title="Matching readiness">
-        <p className="text-sm text-secondary">
-          These fields power job matching. Keep them accurate so we only surface roles that fit.
-        </p>
-        {missing.length > 0 ? (
-          <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-warning-ink">
-            {missing.map((m) => (
-              <li key={m}>
-                Missing: <code className="text-xs">{m}</code>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="mt-3 text-sm font-medium text-success-ink">
-            Core matching signals look complete.
-          </p>
-        )}
-        {gate.readiness && (
-          <p className="mt-2 text-xs text-secondary">
-            CV present: {gate.readiness.cvPresent ? 'yes' : 'no'} · Placement ready:{' '}
-            {gate.readiness.placementReady ? 'yes' : 'no'}
-          </p>
-        )}
-      </Panel>
-
-      <Panel title="What you want">
-        <div className="grid gap-3 sm:grid-cols-2">
-          <TextField
-            label="Target job title *"
-            value={pf.target_job_title ?? ''}
-            onChange={(v) => set('target_job_title', v)}
-            placeholder="e.g. Product Manager"
-          />
-          <TextField
-            label="Current title"
-            value={pf.current_title ?? ''}
-            onChange={(v) => set('current_title', v)}
-          />
-          <TextField
-            label="Preferred roles (comma-separated)"
-            value={csv('preferred_roles')}
-            onChange={(v) => setCSV('preferred_roles', v)}
-            placeholder="Backend, Platform, Fintech"
-          />
-          <SelectField
-            label="Experience level *"
-            value={pf.experience_level ?? pf.seniority ?? ''}
-            onChange={(v) => {
-              set('experience_level', v);
-              set('seniority', v);
+      {simple ? (
+        <div data-testid="work-preferences" className="space-y-6">
+          <WorkPreferences
+            pf={pf}
+            onChange={(patch) => {
+              setPf((prev) => ({ ...prev, ...patch }));
+              setDirty(true);
             }}
-            options={[
-              '',
-              'intern',
-              'junior',
-              'mid',
-              'senior',
-              'lead',
-              'manager',
-              'director',
-              'executive',
-            ]}
           />
-          <SelectField
-            label="Job search status"
-            value={pf.job_search_status ?? ''}
-            onChange={(v) => set('job_search_status', v)}
-            options={['', 'actively_looking', 'open_to_offers', 'not_looking', 'employed_open']}
-          />
-          <TextField
-            label="Years of experience"
-            value={pf.years_experience != null ? String(pf.years_experience) : ''}
-            onChange={(v) => set('years_experience', v ? Number(v) || 0 : 0)}
-            placeholder="5"
-          />
+          <button
+            type="button"
+            className="link min-h-[44px] text-sm"
+            aria-expanded={false}
+            onClick={() => setShowAll(true)}
+          >
+            Show more options
+          </button>
         </div>
-      </Panel>
+      ) : (
+        <>
+          {informal && (
+            <button
+              type="button"
+              className="link min-h-[44px] text-sm"
+              aria-expanded
+              onClick={() => setShowAll(false)}
+            >
+              Show fewer options
+            </button>
+          )}
+          <Panel title="Matching readiness">
+            <p className="text-sm text-secondary">
+              These fields power job matching. Keep them accurate so we only surface roles that fit.
+            </p>
+            {missing.length > 0 ? (
+              <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-warning-ink">
+                {missing.map((m) => (
+                  <li key={m}>
+                    Missing: <code className="text-xs">{m}</code>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="mt-3 text-sm font-medium text-success-ink">
+                Core matching signals look complete.
+              </p>
+            )}
+            {gate.readiness && (
+              <p className="mt-2 text-xs text-secondary">
+                CV present: {gate.readiness.cvPresent ? 'yes' : 'no'} · Placement ready:{' '}
+                {gate.readiness.placementReady ? 'yes' : 'no'}
+              </p>
+            )}
+          </Panel>
 
-      <Panel title="Location & work setup">
-        <div className="grid gap-3 sm:grid-cols-2">
-          <TextField
-            label="Preferred countries *"
-            value={csv('preferred_countries')}
-            onChange={(v) => setCSV('preferred_countries', v)}
-            placeholder="KE, NG, Remote"
-          />
-          <TextField
-            label="Preferred regions"
-            value={csv('preferred_regions')}
-            onChange={(v) => setCSV('preferred_regions', v)}
-            placeholder="East Africa, EU"
-          />
-          <TextField
-            label="Preferred cities / locations"
-            value={csv('preferred_locations')}
-            onChange={(v) => setCSV('preferred_locations', v)}
-          />
-          <TextField
-            label="Preferred timezones"
-            value={csv('preferred_timezones')}
-            onChange={(v) => setCSV('preferred_timezones', v)}
-            placeholder="EAT, CET"
-          />
-          <SelectField
-            label="Remote preference"
-            value={pf.remote_preference ?? ''}
-            onChange={(v) => set('remote_preference', v)}
-            options={['', 'remote', 'hybrid', 'onsite', 'flexible']}
-          />
-          <TextField
-            label="Languages"
-            value={csv('languages')}
-            onChange={(v) => setCSV('languages', v)}
-            placeholder="English, Swahili, French"
-          />
-        </div>
-        <div className="mt-3 flex flex-wrap gap-4 text-sm text-main">
-          <label className="inline-flex items-center gap-2">
-            <input
-              type="checkbox"
-              checked={pf.us_work_auth === true}
-              onChange={(e) => set('us_work_auth', e.target.checked ? true : false)}
-            />
-            Authorized to work in the US
-          </label>
-          <label className="inline-flex items-center gap-2">
-            <input
-              type="checkbox"
-              checked={pf.needs_sponsorship === true}
-              onChange={(e) => set('needs_sponsorship', e.target.checked ? true : false)}
-            />
-            Needs visa sponsorship
-          </label>
-        </div>
-      </Panel>
+          <Panel title="What you want">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <TextField
+                label="Target job title *"
+                value={pf.target_job_title ?? ''}
+                onChange={(v) => set('target_job_title', v)}
+                placeholder="e.g. Product Manager"
+              />
+              <TextField
+                label="Current title"
+                value={pf.current_title ?? ''}
+                onChange={(v) => set('current_title', v)}
+              />
+              <TextField
+                label="Preferred roles (comma-separated)"
+                value={csv('preferred_roles')}
+                onChange={(v) => setCSV('preferred_roles', v)}
+                placeholder="Backend, Platform, Fintech"
+              />
+              <SelectField
+                label="Experience level *"
+                value={pf.experience_level ?? pf.seniority ?? ''}
+                onChange={(v) => {
+                  set('experience_level', v);
+                  set('seniority', v);
+                }}
+                options={[
+                  '',
+                  'intern',
+                  'junior',
+                  'mid',
+                  'senior',
+                  'lead',
+                  'manager',
+                  'director',
+                  'executive',
+                ]}
+              />
+              <SelectField
+                label="Job search status"
+                value={pf.job_search_status ?? ''}
+                onChange={(v) => set('job_search_status', v)}
+                options={[
+                  '',
+                  'actively_looking',
+                  'open_to_offers',
+                  'casually_browsing',
+                  'not_looking',
+                  'employed_open',
+                ]}
+              />
+              <TextField
+                label="Years of experience"
+                value={pf.years_experience != null ? String(pf.years_experience) : ''}
+                onChange={(v) => set('years_experience', v ? Number(v) || 0 : 0)}
+                placeholder="5"
+              />
+            </div>
+          </Panel>
 
-      <Panel title="Compensation">
-        <div className="grid gap-3 sm:grid-cols-3">
-          <TextField
-            label="Salary min"
-            value={pf.salary_min != null && pf.salary_min > 0 ? String(pf.salary_min) : ''}
-            onChange={(v) => set('salary_min', v ? Number(v) : 0)}
-            placeholder="50000"
-          />
-          <TextField
-            label="Salary max"
-            value={pf.salary_max != null && pf.salary_max > 0 ? String(pf.salary_max) : ''}
-            onChange={(v) => set('salary_max', v ? Number(v) : 0)}
-            placeholder="90000"
-          />
-          <TextField
-            label="Currency"
-            value={pf.currency ?? ''}
-            onChange={(v) => set('currency', v)}
-            placeholder="USD"
-          />
-        </div>
-        <p className="mt-2 text-xs text-secondary">
-          Used for match filtering — not shown to employers without your action.
-        </p>
-      </Panel>
+          <Panel title="Location & work setup">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <TextField
+                label="Preferred countries *"
+                value={csv('preferred_countries')}
+                onChange={(v) => setCSV('preferred_countries', v)}
+                placeholder="KE, NG, Remote"
+              />
+              <TextField
+                label="Preferred regions"
+                value={csv('preferred_regions')}
+                onChange={(v) => setCSV('preferred_regions', v)}
+                placeholder="East Africa, EU"
+              />
+              <TextField
+                label="Preferred cities / locations"
+                value={csv('preferred_locations')}
+                onChange={(v) => setCSV('preferred_locations', v)}
+              />
+              <TextField
+                label="Preferred timezones"
+                value={csv('preferred_timezones')}
+                onChange={(v) => setCSV('preferred_timezones', v)}
+                placeholder="EAT, CET"
+              />
+              <SelectField
+                label="Remote preference"
+                value={pf.remote_preference ?? ''}
+                onChange={(v) => set('remote_preference', v)}
+                options={['', 'remote', 'hybrid', 'onsite', 'flexible']}
+              />
+              <TextField
+                label="Languages"
+                value={csv('languages')}
+                onChange={(v) => setCSV('languages', v)}
+                placeholder="English, Swahili, French"
+              />
+            </div>
+            <div className="mt-3 flex flex-wrap gap-4 text-sm text-main">
+              <label className="inline-flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={pf.us_work_auth === true}
+                  onChange={(e) => set('us_work_auth', e.target.checked ? true : false)}
+                />
+                Authorized to work in the US
+              </label>
+              <label className="inline-flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={pf.needs_sponsorship === true}
+                  onChange={(e) => set('needs_sponsorship', e.target.checked ? true : false)}
+                />
+                Needs visa sponsorship
+              </label>
+            </div>
+          </Panel>
+
+          <Panel title="Compensation">
+            <div className="grid gap-3 sm:grid-cols-3">
+              <TextField
+                label="Salary min"
+                value={pf.salary_min != null && pf.salary_min > 0 ? String(pf.salary_min) : ''}
+                onChange={(v) => set('salary_min', v ? Number(v) : 0)}
+                placeholder="50000"
+              />
+              <TextField
+                label="Salary max"
+                value={pf.salary_max != null && pf.salary_max > 0 ? String(pf.salary_max) : ''}
+                onChange={(v) => set('salary_max', v ? Number(v) : 0)}
+                placeholder="90000"
+              />
+              <TextField
+                label="Currency"
+                value={pf.currency ?? ''}
+                onChange={(v) => set('currency', v)}
+                placeholder="USD"
+              />
+            </div>
+            <p className="mt-2 text-xs text-secondary">
+              Used for match filtering — not shown to employers without your action.
+            </p>
+          </Panel>
+        </>
+      )}
 
       <div className="flex flex-wrap items-center gap-2">
         <Button

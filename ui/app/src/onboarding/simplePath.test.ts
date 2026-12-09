@@ -62,6 +62,9 @@ describe('allowsRemote', () => {
   it('offers remote work only for jobs that can be done from anywhere', () => {
     expect(allowsRemote(['Software developer'])).toBe(true);
     expect(allowsRemote(['Customer service agent'])).toBe(true);
+    expect(allowsRemote(['Teacher'])).toBe(true);
+    expect(allowsRemote(['Sales agent'])).toBe(true);
+    expect(allowsRemote(['Nurse'])).toBe(false);
     expect(allowsRemote(['House help'])).toBe(false);
     expect(allowsRemote(['Cook', 'Software developer'])).toBe(true);
     expect(allowsRemote([])).toBe(false);

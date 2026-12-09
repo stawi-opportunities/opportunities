@@ -94,6 +94,8 @@ export interface ProfileFieldsPayload {
   us_work_auth?: boolean | null;
   needs_sponsorship?: boolean | null;
   work_history?: Array<Record<string, unknown>>;
+  /** Occupation answers: years, live_in, driving_licence, own_motorbike. */
+  work_details?: Record<string, string>;
 }
 
 function newId(): string {
@@ -310,8 +312,10 @@ export function structuredCVToProfileFields(doc: StructuredCV): Partial<ProfileF
     name: doc.basics.name || undefined,
     // Transient — handler CreateContacts + stores ids only.
     contact_details: contact_details.length ? contact_details : undefined,
-    current_title: doc.basics.headline || undefined,
-    bio: doc.summary || undefined,
+    // Sent even when empty: the server changes only the fields a save sends,
+    // so clearing the headline or summary must send "".
+    current_title: doc.basics.headline || '',
+    bio: doc.summary || '',
     strong_skills: doc.skills.strong,
     working_skills: doc.skills.working,
     tools_frameworks: doc.skills.tools,

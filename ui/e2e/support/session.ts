@@ -99,6 +99,13 @@ export interface CandidateState {
    * before the backend ships), so the UI must hide the tab.
    */
   portfolio?: PortfolioState;
+  /**
+   * Rows for GET /me/opportunities?filter=applied (default: the matches).
+   * PUT /me/applications/{id}/stage updates their `application`.
+   */
+  applied?: unknown[];
+  /** Answer PUT /me/applications/{id}/stage with this status instead. */
+  stageError?: number;
   /** Make DELETE /me fail with this status and problem body. */
   deleteError?: { status: number; body: Record<string, unknown> };
   /** Set once DELETE /me succeeded. */
@@ -229,7 +236,14 @@ async function candidateApi(route: Route, s: CandidateState) {
   if (path === '/me/opportunities') {
     const filter = url.searchParams.get('filter');
     const limit = Number(url.searchParams.get('limit') || 20);
-    const rows = filter === 'starred' ? s.saved : filter === 'matches' ? s.matches : [...s.matches];
+    const rows =
+      filter === 'starred'
+        ? s.saved
+        : filter === 'matches'
+          ? s.matches
+          : filter === 'applied' && s.applied
+            ? s.applied
+            : [...s.matches];
     if (!paid(s)) {
       // As the matching API does for unpaid candidates (PR 242): only the
       // unlocked matches, no score or apply URL, and a capped locked_count.
@@ -397,6 +411,28 @@ async function candidateApi(route: Route, s: CandidateState) {
   }
   if (path === '/me/portfolio' || path.startsWith('/me/portfolio/') || path.startsWith('/portfolio/photos/')) {
     return portfolioApi(route, s, path, method);
+  }
+  const stagePath = /^\/me\/applications\/([^/]+)\/stage$/.exec(path);
+  if (stagePath && method === 'PUT') {
+    if (s.stageError) return json(s.stageError, { error: 'unavailable' });
+    const id = decodeURIComponent(stagePath[1]);
+    const row = (s.applied ?? []).find((r) => (r as { opportunity_id: string }).opportunity_id === id) as
+      | { application?: { stage?: string; channel?: string } }
+      | undefined;
+    if (!row?.application) return json(404, { type: 'about:blank', title: 'application_not_found', status: 404 });
+    const b = (s.posts[path]?.at(-1) ?? {}) as { stage?: string; channel?: string; if_unset?: boolean };
+    const app = row.application;
+    const before = { ...app };
+    // A row without `stage` is one the seeker never moved (unset).
+    if (b.stage && (!b.if_unset || !app.stage)) app.stage = b.stage;
+    if (b.channel && (!b.if_unset || !app.channel)) app.channel = b.channel;
+    return json(200, {
+      opportunity_id: id,
+      application_id: `app-${id}`,
+      stage: app.stage ?? 'applied',
+      channel: app.channel,
+      updated: app.stage !== before.stage || app.channel !== before.channel,
+    });
   }
   if (path === '/me/employer-discovery') {
     if (method === 'PUT') {

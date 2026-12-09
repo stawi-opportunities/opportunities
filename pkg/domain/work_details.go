@@ -115,3 +115,9 @@ func (w *WorkDetails) Scan(src any) error {
 	*w = m
 	return nil
 }
+
+// IsWorkQuestion reports whether key is one of the occupation questions.
+func IsWorkQuestion(key string) bool {
+	_, ok := workDetailValues[strings.TrimSpace(strings.ToLower(key))]
+	return ok
+}

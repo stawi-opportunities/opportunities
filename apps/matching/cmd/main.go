@@ -1045,15 +1045,22 @@ func main() {
 	// service isn't deployed yet (see paid-flow spec, "Reality check on
 	// what's already shipped").
 	var appStarter httpv1.ApplicationStarter
+	var appStages httpv1.StageSetter
 	if gdb := dbFn(ctx, false); gdb != nil {
 		if sqlDB, dbErr := gdb.DB(); dbErr == nil {
 			appStarter = &directApplicationStarter{db: sqlDB}
+			appStages = applications.NewStore(sqlDB)
 		} else {
 			log.WithError(dbErr).Warn("me/applications: sql.DB unwrap failed; apply will 502")
 		}
 	}
 	mux.Handle("POST /me/applications", authMW(
 		httpv1.ApplicationsHandler(httpv1.ApplicationsDeps{Starter: appStarter}),
+	))
+	// The seeker's own stage (and how they applied) for an application,
+	// so it follows them to every device.
+	mux.Handle("PUT /me/applications/{opportunity_id}/stage", authMW(
+		httpv1.ApplicationStageHandler(httpv1.ApplicationStageDeps{Stages: appStages}),
 	))
 
 	// --- Billing / payments + subscription ---------------------------------

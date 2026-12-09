@@ -559,6 +559,11 @@ type ApplicationSummary struct {
 	AppliedAt   time.Time // submitted_at if non-null, else created_at
 	LastEventAt time.Time // applications.updated_at
 	Method      string    // metadata->>'method', or "manual"
+	// Stage is the seeker's own record of where it stands
+	// (applications.seeker_stage; empty when never moved).
+	Stage string
+	// Channel is how the seeker applied (online, phone, in_person) or empty.
+	Channel string
 }
 
 // OpportunityFeedItem is one row of the unified opportunities feed.
@@ -742,6 +747,7 @@ SELECT b.match_id, b.opportunity_id, b.score, b.created_at,
        (s.opportunity_id IS NOT NULL) AS starred,
        a.status, COALESCE(a.submitted_at, a.created_at) AS applied_at, a.updated_at,
        a.metadata->>'method' AS method,
+       COALESCE(a.seeker_stage, ''), COALESCE(a.channel, ''),
        COALESCE(o.slug, ''), COALESCE(o.title, ''), COALESCE(o.kind, 'job'),
        COALESCE(o.issuing_entity, ''),
        COALESCE(o.country, ''), COALESCE(o.region, ''), COALESCE(o.city, ''),
@@ -780,6 +786,8 @@ LIMIT $` + fmt.Sprint(len(args))
 				appAt      sql.NullTime
 				appUpdated sql.NullTime
 				appMethod  sql.NullString
+				appStage   string
+				appChannel string
 				postedAt   sql.NullTime
 				deadline   sql.NullTime
 				amtMin     sql.NullFloat64
@@ -787,7 +795,7 @@ LIMIT $` + fmt.Sprint(len(args))
 			)
 			if err := rows.Scan(
 				&matchID, &item.OpportunityID, &item.Score, &item.CreatedAt, &item.ApplyURL,
-				&item.Starred, &appStatus, &appAt, &appUpdated, &appMethod,
+				&item.Starred, &appStatus, &appAt, &appUpdated, &appMethod, &appStage, &appChannel,
 				&item.Slug, &item.Title, &item.Kind, &item.IssuingEntity,
 				&item.Country, &item.Region, &item.City, &item.Remote,
 				&postedAt, &deadline, &amtMin, &amtMax, &item.Currency, &item.HasHowToApply, &item.Reason,
@@ -823,6 +831,8 @@ LIMIT $` + fmt.Sprint(len(args))
 					AppliedAt:   appAt.Time,
 					LastEventAt: appUpdated.Time,
 					Method:      method,
+					Stage:       appStage,
+					Channel:     appChannel,
 				}
 			}
 			out = append(out, item)
