@@ -42,12 +42,13 @@ const (
 	docPCDLen          = 8
 
 	// maxDOCStreams caps the directory entries walked looking for the
-	// streams; real files carry a handful.
-	maxDOCStreams = 512
+	// streams; real files carry a handful, plus a few per embedded object.
+	maxDOCStreams = 4096
 )
 
 // ExtractTextFromDOC extracts the main document text from Word 97-2003
-// (.doc) file bytes. Every read is bounded by the file size: stream sizes
+// (.doc) file bytes. Headers, footers, footnotes and text boxes are not
+// read: only the body story (ccpText). Every read is bounded by the file size: stream sizes
 // are checked against the bytes actually present, and the decoded text is
 // capped at MaxCVTextBytes characters before any of it is decoded.
 func ExtractTextFromDOC(data []byte) (text string, err error) {
@@ -80,6 +81,9 @@ func docStreams(data []byte) (map[string][]byte, error) {
 		return nil, fmt.Errorf("cv: open doc: %w", err)
 	}
 	out := make(map[string][]byte, 3)
+	// read is the bytes copied out so far: a crafted directory can name
+	// the same stream many times, each pointing at the whole file.
+	read := 0
 	for i := 0; ; i++ {
 		if i >= maxDOCStreams {
 			return nil, fmt.Errorf("%w: doc has more than %d entries", ErrCVDocumentTooLarge, maxDOCStreams)
@@ -99,10 +103,15 @@ func docStreams(data []byte) (map[string][]byte, error) {
 		default:
 			continue
 		}
-		// A stream cannot hold more bytes than the file does.
-		if f.Size < 0 || f.Size > int64(len(data)) {
+		if _, dup := out[f.Name]; dup {
+			return nil, fmt.Errorf("cv: open doc: duplicate %s stream", f.Name)
+		}
+		// A stream cannot hold more bytes than the file does, nor can the
+		// streams together.
+		if f.Size < 0 || f.Size > int64(len(data)-read) {
 			return nil, fmt.Errorf("cv: doc stream %s declares %d bytes in a %d-byte file", f.Name, f.Size, len(data))
 		}
+		read += int(f.Size)
 		buf := make([]byte, f.Size)
 		if _, err := io.ReadFull(f, buf); err != nil {
 			return nil, fmt.Errorf("cv: read doc stream %s: %w", f.Name, err)

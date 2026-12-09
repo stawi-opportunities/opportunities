@@ -315,19 +315,40 @@ func TestDOCText_RejectsMalformedStreams(t *testing.T) {
 }
 
 // Every piece may point at the same bytes, so a small file can claim far
-// more text than it holds. The decoded text is capped, not the claim.
-func TestDOCText_RejectsAmplifiedPieces(t *testing.T) {
+// more text than ccpText. Only ccpText characters are ever decoded.
+func TestDOCText_DecodesOnlyCcpTextOfOverlappingPieces(t *testing.T) {
 	const chunk = 64 << 10
 	text := strings.Repeat("a", chunk)
 	pieces := make([]testPiece, 0, 64)
 	for range 64 {
 		pieces = append(pieces, testPiece{text: text, compressed: true, fc: 0x40000000 | uint32(testFIBLen*2)})
 	}
-	word, table := testDOC{ccpText: -1, pieces: pieces}.build()
+	// ccpText ends inside the second piece.
+	const ccp = chunk + chunk/2
+	word, table := testDOC{ccpText: ccp, pieces: pieces}.build()
+	var got string
 	var err error
-	grew := heapGrowth(func() { _, err = docText(word, nil, table) })
+	grew := heapGrowth(func() { got, err = docText(word, nil, table) })
+	require.NoError(t, err)
+	require.Len(t, got, ccp, "64 pieces claim 4 MiB; only ccpText is decoded")
+	require.Less(t, grew, uint64(16*chunk)+uint64(4*len(word)), "decoding is bounded by ccpText")
+}
+
+func TestDOCText_RejectsATextLengthOverTheCap(t *testing.T) {
+	word, table := testDOC{ccpText: MaxCVTextBytes + 1, pieces: []testPiece{{text: "a", compressed: true}}}.build()
+	_, err := docText(word, nil, table)
 	require.ErrorIs(t, err, ErrCVDocumentTooLarge)
-	require.Less(t, grew, uint64(4*MaxCVTextBytes)+uint64(4*len(word)), "decoding stops at the text cap")
+}
+
+func TestDOCText_ReadsThe0TableWhenFlagged(t *testing.T) {
+	d := testDOC{ccpText: -1, pieces: []testPiece{{text: "zero table", compressed: true}}}
+	word, table := d.build()
+	binary.LittleEndian.PutUint16(word[0x0A:], binary.LittleEndian.Uint16(word[0x0A:])&^0x0200)
+	got, err := docText(word, table, nil)
+	require.NoError(t, err)
+	require.Equal(t, "zero table", got)
+	_, err = docText(word, nil, table)
+	require.Error(t, err, "the 1Table is not read when the FIB names the 0Table")
 }
 
 func TestExtractTextFromDOC_RejectsNonDOC(t *testing.T) {
@@ -348,14 +369,18 @@ func TestExtractTextFromDOC_RejectsNonDOC(t *testing.T) {
 	require.ErrorIs(t, err, ErrCVDocumentTooLarge)
 }
 
-// Flipping bytes across a real file must never panic or hang.
+// Flipping bytes across a real file must never panic (the recover in
+// ExtractTextFromDOC would hide one, so its error is checked) or hang.
 func TestExtractTextFromDOC_CorruptedFilesDoNotPanic(t *testing.T) {
 	for _, name := range []string{"cv_ascii.doc", "cv_unicode.doc"} {
 		orig := readDOCFixture(t, name)
 		for i := 0; i < len(orig); i += 7 {
 			doc := clone(orig)
 			doc[i] ^= 0xFF
-			require.NotPanics(t, func() { _, _ = ExtractTextFromDOC(doc) }, "%s byte %d", name, i)
+			_, err := ExtractTextFromDOC(doc)
+			if err != nil {
+				require.NotContains(t, err.Error(), "malformed compound file", "%s byte %d: the container reader panicked", name, i)
+			}
 		}
 	}
 }
