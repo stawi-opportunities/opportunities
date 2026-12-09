@@ -6,14 +6,43 @@ on:
       - 'ui/**'
       - 'functions/**'
       - '.github/workflows/ui-ci.yml'
+  # Every PR runs this workflow so the required checks (lint-and-typecheck,
+  # e2e) always report. PRs that leave the UI untouched skip the jobs, and a
+  # skipped job satisfies branch protection.
   pull_request:
-    paths:
-      - 'ui/**'
-      - 'functions/**'
-      - '.github/workflows/ui-ci.yml'
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      ui: ${{ steps.diff.outputs.ui }}
+    steps:
+      - name: Checkout repository
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Detect UI changes
+        id: diff
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ "${GITHUB_EVENT_NAME}" != "pull_request" ]; then
+            echo "ui=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          set -o pipefail
+          changed=$(git diff --name-only --no-renames "${BASE_SHA}...HEAD")
+          if printf '%s\n' "$changed" | grep -qE '^(ui/|functions/|\.github/workflows/ui-ci\.yml$)'; then
+            echo "ui=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ui=false" >> "$GITHUB_OUTPUT"
+          fi
+
   lint-and-typecheck:
+    needs: changes
+    if: needs.changes.outputs.ui == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -85,6 +114,8 @@ jobs:
   # Playwright on the runner's Chrome. The discovery API is mocked from
   # ui/e2e/fixtures, so the run is hermetic.
   e2e:
+    needs: changes
+    if: needs.changes.outputs.ui == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
