@@ -365,6 +365,8 @@ export function ListingBrowser({
       ? ''
       : summary(total, meta, state);
 
+  const featuredCategories = FEATURED_BY_KIND[meta.kind];
+
   return (
     <div className="grid gap-8 lg:grid-cols-[16rem_minmax(0,1fr)] lg:gap-12">
       <aside className="hidden lg:block" aria-label="Filters">
@@ -471,13 +473,13 @@ export function ListingBrowser({
         </p>
 
         <div className="mt-2">
-          {firstLoad && !FEATURED_BY_KIND[meta.kind] && (
+          {firstLoad && !featuredCategories && (
             <SkeletonRows count={8} label={`Loading ${meta.label.toLowerCase()}`} />
           )}
 
-          {results.length === 0 && FEATURED_BY_KIND[meta.kind] && (
+          {results.length === 0 && featuredCategories && (
             <ul className="[&>li:last-child]:border-b [&>li]:border-t [&>li]:border-b-0">
-              {FEATURED_BY_KIND[meta.kind].map((item) => (
+              {featuredCategories.map((item) => (
                 <li key={item.q} className="border-b border-muted last:border-b-0">
                   <a
                     href={`${pathname}?q=${item.q}`}
@@ -513,7 +515,7 @@ export function ListingBrowser({
             </ul>
           )}
 
-          {query.isError && !query.data && !FEATURED_BY_KIND[meta.kind] && (
+          {query.isError && !query.data && !featuredCategories && (
             <ErrorState
               title={`We couldn't load ${meta.label.toLowerCase()} just now`}
               action={
@@ -526,7 +528,7 @@ export function ListingBrowser({
             </ErrorState>
           )}
 
-          {query.data && results.length === 0 && !FEATURED_BY_KIND[meta.kind] && (
+          {query.data && results.length === 0 && !featuredCategories && (
             <NoResults
               meta={meta}
               state={state}
