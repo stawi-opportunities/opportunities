@@ -560,7 +560,7 @@ type ApplicationSummary struct {
 	LastEventAt time.Time // applications.updated_at
 	Method      string    // metadata->>'method', or "manual"
 	// Stage is the seeker's own record of where it stands
-	// (applications.current_stage; empty when never moved).
+	// (applications.seeker_stage; empty when never moved).
 	Stage string
 	// Channel is how the seeker applied (online, phone, in_person) or empty.
 	Channel string
@@ -747,7 +747,7 @@ SELECT b.match_id, b.opportunity_id, b.score, b.created_at,
        (s.opportunity_id IS NOT NULL) AS starred,
        a.status, COALESCE(a.submitted_at, a.created_at) AS applied_at, a.updated_at,
        a.metadata->>'method' AS method,
-       COALESCE(a.current_stage, ''), COALESCE(a.channel, ''),
+       COALESCE(a.seeker_stage, ''), COALESCE(a.channel, ''),
        COALESCE(o.slug, ''), COALESCE(o.title, ''), COALESCE(o.kind, 'job'),
        COALESCE(o.issuing_entity, ''),
        COALESCE(o.country, ''), COALESCE(o.region, ''), COALESCE(o.city, ''),

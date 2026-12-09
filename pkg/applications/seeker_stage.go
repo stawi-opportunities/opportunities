@@ -88,8 +88,8 @@ type StageResult struct {
 
 // StageOf is the seeker stage of an application; one the seeker never
 // moved reads as applied.
-func StageOf(currentStage string) SeekerStage {
-	if st := SeekerStage(currentStage); st.Valid() {
+func StageOf(seekerStage string) SeekerStage {
+	if st := SeekerStage(seekerStage); st.Valid() {
 		return st
 	}
 	return SeekerApplied
@@ -113,15 +113,15 @@ func (s *Store) SetSeekerStage(ctx context.Context, candidateID, opportunityID s
 	}
 	// $1/$2 NULL keep the column; with IfUnset a column already set keeps
 	// its value. The WHERE skips writes that would change nothing.
-	// An empty string is unset too (Create writes '' for no stage).
+	// An empty string counts as unset too.
 	q := `
 UPDATE applications
-   SET current_stage = CASE WHEN $1::text IS NULL OR ($3 AND NULLIF(current_stage, '') IS NOT NULL) THEN current_stage ELSE $1::text END,
+   SET seeker_stage = CASE WHEN $1::text IS NULL OR ($3 AND NULLIF(seeker_stage, '') IS NOT NULL) THEN seeker_stage ELSE $1::text END,
        channel       = CASE WHEN $2::text IS NULL OR ($3 AND NULLIF(channel, '') IS NOT NULL) THEN channel ELSE $2::text END,
        updated_at    = now()
  WHERE candidate_id = $4 AND opportunity_id = $5
    AND (
-        ($1::text IS NOT NULL AND (NULLIF(current_stage, '') IS NULL OR (NOT $3 AND current_stage <> $1::text)))
+        ($1::text IS NOT NULL AND (NULLIF(seeker_stage, '') IS NULL OR (NOT $3 AND seeker_stage <> $1::text)))
      OR ($2::text IS NOT NULL AND (NULLIF(channel, '') IS NULL OR (NOT $3 AND channel <> $2::text)))
    )
 `
@@ -140,7 +140,7 @@ UPDATE applications
 	return StageResult{
 		ApplicationID: app.ApplicationID,
 		OpportunityID: app.OpportunityID,
-		Stage:         StageOf(app.CurrentStage),
+		Stage:         StageOf(app.SeekerStage),
 		Channel:       Channel(app.Channel),
 		Updated:       n > 0,
 	}, nil

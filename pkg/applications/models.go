@@ -12,6 +12,9 @@ type ApplicationRecord struct {
 	MatchID       string  `gorm:"type:text;not null"`
 	Status        string  `gorm:"type:text;not null;index:applications_candidate_status_idx,priority:2"`
 	CurrentStage  *string `gorm:"type:text"`
+	// SeekerStage is where the seeker says it stands (SeekerStage values);
+	// kept apart from Status and CurrentStage, which the platform drives.
+	SeekerStage *string `gorm:"type:text"`
 	// Channel is how the seeker applied: online, phone or in_person.
 	Channel     *string         `gorm:"type:text"`
 	Metadata    json.RawMessage `gorm:"type:jsonb;not null;default:'{}'"`

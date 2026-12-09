@@ -357,7 +357,7 @@ async function candidateApi(route: Route, s: CandidateState) {
     const row = (s.applied ?? []).find((r) => (r as { opportunity_id: string }).opportunity_id === id) as
       | { application?: { stage?: string; channel?: string } }
       | undefined;
-    if (!row?.application) return json(404, { error: 'not_found' });
+    if (!row?.application) return json(404, { type: 'about:blank', title: 'application_not_found', status: 404 });
     const b = (s.posts[path]?.at(-1) ?? {}) as { stage?: string; channel?: string; if_unset?: boolean };
     const app = row.application;
     const before = { ...app };

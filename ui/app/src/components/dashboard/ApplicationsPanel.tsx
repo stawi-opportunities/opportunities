@@ -130,7 +130,10 @@ function FeedApplications() {
     change: { stage?: ApplicationStage; channel?: ApplyChannel },
     done: string
   ) => {
-    const before = items;
+    // Roll back only this application's own fields, so a failure never
+    // undoes what changed on other cards meanwhile.
+    const prevApp = items.find((it) => it.opportunity_id === opportunityId)?.application;
+    const undo = { stage: prevApp?.stage, channel: prevApp?.channel };
     setSavingStage((prev) => new Set(prev).add(opportunityId));
     setItems((prev) =>
       prev.map((it) =>
@@ -143,7 +146,13 @@ function FeedApplications() {
       await setApplicationStage(opportunityId, change);
       toast(done, 'success');
     } catch {
-      setItems(before);
+      setItems((prev) =>
+        prev.map((it) =>
+          it.opportunity_id === opportunityId && it.application
+            ? { ...it, application: { ...it.application, ...undo } }
+            : it
+        )
+      );
       toast('Could not save that. Check your connection and try again.', 'error');
     } finally {
       setSavingStage((prev) => {

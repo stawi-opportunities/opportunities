@@ -145,7 +145,7 @@ func ApplicationStageHandler(deps ApplicationStageDeps) http.HandlerFunc {
 		}
 		res, err := deps.Stages.SetSeekerStage(ctx, candidateID, oppID, u)
 		if errors.Is(err, applications.ErrNotFound) {
-			httpmw.ProblemJSON(w, http.StatusNotFound, "not_found", "no application of yours for this opportunity")
+			httpmw.ProblemJSON(w, http.StatusNotFound, "application_not_found", "no application of yours for this opportunity")
 			return
 		}
 		if err != nil {

@@ -66,9 +66,19 @@ describe('migrateLocalStages', () => {
   it('drops a stage for an application the server does not know (404): there is nothing to attach it to', async () => {
     seed({ gone: 'interview' });
     await migrateLocalStages(async () => {
-      throw new Error('API 404: not_found');
+      throw new Error(
+        'API 404: {"type":"about:blank","title":"application_not_found","status":404,"detail":"no application of yours for this opportunity"}'
+      );
     });
     expect(local()).toBeNull();
+  });
+
+  it('keeps the stages when the server has no such endpoint yet (a bare 404)', async () => {
+    seed({ o1: 'interview' });
+    await migrateLocalStages(async () => {
+      throw new Error('API 404: 404 page not found');
+    });
+    expect(local()).toEqual({ o1: 'interview' });
   });
 
   it('drops values that are not stages instead of sending them', async () => {

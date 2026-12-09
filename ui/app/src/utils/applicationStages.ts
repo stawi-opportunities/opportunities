@@ -74,9 +74,17 @@ function writeLocal(left: Record<string, ApplicationStage>): void {
   }
 }
 
-/** The API's "not found": the application is gone, so the stage has nowhere to go. */
-function isNotFound(err: unknown): boolean {
-  return err instanceof Error && /^API 404\b/.test(err.message);
+/**
+ * The API's answer that this seeker has no application for the opportunity,
+ * so the stage has nowhere to go. A bare 404 (an older server without the
+ * endpoint, a gateway) is not that, and keeps the stage for a later load.
+ */
+function isApplicationGone(err: unknown): boolean {
+  return (
+    err instanceof Error &&
+    /^API 404\b/.test(err.message) &&
+    err.message.includes('application_not_found')
+  );
 }
 
 /**
@@ -97,7 +105,7 @@ export async function migrateLocalStages(
     try {
       await push(id, stage);
     } catch (err) {
-      if (!isNotFound(err)) left[id] = stage;
+      if (!isApplicationGone(err)) left[id] = stage;
     }
   }
   writeLocal(left);

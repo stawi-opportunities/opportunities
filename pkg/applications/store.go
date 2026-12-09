@@ -17,6 +17,7 @@ type Application struct {
 	MatchID       string
 	Status        Status
 	CurrentStage  string
+	SeekerStage   string
 	Channel       string
 	Metadata      map[string]any
 	SubmittedAt   *time.Time
@@ -74,7 +75,7 @@ func (s *Store) Create(ctx context.Context, a Application) (*Application, error)
 
 const getByIDSQL = `
 SELECT application_id, candidate_id, opportunity_id, match_id,
-       status, COALESCE(current_stage,''), COALESCE(channel,''), metadata,
+       status, COALESCE(current_stage,''), COALESCE(seeker_stage,''), COALESCE(channel,''), metadata,
        submitted_at, COALESCE(last_event_id,''), created_at, updated_at
 FROM applications
 WHERE application_id = $1
@@ -82,7 +83,7 @@ WHERE application_id = $1
 
 const getByPairSQL = `
 SELECT application_id, candidate_id, opportunity_id, match_id,
-       status, COALESCE(current_stage,''), COALESCE(channel,''), metadata,
+       status, COALESCE(current_stage,''), COALESCE(seeker_stage,''), COALESCE(channel,''), metadata,
        submitted_at, COALESCE(last_event_id,''), created_at, updated_at
 FROM applications
 WHERE candidate_id = $1 AND opportunity_id = $2
@@ -109,7 +110,7 @@ func (s *Store) scanOne(ctx context.Context, q string, args ...any) (*Applicatio
 	)
 	err := row.Scan(
 		&a.ApplicationID, &a.CandidateID, &a.OpportunityID, &a.MatchID,
-		&status, &a.CurrentStage, &a.Channel, &metadataBlob,
+		&status, &a.CurrentStage, &a.SeekerStage, &a.Channel, &metadataBlob,
 		&submittedAt, &a.LastEventID, &a.CreatedAt, &a.UpdatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -179,7 +180,7 @@ func (s *Store) ListByCandidate(ctx context.Context, p ListByCandidateParams) (L
 	args = append(args, limit+1)
 	q := `
 SELECT application_id, candidate_id, opportunity_id, match_id,
-       status, COALESCE(current_stage,''), COALESCE(channel,''), metadata,
+       status, COALESCE(current_stage,''), COALESCE(seeker_stage,''), COALESCE(channel,''), metadata,
        submitted_at, COALESCE(last_event_id,''), created_at, updated_at
 FROM applications
 WHERE ` + where + `
@@ -201,7 +202,7 @@ LIMIT $` + fmt.Sprint(len(args))
 		)
 		if err := rows.Scan(
 			&a.ApplicationID, &a.CandidateID, &a.OpportunityID, &a.MatchID,
-			&status, &a.CurrentStage, &a.Channel, &metadataBlob,
+			&status, &a.CurrentStage, &a.SeekerStage, &a.Channel, &metadataBlob,
 			&submittedAt, &a.LastEventID, &a.CreatedAt, &a.UpdatedAt,
 		); err != nil {
 			return ListByCandidatePage{}, fmt.Errorf("applications: list scan: %w", err)

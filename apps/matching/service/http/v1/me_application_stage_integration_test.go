@@ -165,15 +165,36 @@ func (s *ApplicationStageSuite) TestIfUnset_NeverOverwritesAServerStage() {
 	s.True(got.Updated)
 }
 
+// The platform's own stage (current_stage, status) and the seeker's are
+// separate: neither overwrites the other.
+func (s *ApplicationStageSuite) TestPlatformStageAndSeekerStageAreSeparate() {
+	screening := "screening"
+	_, err := s.store.ApplyTransition(s.ctx, "seeker-a-o1", applications.Patch{CurrentStage: &screening})
+	s.Require().NoError(err)
+
+	rec := s.put("seeker-a", "o1", `{"stage":"interview","if_unset":true}`)
+	s.Require().Equal(http.StatusOK, rec.Code)
+	s.True(s.decode(rec).Updated, "a platform stage is not a seeker stage")
+
+	next := applications.StatusScreening
+	_, err = s.store.ApplyTransition(s.ctx, "seeker-a-o1", applications.Patch{Status: &next})
+	s.Require().NoError(err)
+	app, err := s.store.GetByPair(s.ctx, "seeker-a", "o1")
+	s.Require().NoError(err)
+	s.Equal("interview", app.SeekerStage, "a platform transition keeps the seeker's stage")
+	s.Equal("screening", app.CurrentStage)
+}
+
 func (s *ApplicationStageSuite) TestAnotherSeekerCannotTouchIt() {
 	s.Require().Equal(http.StatusOK, s.put("seeker-a", "o1", `{"stage":"interview"}`).Code)
 
 	// seeker-b has no application for o1: not found, nothing changes.
 	rec := s.put("seeker-b", "o1", `{"stage":"rejected"}`)
 	s.Equal(http.StatusNotFound, rec.Code, rec.Body.String())
+	s.Contains(rec.Body.String(), "application_not_found", "the UI tells this apart from a missing route")
 	app, err := s.store.GetByPair(s.ctx, "seeker-a", "o1")
 	s.Require().NoError(err)
-	s.Equal("interview", app.CurrentStage)
+	s.Equal("interview", app.SeekerStage)
 
 	// Both applied to o2: each changes only their own row.
 	s.Require().Equal(http.StatusOK, s.put("seeker-b", "o2", `{"stage":"offer"}`).Code)
@@ -199,7 +220,7 @@ func (s *ApplicationStageSuite) TestRejectsBadInput() {
 	}
 	app, err := s.store.GetByPair(s.ctx, "seeker-a", "o1")
 	s.Require().NoError(err)
-	s.Empty(app.CurrentStage, "a refused write leaves the row alone")
+	s.Empty(app.SeekerStage, "a refused write leaves the row alone")
 }
 
 func (s *ApplicationStageSuite) TestUnknownApplicationIsNotFound() {
