@@ -1220,28 +1220,27 @@ func putProfileFields(d *Deps) http.HandlerFunc {
 			httpmw.ProblemJSON(w, http.StatusBadRequest, "invalid_json", "invalid profile-fields body")
 			return
 		}
-		body, err := mergeProfileFields(r.Context(), d.DB, cand, raw)
-		if err != nil {
-			if errors.Is(err, candidatestore.ErrProfileNotFound) {
-				httpmw.ProblemJSON(w, http.StatusNotFound, "not_found", "profile not found")
-				return
-			}
-			if errors.Is(err, errProfileFieldsBody) {
-				httpmw.ProblemJSON(w, http.StatusBadRequest, "invalid_json", "invalid profile-fields body")
-				return
-			}
-			ProblemFromError(w, err)
+		var contacts struct {
+			ContactDetails []string `json:"contact_details"`
+		}
+		if err := json.Unmarshal(raw, &contacts); err != nil {
+			httpmw.ProblemJSON(w, http.StatusBadRequest, "invalid_json", "invalid profile-fields body")
 			return
 		}
 		// Transient contact_details → CreateContact + store IDs only.
-		ensureCVBodyContacts(r.Context(), d, cand, body)
-		body.ContactDetails = nil
-		if err := candidatestore.PutProfileFields(r.Context(), d.DB, cand, body); err != nil {
-			if errors.Is(err, candidatestore.ErrProfileNotFound) {
+		ensureCVBodyContacts(r.Context(), d, cand, &candidatestore.ProfileFields{ContactDetails: contacts.ContactDetails})
+		// Only the fields the body sends change (UpdateProfileFields).
+		if _, err := candidatestore.UpdateProfileFields(r.Context(), d.DB, cand, raw); err != nil {
+			switch {
+			case errors.Is(err, candidatestore.ErrProfileNotFound):
 				httpmw.ProblemJSON(w, http.StatusNotFound, "not_found", "profile not found")
-				return
+			case errors.Is(err, candidatestore.ErrInvalidProfileFields):
+				httpmw.ProblemJSON(w, http.StatusBadRequest, "invalid_json", "invalid profile-fields body")
+			case errors.Is(err, candidatestore.ErrProfileChanged):
+				httpmw.ProblemJSON(w, http.StatusConflict, "conflict", "your profile changed while saving; try again")
+			default:
+				ProblemFromError(w, err)
 			}
-			ProblemFromError(w, err)
 			return
 		}
 		pf, etag, err := candidatestore.GetProfileFields(r.Context(), d.DB, cand)
@@ -1257,37 +1256,6 @@ func putProfileFields(d *Deps) http.HandlerFunc {
 		_ = json.Unmarshal(b, &out)
 		_ = json.NewEncoder(w).Encode(out)
 	}
-}
-
-var errProfileFieldsBody = errors.New("invalid profile-fields body")
-
-// mergeProfileFields lays the PUT body over the stored fields: only the keys
-// the body sends change, so a screen that edits a few fields (preferences,
-// the name in Settings) never blanks the CV sections it does not send. A key
-// sent empty clears that field. Occupation answers merge answer by answer,
-// keeping only allowed values.
-func mergeProfileFields(
-	ctx context.Context,
-	db *sql.DB,
-	candidateID string,
-	raw []byte,
-) (*candidatestore.ProfileFields, error) {
-	var incoming struct {
-		WorkDetails map[string]string `json:"work_details"`
-	}
-	if err := json.Unmarshal(raw, &incoming); err != nil {
-		return nil, fmt.Errorf("%w: %w", errProfileFieldsBody, err)
-	}
-	stored, _, err := candidatestore.GetProfileFields(ctx, db, candidateID)
-	if err != nil {
-		return nil, err
-	}
-	keep := stored.WorkDetails.Merge(nil) // a copy: Unmarshal writes into the stored map
-	if err := json.Unmarshal(raw, stored); err != nil {
-		return nil, fmt.Errorf("%w: %w", errProfileFieldsBody, err)
-	}
-	stored.WorkDetails = keep.Merge(domain.CleanWorkDetails(incoming.WorkDetails))
-	return stored, nil
 }
 
 func ensureCVBodyContacts(

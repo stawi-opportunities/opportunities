@@ -70,3 +70,31 @@ VALUES ('u_part', 'Staff Nurse', 'Nurse', ARRAY['Triage','Wound care']::text[], 
 		})
 	}
 }
+
+// A body that is not a profile-fields object is a 400; a seeker with no
+// profile a 404; and a merged write applies on the real row (a removed work
+// row keeps no old keys, a cleared answer stays cleared).
+func TestProfileFields_PutErrorsAndWholeLists(t *testing.T) {
+	mux, db, ctx := setupExtensionEnv(t)
+	_, err := db.ExecContext(ctx, `
+INSERT INTO candidate_profiles (id, work_history, work_details)
+VALUES ('u_lists', '[{"title":"A","description":"old A"},{"title":"B"}]', '{"years":"1to2","live_in":"no"}')`)
+	require.NoError(t, err)
+
+	w := doMe(t, mux, "PUT", "/api/me/profile-fields", []string{"not", "an", "object"}, "u_lists", "")
+	require.Equal(t, http.StatusBadRequest, w.Code)
+	w = doMe(t, mux, "PUT", "/api/me/profile-fields", map[string]any{"bio": "x"}, "u_nobody", "")
+	require.Equal(t, http.StatusNotFound, w.Code)
+
+	w = doMe(t, mux, "PUT", "/api/me/profile-fields", map[string]any{
+		"work_history": []map[string]any{{"title": "B", "summary": "s"}},
+		"work_details": map[string]any{"live_in": ""},
+	}, "u_lists", "")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	w = doMe(t, mux, "GET", "/api/me/profile-fields", nil, "u_lists", "")
+	var got map[string]any
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
+	require.Equal(t, []any{map[string]any{"title": "B", "summary": "s"}}, got["work_history"])
+	require.Equal(t, map[string]any{"years": "1to2"}, got["work_details"])
+	require.EqualValues(t, 1, got["years_experience"], "the years answer floors years_experience")
+}

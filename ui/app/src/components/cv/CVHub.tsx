@@ -55,8 +55,13 @@ export function CVHub() {
     : workFirst
       ? [work, details, ...TABS.slice(1)]
       : [details, work, ...TABS.slice(1)];
-  const chosen: CVTab = tab ?? (workFirst && showWork ? 'work' : 'details');
-  const current = chosen === 'work' && !showWork ? 'details' : chosen;
+  // The effect that sets showWork runs a render late; answered is current.
+  const chosen: CVTab = tab ?? (workFirst && (showWork || answered) ? 'work' : 'details');
+  const current = chosen === 'work' && !(showWork || answered) ? 'details' : chosen;
+  // Until we know which section opens first, open none: never flash the CV
+  // details (and their fetches) before switching to "My work".
+  const deciding =
+    tab === null && (profile.isPending || cv.isPending || (workFirst && !answered && !notDeployed));
 
   return (
     <div className="space-y-6">
@@ -66,7 +71,9 @@ export function CVHub() {
         </h2>
         <p className="mt-1 text-sm text-secondary">
           {workFirst
-            ? 'Show employers your work with photos, and tell us the jobs you want. A CV is optional.'
+            ? showWork
+              ? 'Show employers your work with photos, and tell us the jobs you want. A CV is optional.'
+              : 'Tell us the jobs you want. A CV is optional.'
             : 'Maintain a living profile for matching: edit sections like LinkedIn, order a $2 ATS report scored against your matched jobs (emailed to you), set match preferences, and export polished applications.'}
         </p>
       </div>
@@ -80,9 +87,9 @@ export function CVHub() {
             key={tb.id}
             type="button"
             onClick={() => setTab(tb.id)}
-            aria-current={current === tb.id ? 'page' : undefined}
+            aria-pressed={!deciding && current === tb.id}
             className={`min-h-[44px] shrink-0 border-b-2 px-3 text-sm font-medium transition-colors sm:px-4 ${
-              current === tb.id
+              !deciding && current === tb.id
                 ? 'border-brand text-brand-ink'
                 : 'border-transparent text-secondary hover:border-muted hover:text-main'
             }`}
@@ -93,10 +100,18 @@ export function CVHub() {
         ))}
       </nav>
 
-      {current === 'details' && <CVDetailsTab />}
-      {current === 'work' && <CVWorkTab />}
-      {current === 'preferences' && <CVPreferencesTab />}
-      {current === 'export' && <CVExportTab />}
+      {deciding ? (
+        <p className="text-sm text-secondary" role="status">
+          Loading…
+        </p>
+      ) : (
+        <>
+          {current === 'details' && <CVDetailsTab />}
+          {current === 'work' && <CVWorkTab />}
+          {current === 'preferences' && <CVPreferencesTab />}
+          {current === 'export' && <CVExportTab />}
+        </>
+      )}
     </div>
   );
 }

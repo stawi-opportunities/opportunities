@@ -19,7 +19,13 @@ vi.mock('@/api/portfolio', async (orig) => ({
       limits: { photos: 12, work: 10, links: 5 },
     }),
 }));
-vi.mock('../CVDetailsTab', () => ({ CVDetailsTab: () => <p>details tab</p> }));
+const detailsMounts = vi.fn();
+vi.mock('../CVDetailsTab', () => ({
+  CVDetailsTab: () => {
+    detailsMounts();
+    return <p>details tab</p>;
+  },
+}));
 vi.mock('../CVPreferencesTab', () => ({ CVPreferencesTab: () => <p>preferences tab</p> }));
 vi.mock('../CVExportTab', () => ({ CVExportTab: () => <p>export tab</p> }));
 vi.mock('../CVWorkTab', () => ({ CVWorkTab: () => <p>work tab</p> }));
@@ -36,6 +42,7 @@ const wrap = () =>
   );
 
 beforeEach(() => {
+  detailsMounts.mockClear();
   profileFields = null;
   cvPresent = false;
 });
@@ -60,5 +67,21 @@ describe('CVHub for informal work', () => {
     );
     expect(screen.getByText('details tab')).toBeInTheDocument();
     expect(screen.getAllByRole('button')[0]).toHaveTextContent('Details');
+  });
+
+  it('office work without a CV keeps Details first', async () => {
+    profileFields = { target_job_title: 'Accountant' };
+    wrap();
+    expect(await screen.findByText('details tab')).toBeInTheDocument();
+    expect(screen.queryByText('work tab')).toBeNull();
+    expect(screen.getAllByRole('button')[0]).toHaveTextContent('Details');
+  });
+
+  it('a house help never sees the CV details first, even for a moment', async () => {
+    profileFields = { target_job_title: 'House help' };
+    wrap();
+    await screen.findByText('work tab');
+    // The details tab (and its fetches) never rendered before the switch.
+    expect(detailsMounts).not.toHaveBeenCalled();
   });
 });

@@ -1,4 +1,4 @@
-import { useId } from 'react';
+import { useId, useState } from 'react';
 import type { ProfileFieldsPayload } from '@/api/profile';
 import { Panel } from '@/components/dashboard/Panel';
 import { SIMPLE_COPY as c } from '@/onboarding/simplePath';
@@ -62,11 +62,6 @@ export function WorkPreferences({
 }) {
   const id = useId();
   const details = pf.work_details ?? {};
-  const list = (v: string) =>
-    v
-      .split(/[,;]/)
-      .map((s) => s.trim())
-      .filter(Boolean);
 
   return (
     <>
@@ -83,10 +78,9 @@ export function WorkPreferences({
           </label>
           <label className="block text-sm">
             <span className="font-medium text-main">Other work you can do</span>
-            <input
-              className={field}
-              value={(pf.preferred_roles ?? []).join(', ')}
-              onChange={(e) => onChange({ preferred_roles: list(e.target.value) })}
+            <ListInput
+              value={pf.preferred_roles ?? []}
+              onChange={(v) => onChange({ preferred_roles: v })}
               placeholder="For example: House help, Cleaner"
             />
           </label>
@@ -116,30 +110,26 @@ export function WorkPreferences({
         <div className="grid gap-4 sm:grid-cols-2">
           <label className="block text-sm">
             <span className="font-medium text-main">Countries (codes, like KE)</span>
-            <input
-              className={field}
-              value={(pf.preferred_countries ?? []).join(', ')}
-              onChange={(e) =>
-                onChange({ preferred_countries: list(e.target.value).map((x) => x.toUpperCase()) })
-              }
+            <ListInput
+              value={pf.preferred_countries ?? []}
+              onChange={(v) => onChange({ preferred_countries: v })}
               placeholder="KE"
+              upper
             />
           </label>
           <label className="block text-sm">
             <span className="font-medium text-main">Towns or areas</span>
-            <input
-              className={field}
-              value={(pf.preferred_locations ?? []).join(', ')}
-              onChange={(e) => onChange({ preferred_locations: list(e.target.value) })}
+            <ListInput
+              value={pf.preferred_locations ?? []}
+              onChange={(v) => onChange({ preferred_locations: v })}
               placeholder="For example: Kisumu, Westlands"
             />
           </label>
           <label className="block text-sm">
             <span className="font-medium text-main">Languages you can work in</span>
-            <input
-              className={field}
-              value={(pf.languages ?? []).join(', ')}
-              onChange={(e) => onChange({ languages: list(e.target.value) })}
+            <ListInput
+              value={pf.languages ?? []}
+              onChange={(v) => onChange({ languages: v })}
               placeholder="English, Kiswahili"
             />
           </label>
@@ -161,5 +151,43 @@ export function WorkPreferences({
         </div>
       </Panel>
     </>
+  );
+}
+
+function splitList(v: string, upper: boolean): string[] {
+  return v
+    .split(/[,;]/)
+    .map((x) => (upper ? x.trim().toUpperCase() : x.trim()))
+    .filter(Boolean);
+}
+
+/**
+ * A comma-separated list the seeker can type freely: the text is kept as
+ * typed (commas and spaces included) and the parsed list is reported on
+ * every change.
+ */
+function ListInput({
+  value,
+  onChange,
+  placeholder,
+  upper = false,
+}: {
+  value: readonly string[];
+  onChange: (v: string[]) => void;
+  placeholder?: string;
+  upper?: boolean;
+}) {
+  const [raw, setRaw] = useState(() => value.join(', '));
+  return (
+    <input
+      className={field}
+      value={raw}
+      onChange={(e) => {
+        setRaw(e.target.value);
+        onChange(splitList(e.target.value, upper));
+      }}
+      onBlur={() => setRaw(splitList(raw, upper).join(', '))}
+      placeholder={placeholder}
+    />
   );
 }

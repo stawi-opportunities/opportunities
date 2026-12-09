@@ -27,6 +27,7 @@ export function CVPreferencesTab() {
   // Decided from the saved profile, so the form does not switch while typing.
   const [informal, setInformal] = useState(false);
   const [showAll, setShowAll] = useState(false);
+  const simple = informal && !showAll;
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -80,7 +81,8 @@ export function CVPreferencesTab() {
         current_title: pf.current_title,
         experience_level: pf.experience_level,
         seniority: pf.seniority,
-        years_experience: pf.years_experience,
+        // The simple form sets years through its answer (the server floors it).
+        years_experience: simple ? undefined : pf.years_experience,
         job_search_status: pf.job_search_status,
         preferred_roles: pf.preferred_roles,
         preferred_countries: pf.preferred_countries,
@@ -112,7 +114,6 @@ export function CVPreferencesTab() {
   }
 
   const missing = gate.readiness?.missing ?? [];
-  const simple = informal && !showAll;
 
   return (
     <div className="space-y-6">
@@ -128,6 +129,7 @@ export function CVPreferencesTab() {
           <button
             type="button"
             className="link min-h-[44px] text-sm"
+            aria-expanded={false}
             onClick={() => setShowAll(true)}
           >
             Show more options
@@ -135,6 +137,16 @@ export function CVPreferencesTab() {
         </div>
       ) : (
         <>
+          {informal && (
+            <button
+              type="button"
+              className="link min-h-[44px] text-sm"
+              aria-expanded
+              onClick={() => setShowAll(false)}
+            >
+              Show fewer options
+            </button>
+          )}
           <Panel title="Matching readiness">
             <p className="text-sm text-secondary">
               These fields power job matching. Keep them accurate so we only surface roles that fit.
@@ -202,7 +214,14 @@ export function CVPreferencesTab() {
                 label="Job search status"
                 value={pf.job_search_status ?? ''}
                 onChange={(v) => set('job_search_status', v)}
-                options={['', 'actively_looking', 'open_to_offers', 'not_looking', 'employed_open']}
+                options={[
+                  '',
+                  'actively_looking',
+                  'open_to_offers',
+                  'casually_browsing',
+                  'not_looking',
+                  'employed_open',
+                ]}
               />
               <TextField
                 label="Years of experience"

@@ -96,4 +96,32 @@ describe('CVPreferencesTab', () => {
     expect(await screen.findByText('Salary min')).toBeInTheDocument();
     expect(screen.queryByTestId('work-preferences')).toBeNull();
   });
+
+  it('informal: lists can be typed freely, and "Not answered" clears an answer', async () => {
+    saved = {
+      target_job_title: 'Driver',
+      preferred_countries: ['KE'],
+      work_details: { years: '3to5' },
+    };
+    updateProfileFields.mockResolvedValue({ ok: true });
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <CVPreferencesTab />
+      </QueryClientProvider>
+    );
+    await screen.findByTestId('work-preferences');
+    const countries = screen.getByLabelText('Countries (codes, like KE)');
+    fireEvent.change(countries, { target: { value: 'KE,' } });
+    expect(countries).toHaveValue('KE,');
+    fireEvent.change(countries, { target: { value: 'KE, ug' } });
+    fireEvent.change(screen.getByLabelText('How long have you done this work?'), {
+      target: { value: '' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save match preferences' }));
+    await waitFor(() => expect(updateProfileFields).toHaveBeenCalled());
+    const body = updateProfileFields.mock.calls.at(-1)![0];
+    expect(body.preferred_countries).toEqual(['KE', 'UG']);
+    expect(body.work_details).toEqual({ years: '' });
+    expect(body.years_experience).toBeUndefined();
+  });
 });

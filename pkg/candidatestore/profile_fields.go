@@ -64,6 +64,9 @@ type ProfileFields struct {
 	// WorkDetails are the occupation answers (domain.WorkDetails: years,
 	// live_in, driving_licence, own_motorbike); only allowed values are kept.
 	WorkDetails domain.WorkDetails `json:"work_details,omitempty"`
+	// UpdatedAt is the row's updated_at when read (never sent): a merged
+	// write is conditional on it (UpdateProfileFields).
+	UpdatedAt time.Time `json:"-"`
 }
 
 // GetProfileFields fetches one candidate's profile (no phone/email columns).
@@ -178,12 +181,21 @@ SELECT COALESCE(name,''),
 		_ = json.Unmarshal([]byte(eduHistRaw), &pf.EducationHistory)
 	}
 
+	pf.UpdatedAt = updatedAt
 	etag := computeETag(updatedAt, cvScoredAt.Time)
 	return &pf, etag, nil
 }
 
 // PutProfileFields updates CV hub fields. Never writes phone/email plaintext.
 func PutProfileFields(ctx context.Context, db *sql.DB, candidateID string, pf *ProfileFields) error {
+	return putProfileFields(ctx, db, candidateID, pf, nil)
+}
+
+// ErrProfileChanged means the row changed between the read and the write of
+// a merged update.
+var ErrProfileChanged = errors.New("candidatestore: profile changed during update")
+
+func putProfileFields(ctx context.Context, db *sql.DB, candidateID string, pf *ProfileFields, unchangedSince *time.Time) error {
 	if db == nil {
 		return fmt.Errorf("candidatestore: db is nil")
 	}
@@ -247,7 +259,8 @@ UPDATE candidate_profiles SET
   work_history = $30::jsonb,
   work_details = $31::jsonb,
   updated_at = NOW()
-WHERE `+domain.CandidateKeyWhere,
+WHERE `+domain.CandidateKeyWhere+`
+  AND ($32::timestamptz IS NULL OR updated_at = $32::timestamptz)`,
 		candidateID,
 		pf.Name,
 		pf.CurrentTitle,
@@ -279,12 +292,16 @@ WHERE `+domain.CandidateKeyWhere,
 		pf.NeedsSponsorship,
 		string(workJSON),
 		domain.CleanWorkDetails(pf.WorkDetails),
+		unchangedSince,
 	)
 	if err != nil {
 		return fmt.Errorf("candidatestore: put profile-fields: %w", err)
 	}
 	n, _ := res.RowsAffected()
 	if n == 0 {
+		if unchangedSince != nil {
+			return ErrProfileChanged
+		}
 		return ErrProfileNotFound
 	}
 	return nil
