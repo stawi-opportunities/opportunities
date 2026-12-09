@@ -735,7 +735,7 @@ export function PreferenceChat({
           <input
             ref={fileRef}
             type="file"
-            accept=".pdf,.docx,.txt,.rtf,.md,text/plain,application/pdf"
+            accept=".pdf,.doc,.docx,.txt,.rtf,.md,text/plain,application/pdf,application/msword"
             className="hidden"
             onChange={(e) => void onPickCV(e)}
           />
@@ -778,7 +778,7 @@ export function PreferenceChat({
         <input
           ref={fileRef}
           type="file"
-          accept=".pdf,.docx,.txt,.rtf,.md,text/plain,application/pdf"
+          accept=".pdf,.doc,.docx,.txt,.rtf,.md,text/plain,application/pdf,application/msword"
           className="hidden"
           onChange={(e) => void onPickCV(e)}
         />

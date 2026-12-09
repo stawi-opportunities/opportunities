@@ -1623,6 +1623,9 @@ func (textExtractor) FromPDF(ctx context.Context, b []byte) (string, error) {
 func (textExtractor) FromDOCX(_ context.Context, b []byte) (string, error) {
 	return extraction.ExtractTextFromDOCX(b)
 }
+func (textExtractor) FromDOC(_ context.Context, b []byte) (string, error) {
+	return extraction.ExtractTextFromDOC(b)
+}
 
 // firstCSVToken returns the first non-empty comma-separated token (for
 // multi-key inference secrets shared with chat-agent).

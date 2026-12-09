@@ -542,9 +542,15 @@ export function uploadErrorMessage(err: unknown): { text: string; kind: 'error' 
       kind: 'error',
     };
   }
+  if (info.code === 'unsupported_document') {
+    return {
+      text: 'We could not open that Word file. It may have a password or be very old. Save it as PDF or .docx and try again.',
+      kind: 'error',
+    };
+  }
   if (/text_extraction|empty_cv|unsupported/i.test(msg)) {
     return {
-      text: 'We could not read that file. Try a text-based PDF, DOCX, or TXT (not a scanned image).',
+      text: 'We could not read that file. Try a PDF, Word or text file with real text (not a photo or scan).',
       kind: 'error',
     };
   }
