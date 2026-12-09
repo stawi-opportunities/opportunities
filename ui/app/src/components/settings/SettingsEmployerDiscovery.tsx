@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   fetchEmployerDiscovery,
+  NoProfileError,
   updateEmployerDiscovery,
   type EmployerDiscovery,
 } from '@/api/profile';
@@ -40,7 +41,13 @@ export function SettingsEmployerDiscovery() {
         'success'
       );
     },
-    onError: () => push('We could not save that. Please try again.', 'error'),
+    onError: (err) =>
+      push(
+        err instanceof NoProfileError
+          ? 'Finish your profile first, then you can turn this on.'
+          : 'We could not save that. Please try again.',
+        'error'
+      ),
   });
 
   const on = !!query.data?.discoverable;
@@ -49,25 +56,10 @@ export function SettingsEmployerDiscovery() {
   return (
     <Panel id="employer-discovery" title="Let employers find you">
       <p className="text-sm text-secondary">
-        Employers who use Stawi CV Hire to fill a job can look for workers here. Turn this on to be
-        one of the people they can find.
+        Employers hiring on Stawi CV Hire can look for workers here. Turn this on to be one of the
+        people they can find.
       </p>
-      <div className="mt-4">
-        <SwitchRow
-          label="Employers can find me"
-          hint="Off unless you turn it on. You can turn it off at any time."
-          checked={on}
-          disabled={!query.isSuccess || mutation.isPending}
-          onChange={(next) => mutation.mutate(next)}
-        />
-        {since && <p className="mt-1 text-xs text-secondary">On since {since}</p>}
-      </div>
-      {query.isError && (
-        <p role="alert" className="mt-3 text-sm text-danger-ink">
-          We could not load this setting. Please refresh the page.
-        </p>
-      )}
-      <h3 className="mt-5 text-sm font-medium text-main">When it is on</h3>
+      <h3 className="mt-4 text-sm font-medium text-main">When it is on</h3>
       <ul className="mt-2 list-disc space-y-1.5 pl-5 text-sm text-secondary">
         <li>Employers see your name and your job title.</li>
         <li>
@@ -75,14 +67,39 @@ export function SettingsEmployerDiscovery() {
           jobs that fit you.
         </li>
         <li>
-          An employer can add you to a job they are hiring for. We then send you their messages
-          about it, such as an interview time.
+          An employer can add you to a job they are hiring for. We then email you updates about that
+          job, such as an interview time or a decision.
         </li>
         <li>Employers never see your phone number or email.</li>
       </ul>
+      <div className="mt-4">
+        {query.isError ? (
+          <div role="alert" className="flex flex-wrap items-center gap-3 text-sm text-danger-ink">
+            <span>We could not load this setting.</span>
+            <button
+              type="button"
+              onClick={() => void query.refetch()}
+              className="min-h-[44px] rounded-md border border-muted-strong px-3 py-1.5 text-sm font-medium text-main hover:bg-surface-hover"
+            >
+              Try again
+            </button>
+          </div>
+        ) : (
+          <>
+            <SwitchRow
+              label="Employers can find me"
+              hint="Off unless you turn it on. You can turn it off at any time."
+              checked={on}
+              disabled={!query.isSuccess || mutation.isPending}
+              onChange={(next) => mutation.mutate(next)}
+            />
+            {since && <p className="mt-1 text-xs text-secondary">On since {since}</p>}
+          </>
+        )}
+      </div>
       <p className="mt-3 text-xs text-secondary">
         If you turn it off, employers can no longer find you or add you to a job. Jobs an employer
-        already added you to stay with that employer.
+        already added you to stay with that employer, and you may still get emails about those jobs.
       </p>
     </Panel>
   );

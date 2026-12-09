@@ -600,11 +600,22 @@ export async function fetchEmployerDiscovery(): Promise<EmployerDiscovery> {
   return authRuntime().fetch<EmployerDiscovery>(EMPLOYER_DISCOVERY_PATH, { method: 'GET' });
 }
 
-/** PUT /me/employer-discovery: opt in (true) or withdraw (false). */
+/** The seeker has no profile yet, so there is nothing to make findable. */
+export class NoProfileError extends Error {}
+
+/**
+ * PUT /me/employer-discovery: opt in (true) or withdraw (false). A 404
+ * (no profile yet) is a NoProfileError.
+ */
 export async function updateEmployerDiscovery(discoverable: boolean): Promise<EmployerDiscovery> {
-  return authRuntime().fetch<EmployerDiscovery>(EMPLOYER_DISCOVERY_PATH, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ discoverable }),
-  });
+  try {
+    return await authRuntime().fetch<EmployerDiscovery>(EMPLOYER_DISCOVERY_PATH, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ discoverable }),
+    });
+  } catch (err) {
+    if (isNotFound(err)) throw new NoProfileError('create your profile first');
+    throw err;
+  }
 }

@@ -9,6 +9,7 @@ vi.mock('@/hooks/useToast', () => ({ useToast: () => ({ push: toast }) }));
 vi.mock('@/api/profile', () => ({
   fetchEmployerDiscovery: vi.fn(),
   updateEmployerDiscovery: vi.fn(),
+  NoProfileError: class NoProfileError extends Error {},
 }));
 
 function renderPanel() {
@@ -93,5 +94,48 @@ describe('SettingsEmployerDiscovery', () => {
     renderPanel();
 
     expect(await screen.findByRole('switch', { name: 'Employers can find me' })).toBeDisabled();
+  });
+
+  it('explains what is shared before the switch, and what happens after turning it off', async () => {
+    vi.mocked(api.fetchEmployerDiscovery).mockResolvedValue({ discoverable: false });
+    renderPanel();
+
+    const sw = await screen.findByRole('switch', { name: 'Employers can find me' });
+    const shared = screen.getByText(/your name and your job title/i);
+    expect(shared.compareDocumentPosition(sw) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByText(/stay with that employer/i)).toBeInTheDocument();
+    expect(screen.getByText(/may still get emails about those jobs/i)).toBeInTheDocument();
+  });
+
+  it('asks a seeker with no profile yet to finish it first', async () => {
+    vi.mocked(api.fetchEmployerDiscovery).mockResolvedValue({ discoverable: false });
+    vi.mocked(api.updateEmployerDiscovery).mockRejectedValue(new api.NoProfileError('no profile'));
+    renderPanel();
+
+    const sw = await screen.findByRole('switch', { name: 'Employers can find me' });
+    await waitFor(() => expect(sw).toBeEnabled());
+    fireEvent.click(sw);
+
+    await waitFor(() =>
+      expect(toast).toHaveBeenCalledWith(
+        'Finish your profile first, then you can turn this on.',
+        'error'
+      )
+    );
+    expect(api.updateEmployerDiscovery).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(sw).toBeEnabled());
+  });
+
+  it('offers to try again when the setting failed to load', async () => {
+    vi.mocked(api.fetchEmployerDiscovery)
+      .mockRejectedValueOnce(new Error('503'))
+      .mockResolvedValueOnce({ discoverable: true, since: '2026-12-01T08:00:00Z' });
+    renderPanel();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+
+    const sw = await screen.findByRole('switch', { name: 'Employers can find me' });
+    await waitFor(() => expect(sw).toHaveAttribute('aria-checked', 'true'));
+    expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
   });
 });

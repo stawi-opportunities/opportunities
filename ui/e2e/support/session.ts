@@ -66,10 +66,12 @@ export interface CandidateState {
   notifications?: Record<string, unknown>;
   /**
    * GET /me/employer-discovery body; a PUT sets it. Default: not
-   * discoverable. `discoveryFails`: answer the PUT with a 502.
+   * discoverable. `discoveryFails`: answer the PUT with a 502;
+   * `discoveryNoProfile`: with a 404 (no profile yet), as the API does.
    */
   discovery?: { discoverable: boolean; since?: string };
   discoveryFails?: boolean;
+  discoveryNoProfile?: boolean;
   /** GET /me/profile-fields body (saved preferences); default empty. */
   profileFields?: Record<string, unknown>;
   /**
@@ -350,6 +352,7 @@ async function candidateApi(route: Route, s: CandidateState) {
   if (path === '/me/employer-discovery') {
     if (method === 'PUT') {
       if (s.discoveryFails) return json(502, { title: 'could not save the preference' });
+      if (s.discoveryNoProfile) return json(404, { title: 'create your profile first', status: 404 });
       const b = (s.posts[path]?.at(-1) ?? {}) as { discoverable?: boolean };
       s.discovery = b.discoverable
         ? { discoverable: true, since: s.discovery?.since ?? iso(NOW) }

@@ -56,6 +56,17 @@ test('a failed save keeps it off and says so', async ({ page }) => {
   await expect(sw).toHaveAttribute('aria-checked', 'false');
 });
 
+test('a seeker with no profile yet is asked to finish it first', async ({ page }) => {
+  const panel = await openAccount(page, candidateState({ discoveryNoProfile: true }));
+  const sw = panel.getByRole('switch', { name: 'Employers can find me' });
+  await expect(sw).toBeEnabled();
+  await sw.click();
+  await expect(
+    page.getByText('Finish your profile first, then you can turn this on.')
+  ).toBeVisible();
+  await expect(sw).toHaveAttribute('aria-checked', 'false');
+});
+
 test('the switch is a 44px target and the panel fits the screen', async ({ page }) => {
   const panel = await openAccount(page, candidateState());
   const box = (await panel.getByRole('switch').boundingBox())!;
