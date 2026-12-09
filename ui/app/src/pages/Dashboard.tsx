@@ -16,6 +16,7 @@ import {
   isCardAlternativeReturn,
 } from '@/components/dashboard/CardAlternativeLauncher';
 import { MatchesPanel } from '@/components/dashboard/MatchesPanel';
+import { FreeDashboard } from '@/components/dashboard/FreeDashboard';
 import { CVPanel } from '@/components/dashboard/CVPanel';
 import {
   DashboardNav,
@@ -240,7 +241,8 @@ export default function Dashboard() {
       active={section}
       onNavigate={navigate}
       orientation={wide ? 'vertical' : 'horizontal'}
-      badges={{ matches: sub?.queued_matches }}
+      // Free seekers have no shortlist: no count to show.
+      badges={{ matches: tier.paid ? sub?.queued_matches : undefined }}
     />
   );
   // #billing resolves to Settings → Subscription (see resolveRoute), so the
@@ -314,25 +316,30 @@ export default function Dashboard() {
             {activeSection === 'matches' && (
               <ErrorBoundary>
                 {plan === 'managed' && sub?.agent?.email && <AgentCard agent={sub.agent} />}
-                <MatchesPanel
-                  plan={plan ?? 'starter'}
-                  freeProof={!isActive}
-                  tier={tier}
-                  queued={sub?.queued_matches ?? null}
-                  delivered={sub?.delivered_this_week ?? null}
-                  subQueryError={subQ.isError}
-                  subLoading={subQ.isLoading && sub == null}
-                  // Matches is match-only: CV upload probes only when no CV.
-                  // Preference gaps (salary, countries) stay on the CV hub.
-                  // A target role is enough to match on (seekers without a
-                  // CV); the server's onboarding verdict says one is set.
-                  cvPresent={
-                    sub?.onboarding?.complete === true || (userCtx.readiness?.matchCapable ?? true)
-                  }
-                  welcome={welcome}
-                  preferenceMissing={userCtx.readiness?.preferenceMissing ?? []}
-                  onUpgrade={goToPlans}
-                />
+                {!tier.paid ? (
+                  <FreeDashboard tier={tier} welcome={welcome} onComparePlans={goToPlans} />
+                ) : (
+                  <MatchesPanel
+                    plan={plan ?? 'starter'}
+                    freeProof={!isActive}
+                    tier={tier}
+                    queued={sub?.queued_matches ?? null}
+                    delivered={sub?.delivered_this_week ?? null}
+                    subQueryError={subQ.isError}
+                    subLoading={subQ.isLoading && sub == null}
+                    // Matches is match-only: CV upload probes only when no CV.
+                    // Preference gaps (salary, countries) stay on the CV hub.
+                    // A target role is enough to match on (seekers without a
+                    // CV); the server's onboarding verdict says one is set.
+                    cvPresent={
+                      sub?.onboarding?.complete === true ||
+                      (userCtx.readiness?.matchCapable ?? true)
+                    }
+                    welcome={welcome}
+                    preferenceMissing={userCtx.readiness?.preferenceMissing ?? []}
+                    onUpgrade={goToPlans}
+                  />
+                )}
                 {/* Below the matches, so it never competes with the main task. */}
                 <WhatsAppCard />
               </ErrorBoundary>

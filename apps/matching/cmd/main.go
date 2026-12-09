@@ -1046,15 +1046,22 @@ func main() {
 	// service isn't deployed yet (see paid-flow spec, "Reality check on
 	// what's already shipped").
 	var appStarter httpv1.ApplicationStarter
+	var appStages httpv1.StageSetter
 	if gdb := dbFn(ctx, false); gdb != nil {
 		if sqlDB, dbErr := gdb.DB(); dbErr == nil {
 			appStarter = &directApplicationStarter{db: sqlDB}
+			appStages = applications.NewStore(sqlDB)
 		} else {
 			log.WithError(dbErr).Warn("me/applications: sql.DB unwrap failed; apply will 502")
 		}
 	}
 	mux.Handle("POST /me/applications", authMW(
 		httpv1.ApplicationsHandler(httpv1.ApplicationsDeps{Starter: appStarter}),
+	))
+	// The seeker's own stage (and how they applied) for an application,
+	// so it follows them to every device.
+	mux.Handle("PUT /me/applications/{opportunity_id}/stage", authMW(
+		httpv1.ApplicationStageHandler(httpv1.ApplicationStageDeps{Stages: appStages}),
 	))
 
 	// --- Billing / payments + subscription ---------------------------------
@@ -1488,6 +1495,7 @@ func main() {
 			DailyCap:         matching.NewPGDailyCapQuery(sqlDB),
 			InvokeCounter:    &matching.PGInvokeCounter{DB: sqlDB},
 			DefaultMinScore:  cfg.MatchingMinScore,
+			AlertMinScore:    cfg.MatchingAlertMinScore,
 			SemanticRecall:   cfg.MatchingSemanticRecall,
 			MaxDistance:      cfg.MatchingSemanticMaxDistance,
 			HardCountries:    cfg.MatchingHardGeo,
@@ -1509,6 +1517,7 @@ func main() {
 		// /me/subscription, /me/opportunities).
 		mux.Handle("POST /me/matches/refresh", authMW(meV1.RefreshMatchesHandler(extDeps)))
 		mux.Handle("GET /me/matches/empty-state", authMW(meV1.EmptyStateHandler(extDeps)))
+		mux.Handle("GET /me/matches/summary", authMW(meV1.MatchSummaryHandler(extDeps)))
 		mux.Handle("POST /me/matches/widen", authMW(meV1.WidenHandler(extDeps)))
 		mux.Handle("POST /me/matches/{match_id}/dismiss", authMW(meV1.DismissMatchHandler(extDeps)))
 		mux.Handle("GET /me/notifications", authMW(meV1.NotificationsHandler(extDeps)))

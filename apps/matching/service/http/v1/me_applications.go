@@ -3,6 +3,7 @@ package v1
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/pitabwire/util"
 
+	"github.com/stawi-opportunities/opportunities/pkg/applications"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
 )
 
@@ -80,4 +82,93 @@ func ApplicationsHandler(deps ApplicationsDeps) http.HandlerFunc {
 			"applied_at":     appliedAt,
 		})
 	}
+}
+
+// StageSetter changes the stage and channel of a seeker's own application.
+type StageSetter interface {
+	SetSeekerStage(ctx context.Context, candidateID, opportunityID string, u applications.StageUpdate) (applications.StageResult, error)
+}
+
+type ApplicationStageDeps struct {
+	Stages StageSetter
+}
+
+// ApplicationStageHandler serves PUT /me/applications/{opportunity_id}/stage:
+// the seeker records where an application stands (applied, responded,
+// interview, offer, hired, rejected) and how they applied (online, phone,
+// in_person). Body: {"stage"?, "channel"?, "if_unset"?}. Only the caller's
+// own application is touched; any other is 404.
+func ApplicationStageHandler(deps ApplicationStageDeps) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPut {
+			w.Header().Set("Allow", "PUT")
+			httpmw.ProblemJSON(w, http.StatusMethodNotAllowed, "method_not_allowed", "use PUT")
+			return
+		}
+		ctx := r.Context()
+		candidateID := httpmw.CandidateFromContext(ctx)
+		oppID := strings.TrimSpace(r.PathValue("opportunity_id"))
+		if oppID == "" {
+			httpmw.ProblemJSON(w, http.StatusBadRequest, "opportunity_id_required", "opportunity_id is required")
+			return
+		}
+		body, err := io.ReadAll(io.LimitReader(r.Body, 4*1024))
+		if err != nil {
+			httpmw.ProblemJSON(w, http.StatusBadRequest, "body_read_failed", "could not read request body")
+			return
+		}
+		var in struct {
+			Stage   *string `json:"stage"`
+			Channel *string `json:"channel"`
+			IfUnset bool    `json:"if_unset"`
+		}
+		if err := json.Unmarshal(body, &in); err != nil {
+			httpmw.ProblemJSON(w, http.StatusBadRequest, "invalid_json", "request body is not valid JSON")
+			return
+		}
+		u := applications.StageUpdate{IfUnset: in.IfUnset}
+		if in.Stage != nil {
+			st := applications.SeekerStage(strings.TrimSpace(*in.Stage))
+			u.Stage = &st
+		}
+		if in.Channel != nil {
+			ch := applications.Channel(strings.TrimSpace(*in.Channel))
+			u.Channel = &ch
+		}
+		if err := u.Validate(); err != nil {
+			httpmw.ProblemJSON(w, http.StatusBadRequest, "invalid_stage", err.Error())
+			return
+		}
+		if deps.Stages == nil {
+			httpmw.ProblemJSON(w, http.StatusServiceUnavailable, "unavailable", "applications store unavailable")
+			return
+		}
+		res, err := deps.Stages.SetSeekerStage(ctx, candidateID, oppID, u)
+		if errors.Is(err, applications.ErrNotFound) {
+			httpmw.ProblemJSON(w, http.StatusNotFound, "application_not_found", "no application of yours for this opportunity")
+			return
+		}
+		if err != nil {
+			util.Log(ctx).WithError(err).WithField("candidate_id", candidateID).WithField("opportunity_id", oppID).
+				Error("me/applications: set stage failed")
+			httpmw.ProblemJSON(w, http.StatusBadGateway, "stage_failed", "could not save the stage")
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(applicationStageDTO{
+			OpportunityID: res.OpportunityID,
+			ApplicationID: res.ApplicationID,
+			Stage:         string(res.Stage),
+			Channel:       string(res.Channel),
+			Updated:       res.Updated,
+		})
+	}
+}
+
+type applicationStageDTO struct {
+	OpportunityID string `json:"opportunity_id"`
+	ApplicationID string `json:"application_id"`
+	Stage         string `json:"stage"`
+	Channel       string `json:"channel,omitempty"`
+	Updated       bool   `json:"updated"`
 }

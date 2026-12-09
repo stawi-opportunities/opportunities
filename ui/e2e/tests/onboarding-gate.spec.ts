@@ -90,7 +90,8 @@ test('320 px: every onboarding screen fits a small phone', async ({ page }) => {
 
 test('onboarded user: sign-in lands on the app', async ({ page }) => {
   await signIn(page, candidateState({ onboarding: { ...DONE } }), '/dashboard/');
-  await expect(page.getByRole('heading', { name: 'Your shortlist' })).toBeVisible();
+  // Free seekers land on the search-first dashboard.
+  await expect(page.getByRole('heading', { name: 'Find jobs' })).toBeVisible();
 });
 
 test('returning user who abandoned onboarding is sent back, answers kept', async ({ page }) => {
@@ -124,14 +125,16 @@ test('the check failing shows a retry, never a redirect loop or lock-out', async
   await expect(page).toHaveURL(/\/dashboard\/$/);
   state.subscriptionFailures = 0;
   await page.getByRole('button', { name: 'Try again' }).click();
-  await expect(page.getByRole('heading', { name: 'Your shortlist' })).toBeVisible();
+  // Free seekers land on the search-first dashboard.
+  await expect(page.getByRole('heading', { name: 'Find jobs' })).toBeVisible();
 });
 
 test('a backend without the onboarding verdict never forces onboarding', async ({ page }) => {
   const state = newSeeker();
   state.onboarding = undefined;
   await signIn(page, state, '/dashboard/');
-  await expect(page.getByRole('heading', { name: 'Your shortlist' })).toBeVisible();
+  // Free seekers land on the search-first dashboard.
+  await expect(page.getByRole('heading', { name: 'Find jobs' })).toBeVisible();
 });
 
 test('without a CV: simple questions → free or paid side by side → subscribe', async ({ page }) => {
@@ -177,7 +180,9 @@ test('without a CV: "Continue free" opens the free dashboard', async ({ page }) 
   await answerMinimum(page);
   await page.getByTestId('start-free').click();
   await page.waitForURL('**/dashboard/?welcome=1#matches');
-  await expect(page.getByText('Add your CV to get scored matches')).toHaveCount(0);
+  await expect(page.getByTestId('welcome-free')).toBeVisible();
+  await expect(page.getByTestId('free-dashboard')).toBeVisible();
+  await expect(page.getByText(/Upload (a|your) CV/)).toHaveCount(0);
 });
 
 test('with a CV: upload, confirm what was read, add only the missing country', async ({ page }) => {

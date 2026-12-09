@@ -21,8 +21,11 @@ export function SubscribePrompt({
   tier,
   welcome = false,
   onComparePlans,
+  searchFirst = false,
 }: {
   tier: TierAccess;
+  /** On the search-first free dashboard (no free shortlist shown). */
+  searchFirst?: boolean;
   /** Just finished onboarding: these were their first matches. */
   welcome?: boolean;
   onComparePlans?: () => void;
@@ -57,12 +60,18 @@ export function SubscribePrompt({
       }`}
     >
       <h3 id="subscribe-prompt-h" className="text-xl font-bold text-main">
-        {welcome ? 'Keep getting matches like these' : 'Subscribe to keep using Stawi CV fully'}
+        {welcome && !searchFirst && tier.limits.visibleMatches > 0
+          ? 'Keep getting matches like these'
+          : 'Get your best matches sent to you'}
       </h3>
-      <p className="mt-2 text-main">
-        You are on the free plan: your top {tier.limits.visibleMatches} matches. Subscribe to see
-        every match, get alerts the day jobs land, and save as many jobs as you like.
-      </p>
+      {/* The search-first dashboard says this just above. */}
+      {!searchFirst && (
+        <p className="mt-2 text-main">
+          {!searchFirst && tier.limits.visibleMatches > 0
+            ? `You are on the free plan: your top ${tier.limits.visibleMatches} matches. Subscribe to see every match, get alerts the day jobs land, and save as many jobs as you like.`
+            : 'On the free plan you search for jobs yourself. Subscribe and we find the jobs that fit you and tell you the moment they appear, with the fit % and how to apply.'}
+        </p>
+      )}
       <ul className="mt-3 flex flex-col gap-1 text-sm text-secondary">
         {plan.features.slice(0, 3).map((f) => (
           <li key={f}>· {f}</li>

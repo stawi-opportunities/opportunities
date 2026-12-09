@@ -25,7 +25,8 @@ describe('SubscribePrompt', () => {
   it('free seeker: catalog plan and price, checkout for that plan', async () => {
     const plan = OFFERED_PLANS[0]!;
     render(<SubscribePrompt tier={tierAccess('none')} welcome />);
-    expect(screen.getByText('Keep getting matches like these')).toBeVisible();
+    // The shipped free tier has no shortlist (visibleMatches 0): the search-first heading.
+    expect(screen.getByText('Get your best matches sent to you')).toBeVisible();
     const btn = screen.getByTestId('subscribe-now');
     expect(btn).toHaveTextContent(`Subscribe for US$${plan.price}`);
     expect(

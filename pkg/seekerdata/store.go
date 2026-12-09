@@ -254,15 +254,18 @@ type SavedJob struct {
 
 // Application is a tracked application with its notes and reminders.
 type Application struct {
-	ApplicationID string          `json:"application_id"`
-	OpportunityID string          `json:"opportunity_id"`
-	Status        string          `json:"status"`
-	Stage         *string         `json:"stage,omitempty"`
-	SubmittedAt   *time.Time      `json:"submitted_at,omitempty"`
-	CreatedAt     time.Time       `json:"created_at"`
-	Metadata      json.RawMessage `json:"metadata,omitempty"`
-	Notes         []string        `json:"notes,omitempty"`
-	Reminders     []Reminder      `json:"reminders,omitempty"`
+	ApplicationID string  `json:"application_id"`
+	OpportunityID string  `json:"opportunity_id"`
+	Status        string  `json:"status"`
+	Stage         *string `json:"stage,omitempty"`
+	// MyStage and HowApplied are what the seeker recorded themselves.
+	MyStage     *string         `json:"my_stage,omitempty"`
+	HowApplied  *string         `json:"how_applied,omitempty"`
+	SubmittedAt *time.Time      `json:"submitted_at,omitempty"`
+	CreatedAt   time.Time       `json:"created_at"`
+	Metadata    json.RawMessage `json:"metadata,omitempty"`
+	Notes       []string        `json:"notes,omitempty"`
+	Reminders   []Reminder      `json:"reminders,omitempty"`
 }
 
 // Reminder is an application reminder.
@@ -444,7 +447,7 @@ func (s *Store) exportApplications(db *gorm.DB, all []string, lim Limits, out *D
 	}
 	for _, a := range apps {
 		ex := Application{ApplicationID: a.ApplicationID, OpportunityID: a.OpportunityID, Status: a.Status,
-			Stage: a.CurrentStage, SubmittedAt: a.SubmittedAt, CreatedAt: a.CreatedAt, Metadata: a.Metadata}
+			Stage: a.CurrentStage, MyStage: a.SeekerStage, HowApplied: a.Channel, SubmittedAt: a.SubmittedAt, CreatedAt: a.CreatedAt, Metadata: a.Metadata}
 		for _, n := range notes {
 			if n.ApplicationID == a.ApplicationID {
 				ex.Notes = append(ex.Notes, n.Body)

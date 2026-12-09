@@ -18,6 +18,7 @@ export const QUERY_KEYS = {
 
   // CV + placement readiness (GET /me/cv)
   ME_CV: ['me-cv'] as const,
+  MATCH_SUMMARY: ['match-summary'] as const,
 
   // Onboarding draft (profile gate / resume)
   ONBOARDING_DRAFT: ['onboarding-draft'] as const,

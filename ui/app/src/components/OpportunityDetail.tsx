@@ -16,7 +16,7 @@ import {
   sourceCredit,
 } from '@/utils/listing';
 import { employmentTypeLabel, seniorityLabel } from '@/utils/labels';
-import { starOpportunity, unstarOpportunity } from '@/api/candidates';
+import { SavedJobsLimitError, starOpportunity, unstarOpportunity } from '@/api/candidates';
 import { useToast } from '@/hooks/useToast';
 import { Sheet } from '@/components/ui/Sheet';
 import { ErrorState } from '@/components/ui/States';
@@ -851,7 +851,11 @@ function SaveButton({ snap, compact = false }: { snap: OpportunitySnapshot; comp
       toast(saved ? 'Removed from saved' : 'Saved. Find it under Saved.', 'success');
     } catch (err) {
       // 402 saved_jobs_limit: the free plan's cap (ui/data/free_tier.json).
-      if (err instanceof Error && /^API 402\b/.test(err.message)) {
+      // starOpportunity turns the 402 into SavedJobsLimitError.
+      if (
+        err instanceof SavedJobsLimitError ||
+        (err instanceof Error && /^API 402\b/.test(err.message))
+      ) {
         toast(
           `You've saved ${FREE_TIER.savedJobsLimit} jobs, the free plan's limit. Remove one in Saved, or see plans to save more.`,
           'info'

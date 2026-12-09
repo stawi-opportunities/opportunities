@@ -27,8 +27,8 @@ test.beforeEach(async ({ page }) => {
   await page.clock.setFixedTime(new Date(NOW));
 });
 
-test.describe('sign-up → onboarding → free shortlist', () => {
-  test('a new user answers simple questions, picks free over the plan, sees the capped shortlist', async ({ page }) => {
+test.describe('sign-up → onboarding → free dashboard', () => {
+  test('a new user answers simple questions, picks free over the plan, lands on the search-first dashboard', async ({ page }) => {
     const state = candidateState({
       cvPresent: false,
       draft: { step: 1, fields: {}, messages: [] },
@@ -59,38 +59,47 @@ test.describe('sign-up → onboarding → free shortlist', () => {
 
     await page.getByTestId('start-free').click();
     await page.waitForURL('**/dashboard/?welcome=1#matches');
-    await expect(page.getByTestId('welcome-matches')).toBeVisible();
-    await expectFreeShortlist(page);
-    await expect(page.getByTestId('subscribe-prompt')).toBeVisible();
+    await expect(page.getByTestId('welcome-free')).toBeVisible();
+    await expectFreeDashboard(page);
   });
 });
 
-async function expectFreeShortlist(page: Page) {
-  const n = freeTier.visibleMatches;
-  const list = page.getByRole('tabpanel');
-  await expect(list.getByText(`Match ${String(n).padStart(2, '0')}:`)).toBeVisible();
-  // Exactly N matches readable; nothing past them is in the page at all.
-  await expect(list.getByText(/^Match \d\d:/)).toHaveCount(n);
-  await expect(page.getByText(`Match ${String(n + 1).padStart(2, '0')}:`)).toHaveCount(0);
-  // The next ones are locked placeholders behind one upgrade prompt.
-  const locked = page.getByTestId('locked-matches');
-  await expect(locked.getByTestId('locked-match')).toHaveCount(freeTier.lockedPreview);
-  await expect(locked.getByRole('heading', { name: /more jobs match your CV/ })).toBeVisible();
-  await expect(locked.getByRole('button', { name: 'Unlock all my matches' })).toBeVisible();
-  await expect(page.getByTestId('free-plan-note')).toContainText(`your top ${n} matches`);
-  // No one-tap apply for free users (free_tier.json directApply: false).
-  if (!freeTier.directApply) await expect(list.getByRole('button', { name: /^apply/i })).toHaveCount(0);
+/**
+ * A free seeker's home: search first, honest counts of what subscribing
+ * unlocks, and no job of the shortlist on the page (no auto-built list).
+ */
+async function expectFreeDashboard(page: Page) {
+  await expect(page.getByTestId('free-dashboard')).toBeVisible();
+  await expect(page.getByTestId('free-search')).toBeVisible();
+  await expect(page.getByTestId('free-upsell')).toContainText('get their best 2 the moment they appear');
+  await expect(page.getByTestId('subscribe-prompt')).toBeVisible();
+  await expect(page.getByRole('tabpanel').getByText(/^Match \d\d:/)).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Find new matches' })).toHaveCount(0);
   await expect(page.getByTestId('plan-badge')).toHaveText('Free plan');
 }
 
 test.describe('shortlist by plan', () => {
-  test('free user: capped shortlist; Unlock all my matches opens the subscription settings', async ({ page }) => {
-    await signIn(page, candidateState());
-    await expectFreeShortlist(page);
-    await page.getByTestId('locked-matches').getByRole('button', { name: 'Unlock all my matches' }).click();
-    await expect(page).toHaveURL(/#billing$/);
-    await expect(page.getByRole('tab', { name: 'Settings' })).toHaveAttribute('aria-selected', 'true');
-    await expect(page.getByRole('tab', { name: /subscription/i })).toHaveAttribute('aria-selected', 'true');
+  test('free user: search-first dashboard; honest counts; search goes to the jobs list', async ({ page }) => {
+    const state = candidateState({
+      matchSummary: { matches: 12, strong: 4 },
+      profileFields: { target_job_title: 'Registered nurse', preferred_locations: ['Nairobi'] },
+    });
+    await signIn(page, state);
+    await expectFreeDashboard(page);
+    await expect(page.getByRole('heading', { name: '4 strong matches found for you' })).toBeVisible();
+    await expect(page.getByTestId('free-locked-preview').locator('li')).toHaveCount(
+      Math.min(4, freeTier.lockedPreview)
+    );
+    await expect(page.getByTestId('free-search').getByLabel('Job', { exact: true })).toHaveValue('Registered nurse');
+    await page.getByRole('button', { name: 'Search jobs' }).click();
+    await page.waitForURL((u) => u.pathname === '/jobs/' && u.searchParams.get('q') === 'Registered nurse');
+    expect(new URL(page.url()).searchParams.get('l')).toBe('Nairobi');
+  });
+
+  test('free user: no count when the summary is not available', async ({ page }) => {
+    await signIn(page, candidateState({ matchSummary: null }));
+    await expectFreeDashboard(page);
+    await expect(page.getByRole('heading', { name: 'Let us find the jobs that fit you' })).toBeVisible();
   });
 
   test('paid user: every match, no locks, no upgrade prompt', async ({ page }) => {
@@ -129,9 +138,8 @@ test.describe('shortlist by plan', () => {
 });
 
 test.describe('server-enforced free limits (#242)', () => {
-  test('saving past the cap: the 402 becomes a calm upgrade prompt, the job stays unsaved', async ({ page }) => {
+  test('saving past the cap on a job page: the 402 becomes a calm note, the job stays unsaved', async ({ page }) => {
     const state = candidateState();
-    // Ten saved jobs that are not in the shortlist.
     state.saved = makeMatches(freeTier.savedJobsLimit).map((m, i) => ({
       ...(m as object),
       opportunity_id: `saved-${i}`,
@@ -139,49 +147,11 @@ test.describe('server-enforced free limits (#242)', () => {
       starred: true,
     }));
     await signIn(page, state, '/dashboard/');
-    const list = page.getByRole('tabpanel');
-    await list.getByRole('button', { name: 'Save opportunity' }).first().click();
-    const notice = page.getByTestId('saved-limit');
-    await expect(notice).toContainText(`You've saved ${freeTier.savedJobsLimit} jobs`);
-    await expect(notice.getByRole('button', { name: 'See plans' })).toBeVisible();
-    // No error toast, and the save was rolled back.
-    await expect(page.getByText('Failed to save.')).toHaveCount(0);
-    await expect(list.getByRole('button', { name: 'Remove from saved' })).toHaveCount(0);
+    await page.goto('/jobs/registered-nurse-at-aga-khan-hospital-1a2b3c4d/');
+    await page.getByRole('button', { name: 'Save', exact: true }).first().click();
+    await expect(page.getByText(`You've saved ${freeTier.savedJobsLimit} jobs, the free plan's limit`)).toBeVisible();
     expect(state.saved).toHaveLength(freeTier.savedJobsLimit);
-    await notice.getByRole('button', { name: 'Not now' }).click();
-    await expect(notice).toHaveCount(0);
   });
-
-  test('locked placeholders come from locked_count; no locked match is ever fetched', async ({ page }) => {
-    const state = candidateState({ matches: makeMatches(5) });
-    await signIn(page, state, '/dashboard/');
-    // 5 matches: 3 unlocked, so the server reports 2 locked.
-    await expect(page.getByTestId('locked-match')).toHaveCount(2);
-    await expect(page.getByRole('heading', { name: '2 more jobs match your CV' })).toBeVisible();
-  });
-});
-
-test.describe('locked preview fits its prompt', () => {
-  for (const extra of [1, 2]) {
-    test(`${extra} locked: the whole upgrade prompt is inside the section and usable`, async ({ page }) => {
-      const state = candidateState({ matches: makeMatches(freeTier.visibleMatches + extra) });
-      await signIn(page, state, '/dashboard/');
-      const section = page.getByTestId('locked-matches');
-      await expect(section.getByTestId('locked-match')).toHaveCount(extra);
-      const box = (await section.boundingBox())!;
-      for (const el of [
-        section.getByRole('heading', { name: /more jobs? match(es)? your CV/ }),
-        section.getByText(/Upgrade to see every match/),
-        section.getByRole('button', { name: 'Unlock all my matches' }),
-      ]) {
-        const b = (await el.boundingBox())!;
-        expect(b.y).toBeGreaterThanOrEqual(box.y);
-        expect(b.y + b.height).toBeLessThanOrEqual(box.y + box.height + 0.5);
-      }
-      await section.getByRole('button', { name: 'Unlock all my matches' }).click();
-      await expect(page).toHaveURL(/#billing$/);
-    });
-  }
 });
 
 test.describe('paywall', () => {
@@ -229,4 +199,23 @@ test('/login/?next=/dashboard/#saved lands on Saved after sign-in', async ({ pag
   await signIn(page, candidateState(), '/dashboard/#saved');
   await baseExpect(page).toHaveURL(/\/dashboard\/#saved$/);
   await baseExpect(page.getByRole('tab', { name: 'Saved' })).toHaveAttribute('aria-selected', 'true');
+});
+
+// Screenshots for review (not baselines): FREE_DASHBOARD_SHOTS=<dir>.
+test.describe('free dashboard screenshots', () => {
+  test.skip(!process.env.FREE_DASHBOARD_SHOTS, 'set FREE_DASHBOARD_SHOTS=<dir> to capture');
+  for (const scheme of ['light', 'dark'] as const) {
+    test(`free dashboard (${scheme})`, async ({ page }, info) => {
+      await page.emulateMedia({ colorScheme: scheme });
+      const tag = `${info.project.name === 'mobile' ? 'phone' : 'desktop'}-${scheme}`;
+      const state = candidateState({
+        matchSummary: { matches: 12, strong: 4 },
+        profileFields: { target_job_title: 'Cook', preferred_locations: ['Kisumu'] },
+      });
+      await signIn(page, state, '/dashboard/?welcome=1#matches');
+      await expect(page.getByTestId('free-upsell')).toBeVisible();
+      await page.waitForLoadState('networkidle');
+      await page.screenshot({ path: `${process.env.FREE_DASHBOARD_SHOTS}/${tag}-free-dashboard.png`, fullPage: true });
+    });
+  }
 });

@@ -60,7 +60,13 @@ const LIVE_IN_JOBS = new Set(['House help', 'Nanny']);
 const LICENCE_JOBS = new Set(['Driver', 'Motorbike rider']);
 const MOTORBIKE_JOBS = new Set(['Motorbike rider']);
 /** Jobs that can be done from anywhere: only these are offered "Remote". */
-const REMOTE_JOBS = new Set(['Software developer', 'Customer service agent', 'Accountant']);
+const REMOTE_JOBS = new Set([
+  'Software developer',
+  'Customer service agent',
+  'Accountant',
+  'Teacher',
+  'Sales agent',
+]);
 
 /** The screens this seeker sees, in order. */
 export function simpleSteps(a: Pick<SimpleAnswers, 'occupations' | 'otherJob'>): SimpleStep[] {
