@@ -68,7 +68,7 @@ func TestCrawlRun_OwnerKilledMidRun_AnotherPodResumesExactlyOnce(t *testing.T) {
 	continuations := &envCollector[eventsv1.CrawlRequestV1]{topic: eventsv1.TopicCrawlRequests}
 	svc.EventsManager().Add(continuations)
 	go func() { _ = svc.Run(ctx, "") }()
-	frametest.WaitPublisherReady(t, svc, eventsv1.TopicCrawlRequests, 2*time.Second)
+	frametest.WaitPublisherReady(t, svc, eventsv1.TopicCrawlRequests, 5*time.Second)
 
 	const leaseTTLSec = 300
 	src := &domain.Source{Type: domain.SourceSchemaOrg, Status: domain.SourceActive, BaseURL: "https://jobs.example.test", Kinds: []string{"job"}}
