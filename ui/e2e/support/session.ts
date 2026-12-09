@@ -55,6 +55,11 @@ export interface CandidateState {
   /** Make the next PUT /me/cv fail with this status and problem body. */
   cvUploadError?: { status: number; body: Record<string, unknown> };
   /**
+   * The latest CV's fixes, served by GET /me/cv/fixes with the free-plan
+   * limit applied as the matching API does. Undefined: not deployed (404).
+   */
+  cvFixes?: { cv_version: number; fixes: Record<string, unknown>[]; pendingReads?: number };
+  /**
    * Match feedback votes by listing id. Undefined: the endpoint is not
    * deployed (404, as before the backend ships), so the UI must hide it.
    */
@@ -236,6 +241,26 @@ async function candidateApi(route: Route, s: CandidateState) {
       return json(200, { items: keep, locked_count: filter === 'starred' ? undefined : lockedCount });
     }
     return json(200, { items: rows.slice(0, limit), next_cursor: rows.length > limit ? 'c2' : undefined });
+  }
+  if (path === '/me/cv/fixes') {
+    if (!s.cvFixes) return route.fulfill({ status: 404, headers: cors(), body: '404 page not found' });
+    if (s.cvFixes.pendingReads) {
+      // The latest CV is still being checked: no fixes yet.
+      s.cvFixes.pendingReads -= 1;
+      return json(200, { present: false, pending: true, paid: paid(s), cv_version: 0, total: 0, locked_count: 0, fixes: [] });
+    }
+    // As the matching API does: without an active plan only the first fix
+    // is sent, the rest are counted.
+    const all = s.cvPresent ? s.cvFixes.fixes : [];
+    const shown = paid(s) ? all : all.slice(0, 1);
+    return json(200, {
+      present: all.length > 0,
+      paid: paid(s),
+      cv_version: s.cvFixes.cv_version,
+      total: all.length,
+      locked_count: all.length - shown.length,
+      fixes: shown,
+    });
   }
   if (path === '/me/cv' && method === 'GET') {
     if (!s.cvPresent) return json(200, { ok: true, present: false });

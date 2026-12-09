@@ -16,6 +16,8 @@ vi.mock('@/api/profile', async (importOriginal) => {
   };
 });
 vi.mock('@/api/tools', () => ({ purchaseATSReport: vi.fn() }));
+const fetchCVFixes = vi.fn();
+vi.mock('@/api/cvFixes', () => ({ fetchCVFixes: () => fetchCVFixes() }));
 vi.mock('@/components/preference-chat', () => ({ usePreferenceChatOptional: () => null }));
 const toast = vi.fn();
 vi.mock('@/hooks/useToast', () => ({ useToast: () => ({ push: toast }) }));
@@ -34,6 +36,28 @@ describe('CVDetailsTab', () => {
     profile = { data: undefined };
     fetchMeCV.mockResolvedValue({ ok: true, present: true, cv_length: 1200 });
     fetchProfileFields.mockResolvedValue({ name: 'Amina' });
+    fetchCVFixes.mockResolvedValue({
+      present: true,
+      paid: false,
+      cv_version: 1,
+      total: 2,
+      locked_count: 1,
+      fixes: [{ id: 'add-summary', title: 'Add a 2-line summary' }],
+    });
+  });
+
+  it('shows the CV fixes only to a seeker with a CV', async () => {
+    render(<CVDetailsTab />);
+    expect(await screen.findByTestId('cv-fixes')).toBeTruthy();
+  });
+
+  it('a seeker without a CV sees no CV fixes at all', async () => {
+    fetchMeCV.mockResolvedValue({ ok: true, present: false });
+    fetchProfileFields.mockResolvedValue({});
+    render(<CVDetailsTab />);
+    await waitFor(() => expect(fileInput()).not.toBeNull());
+    expect(screen.queryByTestId('cv-fixes')).toBeNull();
+    expect(fetchCVFixes).not.toHaveBeenCalled();
   });
 
   // e2e flake (app-cv "upload answered 503 reads plainly"): the profile query

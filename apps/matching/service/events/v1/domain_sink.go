@@ -24,7 +24,6 @@ import (
 func UnconsumedDomainTopics() []string {
 	return []string{
 		eventsv1.TopicCandidateMatchesReady,
-		eventsv1.TopicCVImproved,
 		eventsv1.TopicCandidateCVStaleNudge,
 		eventsv1.TopicCandidateWeeklyJobsDigest,
 	}
@@ -58,4 +57,11 @@ func (s domainEventSink) Validate(context.Context, any) error { return nil }
 func (s domainEventSink) Execute(ctx context.Context, _ any) error {
 	util.Log(ctx).WithField("event", s.topic).Debug("domain event acknowledged (no in-service consumer)")
 	return nil
+}
+
+// DomainEventHandlers is every events-queue handler for the domain events
+// matching emits: the acking sinks plus the consumers that do work
+// (cv-improved → the CV fixes store). cmd/main.go registers exactly this.
+func DomainEventHandlers(fixes CVFixesSaver) []events.EventI {
+	return append(DomainEventSinks(), NewCVFixesStoreHandler(fixes))
 }

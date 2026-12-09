@@ -95,8 +95,23 @@ type CVExtractedV1 struct {
 	ModelVersionExtract string `json:"model_version_extract,omitempty"`
 	ModelVersionScore   string `json:"model_version_score,omitempty"  `
 
+	// ExtractedText and WorkHistory are what cv-improve works the fixes out
+	// from (a summary or skills heading, dated experience, bullet wording).
+	// Empty on envelopes published before they were carried.
+	ExtractedText string        `json:"extracted_text,omitempty"`
+	WorkHistory   []CVWorkEntry `json:"work_history,omitempty"`
+
 	EventID    string    `json:"-"`
 	OccurredAt time.Time `json:"-"`
+}
+
+// CVWorkEntry mirrors extraction.WorkHistoryEntry.
+type CVWorkEntry struct {
+	Company   string `json:"company,omitempty"`
+	Title     string `json:"title,omitempty"`
+	StartDate string `json:"start_date,omitempty"`
+	EndDate   string `json:"end_date,omitempty"`
+	Summary   string `json:"summary,omitempty"`
 }
 
 // CVFix mirrors cv.PriorityFix, carried inside CVImprovedV1.
@@ -111,6 +126,8 @@ type CVFix struct {
 	Why            string `json:"why,omitempty"     `
 	AutoApplicable bool   `json:"auto_applicable"   `
 	Rewrite        string `json:"rewrite,omitempty" `
+	// Suggestions are concrete words or phrases to add (cv.PriorityFix).
+	Suggestions []string `json:"suggestions,omitempty"`
 }
 
 // CVImprovedV1 is emitted by the cv-improve handler after deterministic
