@@ -5,6 +5,7 @@
 package frametest
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -92,5 +93,20 @@ func WaitPubSubReady(t *testing.T, svc *frame.Service, timeout time.Duration, re
 	for _, ref := range refs {
 		WaitSubscriberReady(t, svc, ref, timeout)
 		WaitPublisherReady(t, svc, ref, timeout)
+	}
+}
+
+// WaitUntil polls cond until it returns true or ctx ends. Events emitted
+// through EventsManager reach their handler asynchronously, via the
+// worker pool; under -race on a loaded CI runner that has been seen to
+// take over 1.5s, so a test waiting for a handler bounds the wait by its
+// own context, not a short fixed budget. The caller asserts afterwards.
+func WaitUntil(ctx context.Context, cond func() bool) {
+	for !cond() {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(10 * time.Millisecond):
+		}
 	}
 }
