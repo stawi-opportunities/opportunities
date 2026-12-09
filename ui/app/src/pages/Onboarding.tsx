@@ -6,7 +6,7 @@ import {
   submitOnboarding,
   type OnboardingPayload,
 } from '@/api/profile';
-import { OFFERED_PLANS, planById, type PlanId } from '@/utils/plans';
+import { OFFERED_PLANS, type PlanId } from '@/utils/plans';
 import { startCheckoutAndNavigate } from '@/utils/checkout';
 import { useI18n } from '@/i18n/I18nProvider';
 import {
@@ -27,24 +27,29 @@ import { isChatReady } from '@/onboarding/chatHeuristic';
 import { safeReplace } from '@/utils/safeNavigate';
 import { useUserContext } from '@/hooks/useUserContext';
 import { freeTierDashboardEnabled, pathMatchesStageHome } from '@/utils/userStage';
+import { withProfileDefaults } from '@/onboarding/profileDefaults';
+import { BigChoice } from '@/components/onboarding/BigChoice';
+import { CvPath } from '@/components/onboarding/CvPath';
+import { SimplePath } from '@/components/onboarding/SimplePath';
+import { PlanComparison } from '@/components/onboarding/PlanComparison';
 import {
-  BasicsForm,
-  answersToFields,
-  withProfileDefaults,
-  type BasicsAnswers,
-} from '@/components/onboarding/BasicsForm';
+  simpleAnswersFromFields,
+  simpleAnswersToFields,
+  simpleAnswersToPayload,
+  type SimpleAnswers,
+} from '@/onboarding/simplePath';
+import type { ProfileFieldsPayload } from '@/api/profile';
 import { refreshMyMatches } from '@/api/candidates';
 import { isContentReturnPath, sanitizeReturnTo } from '@/auth/postLoginRedirect';
 import { FIRST_MATCHES_PATH, markOnboardingCompleted } from '@/utils/onboardingGate';
 import { Button } from '@/components/ui/Button';
 import { Spinner } from '@/components/ui/Spinner';
-import { FREE_TIER } from '@design/brand';
 import { WhatsAppInvite } from '@/components/whatsapp/WhatsAppJoin';
-import { paymentMethodsSentence } from '@/utils/paymentMethods';
 import { productPriceFrom, useBillingPlans } from '@/utils/localPrice';
-import { UsdCardOption } from '@/components/billing/UsdCardOption';
 
 type Phase = 'profile' | 'chat' | 'plan';
+/** Onboarding's first screen: "Do you have a CV?", then one of two paths. */
+type Path = 'start' | 'cv' | 'simple';
 
 function errorText(e: unknown, fallback: string): string {
   return e instanceof Error && e.message ? e.message : fallback;
@@ -71,11 +76,13 @@ function doneDestination(): string {
 }
 
 /**
- * Funnel: sign-in → the onboarding minimum (three short screens: the work
- * you want, where, when you can start; CV optional) → first matches on the
- * dashboard → the subscription prompt there. The paywall step here is only
- * for seekers who came to buy (?plan=) or when the free tier is off; tapping
- * a plan only selects it and checkout starts from "Continue to payment".
+ * Funnel: sign-in → "Do you have a CV?" → either the CV path (upload, then
+ * confirm what was read and add only what is missing) or the simple path
+ * (one plain question per screen, only what fits the work) → the onboarding
+ * minimum (a job, and a country or Remote) is saved → a seeker without a
+ * plan sees free and the paid plan side by side at the local price, with
+ * "Continue free" always there → their dashboard (or the job they were
+ * applying for).
  */
 export default function Onboarding() {
   const { t } = useI18n();
@@ -129,6 +136,18 @@ export default function Onboarding() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [draftLoaded, setDraftLoaded] = useState(false);
   const [cvOnFile, setCvOnFile] = useState(false);
+  const [savedProfile, setSavedProfile] = useState<ProfileFieldsPayload | null>(null);
+  const [path, setPath] = useState<Path>('start');
+  const cvQuestionRef = useRef<HTMLHeadingElement | null>(null);
+  const cameBackRef = useRef(false);
+  // Back from a path to the CV question: focus it, so a screen reader hears it.
+  useEffect(() => {
+    if (path !== 'start') {
+      cameBackRef.current = true;
+      return;
+    }
+    if (cameBackRef.current) requestAnimationFrame(() => cvQuestionRef.current?.focus());
+  }, [path]);
   const wizardStepRef = useRef<1 | 2 | 3>(1);
   const [chatSession, setChatSession] = useState(0);
   /** Prevent double auto-advance chat → plan. */
@@ -191,6 +210,16 @@ export default function Onboarding() {
       if (cv?.present) {
         setCvOnFile(true);
       }
+      setSavedProfile(saved ?? cv?.profile_fields ?? null);
+      // Coming back: a CV on file reopens its review; answers already given
+      // reopen the simple path with them; otherwise the first question.
+      setPath(
+        cv?.present
+          ? 'cv'
+          : f.target_job_title?.trim() || f.job_types?.length || f.preferred_countries?.length
+            ? 'simple'
+            : 'start'
+      );
 
       const readiness = evaluateProfileReadiness(cv, draft.fields);
       const step = (draft.step === 2 || draft.step === 3 ? draft.step : 1) as 1 | 2 | 3;
@@ -240,7 +269,10 @@ export default function Onboarding() {
    * makes the match vector from the job title alone), then show them. A
    * failed save stops here with the reason; a failed match pass does not.
    */
-  async function finish(f: OnboardingChatFields, extra: Partial<OnboardingPayload> = {}) {
+  async function finish(
+    f: OnboardingChatFields,
+    payload: OnboardingPayload = profilePayload(plan, f)
+  ) {
     if (finishing) return;
     setFinishing(true);
     setFinishError(null);
@@ -251,7 +283,7 @@ export default function Onboarding() {
       console.warn('[onboarding] draft autosave failed', e);
     }
     try {
-      await submitOnboarding({ ...profilePayload(plan, f), ...extra });
+      await submitOnboarding({ ...payload, plan });
     } catch (e) {
       setFinishError(
         `We couldn't save your answers (${errorText(e, 'network error')}). Check your connection and try again.`
@@ -267,8 +299,8 @@ export default function Onboarding() {
       // The dashboard runs it again; the answers are saved.
       console.warn('[onboarding] first match pass failed', e);
     }
-    // Came to buy (?plan=) or the free tier is off: the plans next.
-    if (!userCtx.entitled && planFirst) {
+    // Without a plan: free and the paid plan side by side next.
+    if (!userCtx.entitled) {
       advancedToPlanRef.current = true;
       setPhase('plan');
       setFinishing(false);
@@ -277,14 +309,31 @@ export default function Onboarding() {
     window.location.assign(doneDestination());
   }
 
-  function finishBasics(a: BasicsAnswers) {
-    const f = answersToFields(a, fields);
-    const phone = a.phone.trim();
-    void finish(f, {
-      town: a.town.trim() || undefined,
-      phone: phone || undefined,
-      whatsapp_alerts: a.whatsapp || undefined,
-    });
+  function finishSimple(a: SimpleAnswers) {
+    void finish(simpleAnswersToFields(a, fields), simpleAnswersToPayload(a));
+  }
+
+  function autosaveSimple(a: SimpleAnswers) {
+    const f = simpleAnswersToFields(a, fields);
+    void saveOnboardingDraft(bumpWizardStep(1), fieldsToDraft(f, plan), messages).catch((e) =>
+      console.warn('[onboarding] draft autosave failed', e)
+    );
+  }
+
+  function finishCv(payload: OnboardingPayload) {
+    const f: OnboardingChatFields = {
+      ...fields,
+      target_job_title: payload.target_job_title,
+      job_types: payload.job_types,
+      experience_level: payload.experience_level || fields.experience_level,
+      country: payload.country,
+      preferred_countries: payload.country ? [payload.country] : [],
+      preferred_regions: payload.preferred_regions,
+      preferred_languages: payload.preferred_languages,
+      town: payload.town,
+      job_search_status: payload.job_search_status,
+    };
+    void finish(f, payload);
   }
 
   function openChat() {
@@ -323,13 +372,6 @@ export default function Onboarding() {
       plan: selected,
       agree_terms: true as const,
     };
-  }
-
-  /** Selecting a plan only selects it; payment starts from the confirm button. */
-  function selectPlan(selected: PlanId) {
-    if (submitting) return;
-    setPlan(selected);
-    setSubmitError(null);
   }
 
   /**
@@ -386,7 +428,7 @@ export default function Onboarding() {
     setSubmitError(null);
     try {
       await persistProfile(bumpWizardStep(2), plan);
-      window.location.assign(freeTier ? FIRST_MATCHES_PATH : '/search/');
+      window.location.assign(freeTier ? doneDestination() : '/search/');
     } catch (e) {
       setSubmitError(errorText(e, t('error.somethingWrong')));
       setSubmitting(false);
@@ -451,43 +493,83 @@ export default function Onboarding() {
   );
 
   if (phase === 'profile') {
+    const finishNote = finishError && (
+      <p className="callout-danger" role="alert">
+        {finishError}
+      </p>
+    );
     return (
       <div className="container-narrow py-6 sm:py-14" data-user-stage={userCtx.stage}>
-        <div className="mx-auto flex max-w-xl flex-col gap-5">
+        <div className="mx-auto flex max-w-xl flex-col gap-5" data-onboarding-path={path}>
           {loadErrorNote}
-          <header>
-            <h1 className="text-3xl sm:text-4xl">
-              <span className="tone-light">Let&apos;s find</span> your next job.
-            </h1>
-            <p className="mt-2 text-secondary">
-              Three quick questions so we can start matching you.
-            </p>
-          </header>
-          {draftLoaded ? (
-            <BasicsForm
-              initial={fields}
-              cvOnFile={cvOnFile}
-              busy={finishing}
-              error={
-                finishError && (
-                  <p className="callout-danger" role="alert">
-                    {finishError}
-                  </p>
-                )
-              }
-              onStep={(a) => {
-                const f = answersToFields(a, fields);
-                void saveOnboardingDraft(bumpWizardStep(1), fieldsToDraft(f, plan), messages).catch(
-                  (e) => console.warn('[onboarding] draft autosave failed', e)
-                );
-              }}
-              onFinish={finishBasics}
-              onPreferChat={openChat}
-            />
-          ) : (
+          {path === 'start' && (
+            <header>
+              <h1 className="text-3xl sm:text-4xl">
+                <span className="tone-light">Let&apos;s find</span> your next job.
+              </h1>
+              <p className="mt-2 text-secondary">A few quick answers and we start looking.</p>
+            </header>
+          )}
+          {!draftLoaded ? (
             <div className="flex items-center gap-3 text-secondary" role="status">
               <Spinner size={18} /> Loading your answers…
             </div>
+          ) : path === 'start' ? (
+            <section className="flex flex-col gap-4" aria-labelledby="cv-question">
+              <h2
+                id="cv-question"
+                ref={cvQuestionRef}
+                tabIndex={-1}
+                className="text-2xl font-bold text-main outline-none sm:text-3xl"
+              >
+                Do you have a CV?
+              </h2>
+              <BigChoice
+                label="Do you have a CV?"
+                testId="cv-choice"
+                value=""
+                options={[
+                  {
+                    value: 'cv',
+                    label: 'Yes, I have a CV',
+                    sub: 'Upload it and we fill in your answers.',
+                    icon: '📄',
+                  },
+                  {
+                    value: 'simple',
+                    label: 'No, I don’t have a CV',
+                    sub: 'Answer a few quick questions instead.',
+                    icon: '💬',
+                  },
+                ]}
+                onPick={(v) => setPath(v)}
+              />
+              <button
+                type="button"
+                className="link min-h-[2.75rem] self-center text-sm"
+                onClick={openChat}
+              >
+                Prefer to answer in a chat?
+              </button>
+            </section>
+          ) : path === 'cv' ? (
+            <CvPath
+              cvOnFile={cvOnFile}
+              initial={savedProfile}
+              busy={finishing}
+              error={finishNote}
+              onFinish={(payload) => finishCv(payload)}
+              onNoCv={() => setPath('simple')}
+            />
+          ) : (
+            <SimplePath
+              initial={simpleAnswersFromFields(fields)}
+              busy={finishing}
+              error={finishNote}
+              onStep={autosaveSimple}
+              onFinish={finishSimple}
+              onBackToStart={() => setPath('start')}
+            />
           )}
         </div>
       </div>
@@ -554,21 +636,20 @@ export default function Onboarding() {
     );
   }
 
-  // ── Step 2: choose free or a plan, then confirm ─────────────────────────
-  const selectedPlan = planById(plan);
+  // ── The end of onboarding: free or the paid plan, side by side ────────
   const selectedPrice = productPriceFrom(billingPlans, plan);
   return (
     <div className="container-narrow py-8 sm:py-14" data-user-stage={userCtx.stage}>
-      <div className="mx-auto flex max-w-xl flex-col gap-6">
+      <div className="mx-auto flex max-w-3xl flex-col gap-6">
         {loadErrorNote}
         <header>
-          <h1 className="text-4xl">
+          <h1 className="text-3xl sm:text-4xl">
             <span className="tone-light">Your profile</span> is ready.
           </h1>
           <p className="lead mt-3">
             {freeTier
-              ? `Start free with your top ${FREE_TIER.visibleMatches} matches, or pick a plan to see every match.`
-              : 'Pick a plan to start matching.'}
+              ? 'Look for jobs yourself for free, or subscribe and we find the jobs that fit you and tell you the moment they appear.'
+              : 'Subscribe to start matching.'}
           </p>
         </header>
 
@@ -589,106 +670,35 @@ export default function Onboarding() {
                 userForcedChatRef.current = true;
                 setPhase('profile');
               }}
-              className="link self-start text-sm"
+              className="link min-h-[2.75rem] self-start text-sm"
             >
               Change answers
             </button>
           </div>
         )}
 
-        <div className="flex flex-col gap-3" role="radiogroup" aria-label="Choose a plan">
-          {OFFERED_PLANS.map((p) => {
-            const selected = plan === p.id;
-            return (
-              <button
-                key={p.id}
-                type="button"
-                role="radio"
-                aria-checked={selected}
-                data-plan={p.id}
-                disabled={submitting}
-                onClick={() => selectPlan(p.id)}
-                className={`flex w-full items-start gap-4 rounded-xl border-[1.5px] p-4 text-left transition-colors disabled:cursor-not-allowed sm:p-5 ${
-                  selected
-                    ? 'border-brand bg-brand-soft'
-                    : 'border-muted bg-surface hover:border-muted-strong'
-                }`}
-              >
-                <span
-                  aria-hidden="true"
-                  className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 ${
-                    selected ? 'border-brand' : 'border-muted-strong'
-                  }`}
-                >
-                  {selected && <span className="h-3 w-3 rounded-full bg-brand" />}
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="flex items-baseline justify-between gap-2">
-                    <span className="text-lg font-bold text-main">{p.name}</span>
-                    <span className="shrink-0 text-right font-bold text-main">
-                      {productPriceFrom(billingPlans, p.id).display}
-                      <span className="block text-xs font-medium text-secondary">a month</span>
-                    </span>
-                  </span>
-                  <span className="mt-1 block text-sm text-secondary">{p.tagline}</span>
-                </span>
-              </button>
-            );
-          })}
-        </div>
+        <PlanComparison
+          plan={plan}
+          price={selectedPrice}
+          submitting={submitting}
+          onSubscribe={(currency) => void confirmPayment(currency)}
+          onContinueFree={() => void skipForNow()}
+          continueFreeLabel={freeTier ? 'Continue free' : 'Continue free: browse jobs'}
+          error={
+            submitError && (
+              <p className="callout-danger" role="alert">
+                {submitError}
+              </p>
+            )
+          }
+        />
 
-        <div className="flex flex-col gap-3">
-          <Button
-            size="lg"
-            block
-            onClick={() => void confirmPayment(selectedPrice.currency || undefined)}
-            disabled={submitting}
-            loading={submitting}
-            data-testid="confirm-payment"
-          >
-            {submitting
-              ? 'Opening checkout…'
-              : `Continue to payment: ${selectedPlan.name}, ${selectedPrice.display}`}
-          </Button>
-          <UsdCardOption
-            usd={selectedPrice.usdCard}
-            disabled={submitting}
-            onClick={() => void confirmPayment('USD')}
-            className="self-center"
-          />
-          {submitError && (
-            <p className="callout-danger" role="alert">
-              {submitError}
-            </p>
-          )}
-          <p className="text-center text-sm text-secondary">
-            Renews every month until you cancel. You are only charged after you confirm on the
-            payment page. {paymentMethodsSentence(selectedPrice.methods)}{' '}
-            <a href="/terms/" className="link">
-              Terms
-            </a>{' '}
-            ·{' '}
-            <a href="/privacy/" className="link">
-              Privacy
-            </a>
-          </p>
-        </div>
-
-        <div className="flex flex-col items-center gap-2 border-t border-muted pt-6 text-center">
-          <Button
-            variant="secondary"
-            block
-            disabled={submitting}
-            onClick={() => void skipForNow()}
-            data-testid="start-free"
-          >
-            {freeTier ? 'Skip for now: start with the free shortlist' : 'Skip for now: browse jobs'}
-          </Button>
+        <div className="flex flex-col items-center gap-2 text-center">
           <button
             type="button"
             disabled={submitting}
             onClick={() => void saveAndExit()}
-            className="link mt-1 text-sm"
+            className="link min-h-[2.75rem] text-sm"
           >
             Save my answers and exit
           </button>

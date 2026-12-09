@@ -17,6 +17,7 @@ import { useToast } from '@/hooks/useToast';
 import { Button } from '@/components/ui/Button';
 import { Spinner } from '@/components/ui/Spinner';
 import { Panel } from '@/components/dashboard/Panel';
+import { CVFixesPanel } from './CVFixesPanel';
 import { usePreferenceChatOptional } from '@/components/preference-chat';
 import {
   emptyEducation,
@@ -390,6 +391,9 @@ export function CVDetailsTab() {
           Tip: text-based PDFs and DOCX work best. Scanned image-only PDFs may not extract cleanly.
         </p>
       </Panel>
+
+      {/* Only for a seeker with a CV: no CV, no CV advice. */}
+      {present && <CVFixesPanel refreshKey={`${cvMeta?.cv_version ?? 0}:${reading}`} />}
 
       {/* Header / basics */}
       <Panel title="Profile header">

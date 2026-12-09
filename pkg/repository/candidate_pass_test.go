@@ -506,3 +506,31 @@ func TestClaimDigest_OncePerGapAndRelease(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, ok)
 }
+
+// The occupation answers of the simple onboarding are written with it;
+// a resubmit without them keeps what was stored.
+func TestSaveOnboarding_WorkDetails(t *testing.T) {
+	e := newPassEnv(t)
+	c := e.seed("prof_rider")
+	require.Empty(t, e.row(c.ID).WorkDetails, "a new row has no occupation answers")
+
+	first := e.row(c.ID)
+	first.TargetJobTitle = "Motorbike rider"
+	first.PreferredCountries = "KE"
+	first.WorkDetails = domain.WorkDetails{domain.WorkDrivingLicence: "yes", domain.WorkYears: domain.WorkYearsThreeToFive}
+	first.YearsExperience = 3
+	require.NoError(t, e.repo.SaveOnboarding(e.ctx, first))
+
+	got := e.row(c.ID)
+	require.Equal(t, domain.WorkDetails{"driving_licence": "yes", "years": "3to5"}, got.WorkDetails)
+	require.Equal(t, 3, got.YearsExperience)
+
+	again := e.row(c.ID)
+	again.WorkDetails = nil
+	again.YearsExperience = 0
+	require.NoError(t, e.repo.SaveOnboarding(e.ctx, again))
+	got = e.row(c.ID)
+	require.Equal(t, domain.WorkDetails{"driving_licence": "yes", "years": "3to5"}, got.WorkDetails,
+		"a resubmit without answers keeps them")
+	require.Equal(t, 3, got.YearsExperience)
+}

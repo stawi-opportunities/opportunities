@@ -76,7 +76,9 @@ func (f *shortlistFake) FreeShortlist(_ context.Context, _ string, visible, lock
 func TestGate_View(t *testing.T) {
 	ctx := context.Background()
 	sl := &shortlistFake{list: matching.FreeShortlist{Unlocked: []string{"a", "b", "c"}, LockedCount: 9}}
-	g := &freetier.Gate{Limits: freetier.Default(), Tier: tierFake{paid: map[string]bool{"paid-user": true}}, Shortlist: sl}
+	lim := freetier.Default()
+	lim.VisibleMatches = 3 // the gate's mechanics, with a free shortlist configured
+	g := &freetier.Gate{Limits: lim, Tier: tierFake{paid: map[string]bool{"paid-user": true}}, Shortlist: sl}
 
 	v, err := g.View(ctx, "paid-user", "paid-user")
 	require.NoError(t, err)
@@ -100,6 +102,13 @@ func TestGate_View(t *testing.T) {
 	n, unlimited = v.SavedJobsCap()
 	require.False(t, unlimited)
 	require.Equal(t, 10, n)
+
+	// The shipped free tier has no free shortlist: nothing is unlocked.
+	shipped := &freetier.Gate{Limits: freetier.Default(), Tier: tierFake{}, Shortlist: sl}
+	v, err = shipped.View(ctx, "free-user", "cand-free")
+	require.NoError(t, err)
+	require.False(t, v.Allows("a"))
+	require.Empty(t, v.Unlocked())
 
 	// The tier lookup failing is an error, never a silent upgrade.
 	g.Tier = tierFake{err: errors.New("db down")}

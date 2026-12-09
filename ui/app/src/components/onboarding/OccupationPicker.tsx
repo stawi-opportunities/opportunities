@@ -12,6 +12,7 @@ export function OccupationPicker({
   label,
   mode = 'multi',
   occupations = OCCUPATIONS,
+  showIcons = true,
 }: {
   /** Labels currently picked. */
   selected: readonly string[];
@@ -24,6 +25,8 @@ export function OccupationPicker({
    */
   mode?: 'multi' | 'single';
   occupations?: readonly Occupation[];
+  /** A picture on each tile (onboarding); off where space is tight. */
+  showIcons?: boolean;
 }) {
   const single = mode === 'single';
   return (
@@ -43,22 +46,29 @@ export function OccupationPicker({
               aria-pressed={single ? undefined : on}
               data-occupation={o.label}
               onClick={() => onToggle(o.label)}
-              className={`flex min-h-[3.25rem] w-full flex-col items-start justify-center rounded-xl border-[1.5px] px-3 py-2 text-left transition-colors ${
+              className={`flex w-full items-center gap-2 rounded-xl ${showIcons ? 'min-h-[3.5rem]' : 'min-h-[3.25rem]'} border-[1.5px] px-3 py-2 text-left transition-colors ${
                 on
                   ? 'border-brand bg-brand-soft'
                   : 'border-muted bg-surface active:bg-surface-muted'
               }`}
             >
-              <span className="flex w-full items-center justify-between gap-1 font-semibold leading-tight text-main">
-                {o.label}
-                {on && (
-                  <span aria-hidden="true" className="text-brand-ink">
-                    ✓
-                  </span>
-                )}
-              </span>
-              <span className="text-xs leading-tight text-secondary" lang="sw">
-                {o.sw}
+              {showIcons && (
+                <span aria-hidden="true" className="shrink-0 text-2xl leading-none">
+                  {o.icon}
+                </span>
+              )}
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="flex w-full items-center justify-between gap-1 font-semibold leading-tight text-main">
+                  {o.label}
+                  {on && (
+                    <span aria-hidden="true" className="text-brand-ink">
+                      ✓
+                    </span>
+                  )}
+                </span>
+                <span className="text-xs leading-tight text-secondary" lang="sw">
+                  {o.sw}
+                </span>
               </span>
             </button>
           </li>

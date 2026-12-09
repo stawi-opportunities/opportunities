@@ -27,6 +27,7 @@ func TestFreeFeed_NotForMeNeverRevealsALockedMatch(t *testing.T) {
 	ctx := context.Background()
 	owner, app := testhelpers.PostgresWithAppRole(t, ctx)
 	limits := freetier.Default()
+	limits.VisibleMatches = 3 // a free shortlist configured: its paywall must not leak
 	require.Positive(t, limits.VisibleMatches)
 	n := limits.VisibleMatches + 3
 	_, err := owner.ExecContext(ctx, `INSERT INTO candidate_profiles (id, profile_id, subscription) VALUES ('cp1', 'c1', 'free')`)

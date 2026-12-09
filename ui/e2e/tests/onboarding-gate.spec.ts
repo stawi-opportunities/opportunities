@@ -28,24 +28,30 @@ const newSeeker = () =>
     draft: { step: 1, fields: {}, messages: [] },
   });
 
+const heading = (page: Page, name: string) => page.getByRole('heading', { name });
+
+/** The no-CV path: "No CV", then one plain question per screen. */
 async function answerMinimum(page: Page) {
-  await expect(page.getByText('What work are you looking for?')).toBeVisible();
+  await expect(heading(page, 'Do you have a CV?')).toBeVisible();
+  await page.getByRole('button', { name: /No, I don’t have a CV/ }).click();
+  await expect(heading(page, 'What work do you do?')).toBeVisible();
   await page.getByRole('button', { name: /^Security guard/ }).click();
   await page.getByRole('button', { name: /^Cook/ }).click();
-  await page.getByTestId('basics-next').click();
-  await page.getByRole('form', { name: 'Tell us the job you want' }).getByLabel('Country').selectOption('KE');
-  await page.getByLabel(/Town or area/).fill('Kisumu');
-  await page.getByTestId('basics-next').click();
-  await expect(page.getByText('When can you start?')).toBeVisible();
-  await page.getByLabel(/Phone number/).fill('+254 700 111222');
+  await page.getByTestId('simple-next').click();
+  await page.getByRole('button', { name: /3 to 5 years/ }).click();
+  await page.getByRole('button', { name: /Kenya/ }).click();
+  await page.getByLabel('Town or area').fill('Kisumu');
+  await page.getByTestId('simple-next').click();
+  await expect(heading(page, 'Can we reach you on your phone?')).toBeVisible();
+  await page.getByLabel('Phone number').fill('+254 700 111222');
   await page.getByLabel('Send me new jobs on WhatsApp').check();
-  await page.getByTestId('basics-finish').click();
+  await page.getByTestId('simple-finish').click();
 }
 
 test('new user: sign-in lands on onboarding, not the dashboard', async ({ page }) => {
   const state = newSeeker();
   await signIn(page, state, '/dashboard/', '/onboarding/');
-  await expect(page.getByText('Step 1 of 3: The work you want')).toBeVisible();
+  await expect(heading(page, 'Do you have a CV?')).toBeVisible();
 });
 
 test('320 px: every onboarding screen fits a small phone', async ({ page }) => {
@@ -53,15 +59,32 @@ test('320 px: every onboarding screen fits a small phone', async ({ page }) => {
   await signIn(page, newSeeker(), '/dashboard/', '/onboarding/');
   const fits = async () =>
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
-  await expect(page.getByText('What work are you looking for?')).toBeVisible();
+  await expect(heading(page, 'Do you have a CV?')).toBeVisible();
   await fits();
-  await page.getByRole('button', { name: /^Construction worker/ }).click();
-  await page.getByTestId('basics-next').click();
-  await expect(page.getByText('Where do you want to work?')).toBeVisible();
+  await page.getByRole('button', { name: /No, I don’t have a CV/ }).click();
+  await expect(heading(page, 'What work do you do?')).toBeVisible();
   await fits();
-  await page.getByRole('form', { name: 'Tell us the job you want' }).getByLabel('Country').selectOption('TZ');
-  await page.getByTestId('basics-next').click();
-  await expect(page.getByText('When can you start?')).toBeVisible();
+  await page.getByRole('button', { name: /^Motorbike rider/ }).click();
+  await page.getByTestId('simple-next').click();
+  for (const [q, a] of [
+    ['How long have you done this work?', /1 to 2 years/],
+    ['Do you have a driving licence?', /^Yes/],
+    ['Do you have your own motorbike?', /^Yes/],
+  ] as const) {
+    await expect(heading(page, q)).toBeVisible();
+    await fits();
+    await page.getByRole('button', { name: a }).click();
+  }
+  await expect(heading(page, 'Which country do you want to work in?')).toBeVisible();
+  await fits();
+  await page.getByRole('button', { name: /Tanzania/ }).click();
+  await expect(heading(page, 'Which town or area?')).toBeVisible();
+  await fits();
+  await page.getByTestId('simple-skip').click();
+  await expect(heading(page, 'Can we reach you on your phone?')).toBeVisible();
+  await fits();
+  await page.getByTestId('simple-finish').click();
+  await expect(page.getByTestId('plan-comparison')).toBeVisible();
   await fits();
 });
 
@@ -77,6 +100,7 @@ test('returning user who abandoned onboarding is sent back, answers kept', async
     draft: { step: 1, fields: { target_job_title: 'Cook', job_types: ['Cook'] }, messages: [] },
   });
   await signIn(page, state, '/dashboard/', '/onboarding/');
+  await expect(heading(page, 'What work do you do?')).toBeVisible();
   await expect(page.getByRole('button', { name: /^Cook/ })).toHaveAttribute('aria-pressed', 'true');
   // Opening the dashboard directly while incomplete also lands on onboarding.
   await page.goto('/dashboard/#saved');
@@ -110,12 +134,13 @@ test('a backend without the onboarding verdict never forces onboarding', async (
   await expect(page.getByRole('heading', { name: 'Your shortlist' })).toBeVisible();
 });
 
-test('without a CV: onboarding → first matches → subscribe', async ({ page }) => {
+test('without a CV: simple questions → free or paid side by side → subscribe', async ({ page }) => {
   const state = newSeeker();
   state.checkout = { redirect_url: `${PAY_HOST}/checkout/abc` };
   await signIn(page, state, '/dashboard/', '/onboarding/');
   await answerMinimum(page);
-  await page.waitForURL('**/dashboard/?welcome=1#matches');
+  // The plans show once the answers are saved and the first match pass ran.
+  await expect(page.getByTestId('plan-comparison')).toBeVisible();
 
   expect(state.posts['/candidates/onboard']?.at(-1)).toMatchObject({
     target_job_title: 'Security guard',
@@ -125,24 +150,67 @@ test('without a CV: onboarding → first matches → subscribe', async ({ page }
     preferred_languages: ['en', 'sw'],
     phone: '+254 700 111222',
     whatsapp_alerts: true,
+    work_details: { years: '3to5' },
+    experience_level: '',
   });
   expect(state.posts['/me/cv']).toBeUndefined();
   expect(state.posts['/me/matches/refresh']?.length).toBeGreaterThanOrEqual(1);
 
-  // First matches (free tier: top N in full), no "upload your CV" wall…
-  await expect(page.getByTestId('welcome-matches')).toBeVisible();
-  const list = page.getByRole('tabpanel');
-  await expect(list.getByText(/^Match \d\d:/)).toHaveCount(freeTier.visibleMatches);
-  await expect(page.getByText('Add your CV to get scored matches')).toHaveCount(0);
-  // …then the subscription step, which opens hosted checkout for the catalog plan.
-  const prompt = page.getByTestId('subscribe-prompt');
-  await expect(prompt).toBeVisible();
+  // The end of onboarding: free and Starter side by side, one tap to pay,
+  // "Continue free" right there.
+  const plans = page.getByTestId('plan-comparison');
+  await expect(plans).toBeVisible();
+  await expect(plans.getByRole('heading', { name: 'Free' })).toBeVisible();
+  await expect(plans.getByRole('heading', { name: 'Starter' })).toBeVisible();
+  await expect(page.getByTestId('start-free')).toBeVisible();
   await page.route(`${PAY_HOST}/**`, (r) =>
     r.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Pay</title><h1>Checkout</h1>' })
   );
-  await prompt.getByTestId('subscribe-now').click();
+  await page.getByTestId('confirm-payment').click();
   await page.waitForURL(`${PAY_HOST}/checkout/abc`);
   expect(state.posts['/billing/checkout']).toEqual([expect.objectContaining({ plan_id: 'starter' })]);
+});
+
+test('without a CV: "Continue free" opens the free dashboard', async ({ page }) => {
+  const state = newSeeker();
+  await signIn(page, state, '/dashboard/', '/onboarding/');
+  await answerMinimum(page);
+  await page.getByTestId('start-free').click();
+  await page.waitForURL('**/dashboard/?welcome=1#matches');
+  await expect(page.getByText('Add your CV to get scored matches')).toHaveCount(0);
+});
+
+test('with a CV: upload, confirm what was read, add only the missing country', async ({ page }) => {
+  const state = newSeeker();
+  state.cvUploadProfileFields = {
+    target_job_title: 'Registered Nurse',
+    experience_level: 'mid',
+    years_experience: 4,
+    languages: ['English', 'Kiswahili'],
+    strong_skills: ['Triage', 'Wound care'],
+    education_history: [{ degree: 'Diploma', field: 'Nursing', school: 'KMTC Kisumu' }],
+  };
+  await signIn(page, state, '/dashboard/', '/onboarding/');
+  await page.getByRole('button', { name: /Yes, I have a CV/ }).click();
+  await expect(heading(page, 'Upload your CV')).toBeVisible();
+  await page.locator('input[type=file]').setInputFiles({
+    name: 'amina-cv.pdf',
+    mimeType: 'application/pdf',
+    buffer: Buffer.from('%PDF-1.4 fixture'),
+  });
+  await expect(heading(page, 'Check your answers and add what is missing')).toBeVisible();
+  await expect(page.getByLabel(/The job you want/)).toHaveValue('Registered Nurse');
+  await expect(page.getByTestId('cv-found')).toContainText('Diploma, Nursing, KMTC Kisumu');
+  await page.getByLabel(/Country you want to work in/).selectOption('KE');
+  await page.getByTestId('cv-confirm').click();
+  await expect(page.getByTestId('plan-comparison')).toBeVisible();
+  expect(state.posts['/me/cv']).toHaveLength(1);
+  expect(state.posts['/candidates/onboard']?.at(-1)).toMatchObject({
+    target_job_title: 'Registered Nurse',
+    experience_level: 'mid',
+    country: 'KE',
+    preferred_languages: ['en', 'sw'],
+  });
 });
 
 test('paid user created before onboarding existed answers once, then goes straight to matches', async ({
@@ -158,36 +226,65 @@ test('paid user created before onboarding existed answers once, then goes straig
   await expect(page.getByTestId('subscribe-prompt')).toHaveCount(0);
 });
 
-// Mobile screenshots for review (not baselines): ONBOARDING_SHOTS=<dir>.
+// Screenshots for review (not baselines): ONBOARDING_SHOTS=<dir> captures
+// both paths, light and dark, on a phone (mobile project) and a desktop
+// (desktop project).
 test.describe('screenshots', () => {
   test.skip(!process.env.ONBOARDING_SHOTS, 'set ONBOARDING_SHOTS=<dir> to capture');
-  test.use({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
 
-  test('capture the flow at 390px', async ({ page }, info) => {
-    test.skip(info.project.name !== 'mobile', 'mobile project only');
-    const dir = process.env.ONBOARDING_SHOTS!;
-    const shot = (name: string) => page.screenshot({ path: `${dir}/onboarding-${name}.png`, fullPage: true });
-    const state = newSeeker();
-    await signIn(page, state, '/dashboard/', '/onboarding/');
-    await expect(page.getByText('What work are you looking for?')).toBeVisible();
-    await shot('1-job');
-    await page.getByRole('button', { name: /^House help/ }).click();
-    await page.getByRole('button', { name: /^Cook/ }).click();
-    await shot('1-job-picked');
-    await page.getByTestId('basics-next').click();
-    await page.getByRole('form', { name: 'Tell us the job you want' }).getByLabel('Country').selectOption('KE');
-    await page.getByLabel(/Town or area/).fill('Kisumu');
-    await shot('2-where');
-    await page.getByTestId('basics-next').click();
-    await page.getByLabel(/Phone number/).fill('+254 700 111222');
-    await page.getByLabel('Send me new jobs on WhatsApp').check();
-    await shot('3-when');
-    await page.getByTestId('basics-finish').click();
-    await page.waitForURL('**/dashboard/?welcome=1#matches');
-    await expect(page.getByTestId('subscribe-prompt')).toBeVisible();
-    await page.waitForLoadState('networkidle');
-    await shot('4-first-matches');
-    await page.getByTestId('subscribe-prompt').scrollIntoViewIfNeeded();
-    await page.screenshot({ path: `${dir}/onboarding-5-subscribe.png` });
-  });
+  for (const scheme of ['light', 'dark'] as const) {
+    test(`capture the simple path (${scheme})`, async ({ page }, info) => {
+      await page.emulateMedia({ colorScheme: scheme });
+      const dir = process.env.ONBOARDING_SHOTS!;
+      const tag = `${info.project.name === 'mobile' ? 'phone' : 'desktop'}-${scheme}`;
+      const shot = (name: string) => page.screenshot({ path: `${dir}/${tag}-${name}.png`, fullPage: true });
+
+      const simple = newSeeker();
+      await signIn(page, simple, '/dashboard/', '/onboarding/');
+      await expect(heading(page, 'Do you have a CV?')).toBeVisible();
+      await shot('01-cv-question');
+      await page.getByRole('button', { name: /No, I don’t have a CV/ }).click();
+      await page.getByRole('button', { name: /^House help/ }).click();
+      await shot('02-simple-job');
+      await page.getByTestId('simple-next').click();
+      await shot('03-simple-years');
+      await page.getByRole('button', { name: /3 to 5 years/ }).click();
+      await shot('04-simple-live-in');
+      await page.getByRole('button', { name: /Yes, I can live in/ }).click();
+      await shot('05-simple-country');
+      await page.getByRole('button', { name: /Kenya/ }).click();
+      await page.getByTestId('simple-skip').click();
+      await shot('06-simple-phone');
+      await page.getByTestId('simple-finish').click();
+      await expect(page.getByTestId('plan-comparison')).toBeVisible();
+      await page.waitForLoadState('networkidle');
+      await shot('07-plans');
+    });
+
+    test(`capture the CV path (${scheme})`, async ({ page }, info) => {
+      await page.emulateMedia({ colorScheme: scheme });
+      const dir = process.env.ONBOARDING_SHOTS!;
+      const tag = `${info.project.name === 'mobile' ? 'phone' : 'desktop'}-${scheme}`;
+      const shot = (name: string) => page.screenshot({ path: `${dir}/${tag}-${name}.png`, fullPage: true });
+      const cv = newSeeker();
+      cv.cvUploadProfileFields = {
+        target_job_title: 'Registered Nurse',
+        experience_level: 'mid',
+        years_experience: 4,
+        languages: ['English', 'Kiswahili'],
+        strong_skills: ['Triage', 'Wound care', 'IV therapy'],
+        education_history: [{ degree: 'Diploma', field: 'Nursing', school: 'KMTC Kisumu' }],
+      };
+      await signIn(page, cv, '/dashboard/', '/onboarding/');
+      await page.getByRole('button', { name: /Yes, I have a CV/ }).click();
+      await shot('08-cv-upload');
+      await page.locator('input[type=file]').setInputFiles({
+        name: 'amina-cv.pdf',
+        mimeType: 'application/pdf',
+        buffer: Buffer.from('%PDF-1.4 fixture'),
+      });
+      await expect(page.getByTestId('cv-review')).toBeVisible();
+      await shot('09-cv-review');
+    });
+  }
 });

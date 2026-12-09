@@ -78,7 +78,7 @@ func (CVUploadAttemptRecord) TableName() string { return "cv_upload_attempts" }
 
 // Schema returns the tables this package owns, for AutoMigrate.
 func Schema() []any {
-	return []any{&CVStructureJobRecord{}, &CVUploadAttemptRecord{}}
+	return []any{&CVStructureJobRecord{}, &CVUploadAttemptRecord{}, &CVFixesRecord{}}
 }
 
 // reservedGrace is how long a reserved job may wait for MarkQueued before

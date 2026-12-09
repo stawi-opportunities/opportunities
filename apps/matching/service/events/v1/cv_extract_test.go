@@ -92,8 +92,9 @@ func TestCVExtractHandlerPublishesToImproveAndEmbed(t *testing.T) {
 	h := NewCVExtractHandler(CVExtractDeps{
 		Svc: svc,
 		Extractor: &fakeCVExtractor{fields: &extraction.CVFields{
-			Name:  "Jane Doe",
-			Email: "jane@example.com",
+			Name:        "Jane Doe",
+			Email:       "jane@example.com",
+			WorkHistory: []extraction.WorkHistoryEntry{{Title: "Head cook", Company: "Lakeside Hotel", StartDate: "2019"}},
 		}},
 		Scorer:                &fakeCVScorer{ats: 85, overall: 82},
 		ExtractorModelVersion: "ext-v1",
@@ -140,6 +141,13 @@ func TestCVExtractHandlerPublishesToImproveAndEmbed(t *testing.T) {
 	p := improveEnv.Payload
 	if p.CandidateID != "cnd_x" || p.Name != "Jane Doe" || p.ScoreOverall != 82 {
 		t.Fatalf("bad improve payload: %+v", p)
+	}
+	// cv-improve works the fixes out from the CV text and work history.
+	if p.ExtractedText != "resume plain text sufficient length to pass scorer" {
+		t.Fatalf("improve payload lacks the CV text: %q", p.ExtractedText)
+	}
+	if len(p.WorkHistory) != 1 || p.WorkHistory[0].Title != "Head cook" || p.WorkHistory[0].Company != "Lakeside Hotel" {
+		t.Fatalf("improve payload lacks the work history: %+v", p.WorkHistory)
 	}
 
 	// Assert the embed queue carries the same envelope (fan-out

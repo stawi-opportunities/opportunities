@@ -32,8 +32,8 @@ func TestDomainEventSinks_AckUnconsumedDomainEventsInStrictMode(t *testing.T) {
 	// frame.WithRegisterEvents (production wiring) adds handlers in the
 	// pre-start phase; add them directly so the real queue handler sees them.
 	mgr := svc.EventsManager()
-	for _, sink := range DomainEventSinks() {
-		mgr.Add(sink)
+	for _, h := range DomainEventHandlers(&fakeFixesStore{}) {
+		mgr.Add(h)
 	}
 	if !mgr.Strict() {
 		t.Fatal("events manager must stay strict so genuinely unknown events still fail loud")
@@ -67,6 +67,10 @@ func TestDomainEventSinks_CoverEveryEmittedTopic(t *testing.T) {
 	consumed := map[string]bool{
 		// preference_match.go consumes it (registered in cmd/main.go).
 		eventsv1.TopicCandidatePreferencesUpdated: true,
+	}
+	// DomainEventHandlers is what cmd/main.go registers: its consumers count.
+	for _, h := range DomainEventHandlers(&fakeFixesStore{}) {
+		consumed[h.Name()] = true
 	}
 	sinks := map[string]bool{}
 	for _, topic := range UnconsumedDomainTopics() {

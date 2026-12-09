@@ -189,6 +189,8 @@ func (h *CVExtractHandler) Handle(ctx context.Context, _ map[string]string, payl
 		ScoreOverall:        sc.Overall,
 		ModelVersionExtract: h.deps.ExtractorModelVersion,
 		ModelVersionScore:   h.deps.ScorerModelVersion,
+		ExtractedText:       in.ExtractedText,
+		WorkHistory:         workEntries(fields.WorkHistory),
 	}
 
 	envOut := eventsv1.NewEnvelope(eventsv1.TopicCVExtracted, out)
@@ -251,3 +253,16 @@ func parseSalaryClamped(s string) int {
 // in any currency the product handles, and keeps the int (and the real
 // column it ends up in) well-defined.
 const maxSalary = 2_000_000_000
+
+func workEntries(in []extraction.WorkHistoryEntry) []eventsv1.CVWorkEntry {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]eventsv1.CVWorkEntry, 0, len(in))
+	for _, w := range in {
+		out = append(out, eventsv1.CVWorkEntry{
+			Company: w.Company, Title: w.Title, StartDate: w.StartDate, EndDate: w.EndDate, Summary: w.Summary,
+		})
+	}
+	return out
+}

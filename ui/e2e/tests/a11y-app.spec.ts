@@ -84,13 +84,22 @@ const SCREENS: { name: string; next: string; state: () => CandidateState; ready:
     name: 'onboarding step 1',
     next: '/onboarding/',
     state: () => candidateState({ cvPresent: false, draft: { step: 1, fields: {}, messages: [] } }),
-    ready: (p) => expect(p.getByText('What work are you looking for?')).toBeVisible(),
+    ready: (p) => expect(p.getByRole('heading', { name: 'Do you have a CV?' })).toBeVisible(),
+  },
+  {
+    name: 'onboarding simple path',
+    next: '/onboarding/',
+    state: () => candidateState({ cvPresent: false, draft: { step: 1, fields: {}, messages: [] } }),
+    ready: async (p) => {
+      await p.getByRole('button', { name: /No, I don’t have a CV/ }).click();
+      await expect(p.getByRole('heading', { name: 'What work do you do?' })).toBeVisible();
+    },
   },
   {
     name: 'paywall',
     next: '/onboarding/?plan=starter',
     state: () => candidateState(),
-    ready: (p) => expect(p.getByRole('radiogroup', { name: 'Choose a plan' })).toBeVisible(),
+    ready: (p) => expect(p.getByTestId('plan-comparison')).toBeVisible(),
   },
 ];
 

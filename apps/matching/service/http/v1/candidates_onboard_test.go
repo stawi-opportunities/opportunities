@@ -425,3 +425,111 @@ func TestCandidatesOnboardHandler_EmploymentTypesAreNotTheJob(t *testing.T) {
 	require.Equal(t, "Nurse", store.updatedCand.TargetJobTitle)
 	require.True(t, store.updatedCand.OnboardingComplete())
 }
+
+// The simple (no-CV) path asks what fits the occupation instead of office
+// fields: years doing the work, live-in for a house help, a licence and a
+// motorbike for a rider. Known answers are stored in work_details (merged
+// over what the row holds); unknown keys or values are dropped, never stored.
+func TestCandidatesOnboardHandler_WorkDetails(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		seed      domain.WorkDetails
+		body      string
+		want      map[string]string
+		wantYears int
+	}{
+		"house help answers": {
+			body: `"work_details": {"years": "3to5", "live_in": "yes"}`,
+			want: map[string]string{"years": "3to5", "live_in": "yes"}, wantYears: 3,
+		},
+		"rider answers": {
+			body: `"work_details": {"years": "gt5", "driving_licence": "yes", "own_motorbike": "no"}`,
+			want: map[string]string{"years": "gt5", "driving_licence": "yes", "own_motorbike": "no"}, wantYears: 6,
+		},
+		"under a year sets no years": {
+			body: `"work_details": {"years": "lt1"}`,
+			want: map[string]string{"years": "lt1"}, wantYears: 0,
+		},
+		"unknown keys and values are dropped": {
+			body: `"work_details": {"years": "forever", "live_in": "maybe", "salary": "100", "own_motorbike": "yes"}`,
+			want: map[string]string{"own_motorbike": "yes"}, wantYears: 0,
+		},
+		"merged over the stored answers": {
+			seed: domain.WorkDetails{"live_in": "no", "years": "1to2"},
+			body: `"work_details": {"years": "3to5"}`,
+			want: map[string]string{"live_in": "no", "years": "3to5"}, wantYears: 3,
+		},
+		"none sent keeps the stored answers": {
+			seed: domain.WorkDetails{"live_in": "either"},
+			body: `"work_details": {}`,
+			want: map[string]string{"live_in": "either"}, wantYears: 0,
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			store := &fakeOnboardStore{seed: &domain.CandidateProfile{WorkDetails: tc.seed}}
+			h := httpmw.NewCandidateAuth(nil)(v1.CandidatesOnboardHandler(v1.CandidatesOnboardDeps{Store: store}))
+			body := `{"job_types": ["House help"], "country": "KE", "plan": "starter", "agree_terms": true, ` + tc.body + `}`
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, reqOnboard(t, body))
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+			c := store.updatedCand
+			require.Equal(t, domain.WorkDetails(tc.want), c.WorkDetails)
+			require.Equal(t, tc.wantYears, c.YearsExperience)
+		})
+	}
+}
+
+// Choosing Remote, or a country, in onboarding replaces the other: a
+// profile never ends up with both from a correction.
+func TestCandidatesOnboardHandler_CountryAndRemoteReplaceEachOther(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		seed        domain.CandidateProfile
+		body        string
+		wantCountry string
+		wantRegions string
+	}{
+		"country to remote": {
+			seed: domain.CandidateProfile{PreferredCountries: "KE", PreferredRegions: "East Africa"},
+			body: `"country": "", "preferred_regions": ["remote"]`, wantCountry: "", wantRegions: "remote",
+		},
+		"remote to a country": {
+			seed: domain.CandidateProfile{PreferredRegions: "East Africa, remote"},
+			body: `"country": "UG", "preferred_regions": []`, wantCountry: "UG", wantRegions: "East Africa",
+		},
+		"a country and remote from the chat stay together": {
+			seed: domain.CandidateProfile{},
+			body: `"country": "KE", "preferred_regions": ["remote"]`, wantCountry: "KE", wantRegions: "remote",
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			seed := tc.seed
+			store := &fakeOnboardStore{seed: &seed}
+			h := httpmw.NewCandidateAuth(nil)(v1.CandidatesOnboardHandler(v1.CandidatesOnboardDeps{Store: store}))
+			body := `{"job_types": ["Cook"], "plan": "starter", "agree_terms": true, ` + tc.body + `}`
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, reqOnboard(t, body))
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			require.Equal(t, tc.wantCountry, store.updatedCand.PreferredCountries)
+			require.Equal(t, tc.wantRegions, store.updatedCand.PreferredRegions)
+		})
+	}
+}
+
+// A years answer never lowers what the CV showed.
+func TestCandidatesOnboardHandler_YearsNeverGoDown(t *testing.T) {
+	t.Parallel()
+	store := &fakeOnboardStore{seed: &domain.CandidateProfile{YearsExperience: 10}}
+	h := httpmw.NewCandidateAuth(nil)(v1.CandidatesOnboardHandler(v1.CandidatesOnboardDeps{Store: store}))
+	body := `{"job_types": ["Cook"], "country": "KE", "plan": "starter", "agree_terms": true, "work_details": {"years": "3to5"}}`
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, reqOnboard(t, body))
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Equal(t, 10, store.updatedCand.YearsExperience)
+	require.Equal(t, "3to5", store.updatedCand.WorkDetails["years"])
+}

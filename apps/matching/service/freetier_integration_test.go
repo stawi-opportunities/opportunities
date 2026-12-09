@@ -68,7 +68,7 @@ func newTierEnv(t *testing.T) *tierEnv {
 	t.Helper()
 	ctx := context.Background()
 	db := testhelpers.PostgresContainer(t, ctx)
-	gate := &freetier.Gate{Limits: freetier.Default(), Tier: freetier.SQLTier{DB: db}, Shortlist: matching.NewStore(db)}
+	gate := &freetier.Gate{Limits: shortlistLimits(), Tier: freetier.SQLTier{DB: db}, Shortlist: matching.NewStore(db)}
 	auth := httpmw.NewCandidateAuth(nil) // X-Candidate-ID: the JWT sub in production
 
 	mux := http.NewServeMux()
@@ -228,6 +228,16 @@ func requireNothingOf(t *testing.T, what, body string, ids []string) {
 	}
 }
 
+// shortlistLimits are the shipped free limits with a free shortlist of 3
+// configured. The shipped tier shows none (visibleMatches 0, owner decision
+// 2026-12-09); the shortlist stays configurable, and these tests keep its
+// paywall (no leak of a locked match) proven.
+func shortlistLimits() freetier.Limits {
+	l := freetier.Default()
+	l.VisibleMatches = 3
+	return l
+}
+
 // An unpaid candidate gets the free shortlist from every API route that
 // serves matches: the first matches in full, then only an opaque locked
 // count; no fit score or apply URL; locked matches cannot be fetched,
@@ -235,7 +245,7 @@ func requireNothingOf(t *testing.T, what, body string, ids []string) {
 // are capped. A paid candidate gets everything.
 func TestFreeTier_EnforcedOnEveryRoute(t *testing.T) {
 	e := newTierEnv(t)
-	limits := freetier.Default()
+	limits := shortlistLimits()
 	visible, preview := limits.VisibleMatches, limits.LockedPreview
 	require.Positive(t, visible)
 	require.Less(t, visible+preview, tierMatches, "the seed has matches beyond the locked preview")

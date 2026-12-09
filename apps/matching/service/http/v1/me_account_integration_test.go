@@ -87,6 +87,7 @@ var ownedTables = []struct {
 	{"candidate_applications", "candidate_id", true},
 	{"cv_structure_jobs", "candidate_id", false},
 	{"cv_upload_attempts", "candidate_id", false},
+	{"candidate_cv_fixes", "candidate_id", false},
 	{"candidate_portfolio_items", "profile_id", false},
 }
 
@@ -165,6 +166,8 @@ func (s *AccountSuite) seed(f seekerFixture, mutate func(*domain.CandidateProfil
 	must(&domain.CandidateApplication{CandidateID: f.candidateID, CanonicalJobID: "job1", Status: "pending"})
 	must(&candidatestore.CVStructureJobRecord{CandidateID: key, Status: "done"})
 	must(&candidatestore.CVUploadAttemptRecord{CandidateID: key})
+	must(&candidatestore.CVFixesRecord{CandidateID: key, CVVersion: 1, FixCount: 1,
+		Fixes: []candidatestore.CVFix{{ID: "add-summary", Title: "Add a summary"}}})
 	full, thumb := portfolio.ObjectKeys(f.profileID, "ph_"+f.candidateID)
 	_, _ = s.objects.PutObject(s.ctx, full, f.profileID, "image/jpeg", []byte("jpg"))
 	_, _ = s.objects.PutObject(s.ctx, thumb, f.profileID, "image/jpeg", []byte("jpg"))

@@ -22,6 +22,7 @@ type PriorityFix struct {
 	Why            string
 	AutoApplicable bool
 	Rewrite        string
+	Suggestions    []string
 }
 
 // FixGenerator abstracts the combined detectPriorityFixes + AttachRewrites
@@ -88,6 +89,7 @@ func (h *CVImproveHandler) Handle(ctx context.Context, _ map[string]string, payl
 			Why:            f.Why,
 			AutoApplicable: f.AutoApplicable,
 			Rewrite:        f.Rewrite,
+			Suggestions:    f.Suggestions,
 		})
 	}
 

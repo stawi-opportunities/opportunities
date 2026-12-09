@@ -132,8 +132,11 @@ export function summaryChips(
   const chips: { key: string; label: string; value: string }[] = [];
   if (f.target_job_title) chips.push({ key: 'title', label: 'Role', value: f.target_job_title });
   if (f.experience_level) chips.push({ key: 'lvl', label: 'Level', value: f.experience_level });
-  if (f.job_types?.length)
-    chips.push({ key: 'jt', label: 'Notify', value: f.job_types.join(', ') });
+  // Extra work beyond the role (the role alone is already a chip).
+  const extra = (f.job_types ?? []).filter(
+    (j) => j.toLowerCase() !== (f.target_job_title ?? '').toLowerCase()
+  );
+  if (extra.length) chips.push({ key: 'jt', label: 'Also', value: extra.join(', ') });
   if (f.salary_min != null || f.salary_max != null) {
     const cur = f.currency ?? 'USD';
     const lo = f.salary_min ?? f.salary_max;

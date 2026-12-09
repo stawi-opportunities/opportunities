@@ -1,6 +1,6 @@
 {
-  "_comment": "What a signed-in user who has not paid gets. Since the 2026-12-09 owner decision free seekers get no automatic matching (no refresh, rematch or digest; GET /candidates/match and POST /api/me/matches/refresh answer subscription_required); visibleMatches is the shortlist of background matches still shown and is to go to 0 with the free dashboard redesign. Read by Hugo (hugo.Data.free_tier: pricing and FAQ copy) and the app (ui/design/brand.ts: dashboard shortlist, alerts, saved jobs). The UI only presents these limits; the matching API must enforce them server-side too.",
-  "visibleMatches": 3,
+  "_comment": "What a signed-in user who has not paid gets. Since the 2026-12-09 owner decision free seekers get no automatic matching (no refresh, rematch or digest; GET /candidates/match and POST /api/me/matches/refresh answer subscription_required); visibleMatches is 0: no free shortlist is shown or built; lockedPreview caps the count of background matches a free seeker is told about. Read by Hugo (hugo.Data.free_tier: pricing and FAQ copy) and the app (ui/design/brand.ts: dashboard shortlist, alerts, saved jobs). The UI only presents these limits; the matching API must enforce them server-side too.",
+  "visibleMatches": 0,
   "lockedPreview": 6,
   "alertDelayHours": 48,
   "_alertDelayHours": "A free seeker gets no match alerts, only the teaser: at most one strong match (MATCHING_ALERT_MIN_SCORE) per alertDelayHours, alertDelayHours after it was found, with the count of more strong matches, the local Starter price and a subscribe link. Keep a whole number of days: the copy says it in days.",

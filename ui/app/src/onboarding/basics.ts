@@ -1,7 +1,8 @@
 /**
  * The onboarding minimum, as data: the occupations offered as one-tap
- * picks, the languages, and the copy of the three short screens. Adjust the
- * lists here (not in the form) to change what is asked.
+ * picks (with a picture and whether the work is informal), the languages,
+ * and shared copy. Adjust the lists here (not in the screens) to change
+ * what is offered; simplePath.ts decides which questions each job gets.
  *
  * Contract with matching (CV-less seekers):
  *  - target_job_title is what the match vector is built from without a CV;
@@ -22,33 +23,88 @@ export interface Occupation {
   /** Kiswahili name, shown under the label. */
   sw: string;
   category: string;
+  /** A picture for the tile (decorative: the label is the name). */
+  icon: string;
+  /**
+   * informal: work found by word of mouth, by the day or in a home, never
+   * asked office fields (experience band, salary band, time zones).
+   */
+  kind: 'informal' | 'formal';
 }
 
 export const OCCUPATIONS: Occupation[] = [
-  { label: 'House help', sw: 'Msaidizi wa nyumbani', category: 'domestic-work' },
-  { label: 'Nanny', sw: 'Yaya', category: 'domestic-work' },
-  { label: 'Cook', sw: 'Mpishi', category: 'hospitality' },
-  { label: 'Waiter', sw: 'Mhudumu', category: 'hospitality' },
-  { label: 'Security guard', sw: 'Mlinzi', category: 'security' },
-  { label: 'Farm worker', sw: 'Mfanyakazi wa shamba', category: 'agriculture' },
-  { label: 'Driver', sw: 'Dereva', category: 'driving' },
-  { label: 'Motorbike rider', sw: 'Mwendesha bodaboda', category: 'driving' },
-  { label: 'Cleaner', sw: 'Msafishaji', category: 'cleaning' },
-  { label: 'Construction worker', sw: 'Mjenzi', category: 'construction' },
-  { label: 'Electrician', sw: 'Fundi umeme', category: 'trades' },
-  { label: 'Plumber', sw: 'Fundi bomba', category: 'trades' },
-  { label: 'Mechanic', sw: 'Fundi magari', category: 'trades' },
-  { label: 'Tailor', sw: 'Fundi cherehani', category: 'trades' },
-  { label: 'Hairdresser', sw: 'Msusi', category: 'beauty' },
-  { label: 'Shop attendant', sw: 'Muuzaji dukani', category: 'retail' },
-  { label: 'Sales agent', sw: 'Wakala wa mauzo', category: 'retail' },
-  { label: 'Casual labourer', sw: 'Kibarua', category: 'casual-labour' },
-  { label: 'Teacher', sw: 'Mwalimu', category: 'education' },
-  { label: 'Nurse', sw: 'Muuguzi', category: 'healthcare' },
-  { label: 'Accountant', sw: 'Mhasibu', category: 'finance' },
-  { label: 'Receptionist', sw: 'Mpokezi', category: 'office' },
-  { label: 'Customer service agent', sw: 'Huduma kwa wateja', category: 'office' },
-  { label: 'Software developer', sw: 'Msanidi programu', category: 'technology' },
+  {
+    label: 'House help',
+    sw: 'Msaidizi wa nyumbani',
+    category: 'domestic-work',
+    icon: '🏠',
+    kind: 'informal',
+  },
+  { label: 'Nanny', sw: 'Yaya', category: 'domestic-work', icon: '👶', kind: 'informal' },
+  { label: 'Cook', sw: 'Mpishi', category: 'hospitality', icon: '🍳', kind: 'informal' },
+  { label: 'Waiter', sw: 'Mhudumu', category: 'hospitality', icon: '🍽️', kind: 'informal' },
+  { label: 'Security guard', sw: 'Mlinzi', category: 'security', icon: '🛡️', kind: 'informal' },
+  {
+    label: 'Farm worker',
+    sw: 'Mfanyakazi wa shamba',
+    category: 'agriculture',
+    icon: '🌱',
+    kind: 'informal',
+  },
+  { label: 'Driver', sw: 'Dereva', category: 'driving', icon: '🚗', kind: 'informal' },
+  {
+    label: 'Motorbike rider',
+    sw: 'Mwendesha bodaboda',
+    category: 'driving',
+    icon: '🏍️',
+    kind: 'informal',
+  },
+  { label: 'Cleaner', sw: 'Msafishaji', category: 'cleaning', icon: '🧹', kind: 'informal' },
+  {
+    label: 'Construction worker',
+    sw: 'Mjenzi',
+    category: 'construction',
+    icon: '🧱',
+    kind: 'informal',
+  },
+  { label: 'Electrician', sw: 'Fundi umeme', category: 'trades', icon: '💡', kind: 'informal' },
+  { label: 'Plumber', sw: 'Fundi bomba', category: 'trades', icon: '🚰', kind: 'informal' },
+  { label: 'Mechanic', sw: 'Fundi magari', category: 'trades', icon: '🔧', kind: 'informal' },
+  { label: 'Tailor', sw: 'Fundi cherehani', category: 'trades', icon: '🧵', kind: 'informal' },
+  { label: 'Hairdresser', sw: 'Msusi', category: 'beauty', icon: '💇', kind: 'informal' },
+  {
+    label: 'Shop attendant',
+    sw: 'Muuzaji dukani',
+    category: 'retail',
+    icon: '🛒',
+    kind: 'informal',
+  },
+  { label: 'Sales agent', sw: 'Wakala wa mauzo', category: 'retail', icon: '🤝', kind: 'informal' },
+  {
+    label: 'Casual labourer',
+    sw: 'Kibarua',
+    category: 'casual-labour',
+    icon: '💪',
+    kind: 'informal',
+  },
+  { label: 'Teacher', sw: 'Mwalimu', category: 'education', icon: '📚', kind: 'formal' },
+  { label: 'Nurse', sw: 'Muuguzi', category: 'healthcare', icon: '🩺', kind: 'formal' },
+  { label: 'Accountant', sw: 'Mhasibu', category: 'finance', icon: '🧮', kind: 'formal' },
+  { label: 'Receptionist', sw: 'Mpokezi', category: 'office', icon: '☎️', kind: 'formal' },
+  {
+    label: 'Customer service agent',
+    sw: 'Huduma kwa wateja',
+    category: 'office',
+    icon: '🎧',
+    kind: 'formal',
+  },
+  {
+    label: 'Software developer',
+    sw: 'Msanidi programu',
+    category: 'technology',
+    icon: '💻',
+    kind: 'formal',
+  },
 ];
 
 /** At most this many picks: enough for "cook or house help", not a wish list. */
@@ -101,45 +157,14 @@ export const AVAILABILITY: Availability[] = [
 ];
 
 /**
- * Screen copy. English ships; a Kiswahili catalog drops in as `sw` with the
- * same keys (missing keys fall back to English).
+ * Copy shared by the onboarding screens (the CV review). The simple path's
+ * own copy is SIMPLE_COPY (simplePath.ts). English only for now.
  */
 const EN = {
-  'step.job': 'The work you want',
-  'step.place': 'Where',
-  'step.when': 'When you can start',
-  'job.title': 'What work are you looking for?',
-  'job.lead': 'Tap up to 3. No CV needed.',
-  'job.other': 'Another job',
-  'job.otherHint': 'For example: welder, chef, data clerk',
-  'job.error': 'Pick a job or type the one you want.',
-  'job.max': 'You can pick up to 3. Tap one to remove it.',
   'job.notType': 'Tell us the job (for example "Cook"), not the hours or contract.',
-  'cv.shortcut': 'Have a CV? Upload it instead.',
-  'cv.title': 'Have a CV?',
-  'cv.lead': 'Upload it and we fill in what we can. You can skip this.',
-  'place.title': 'Where do you want to work?',
-  'place.country': 'Country',
-  'place.countryChoose': 'Choose a country',
-  'place.countryError': 'Choose the country you want to work in.',
-  'place.searchPick': 'Pick your country from the search results to go on.',
-  'place.town': 'Town or area',
-  'place.townHint': 'For example: Kisumu, Westlands',
-  'place.languages': 'Languages you can work in',
-  'when.title': 'When can you start?',
   'when.actively_looking': 'Right away',
   'when.open_to_offers': 'Within a month',
   'when.casually_browsing': 'Just looking for now',
-  'when.phone': 'Phone number',
-  'when.phoneHint': 'So employers and we can reach you. Not shown publicly.',
-  'when.phoneError': 'That does not look like a phone number. Check it or leave it empty.',
-  'when.whatsapp': 'Send me new jobs on WhatsApp',
-  optional: 'optional',
-  next: 'Next',
-  back: 'Back',
-  finish: 'See my matches',
-  saving: 'Finding your matches…',
-  preferChat: 'Prefer to answer in a chat?',
 } as const;
 
 export type BasicsCopyKey = keyof typeof EN;
