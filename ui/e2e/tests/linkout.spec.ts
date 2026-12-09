@@ -144,8 +144,7 @@ test("matches page: hidden when no country or town is saved", async ({
   page,
 }) => {
   await signIn(page, candidateState(), "/dashboard/");
-  await expect(
-    page.getByRole("tabpanel").getByText(/^Match 01:/),
-  ).toBeVisible();
+  // A free seeker's dashboard (search first) has loaded.
+  await expect(page.getByTestId("free-upsell")).toBeVisible();
   await expect(page.getByTestId("external-boards")).toHaveCount(0);
 });

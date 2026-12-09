@@ -68,7 +68,12 @@ export default function HowToApplySection({
                 {t('nav.signIn')}
               </a>
             ) : null}
-            <a href="/pricing/" className="btn-primary text-sm">
+            {/* Signed in: straight to Starter checkout (the same link the
+                free teaser uses); signed out: the plans first. */}
+            <a
+              href={authed ? '/dashboard/?renew=starter#billing' : '/pricing/'}
+              className="btn-primary text-sm"
+            >
               {t('cta.subscribe')}
             </a>
           </div>

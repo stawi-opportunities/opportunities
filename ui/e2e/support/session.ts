@@ -74,6 +74,11 @@ export interface CandidateState {
   discovery?: { discoverable: boolean; since?: string };
   discoveryFails?: boolean;
   discoveryNoProfile?: boolean;
+  /**
+   * GET /me/matches/summary counts. Undefined: counted from `matches`
+   * (strong = score >= 0.85). null: the endpoint is not deployed (404).
+   */
+  matchSummary?: { matches: number; strong: number } | null;
   /** GET /me/profile-fields body (saved preferences); default empty. */
   profileFields?: Record<string, unknown>;
   /**
@@ -193,6 +198,14 @@ async function candidateApi(route: Route, s: CandidateState) {
   if (method === 'OPTIONS') return route.fulfill({ status: 204, headers: cors() });
   if (method !== 'GET') (s.posts[path] ??= []).push(await body(route));
 
+  if (path === '/me/matches/summary') {
+    if (s.matchSummary === null) return route.fulfill({ status: 404, headers: cors(), body: '404 page not found' });
+    const counts = s.matchSummary ?? {
+      matches: s.matches.length,
+      strong: s.matches.filter((m) => ((m as { score?: number }).score ?? 0) >= 0.85).length,
+    };
+    return json(200, { paid: paid(s), ...counts });
+  }
   if (path === '/me/subscription') {
     if ((s.subscriptionFailures ?? 0) > 0) {
       s.subscriptionFailures! -= 1;

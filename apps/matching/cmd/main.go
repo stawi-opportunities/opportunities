@@ -1479,6 +1479,7 @@ func main() {
 			DailyCap:         matching.NewPGDailyCapQuery(sqlDB),
 			InvokeCounter:    &matching.PGInvokeCounter{DB: sqlDB},
 			DefaultMinScore:  cfg.MatchingMinScore,
+			AlertMinScore:    cfg.MatchingAlertMinScore,
 			SemanticRecall:   cfg.MatchingSemanticRecall,
 			MaxDistance:      cfg.MatchingSemanticMaxDistance,
 			HardCountries:    cfg.MatchingHardGeo,
@@ -1500,6 +1501,7 @@ func main() {
 		// /me/subscription, /me/opportunities).
 		mux.Handle("POST /me/matches/refresh", authMW(meV1.RefreshMatchesHandler(extDeps)))
 		mux.Handle("GET /me/matches/empty-state", authMW(meV1.EmptyStateHandler(extDeps)))
+		mux.Handle("GET /me/matches/summary", authMW(meV1.MatchSummaryHandler(extDeps)))
 		mux.Handle("POST /me/matches/widen", authMW(meV1.WidenHandler(extDeps)))
 		mux.Handle("POST /me/matches/{match_id}/dismiss", authMW(meV1.DismissMatchHandler(extDeps)))
 		mux.Handle("GET /me/notifications", authMW(meV1.NotificationsHandler(extDeps)))

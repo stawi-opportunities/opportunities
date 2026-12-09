@@ -47,6 +47,9 @@ type Deps struct {
 	// DefaultMinScore floors on-demand gap-fill when the index has no
 	// per-candidate threshold (MATCHING_MIN_SCORE). 0 → 0.70.
 	DefaultMinScore float64
+	// AlertMinScore is the alert floor (MATCHING_ALERT_MIN_SCORE): a match at
+	// or above it is "strong" in the match summary.
+	AlertMinScore float64
 	// Semantic-first reverse-KNN knobs (MATCHING_SEMANTIC_* / MATCHING_HARD_GEO).
 	// Zero SemanticRecall / MaxDistance → package defaults (250 / 0.90).
 	SemanticRecall int

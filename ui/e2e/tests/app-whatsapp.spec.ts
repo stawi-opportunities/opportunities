@@ -8,20 +8,20 @@ import brand from '../../data/brand.json' with { type: 'json' };
 const expect = baseExpect.configure({ timeout: 20_000 });
 test.describe.configure({ timeout: 60_000 });
 
-test('signed in: the card sits below the matches; dismissing hides it, also after a reload', async ({ page }) => {
+test('signed in: the card sits below the dashboard content; dismissing hides it, also after a reload', async ({ page }) => {
   await signIn(page, candidateState(), '/dashboard/');
   const card = page.getByTestId('whatsapp-card');
   const join = card.getByRole('link', { name: 'Join on WhatsApp' });
   await expect(join).toHaveAttribute('href', brand.whatsappGroupUrl);
   await expect(join).toHaveAttribute('rel', 'noopener noreferrer');
-  // Below the shortlist, not above it.
-  const matchesBottom = await page.getByRole('tabpanel').getByText(/^Match 01:/).boundingBox();
+  // Below the free dashboard's search and upsell, not above them.
+  const matchesBottom = await page.getByTestId('free-upsell').boundingBox();
   expect((await card.boundingBox())!.y).toBeGreaterThan(matchesBottom!.y);
 
   await card.getByRole('button', { name: 'Not now' }).click();
   await expect(card).toHaveCount(0);
   await page.reload();
-  await expect(page.getByRole('tabpanel').getByText(/^Match 01:/)).toBeVisible();
+  await expect(page.getByTestId('free-upsell')).toBeVisible();
   await expect(page.getByTestId('whatsapp-card')).toHaveCount(0);
 });
 

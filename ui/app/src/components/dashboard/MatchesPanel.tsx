@@ -31,7 +31,7 @@ function emptyReasonMessage(res: MatchRefreshResult): string {
     case 'below_threshold':
       return 'Roles were found but none scored at 70%+ match quality. Improve your CV or widen preferences, then try again.';
     case 'need_cv':
-      return 'Upload a CV under Dashboard → CV so we can score roles against your profile, then run Find matches.';
+      return 'Add the job you want under Your work and preferences, then run Find matches.';
     default:
       return 'Match search complete — no new roles above your 70% quality floor yet. Update preferences under CV, then re-run.';
   }
@@ -44,7 +44,7 @@ function refreshErrorMessage(err: unknown): string {
     return 'Match embedding is temporarily unavailable. Your CV is saved — try Find matches again in a moment.';
   }
   if (/no_embedding|upload a CV/i.test(raw)) {
-    return 'Upload a CV under Dashboard → CV so we can match roles to your profile.';
+    return 'Add the job you want under Your work and preferences so we can match jobs to you.';
   }
   const jsonStart = raw.indexOf('{');
   if (jsonStart >= 0) {
@@ -248,12 +248,13 @@ export function MatchesPanel({
 
       {needsCvUpload && (
         <div role="status" className="callout-warn">
-          <p className="font-semibold">Add your CV to get scored matches</p>
+          <p className="font-semibold">Tell us the work you do</p>
           <p className="mt-1">
-            We rank jobs against your CV. Upload it once; you can update it any time.
+            Add the job you want under Your work and preferences. A CV or photos of your work help
+            too, but they are optional.
           </p>
           <Button as="a" href="/dashboard/#cv" size="sm" className="mt-3">
-            Upload CV
+            Your work and preferences
           </Button>
         </div>
       )}

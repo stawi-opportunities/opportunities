@@ -16,7 +16,7 @@ const SCREENS: { name: string; next: string; state: () => CandidateState; ready:
     name: 'dashboard (free)',
     next: '/dashboard/',
     state: () => candidateState(),
-    ready: (p) => expect(p.getByTestId('locked-matches')).toBeVisible(),
+    ready: (p) => expect(p.getByTestId('free-upsell')).toBeVisible(),
   },
   {
     name: 'dashboard (paid)',

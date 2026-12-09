@@ -697,3 +697,27 @@ function getCandidatesOrigin(): string {
   }
   return 'https://api.stawi.org';
 }
+
+/** GET /me/matches/summary: counts only, never the jobs. */
+export interface MatchSummary {
+  paid: boolean;
+  /** Current matches at or above the shortlist floor. */
+  matches: number;
+  /** Of those, the strong ones (at or above the alert floor). */
+  strong: number;
+}
+
+/**
+ * How many matches (and strong ones) background matching holds for the
+ * seeker. Null when the endpoint is not deployed (404) or the call fails:
+ * the free dashboard then shows no number rather than a guess.
+ */
+export async function fetchMatchSummary(): Promise<MatchSummary | null> {
+  try {
+    const s = await authRuntime().fetch<MatchSummary>('/matching/me/matches/summary');
+    if (typeof s?.strong !== 'number' || typeof s?.matches !== 'number') return null;
+    return s;
+  } catch {
+    return null;
+  }
+}
