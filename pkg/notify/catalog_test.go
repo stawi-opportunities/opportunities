@@ -60,39 +60,74 @@ func TestCatalog_ATSInterviewScheduledOverride(t *testing.T) {
 	}
 }
 
-// The free-tier alert shows the unlocked matches and, for the locked ones,
-// only the teaser and the upgrade link.
-func TestCatalog_FreeAlertRendersTeaser(t *testing.T) {
-	var def notify.Definition
-	for _, d := range notify.Catalog(notify.Templates{}) {
-		if d.Name == notify.DefaultTemplateMatchesFree {
-			def = d
-		}
-	}
-	require.NotEmpty(t, def.Name)
-	render := func(part string, vars map[string]any) string {
-		var b strings.Builder
-		require.NoError(t, template.Must(template.New(part).Parse(def.Data[part])).Execute(&b, vars))
-		return b.String()
-	}
-	teaserOnly := map[string]any{
-		"matches": []any{}, "teaser": "2 new jobs match your CV. See them all",
-		"upgrade_url": "https://site.test/pricing/", "dashboard_url": "https://site.test/dashboard/#matches",
-	}
-	require.Equal(t, "2 new jobs match your CV. See them all", render("subject", teaserOnly))
-	html := render("html", teaserOnly)
-	require.Contains(t, html, "2 new jobs match your CV. See them all")
-	require.Contains(t, html, `href="https://site.test/pricing/"`)
+func renderPart(t *testing.T, def notify.Definition, part string, vars map[string]any) string {
+	t.Helper()
+	var b strings.Builder
+	tpl := template.Must(template.New(def.Name + "/" + part).Option("missingkey=error").Parse(def.Data[part]))
+	require.NoError(t, tpl.Execute(&b, vars), part)
+	return b.String()
+}
 
-	mixed := map[string]any{
-		"matches":     []any{map[string]any{"title": "Go Engineer", "company": "Acme"}},
-		"teaser":      "1 new job matches your CV. See it",
-		"upgrade_url": "https://site.test/pricing/", "dashboard_url": "https://site.test/dashboard/#matches",
+// teaserVars are the variables alerts.Dispatcher sends with the free teaser.
+func teaserVars(more float64) map[string]any {
+	return map[string]any{
+		"candidate_id": "c1", "match_batch_id": "b1", "dashboard_url": "https://site.test/dashboard/#matches",
+		"title": "Go Engineer", "company": "Acme", "job_url": "https://site.test/jobs/go-engineer/",
+		"matches": []any{map[string]any{"canonical_id": "o1", "title": "Go Engineer", "company": "Acme",
+			"slug": "go-engineer", "job_url": "https://site.test/jobs/go-engineer/"}},
+		"count": float64(1), "more_count": more, "more_plural": more > 1, "delay_text": "2 days",
+		"plan_name": "Starter", "price": "KES 1,300", "subscribe_url": "https://site.test/dashboard/?renew=starter#billing",
 	}
-	require.Equal(t, "New jobs that match your CV", render("subject", mixed))
-	text := render("text", mixed)
-	require.Contains(t, text, "Go Engineer @ Acme")
-	require.Contains(t, text, "1 new job matches your CV. See it: https://site.test/pricing/")
+}
+
+// The free teaser renders every part under missingkey=error with what the
+// dispatcher sends: one match without fit score or apply link, that
+// subscribers got it the delay ago with N more, the local price and the
+// one-tap subscribe link.
+func TestCatalog_FreeTeaserRenders(t *testing.T) {
+	def := catalogByName(notify.Templates{})[notify.DefaultTemplateMatchesFree]
+	require.NotEmpty(t, def.Name)
+	require.Equal(t, "A strong match for your CV: Go Engineer", renderPart(t, def, "subject", teaserVars(4)))
+	for _, part := range []string{"html", "text", "whatsapp"} {
+		out := renderPart(t, def, part, teaserVars(4))
+		require.Contains(t, out, "Go Engineer", part)
+		require.Contains(t, out, "2 days ago", part)
+		require.Contains(t, out, "4 more strong matches", part)
+		require.Contains(t, out, "KES 1,300", part)
+		require.Contains(t, out, "https://site.test/dashboard/?renew=starter#billing", part)
+		require.Contains(t, out, "https://site.test/jobs/go-engineer/", part)
+		require.NotContains(t, strings.ToLower(out), "hurry", part)
+		require.NotContains(t, strings.ToLower(out), "only today", part)
+	}
+	one := renderPart(t, def, "text", teaserVars(1))
+	require.Contains(t, one, "1 more strong match for you")
+	none := renderPart(t, def, "text", teaserVars(0))
+	require.NotContains(t, none, "more strong", "no count when there are no others")
+	require.Contains(t, none, "Subscribers got this match 2 days ago.")
+}
+
+// The paid alert and digest render every part under missingkey=error with
+// what their senders send: each match with its fit % and apply link.
+func TestCatalog_PaidAlertsRender(t *testing.T) {
+	row := func(title string, pct float64, apply string) map[string]any {
+		return map[string]any{"canonical_id": "o", "title": title, "company": "Acme", "slug": "s",
+			"job_url": "https://site.test/jobs/s/", "apply_url": apply, "score": pct / 100, "fit_pct": pct}
+	}
+	defs := catalogByName(notify.Templates{})
+	for _, name := range []string{notify.DefaultTemplateMatchesReady, notify.DefaultTemplateMatchesDigest} {
+		two := map[string]any{"candidate_id": "c", "match_batch_id": "b", "dashboard_url": "https://site.test/dashboard/#matches",
+			"count": float64(2), "several": true,
+			"matches": []any{row("Nurse", 93, "https://apply.test/1"), row("Midwife", 88, "")}}
+		html := renderPart(t, defs[name], "html", two)
+		require.Contains(t, html, "93% fit", name)
+		require.Contains(t, html, `href="https://apply.test/1"`, name)
+		require.Contains(t, html, "88% fit", name)
+		text := renderPart(t, defs[name], "text", two)
+		require.Contains(t, text, "Apply: https://apply.test/1", name)
+		require.Contains(t, text, "See the job: https://site.test/jobs/s/", name, "no apply link: the listing page")
+		require.Contains(t, renderPart(t, defs[name], "subject", two), "2 best", name)
+		renderPart(t, defs[name], "whatsapp", two)
+	}
 }
 
 // Subject lines name the job seeker's outcome (jobs that fit their CV) and
@@ -114,10 +149,11 @@ func TestCatalog_SubjectLines(t *testing.T) {
 		vars map[string]any
 		want string
 	}{
-		{"alert with title", notify.DefaultTemplateMatchesReady, map[string]any{"title": "Data Analyst"}, "A new job matches your CV: Data Analyst"},
-		{"alert without title", notify.DefaultTemplateMatchesReady, map[string]any{}, "A new job matches your CV"},
-		{"digest with count", notify.DefaultTemplateMatchesDigest, map[string]any{"count": float64(3)}, "3 new jobs that fit your CV"},
-		{"digest without count", notify.DefaultTemplateMatchesDigest, map[string]any{}, "New jobs that fit your CV"},
+		{"alert, one match", notify.DefaultTemplateMatchesReady, map[string]any{"matches": []any{map[string]any{"title": "Data Analyst"}}}, "A strong new match: Data Analyst"},
+		{"alert, two matches", notify.DefaultTemplateMatchesReady, map[string]any{"several": true, "matches": []any{map[string]any{"title": "Data Analyst"}}}, "Your 2 best new matches: Data Analyst"},
+		{"digest, two", notify.DefaultTemplateMatchesDigest, map[string]any{"several": true}, "Your 2 best new matches"},
+		{"digest, one", notify.DefaultTemplateMatchesDigest, map[string]any{}, "A strong new match for your CV"},
+		{"teaser", notify.DefaultTemplateMatchesFree, map[string]any{"title": "Data Analyst"}, "A strong match for your CV: Data Analyst"},
 		{"weekly jobs in a country", notify.DefaultTemplateWeeklyJobsDigest, map[string]any{"country": "Kenya"}, "New jobs this week in Kenya. See which fit your CV"},
 		{"weekly jobs", notify.DefaultTemplateWeeklyJobsDigest, map[string]any{}, "New jobs this week. See which fit your CV"},
 	}

@@ -179,9 +179,10 @@ func (h *PreferenceMatchHandler) Execute(ctx context.Context, payload any) error
 			}
 		}
 
-		// User notify only when match_alerts; always via NotificationService.Send.
-		wants := h.deps.WantsAlerts != nil && h.deps.WantsAlerts(ctx, in.CandidateID)
-		if wants && h.deps.Alerts != nil {
+		// The dispatcher decides by tier: a paid candidate's alert (only with
+		// match_alerts on), a free one's delayed teaser.
+		wants := h.deps.Alerts != nil
+		if wants {
 			if err := h.deps.Alerts.Send(ctx, alert); err != nil {
 				log.WithError(err).WithField("kind", kind).Warn("preference-match: match alert failed")
 			}

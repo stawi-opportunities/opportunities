@@ -30,6 +30,9 @@ func TestMatchAlertTemplatesNameTheMetaTemplate(t *testing.T) {
 		requireEnglishOnly(t, wa, d.Name)
 		require.Equal(t, []any{"count"}, wa["params"], d.Name)
 
+		if d.Name == notify.DefaultTemplateMatchesFree {
+			continue // the teaser's own body: TestCatalog_FreeTeaserRenders
+		}
 		tmpl, err := template.New(d.Name).Parse(d.Data["whatsapp"])
 		require.NoError(t, err, d.Name)
 		var b strings.Builder
@@ -40,6 +43,30 @@ func TestMatchAlertTemplatesNameTheMetaTemplate(t *testing.T) {
 	for name, seen := range want {
 		require.True(t, seen, "%s is not in the catalog", name)
 	}
+}
+
+// The free teaser keeps the approved stawi_job_matches until the owner sets
+// WHATSAPP_TEMPLATE_FREE_TEASER to the teaser template Meta approved; then
+// it names that one, with the title, the count of more matches and the
+// price as {{1}}..{{3}}.
+func TestFreeTeaserWhatsAppTemplateSwitch(t *testing.T) {
+	extra := func(cfg notify.Templates) map[string]any {
+		for _, d := range notify.Catalog(cfg) {
+			if d.Name == notify.DefaultTemplateMatchesFree {
+				return d.Extra["whatsapp"].(map[string]any)
+			}
+		}
+		t.Fatal("matches.free is not in the catalog")
+		return nil
+	}
+	old := extra(notify.Templates{})
+	require.Equal(t, notify.MetaTemplateMatches, old["name"])
+	require.Equal(t, []any{"count"}, old["params"])
+
+	approved := extra(notify.Templates{WhatsAppFreeTeaser: notify.MetaTemplateFreeTeaser})
+	require.Equal(t, notify.MetaTemplateFreeTeaser, approved["name"])
+	requireEnglishOnly(t, approved, "matches.free")
+	require.Equal(t, []any{"title", "more_count", "price"}, approved["params"])
 }
 
 // A definition's extra is saved with the description and product.

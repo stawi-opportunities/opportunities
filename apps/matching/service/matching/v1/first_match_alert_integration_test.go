@@ -92,7 +92,15 @@ func newFirstMatchEnv(t *testing.T) *firstMatchEnv {
 	return &firstMatchEnv{ctx: ctx, db: db, index: matching.NewIndexStore(db), notify: capture,
 		consumer: NewOpportunityFanOutConsumer(OpportunityFanOutConsumerDeps{
 			KNN: matching.NewKNN(db), Store: store, EventLog: matching.NewEventLog(db), DB: db, DefaultMinScore: 0.70,
-			Alerts: &alerts.Dispatcher{Notify: cli, FreeTier: gate, DB: func(context.Context, bool) *gorm.DB { return g }},
+			Alerts: &alerts.Dispatcher{Notify: cli, FreeTier: gate, Claims: store, DB: func(context.Context, bool) *gorm.DB { return g },
+				WantsAlerts: func(ctx context.Context, cand string) bool {
+					var on bool
+					return db.QueryRowContext(ctx, `SELECT match_alerts FROM candidate_profiles WHERE id = $1`, cand).Scan(&on) == nil && on
+				},
+				WantsTeaser: func(ctx context.Context, cand string) bool {
+					ok, err := candidatestore.AcceptsEmail(ctx, db, cand)
+					return err == nil && ok
+				}},
 		})}
 }
 
@@ -116,7 +124,7 @@ func (e *firstMatchEnv) fanOut(t *testing.T) string {
 
 func (e *firstMatchEnv) queued(t *testing.T) map[string]string {
 	t.Helper()
-	rows, err := e.db.QueryContext(e.ctx, `SELECT candidate_id, payload->>'first_match' FROM match_alert_outbox`)
+	rows, err := e.db.QueryContext(e.ctx, `SELECT candidate_id, COALESCE(payload->>'first_match', 'false') FROM match_alert_outbox`)
 	require.NoError(t, err)
 	got := map[string]string{}
 	for rows.Next() {
@@ -196,7 +204,9 @@ func TestFanOut_FirstMatchIsEmailedOnceAndOnlyWhenPromised(t *testing.T) {
 	}
 
 	e.fanOut(t)
-	require.Equal(t, map[string]string{"empty": "true", "racer": "true"}, e.queued(t))
+	// "existing" is free and accepts email: the match earns them the
+	// delayed teaser (not a first-match alert).
+	require.Equal(t, map[string]string{"empty": "true", "racer": "true", "existing": "false"}, e.queued(t))
 	require.Empty(t, e.notify.got, "the paid existing user is not emailed either")
 	require.False(t, e.owed(t, "empty"), "the promise is kept")
 	require.True(t, e.owed(t, "belowfloor"), "a below-floor match does not keep it")
@@ -205,7 +215,7 @@ func TestFanOut_FirstMatchIsEmailedOnceAndOnlyWhenPromised(t *testing.T) {
 	// The next listing (or a redelivery) does not email them again.
 	e.fanOut(t)
 	require.Equal(t, 1, e.outboxCount(t, "empty"))
-	require.Zero(t, e.outboxCount(t, "existing"))
+	require.Equal(t, 1, e.outboxCount(t, "existing"), "one teaser per delay window")
 }
 
 // A paid candidate's first-match alert goes out at once; when the send

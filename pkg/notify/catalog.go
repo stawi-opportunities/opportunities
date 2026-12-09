@@ -84,6 +84,20 @@ func matchesWhatsApp() map[string]any {
 	}}
 }
 
+// freeTeaserWhatsApp is extra.whatsapp of the free teaser: the approved
+// MetaTemplateMatches until the owner has the teaser template approved and
+// sets Templates.WhatsAppFreeTeaser, then that one with its parameters.
+func freeTeaserWhatsApp(cfg Templates) map[string]any {
+	name := strings.TrimSpace(cfg.WhatsAppFreeTeaser)
+	if name == "" {
+		return matchesWhatsApp()
+	}
+	return map[string]any{"whatsapp": map[string]any{
+		"name": name, "language": "en",
+		"languages": whatsAppTemplateLanguages(), "params": []any{"title", "more_count", "price"},
+	}}
+}
+
 // whatsAppTemplateLanguages maps every notification language to the one
 // language the Meta templates are approved in: English. A Swahili recipient
 // is sent the en template; service-notification falls back to "language"
@@ -97,77 +111,83 @@ func whatsAppTemplateLanguages() map[string]any {
 // text of MetaTemplateMatches, which is what a WhatsApp recipient reads.
 const matchesWhatsAppBody = "Hi! You have {{printf \"%.0f\" .count}} new job matches on " + brand.Name + ". See them: {{.dashboard_url}}"
 
+// freeTeaserWhatsAppBody is the "whatsapp" body of the free teaser, read by a
+// recipient inside the 24-hour window; outside it the Meta template is sent.
+const freeTeaserWhatsAppBody = "A strong match for your CV on " + brand.Name + ": {{.title}}{{if .company}} at {{.company}}{{end}}. {{.job_url}}\n" +
+	"Subscribers got it {{.delay_text}} ago{{if .more_count}}, along with {{printf \"%.0f\" .more_count}} more strong {{if .more_plural}}matches{{else}}match{{end}}{{end}}. " +
+	"Get your best matches the moment they appear, with the fit score and the apply link: {{.plan_name}}, {{.price}} a month. Subscribe: {{.subscribe_url}}"
+
 func catalog(cfg Templates) []Definition {
 	return []Definition{
 		{
 			Name:         cfg.Ready(),
 			LanguageCode: "en",
-			Description:  "Per-match alert when match_alerts is enabled (Path A / preference rematch).",
+			Description:  "Paid every-match alert: at most 2 matches at or above MATCHING_ALERT_MIN_SCORE, best first, never one already alerted (variables count, several, matches[title, company, fit_pct, apply_url, job_url], dashboard_url).",
 			Extra:        matchesWhatsApp(),
 			Data: map[string]string{
-				"subject": "A new job matches your CV{{if .title}}: {{.title}}{{end}}",
+				"subject": "{{if .several}}Your 2 best new matches{{else}}A strong new match{{end}}: {{(index .matches 0).title}}",
 				"html": `<!DOCTYPE html>
 <html><body style="font-family:system-ui,sans-serif;line-height:1.5;color:#0f172a">
-  <p>We found a strong fit for your profile.</p>
-  {{if .title}}<p style="font-size:18px;font-weight:600">{{.title}}</p>{{end}}
-  {{if .company}}<p style="color:#64748b">{{.company}}</p>{{end}}
-  {{if .score}}<p>Match score: <strong>{{.score}}</strong></p>{{end}}
-  <p><a href="{{.dashboard_url}}" style="display:inline-block;padding:10px 16px;background:#219c3f;color:#fff;text-decoration:none;border-radius:8px">View matches</a></p>
-  <p style="font-size:12px;color:#94a3b8">` + brand.Name + `</p>
+  <p>{{if .several}}Your best 2 new matches, the moment they appeared:{{else}}A strong new match, the moment it appeared:{{end}}</p>
+  <ul style="padding-left:18px">
+  {{range .matches}}
+    <li style="margin-bottom:12px">
+      <strong>{{.title}}</strong>{{if .company}} at {{.company}}{{end}} <span style="color:#219c3f">{{printf "%.0f" .fit_pct}}% fit</span><br/>
+      {{if .apply_url}}<a href="{{.apply_url}}">Apply</a> · {{end}}<a href="{{.job_url}}">See the job</a>
+    </li>
+  {{end}}
+  </ul>
+  <p><a href="{{.dashboard_url}}" style="display:inline-block;padding:10px 16px;background:#219c3f;color:#fff;text-decoration:none;border-radius:8px">All your matches</a></p>
+  <p style="font-size:12px;color:#94a3b8">` + brand.Name + ` · We only alert you to matches we think are a very strong fit.</p>
 </body></html>`,
-				"text":     "New match{{if .title}}: {{.title}}{{end}}{{if .company}} at {{.company}}{{end}}.\nOpen: {{.dashboard_url}}\n",
+				"text":     "{{if .several}}Your best 2 new matches:{{else}}A strong new match:{{end}}\n{{range .matches}}- {{.title}}{{if .company}} at {{.company}}{{end}} ({{printf \"%.0f\" .fit_pct}}% fit)\n  {{if .apply_url}}Apply: {{.apply_url}}{{else}}See the job: {{.job_url}}{{end}}\n{{end}}All your matches: {{.dashboard_url}}\n",
 				"whatsapp": matchesWhatsAppBody,
 			},
 		},
 		{
 			Name:         cfg.Free(),
 			LanguageCode: "en",
-			Description:  "Free-tier match alert (after the free-tier delay): unlocked matches, then a teaser count of the locked ones with an upgrade link.",
-			Extra:        matchesWhatsApp(),
+			Description:  "Free teaser (once per free-tier delay): one strong match subscribers got that long ago, how many more strong matches the seeker has, the local Starter price and a one-tap subscribe link (variables title, company, job_url, more_count, more_plural, delay_text, plan_name, price, subscribe_url).",
+			Extra:        freeTeaserWhatsApp(cfg),
 			Data: map[string]string{
-				"subject": "{{if .matches}}New jobs that match your CV{{else}}{{.teaser}}{{end}}",
+				"subject": "A strong match for your CV: {{.title}}",
 				"html": `<!DOCTYPE html>
 <html><body style="font-family:system-ui,sans-serif;line-height:1.5;color:#0f172a">
-  {{if .matches}}<p>New matches for your profile:</p>
-  <ul style="padding-left:18px">
-  {{range .matches}}
-    <li style="margin-bottom:10px"><strong>{{.title}}</strong>{{if .company}} — {{.company}}{{end}}</li>
-  {{end}}
-  </ul>
-  <p><a href="{{.dashboard_url}}">View them on your dashboard</a></p>{{end}}
-  {{if .teaser}}<p style="font-size:16px;font-weight:600">{{.teaser}}</p>
-  <p><a href="{{.upgrade_url}}" style="display:inline-block;padding:10px 16px;background:#219c3f;color:#fff;text-decoration:none;border-radius:8px">Upgrade</a></p>{{end}}
-  <p style="font-size:12px;color:#94a3b8">` + brand.Name + `</p>
+  <p>Here is a strong match for your CV:</p>
+  <p style="font-size:18px;font-weight:600;margin-bottom:0">{{.title}}</p>
+  {{if .company}}<p style="color:#64748b;margin-top:0">{{.company}}</p>{{end}}
+  <p><a href="{{.job_url}}">See the job</a></p>
+  <p>Subscribers got this match {{.delay_text}} ago{{if .more_count}}, along with {{printf "%.0f" .more_count}} more strong {{if .more_plural}}matches{{else}}match{{end}} for you{{end}}.</p>
+  <p>With {{.plan_name}} you get your best 2 matches the moment they appear, each with its fit score and the link to apply. {{.plan_name}} is {{.price}} a month and renews monthly until you cancel.</p>
+  <p><a href="{{.subscribe_url}}" style="display:inline-block;padding:10px 16px;background:#219c3f;color:#fff;text-decoration:none;border-radius:8px">Subscribe for {{.price}} a month</a></p>
+  <p style="font-size:12px;color:#94a3b8">` + brand.Name + ` · On the free plan you get one match like this every {{.delay_text}} at most.</p>
 </body></html>`,
-				"text":     "{{range .matches}}- {{.title}}{{if .company}} @ {{.company}}{{end}}\n{{end}}{{if .matches}}Dashboard: {{.dashboard_url}}\n{{end}}{{if .teaser}}{{.teaser}}: {{.upgrade_url}}\n{{end}}",
-				"whatsapp": matchesWhatsAppBody,
+				"text":     "A strong match for your CV: {{.title}}{{if .company}} at {{.company}}{{end}}\nSee the job: {{.job_url}}\n\nSubscribers got this match {{.delay_text}} ago{{if .more_count}}, along with {{printf \"%.0f\" .more_count}} more strong {{if .more_plural}}matches{{else}}match{{end}} for you{{end}}.\nWith {{.plan_name}} you get your best 2 matches the moment they appear, each with its fit score and the link to apply, for {{.price}} a month.\nSubscribe: {{.subscribe_url}}\n",
+				"whatsapp": freeTeaserWhatsAppBody,
 			},
 		},
 		{
 			Name:         cfg.Digest(),
 			LanguageCode: "en",
-			Description:  "Paid/trial match digest: up to 3 highest-scoring unseen matches.",
+			Description:  "Paid match digest: at most 2 unalerted matches at or above MATCHING_ALERT_MIN_SCORE; not sent when none qualify.",
 			Extra:        matchesWhatsApp(),
 			Data: map[string]string{
-				"subject": "{{if .count}}{{printf \"%.0f\" .count}} new jobs that fit your CV{{else}}New jobs that fit your CV{{end}}",
+				"subject": "{{if .several}}Your 2 best new matches{{else}}A strong new match for your CV{{end}}",
 				"html": `<!DOCTYPE html>
 <html><body style="font-family:system-ui,sans-serif;line-height:1.5;color:#0f172a">
-  <p>Here are your highest-fit roles right now.</p>
+  <p>{{if .several}}Your best 2 new matches:{{else}}Your best new match:{{end}}</p>
   <ul style="padding-left:18px">
   {{range .matches}}
     <li style="margin-bottom:12px">
-      <strong>{{.title}}</strong>{{if .company}} — {{.company}}{{end}}
-      {{if .score}} <span style="color:#219c3f">({{.score}})</span>{{end}}
-      {{if .apply_url}}<br/><a href="{{.apply_url}}">Apply</a>{{else if .slug}}<br/><a href="{{$.dashboard_url}}">Open dashboard</a>{{end}}
+      <strong>{{.title}}</strong>{{if .company}} at {{.company}}{{end}} <span style="color:#219c3f">{{printf "%.0f" .fit_pct}}% fit</span><br/>
+      {{if .apply_url}}<a href="{{.apply_url}}">Apply</a> · {{end}}<a href="{{.job_url}}">See the job</a>
     </li>
-  {{else}}
-    <li>No new matches this period — keep your CV fresh for better results.</li>
   {{end}}
   </ul>
-  <p><a href="{{.dashboard_url}}" style="display:inline-block;padding:10px 16px;background:#219c3f;color:#fff;text-decoration:none;border-radius:8px">Open dashboard</a></p>
+  <p><a href="{{.dashboard_url}}" style="display:inline-block;padding:10px 16px;background:#219c3f;color:#fff;text-decoration:none;border-radius:8px">All your matches</a></p>
   <p style="font-size:12px;color:#94a3b8">` + brand.Name + ` · You can change digest frequency in Settings</p>
 </body></html>`,
-				"text":     "Your top matches ({{if .count}}{{printf \"%.0f\" .count}}{{end}}):\n{{range .matches}}- {{.title}}{{if .company}} @ {{.company}}{{end}}\n{{end}}\nDashboard: {{.dashboard_url}}\n",
+				"text":     "{{if .several}}Your best 2 new matches:{{else}}Your best new match:{{end}}\n{{range .matches}}- {{.title}}{{if .company}} at {{.company}}{{end}} ({{printf \"%.0f\" .fit_pct}}% fit)\n  {{if .apply_url}}Apply: {{.apply_url}}{{else}}See the job: {{.job_url}}{{end}}\n{{end}}All your matches: {{.dashboard_url}}\n",
 				"whatsapp": matchesWhatsAppBody,
 			},
 		},
