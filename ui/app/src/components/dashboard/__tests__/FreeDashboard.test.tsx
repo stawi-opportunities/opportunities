@@ -67,7 +67,8 @@ describe('FreeDashboard', () => {
     summary = { paid: false, matches: 9, strong: 4 };
     wrap();
     expect(await screen.findByText('4 strong matches found for you')).toBeInTheDocument();
-    expect(screen.getByText(/best 2 matches the moment they appear/)).toBeInTheDocument();
+    expect(screen.getByText(/get their best 2 the moment they appear/)).toBeInTheDocument();
+    expect(screen.getByText(/Subscribe to see them/)).toBeInTheDocument();
     const preview = screen.getByTestId('free-locked-preview');
     expect(preview.querySelectorAll('li')).toHaveLength(4);
     expect(preview).toHaveAttribute('aria-hidden', 'true');
@@ -107,5 +108,30 @@ describe('FreeDashboard', () => {
     expect(screen.getByTestId('subscribe-now')).toBeInTheDocument();
     expect(screen.getByText('Get your best matches sent to you')).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/hurry|left today|ends in|only \d+ left/i);
+  });
+
+  it('makes no claim before the counts arrive, or without them', async () => {
+    summary = null;
+    wrap();
+    await screen.findByText('Let us find the jobs that fit you');
+    expect(screen.queryByText(/Nothing strong yet/)).toBeNull();
+  });
+
+  it('a paused plan is asked to renew, not to subscribe', async () => {
+    summary = { paid: false, matches: 3, strong: 2 };
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <FreeDashboard tier={tierAccess('paused')} />
+      </QueryClientProvider>
+    );
+    expect(await screen.findByText(/Renew your plan to see them/)).toBeInTheDocument();
+    expect(screen.getByTestId('free-teaser-note')).toHaveTextContent('Until you renew');
+  });
+
+  it('the search form has a name', async () => {
+    wrap();
+    expect(await screen.findByRole('search', { name: 'Find jobs' })).toBeInTheDocument();
   });
 });

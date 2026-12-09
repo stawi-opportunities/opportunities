@@ -54,7 +54,7 @@ export function FreeDashboard({
   welcome?: boolean;
   onComparePlans?: () => void;
 }) {
-  const ids = { q: useId(), l: useId() };
+  const ids = { q: useId(), l: useId(), search: useId(), upsell: useId() };
   const profile = useQuery({
     queryKey: QUERY_KEYS.PROFILE_FIELDS,
     queryFn: fetchProfileFields,
@@ -85,7 +85,10 @@ export function FreeDashboard({
   }
 
   const s = summary.data;
-  const days = Math.max(1, Math.round(tier.limits.alertDelayHours / 24));
+  const days = Math.round(tier.limits.alertDelayHours / 24);
+  const dayWord = (n: number) => `${n} ${n === 1 ? 'day' : 'days'}`;
+  // A paused plan renews (SubscribePrompt shows Renew); a free seeker subscribes.
+  const act = tier.paused ? 'Renew your plan' : 'Subscribe';
   const preview = s ? Math.min(s.strong || s.matches, tier.limits.lockedPreview) : 0;
 
   return (
@@ -103,15 +106,16 @@ export function FreeDashboard({
         </div>
       )}
 
-      <section aria-labelledby="free-search-h" className="ds-stack">
+      <section aria-labelledby={ids.search} className="ds-stack">
         <div>
-          <h2 id="free-search-h" className="text-2xl font-bold">
+          <h2 id={ids.search} className="text-2xl font-bold">
             Find jobs
           </h2>
           <p className="mt-1 text-secondary">Search every job yourself. It is free.</p>
         </div>
         <form
           role="search"
+          aria-labelledby={ids.search}
           onSubmit={search}
           className="flex flex-col gap-3 rounded-xl border border-muted bg-surface p-4 sm:flex-row sm:items-end sm:p-5"
           data-testid="free-search"
@@ -146,11 +150,11 @@ export function FreeDashboard({
       </section>
 
       <section
-        aria-labelledby="free-upsell-h"
+        aria-labelledby={ids.upsell}
         className="rounded-xl border-[1.5px] border-brand bg-surface px-4 py-5 sm:px-6"
         data-testid="free-upsell"
       >
-        <h3 id="free-upsell-h" className="text-xl font-bold text-main">
+        <h2 id={ids.upsell} className="text-xl font-bold text-main">
           {!s
             ? 'Let us find the jobs that fit you'
             : s.strong > 0
@@ -158,24 +162,28 @@ export function FreeDashboard({
               : s.matches > 0
                 ? `${plural(s.matches, 'job matches', 'jobs match')} your profile`
                 : 'We are looking for strong matches for you'}
-        </h3>
+        </h2>
         <p className="mt-2 text-main">
-          {s && (s.strong > 0 || s.matches > 0)
-            ? 'Subscribe to see them. '
-            : 'Nothing strong yet; we keep checking new jobs every day. '}
-          Subscribers get their best 2 matches the moment they appear, with the fit % and how to
-          apply.
+          {!s
+            ? ''
+            : s.strong > 0 || s.matches > 0
+              ? `${act} to see them. `
+              : 'Nothing strong yet; we keep checking new jobs every day. '}
+          Subscribers see every match with the fit % and how to apply, and get their best 2 the
+          moment they appear.
         </p>
         {preview > 0 && (
           <div className="mt-4 rounded-lg border border-muted px-4">
             <LockedPreview count={preview} />
           </div>
         )}
-        <p className="mt-3 text-sm text-secondary" data-testid="free-teaser-note">
-          On the free plan we send you one sample match at most every {days}{' '}
-          {days === 1 ? 'day' : 'days'}, {days} {days === 1 ? 'day' : 'days'} after subscribers get
-          it.
-        </p>
+        {days > 0 && (
+          <p className="mt-3 text-sm text-secondary" data-testid="free-teaser-note">
+            {tier.paused ? 'Until you renew, we' : 'On the free plan we'} send you one sample match
+            at most every {dayWord(days)}, {dayWord(days)} after subscribers get it (if you get our
+            messages).
+          </p>
+        )}
       </section>
 
       <SubscribePrompt tier={tier} searchFirst onComparePlans={onComparePlans} />

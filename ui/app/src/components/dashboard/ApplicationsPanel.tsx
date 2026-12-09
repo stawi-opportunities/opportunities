@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { FREE_TIER } from '@design/brand';
 import {
+  SavedJobsLimitError,
   fetchOpportunities,
   starOpportunity,
   unstarOpportunity,
@@ -153,9 +155,17 @@ function FeedApplications() {
       );
       try {
         await starOpportunity(id);
-      } catch {
+      } catch (err) {
         setItems(snapshot);
-        toast('Failed to save.', 'error');
+        // The free plan's saved-jobs cap (402) is a limit, not a failure.
+        if (err instanceof SavedJobsLimitError) {
+          toast(
+            `You've saved ${FREE_TIER.savedJobsLimit} jobs, the free plan's limit. Remove one in Saved, or see plans to save more.`,
+            'info'
+          );
+        } else {
+          toast('Failed to save.', 'error');
+        }
       } finally {
         setPendingItems((prev) => {
           const next = new Set(prev);
