@@ -20,15 +20,23 @@ import (
 // return 100 neighbours when the planner uses the index, as it does on a
 // large catalogue. pgvector 1.0 turned iterative scans on by default
 // (strict_order) where 0.8 left them off, so the database pins
-// hnsw.iterative_scan = off: ReverseKNN must set ef_search and the
-// iterative scan itself rather than lean on the server's defaults.
+// hnsw.iterative_scan = off: ReverseKNN must turn the iterative scan on
+// itself rather than lean on the server's default, since a larger
+// ef_search alone stops short once the WHERE filters drop rows.
 func TestReverseKNN_IndexScanReturnsTheFullRecall(t *testing.T) {
 	ctx := context.Background()
 	dsn := testhelpers.PostgresDSN(t, ctx)
 	setup := testhelpers.OpenFramePool(t, ctx, dsn)
 	testhelpers.ApplyGreenfieldSchema(t, ctx, setup)
 	now := time.Now().UTC()
-	for i := 0; i < 150; i++ {
+	// 150 jobs, and 150 scholarships nearer the query that the kind filter
+	// drops: ef_search alone (100 for a recall of 100) finds no jobs, so the
+	// full recall needs the iterative scan too.
+	for i := 0; i < 300; i++ {
+		kind, lean := "job", float32(20)
+		if i >= 150 {
+			kind, lean = "scholarship", 40
+		}
 		v := make([]float32, 1024)
 		// Pseudo-random vectors leaning towards the first axis.
 		x := uint32(i*2654435761 + 1)
@@ -38,11 +46,11 @@ func TestReverseKNN_IndexScanReturnsTheFullRecall(t *testing.T) {
 			x ^= x << 5
 			v[d] = float32(x%2000)/1000 - 1
 		}
-		v[0] += 20
+		v[0] += lean
 		_, err := setup.ExecContext(ctx, `
 			INSERT INTO opportunities (canonical_id, slug, kind, title, apply_url, status, hidden, embedding, first_seen_at)
-			VALUES ($1::varchar(20), $1::text, 'job', $1::text, 'https://example.test/' || $1::text, 'active', false, $2::vector, $3)`,
-			fmt.Sprintf("ef%03d", i), vectorLiteralFor(v), now)
+			VALUES ($1::varchar(20), $1::text, $4::text, $1::text, 'https://example.test/' || $1::text, 'active', false, $2::vector, $3)`,
+			fmt.Sprintf("ef%03d", i), vectorLiteralFor(v), now, kind)
 		require.NoError(t, err)
 	}
 	// Sessions prefer the HNSW index, as on a large table, and stop an index
@@ -71,6 +79,7 @@ func TestReverseKNN_IndexScanReturnsTheFullRecall(t *testing.T) {
 		require.NoError(t, rows.Scan(&line))
 		plan += line + "\n"
 	}
+	require.NoError(t, rows.Err())
 	require.NoError(t, rows.Close())
 	require.Contains(t, plan, "opportunities_embedding_hnsw", "the test must exercise the index scan")
 
@@ -81,6 +90,7 @@ func TestReverseKNN_IndexScanReturnsTheFullRecall(t *testing.T) {
 	for rows.Next() {
 		plain++
 	}
+	require.NoError(t, rows.Err())
 	require.NoError(t, rows.Close())
 	require.Less(t, plain, 100, "without ef_search the index scan returns about 40 rows")
 
@@ -90,7 +100,8 @@ func TestReverseKNN_IndexScanReturnsTheFullRecall(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Len(t, hits, 100)
-	for i := 1; i < len(hits); i++ {
+	for i := range hits {
+		require.Equal(t, "job", hits[i].Kind)
 		require.False(t, math.IsNaN(hits[i].Distance))
 	}
 }
