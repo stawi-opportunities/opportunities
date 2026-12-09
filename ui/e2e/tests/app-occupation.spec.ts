@@ -30,7 +30,9 @@ test('a driver without a CV: My work first, CV optional, plain preferences', asy
 
   await page.getByRole('button', { name: 'Preferences', exact: true }).click();
   await expect(page.getByTestId('work-preferences')).toBeVisible();
-  await expect(page.getByText(/Salary|time ?zones|sponsorship/i)).toHaveCount(0);
+  // The match questions themselves (the kinds & filters panel below is separate).
+  await expect(page.getByTestId('work-preferences').getByText(/Salary|time ?zones|sponsorship/i)).toHaveCount(0);
+  await expect(page.getByText('Salary min')).toHaveCount(0);
   await expect(page.getByLabel('How long have you done this work?')).toHaveValue('3to5');
   await page.getByLabel('Do you have a driving licence?').selectOption('yes');
   await page.getByRole('button', { name: 'Save match preferences' }).click();
