@@ -161,6 +161,11 @@ type CandidateProfile struct {
 	CommWhatsapp bool `gorm:"not null;default:false" json:"comm_whatsapp"`
 	CommTelegram bool `gorm:"not null;default:false" json:"comm_telegram"`
 	CommSMS      bool `gorm:"not null;default:false" json:"comm_sms"`
+	// MessageChannelsChosenAt is when the seeker last set the phone channels
+	// (CommWhatsapp, CommSMS) in Settings; nil means they never chose, so
+	// CommWhatsapp is only the onboarding opt-in and CommSMS is unset
+	// (notify.DecideRoute).
+	MessageChannelsChosenAt *time.Time `json:"message_channels_chosen_at,omitempty"`
 
 	// Notification / digest preferences (settings UI + Trustage digest cron).
 	// EmailDigest: daily | weekly | off. WeeklySummary gates the summary email;

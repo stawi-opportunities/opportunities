@@ -65,3 +65,10 @@ const MetaTemplateNewApplicant = "stawi_new_applicant"
 // name it in extra.whatsapp (matchesWhatsApp); the owner submits it
 // (docs/ops/whatsapp-owner-checklist.md).
 const MetaTemplateMatches = "stawi_job_matches"
+
+// MetaTemplateFreeTeaser is the Meta utility template for the free teaser
+// (body {{1}} = the job title, {{2}} = how many more strong matches,
+// {{3}} = the local Starter price; the subscribe link is a static button).
+// The free teaser names it only when Templates.WhatsAppFreeTeaser is set to
+// it, after Meta approves it (docs/ops/whatsapp-owner-checklist.md 8.5).
+const MetaTemplateFreeTeaser = "stawi_free_match"

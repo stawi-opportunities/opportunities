@@ -258,7 +258,7 @@ func TestFeedback_NotForMeHidesFromShortlistAndDigest(t *testing.T) {
 	require.ElementsMatch(t, []string{"o2", "o3"}, feedIDs(t, ctx, app, "c1", matching.FilterAll))
 	require.Equal(t, []string{"o1"}, feedIDs(t, ctx, app, "c2", matching.FilterMatches), "another seeker still sees it")
 
-	digest, err := store.ListTopUnseenMatchesForDigest(ctx, "c1", "email", 3)
+	digest, err := store.ListTopUnseenMatchesForDigest(ctx, "c1", "email", 0.01, 3)
 	require.NoError(t, err)
 	var dig []string
 	for _, d := range digest {

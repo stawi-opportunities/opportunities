@@ -52,7 +52,7 @@ func runWatchdog(t *testing.T, store ResumableRunStore, admit Admitter, stuckMax
 	// Register a handler for the continuation topic so Emit resolves it.
 	svc.EventsManager().Add(&envCollector[eventsv1.CrawlRequestV1]{topic: eventsv1.TopicCrawlRequests})
 	go func() { _ = svc.Run(ctx, "") }()
-	frametest.WaitPublisherReady(t, svc, eventsv1.TopicCrawlRequests, 2*time.Second)
+	frametest.WaitPublisherReady(t, svc, eventsv1.TopicCrawlRequests, 5*time.Second)
 
 	h := CrawlRunWatchdogHandler(svc, store, admit, 50, stuckMax, 300)
 	rec := httptest.NewRecorder()

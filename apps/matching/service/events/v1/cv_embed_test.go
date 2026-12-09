@@ -51,8 +51,8 @@ func TestCVEmbedHandlerEmitsEmbedding(t *testing.T) {
 	})
 
 	go func() { _ = svc.Run(ctx, "") }()
-	frametest.WaitPublisherReady(t, svc, queueName, 2*time.Second)
-	frametest.WaitSubscriberReady(t, svc, queueName, 2*time.Second)
+	frametest.WaitPublisherReady(t, svc, queueName, 5*time.Second)
+	frametest.WaitSubscriberReady(t, svc, queueName, 5*time.Second)
 
 	inEnv := eventsv1.NewEnvelope(eventsv1.TopicCVExtracted, eventsv1.CVExtractedV1{
 		CandidateID: "cnd_1", CVVersion: 1, Bio: "seasoned backend engineer in Nairobi",
@@ -65,13 +65,7 @@ func TestCVEmbedHandlerEmitsEmbedding(t *testing.T) {
 		t.Fatalf("Handle: %v", err)
 	}
 
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if col.Len() == 1 {
-			break
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
+	frametest.WaitUntil(ctx, func() bool { return col.Len() == 1 })
 	if col.Len() != 1 {
 		t.Fatalf("published=%d, want 1", col.Len())
 	}

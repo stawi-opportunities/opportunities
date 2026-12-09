@@ -216,6 +216,7 @@ func applyOnboarding(c *domain.CandidateProfile, in onboardPayload, contactIDs [
 	setIf(&c.JobSearchStatus, in.JobSearchStatus)
 	setIf(&c.PreferredCountries, in.Country)
 	setIf(&c.PreferredRegions, domain.JoinList(in.PreferredRegions))
+	applyPlaceChoice(c, in)
 	setIf(&c.PreferredTimezones, domain.JoinList(in.PreferredTimezones))
 	setIf(&c.Languages, domain.JoinList(in.PreferredLanguages))
 	// Employment types the chat sends stay in roles as before (the matcher
@@ -227,7 +228,8 @@ func applyOnboarding(c *domain.CandidateProfile, in onboardPayload, contactIDs [
 	}
 	if details := domain.CleanWorkDetails(in.WorkDetails); len(details) > 0 {
 		c.WorkDetails = c.WorkDetails.Merge(details)
-		if years := details.YearsFloor(); years > 0 {
+		// Never below what the CV showed: the bands are coarse.
+		if years := details.YearsFloor(); years > c.YearsExperience {
 			c.YearsExperience = years
 		}
 	}
@@ -265,6 +267,33 @@ func applyOnboarding(c *domain.CandidateProfile, in onboardPayload, contactIDs [
 	}
 	if in.NeedsSponsorship != nil {
 		c.NeedsSponsorship = in.NeedsSponsorship
+	}
+}
+
+// applyPlaceChoice makes the place answer exclusive: picking a country
+// (without remote) drops a stored "remote" region, and picking Remote (no
+// country) drops the stored countries, so a correction in onboarding never
+// leaves a profile with both. The chat may send a country and remote
+// together; then both stay.
+func applyPlaceChoice(c *domain.CandidateProfile, in onboardPayload) {
+	wantsRemote := false
+	for _, r := range in.PreferredRegions {
+		if strings.EqualFold(strings.TrimSpace(r), "remote") {
+			wantsRemote = true
+		}
+	}
+	country := strings.TrimSpace(in.Country)
+	switch {
+	case country != "" && !wantsRemote:
+		kept := make([]string, 0)
+		for _, r := range domain.SplitList(c.PreferredRegions) {
+			if !strings.EqualFold(r, "remote") {
+				kept = append(kept, r)
+			}
+		}
+		c.PreferredRegions = domain.JoinList(kept)
+	case country == "" && wantsRemote:
+		c.PreferredCountries = ""
 	}
 }
 

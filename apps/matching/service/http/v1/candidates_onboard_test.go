@@ -481,3 +481,55 @@ func TestCandidatesOnboardHandler_WorkDetails(t *testing.T) {
 		})
 	}
 }
+
+// Choosing Remote, or a country, in onboarding replaces the other: a
+// profile never ends up with both from a correction.
+func TestCandidatesOnboardHandler_CountryAndRemoteReplaceEachOther(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		seed        domain.CandidateProfile
+		body        string
+		wantCountry string
+		wantRegions string
+	}{
+		"country to remote": {
+			seed: domain.CandidateProfile{PreferredCountries: "KE", PreferredRegions: "East Africa"},
+			body: `"country": "", "preferred_regions": ["remote"]`, wantCountry: "", wantRegions: "remote",
+		},
+		"remote to a country": {
+			seed: domain.CandidateProfile{PreferredRegions: "East Africa, remote"},
+			body: `"country": "UG", "preferred_regions": []`, wantCountry: "UG", wantRegions: "East Africa",
+		},
+		"a country and remote from the chat stay together": {
+			seed: domain.CandidateProfile{},
+			body: `"country": "KE", "preferred_regions": ["remote"]`, wantCountry: "KE", wantRegions: "remote",
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			seed := tc.seed
+			store := &fakeOnboardStore{seed: &seed}
+			h := httpmw.NewCandidateAuth(nil)(v1.CandidatesOnboardHandler(v1.CandidatesOnboardDeps{Store: store}))
+			body := `{"job_types": ["Cook"], "plan": "starter", "agree_terms": true, ` + tc.body + `}`
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, reqOnboard(t, body))
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			require.Equal(t, tc.wantCountry, store.updatedCand.PreferredCountries)
+			require.Equal(t, tc.wantRegions, store.updatedCand.PreferredRegions)
+		})
+	}
+}
+
+// A years answer never lowers what the CV showed.
+func TestCandidatesOnboardHandler_YearsNeverGoDown(t *testing.T) {
+	t.Parallel()
+	store := &fakeOnboardStore{seed: &domain.CandidateProfile{YearsExperience: 10}}
+	h := httpmw.NewCandidateAuth(nil)(v1.CandidatesOnboardHandler(v1.CandidatesOnboardDeps{Store: store}))
+	body := `{"job_types": ["Cook"], "country": "KE", "plan": "starter", "agree_terms": true, "work_details": {"years": "3to5"}}`
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, reqOnboard(t, body))
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Equal(t, 10, store.updatedCand.YearsExperience)
+	require.Equal(t, "3to5", store.updatedCand.WorkDetails["years"])
+}

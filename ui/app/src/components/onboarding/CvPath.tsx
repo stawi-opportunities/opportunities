@@ -76,13 +76,20 @@ export function CvPath({
       return;
     }
     setUpload({ kind: 'uploading', name: file.name });
+    // One controller per upload, made before it starts: leaving the screen
+    // (or "I don't have a CV") stops everything that follows it.
+    abortRef.current?.abort();
+    const ctl = new AbortController();
+    abortRef.current = ctl;
     let res: Awaited<ReturnType<typeof uploadCV>>;
     try {
       res = await uploadCV(file);
     } catch (e) {
+      if (ctl.signal.aborted) return;
       setUpload({ kind: 'error', message: `${file.name}: ${uploadErrorMessage(e).text}` });
       return;
     }
+    if (ctl.signal.aborted) return;
     setUpload({ kind: 'done', name: file.name });
     if (res.profile_fields) {
       setFound(res.profile_fields);
@@ -90,15 +97,19 @@ export function CvPath({
       return;
     }
     setScreen('reading');
-    const ctl = new AbortController();
-    abortRef.current = ctl;
-    const doc = res.structure_job_id
-      ? await waitForCVStructure(res.structure_job_id, {
-          timeoutMs: READ_WAIT_MS,
-          signal: ctl.signal,
-          fetchDoc: fetchMeCV,
-        })
-      : null;
+    let doc: Awaited<ReturnType<typeof waitForCVStructure>> = null;
+    try {
+      doc = res.structure_job_id
+        ? await waitForCVStructure(res.structure_job_id, {
+            timeoutMs: READ_WAIT_MS,
+            signal: ctl.signal,
+            fetchDoc: fetchMeCV,
+          })
+        : null;
+    } catch {
+      // A failed check is treated like a slow reading: show what we have.
+      doc = null;
+    }
     if (ctl.signal.aborted) return;
     let fields = doc?.profile_fields ?? null;
     if (!fields) {
@@ -110,8 +121,14 @@ export function CvPath({
           : 'We are still reading your CV. Check the answers below; we add the rest when we finish.'
       );
     }
+    if (ctl.signal.aborted) return;
     setFound(fields);
     setScreen('review');
+  }
+
+  function noCv() {
+    abortRef.current?.abort();
+    onNoCv();
   }
 
   if (screen === 'upload') {
@@ -138,7 +155,7 @@ export function CvPath({
         <button
           type="button"
           className="link min-h-[2.75rem] self-start font-semibold"
-          onClick={onNoCv}
+          onClick={noCv}
           data-testid="cv-none"
         >
           I don&apos;t have a CV. Answer a few questions instead.
@@ -152,7 +169,6 @@ export function CvPath({
       <section
         className="flex flex-col items-center gap-4 py-10 text-center"
         aria-labelledby="cv-reading-title"
-        role="status"
         data-testid="cv-reading"
       >
         <Spinner size={36} />
@@ -164,7 +180,7 @@ export function CvPath({
         >
           Reading your CV…
         </h2>
-        <p className="max-w-sm text-secondary">
+        <p className="max-w-sm text-secondary" role="status">
           This usually takes under a minute. We are finding your jobs, experience, skills and
           education.
         </p>
@@ -317,18 +333,13 @@ function CvReviewForm({
         )}
         {r.roles.length > 0 && (
           <div className="mt-2">
-            <p className="text-sm text-secondary">Other jobs that fit your CV (tap to remove):</p>
-            <ul className="mt-1 flex flex-wrap gap-2" aria-label="Other jobs">
+            <p className="text-sm text-secondary">
+              We also match you to these jobs from your CV. Change them later in CV and preferences.
+            </p>
+            <ul className="mt-1 flex flex-wrap gap-2" aria-label="Other jobs from your CV">
               {r.roles.map((role) => (
-                <li key={role}>
-                  <button
-                    type="button"
-                    className="tag min-h-[2.75rem] bg-surface"
-                    aria-label={`Remove ${role}`}
-                    onClick={() => set({ roles: r.roles.filter((x) => x !== role) })}
-                  >
-                    {role} <span aria-hidden="true">×</span>
-                  </button>
+                <li key={role} className="tag bg-surface">
+                  {role}
                 </li>
               ))}
             </ul>

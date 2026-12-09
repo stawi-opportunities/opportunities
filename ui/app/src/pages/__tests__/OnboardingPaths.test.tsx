@@ -407,6 +407,31 @@ describe('onboarding with a CV: confirm what was read, add what is missing', () 
     expect(screen.getByLabelText(/The job you want/)).toHaveValue('Registered Nurse');
   });
 
+  it('a failed check while reading shows the review with a note, never a stuck spinner', async () => {
+    uploadCV.mockResolvedValue({ ok: true, cv_length: 10, structure_job_id: 'job1' });
+    fetchCV
+      .mockResolvedValueOnce({ ok: true, present: false })
+      .mockRejectedValue(new Error('HTTP 502'));
+    fetchSaved
+      .mockResolvedValueOnce(null)
+      .mockResolvedValue({ target_job_title: 'Registered Nurse' });
+    await upload();
+    await question('Check your answers and add what is missing');
+    expect(screen.getByText(/We are still reading your CV/)).toBeInTheDocument();
+    expect(screen.getByLabelText(/The job you want/)).toHaveValue('Registered Nurse');
+  });
+
+  it('"I don\'t have a CV" during an upload stops it: the simple path stays', async () => {
+    let finish: (v: unknown) => void = () => undefined;
+    uploadCV.mockReturnValue(new Promise((r) => (finish = r)));
+    await upload();
+    fireEvent.click(await screen.findByTestId('cv-none'));
+    await question('What work do you do?');
+    finish({ ok: true, cv_length: 10, profile_fields: read });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(screen.getByRole('heading', { name: 'What work do you do?' })).toBeInTheDocument();
+  });
+
   it('"I don\'t have a CV" switches to the simple questions', async () => {
     render(<Onboarding />);
     await question('Do you have a CV?');

@@ -189,6 +189,11 @@ type CandidatesConfig struct {
 	// Only opportunities scoring at or above this threshold become matches.
 	// Per-candidate rules can raise it.
 	MatchingMinScore float64 `env:"MATCHING_MIN_SCORE" envDefault:"0.70"`
+	// MatchingAlertMinScore is the fit a match must reach to be named in a
+	// match alert or digest (0–1; out of range: matching.DefaultAlertMinScore,
+	// whose comment gives the calibration behind 0.85). It applies only to
+	// alerts: the shortlist floor stays MATCHING_MIN_SCORE.
+	MatchingAlertMinScore float64 `env:"MATCHING_ALERT_MIN_SCORE" envDefault:"0.85"`
 	// Semantic-first reverse-KNN knobs (MatchInvoke / GapFill).
 	// MATCHING_SEMANTIC_RECALL: HNSW neighbour count (default 250).
 	// MATCHING_SEMANTIC_MAX_DISTANCE: cosine distance ceiling 0–2 (default 0.90).
@@ -287,9 +292,14 @@ type CandidatesConfig struct {
 	NotificationSenderPartitionID string `env:"NOTIFICATION_SENDER_PARTITION_ID" envDefault:""`
 	// Message templates registered in service-notification (profile-style
 	// MESSAGE_TEMPLATE_* config; override without code changes).
-	MessageTemplateMatchesReady     string `env:"MESSAGE_TEMPLATE_MATCHES_READY" envDefault:"template.opportunities.matches.ready"`
-	MessageTemplateMatchesFree      string `env:"MESSAGE_TEMPLATE_MATCHES_FREE" envDefault:"template.opportunities.matches.free"`
-	MessageTemplateMatchesDigest    string `env:"MESSAGE_TEMPLATE_MATCHES_DIGEST" envDefault:"template.opportunities.matches.digest"`
+	MessageTemplateMatchesReady  string `env:"MESSAGE_TEMPLATE_MATCHES_READY" envDefault:"template.opportunities.matches.ready"`
+	MessageTemplateMatchesFree   string `env:"MESSAGE_TEMPLATE_MATCHES_FREE" envDefault:"template.opportunities.matches.free"`
+	MessageTemplateMatchesDigest string `env:"MESSAGE_TEMPLATE_MATCHES_DIGEST" envDefault:"template.opportunities.matches.digest"`
+	// WhatsAppTemplateFreeTeaser is the Meta template the free teaser is sent
+	// as on WhatsApp. Leave it empty until Meta approves stawi_free_match
+	// (docs/ops/whatsapp-owner-checklist.md 8.5): empty keeps the approved
+	// stawi_job_matches.
+	WhatsAppTemplateFreeTeaser      string `env:"WHATSAPP_TEMPLATE_FREE_TEASER" envDefault:""`
 	MessageTemplateWeeklyJobsDigest string `env:"MESSAGE_TEMPLATE_WEEKLY_JOBS_DIGEST" envDefault:"template.opportunities.weekly_jobs.digest"`
 	MessageTemplateCVStaleNudge     string `env:"MESSAGE_TEMPLATE_CV_STALE_NUDGE" envDefault:"template.opportunities.cv.stale_nudge"`
 	// MessageTemplateATSReport is the paid $2 CV ATS report email (HTML attachment).

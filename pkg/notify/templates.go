@@ -33,6 +33,11 @@ type Templates struct {
 	PostIntakePay  string
 	// PostExpiring must match the ATS app's MESSAGE_TEMPLATE_POST_EXPIRING.
 	PostExpiring string
+	// WhatsAppFreeTeaser is the Meta template the free teaser (MatchesFree)
+	// is sent as on WhatsApp once the owner has it approved
+	// (MetaTemplateFreeTeaser). Empty keeps the approved MetaTemplateMatches,
+	// so WhatsApp delivery never asks Meta for an unapproved template.
+	WhatsAppFreeTeaser string
 }
 
 // Ready returns the matches-ready template (every-match alert).

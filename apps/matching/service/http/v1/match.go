@@ -269,8 +269,9 @@ func publishMatchesReady(ctx context.Context, deps MatchDeps, candidateID, batch
 			log.WithError(err).Debug("match: domain event emit failed")
 		}
 	}
-	// User notify only when match_alerts; always via NotificationService.Send.
-	if deps.Alerts == nil || deps.WantsAlerts == nil || !deps.WantsAlerts(ctx, candidateID) {
+	// The dispatcher decides by tier: a paid candidate's alert (only with
+	// match_alerts on), a free one's delayed teaser.
+	if deps.Alerts == nil {
 		return
 	}
 	alert := alerts.Alert{CandidateID: candidateID, BatchID: batchID}

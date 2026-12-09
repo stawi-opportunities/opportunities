@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"text/template"
 	"time"
 
 	"buf.build/gen/go/antinvestor/notification/connectrpc/go/v2/notification/v1/notificationv1connect"
@@ -64,10 +66,11 @@ type fakeUnseenSource struct {
 	top      []matching.DigestMatch
 	listErr  error
 	receipts []matching.DigestMatch
+	released []string
 	candIDs  []string
 }
 
-func (f *fakeUnseenSource) ListTopUnseenMatchesForDigest(_ context.Context, candidateID, channel string, limit int) ([]matching.DigestMatch, error) {
+func (f *fakeUnseenSource) ListTopUnseenMatchesForDigest(_ context.Context, candidateID, channel string, minScore float64, limit int) ([]matching.DigestMatch, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.listErr != nil {
@@ -75,25 +78,38 @@ func (f *fakeUnseenSource) ListTopUnseenMatchesForDigest(_ context.Context, cand
 	}
 	_ = candidateID
 	_ = channel
-	if limit <= 0 || limit > 3 {
-		limit = 3
+	if limit <= 0 {
+		limit = matching.PaidAlertMaxMatches
 	}
-	out := f.top
-	if len(out) > limit {
-		out = out[:limit]
+	out := []matching.DigestMatch{}
+	for _, m := range f.top {
+		if m.Score >= matching.AlertFloor(minScore) && len(out) < limit {
+			out = append(out, m)
+		}
 	}
-	// Return a copy so callers cannot mutate the fixture.
-	cp := make([]matching.DigestMatch, len(out))
-	copy(cp, out)
-	return cp, nil
+	return out, nil
 }
 
-func (f *fakeUnseenSource) InsertNotificationReceipts(_ context.Context, candidateID, channel string, items []matching.DigestMatch) error {
+func (f *fakeUnseenSource) ClaimAlertMatches(_ context.Context, candidateID string, ids []string, _ float64, limit int) ([]matching.DigestMatch, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.candIDs = append(f.candIDs, candidateID)
-	f.receipts = append(f.receipts, items...)
-	_ = channel
+	out := []matching.DigestMatch{}
+	for _, id := range ids {
+		for _, m := range f.top {
+			if m.OpportunityID == id && len(out) < limit {
+				f.receipts = append(f.receipts, m)
+				out = append(out, m)
+			}
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeUnseenSource) ReleaseAlertMatches(_ context.Context, _ string, ids []string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.released = append(f.released, ids...)
 	return nil
 }
 
@@ -333,10 +349,11 @@ func TestMatchesDigestSkipsWhenNoUnseen(t *testing.T) {
 	}
 }
 
-// Sends at most top-3 and records receipts after successful notify.
-func TestMatchesDigestSendsTop3AndRecordsReceipts(t *testing.T) {
+// Sends at most the best two at or above the alert floor (0.85 by default)
+// and claims them before the send.
+func TestMatchesDigestSendsBestTwoStrongAndClaimsThem(t *testing.T) {
 	_, svc := newAdminSvc(t)
-	// Five unseen fixtures; handler must cap to 3.
+	// Five unseen fixtures; handler must cap to 2.
 	unseen := &fakeUnseenSource{top: []matching.DigestMatch{
 		{MatchID: "m1", OpportunityID: "o1", Score: 0.95, Title: "A"},
 		{MatchID: "m2", OpportunityID: "o2", Score: 0.90, Title: "B"},
@@ -378,10 +395,10 @@ func TestMatchesDigestSendsTop3AndRecordsReceipts(t *testing.T) {
 	}
 	unseen.mu.Lock()
 	defer unseen.mu.Unlock()
-	if len(unseen.receipts) != 3 {
-		t.Fatalf("receipts=%d want 3; items=%+v", len(unseen.receipts), unseen.receipts)
+	if len(unseen.receipts) != 2 {
+		t.Fatalf("receipts=%d want 2; items=%+v", len(unseen.receipts), unseen.receipts)
 	}
-	if unseen.receipts[0].MatchID != "m1" || unseen.receipts[2].MatchID != "m3" {
+	if unseen.receipts[0].MatchID != "m1" || unseen.receipts[1].MatchID != "m2" {
 		t.Fatalf("receipt match ids=%+v", unseen.receipts)
 	}
 	cap.mu.Lock()
@@ -394,11 +411,68 @@ func TestMatchesDigestSendsTop3AndRecordsReceipts(t *testing.T) {
 	if !ok {
 		t.Fatalf("payload matches type %T", payload["matches"])
 	}
-	if len(matches) != 3 {
-		t.Fatalf("payload matches len=%d want 3", len(matches))
+	if len(matches) != 2 {
+		t.Fatalf("payload matches len=%d want 2", len(matches))
 	}
-	if payload["count"] != float64(3) {
-		t.Fatalf("count=%v want 3", payload["count"])
+	if payload["count"] != float64(2) {
+		t.Fatalf("count=%v want 2", payload["count"])
+	}
+	first := matches[0].(map[string]any)
+	if first["fit_pct"] != float64(95) || first["job_url"] != "https://example.com/jobs/" {
+		t.Fatalf("first match vars=%v", first)
+	}
+	// Every variable the digest template reads is sent.
+	for _, def := range notify.Catalog(notify.Templates{}) {
+		if def.Name != notify.DefaultTemplateMatchesDigest {
+			continue
+		}
+		for part, body := range def.Data {
+			tpl := template.Must(template.New(part).Option("missingkey=error").Parse(body))
+			if err := tpl.Execute(io.Discard, payload); err != nil {
+				t.Fatalf("render %s: %v", part, err)
+			}
+		}
+	}
+}
+
+// Only weak matches (below the alert floor): no digest, and the send gate is
+// left for the next run.
+func TestMatchesDigestSendsNothingWhenNoneQualify(t *testing.T) {
+	_, svc := newAdminSvc(t)
+	unseen := &fakeUnseenSource{top: []matching.DigestMatch{
+		{MatchID: "m4", OpportunityID: "o4", Score: 0.80, Title: "D"},
+		{MatchID: "m5", OpportunityID: "o5", Score: 0.75, Title: "E"},
+	}}
+	cap := &captureNotificationService{}
+	hServer := connect.NewServer()
+	notificationv1connect.RegisterNotificationServiceHandler(hServer, cap)
+	hMux := http.NewServeMux()
+	connecthttp.Mount(hMux, hServer)
+	srv := httptest.NewServer(hMux)
+	t.Cleanup(srv.Close)
+	cli := notificationv1connect.NewNotificationServiceClient(connect.NewClient(connecthttp.NewTransport(http.DefaultClient, srv.URL)))
+	handler := MatchesWeeklyDigestHandler(MatchesWeeklyDigestDeps{
+		Svc:             svc,
+		Active:          &fakeActiveLister{members: []DigestAudienceMember{entitled("cnd_1")}},
+		Index:           &fakeIndexReader{byID: map[string]*matching.CandidateIndex{"cnd_1": embedIdx("cnd_1")}},
+		Unseen:          unseen,
+		NotificationCli: cli,
+		DefaultCadence:  "weekly",
+		WeeklyWeekday:   time.Monday,
+		Location:        time.UTC,
+		PublicSiteURL:   "https://example.com",
+	})
+	rec := httptest.NewRecorder()
+	handler(rec, httptest.NewRequest(http.MethodPost, "/_admin/matches/weekly_digest", nil))
+	var resp matchesWeeklyDigestResponse
+	_ = json.Unmarshal(rec.Body.Bytes(), &resp)
+	if resp.Matched != 0 || resp.Skipped != 1 {
+		t.Fatalf("resp=%+v want skipped=1", resp)
+	}
+	cap.mu.Lock()
+	defer cap.mu.Unlock()
+	if len(cap.got) != 0 {
+		t.Fatalf("notifications=%d want 0", len(cap.got))
 	}
 }
 

@@ -8,8 +8,11 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
+	"text/template"
+	"time"
 
 	"buf.build/gen/go/antinvestor/notification/connectrpc/go/v2/notification/v1/notificationv1connect"
 	notificationv1 "buf.build/gen/go/antinvestor/notification/protocolbuffers/go/notification/v1"
@@ -90,140 +93,243 @@ func matchesOf(t *testing.T, n *notificationv1.Notification) []map[string]any {
 	return out
 }
 
-// A paid candidate's match alert goes out at once with every match. An
-// unpaid candidate's waits the free tier's alert delay in the outbox and
-// then carries only the unlocked matches, without fit score or apply URL.
-func TestDispatcher_DelaysUnpaidAlerts(t *testing.T) {
-	ctx := context.Background()
-	db := testhelpers.PostgresContainer(t, ctx)
+func renderStrict(t *testing.T, name, body string, vars map[string]any) string {
+	t.Helper()
+	tpl, err := template.New(name).Option("missingkey=error").Parse(body)
+	require.NoError(t, err, name)
+	var b strings.Builder
+	require.NoError(t, tpl.Execute(&b, vars), name)
+	return b.String()
+}
+
+// renderAll renders every part of the catalog template the notification
+// names with its payload under missingkey=error (every variable a template
+// reads is sent) and returns the parts.
+func renderAll(t *testing.T, n *notificationv1.Notification) map[string]string {
+	t.Helper()
+	for _, def := range notify.Catalog(notify.Templates{}) {
+		if def.Name != n.GetTemplate() {
+			continue
+		}
+		out := map[string]string{}
+		for part, body := range def.Data {
+			out[part] = renderStrict(t, def.Name+"/"+part, body, n.GetPayload().AsMap())
+		}
+		return out
+	}
+	t.Fatalf("template %s is not in the catalog", n.GetTemplate())
+	return nil
+}
+
+func newDispatcher(t *testing.T, db *sql.DB, limits freetier.Limits) (*captureNotify, *alerts.Dispatcher) {
+	t.Helper()
 	g, err := gorm.Open(postgres.New(postgres.Config{Conn: db}), &gorm.Config{})
 	require.NoError(t, err)
 	capture, cli := notifyClient(t)
-	limits := freetier.Default()
-	require.Positive(t, limits.AlertDelayHours, "the shipped free tier delays alerts")
-	d := &alerts.Dispatcher{
-		Notify:     cli,
-		SiteURL:    "https://site.test",
-		UpgradeURL: "https://site.test/pricing/",
-		FreeTier:   &freetier.Gate{Limits: limits, Tier: freetier.SQLTier{DB: db}, Shortlist: matching.NewStore(db)},
-		DB:         func(context.Context, bool) *gorm.DB { return g },
+	store := matching.NewStore(db)
+	return capture, &alerts.Dispatcher{
+		Notify:   cli,
+		SiteURL:  "https://site.test",
+		MinScore: 0.85,
+		Claims:   store,
+		FreeTier: &freetier.Gate{Limits: limits, Tier: freetier.SQLTier{DB: db}, Shortlist: store},
+		DB:       func(context.Context, bool) *gorm.DB { return g },
+		Country:  func(context.Context, string) string { return "KE" },
 		WantsAlerts: func(ctx context.Context, cand string) bool {
 			var on bool
 			return db.QueryRowContext(ctx, `SELECT match_alerts FROM candidate_profiles WHERE id = $1`, cand).Scan(&on) == nil && on
 		},
 	}
+}
 
-	paid := seed(t, ctx, db, "paid-1", "paid", true, 5)
-	require.NoError(t, d.Send(ctx, paid))
+func dueNow(t *testing.T, ctx context.Context, db *sql.DB) {
+	t.Helper()
+	_, err := db.ExecContext(ctx, `UPDATE match_alert_outbox SET next_attempt_at = now() - interval '1 second' WHERE status = 'pending'`)
+	require.NoError(t, err)
+}
+
+// A paid alert names at most the two best matches at or above the alert
+// floor, best first, at once, with the fit score and the apply link. A match
+// already alerted is never named again, and an alert with nothing qualifying
+// is not sent.
+func TestDispatcher_PaidAlertIsTheBestTwoStrongMatches(t *testing.T) {
+	ctx := context.Background()
+	db := testhelpers.PostgresContainer(t, ctx)
+	capture, d := newDispatcher(t, db, freetier.Default())
+
+	paid := seed(t, ctx, db, "paid-1", "paid", true, 5) // 0.98 .. 0.94
+	_, err := db.ExecContext(ctx, `INSERT INTO opportunities (canonical_id, slug, kind, title, apply_url, status)
+		VALUES ('weak-1', 'weak-1', 'job', 'Weak', 'https://x.test/weak-1', 'active')`)
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, `INSERT INTO candidate_matches (match_id, candidate_id, opportunity_id, status, score)
+		VALUES ('m-weak-1', 'paid-1', 'weak-1', 'new', 0.80)`)
+	require.NoError(t, err)
+	weakMatch := alerts.Match{CanonicalID: "weak-1", Title: "Weak", ApplyURL: "https://x.test/weak-1", Score: 0.80}
+
+	// Out of order, with a weak one: the alert is the best two.
+	shuffled := alerts.Alert{CandidateID: "paid-1", BatchID: "b1",
+		Matches: []alerts.Match{weakMatch, paid.Matches[3], paid.Matches[0], paid.Matches[4], paid.Matches[1], paid.Matches[2]}}
+	require.NoError(t, d.Send(ctx, shuffled))
 	got := capture.take()
 	require.Len(t, got, 1, "a paid alert is immediate")
 	require.Equal(t, notify.DefaultTemplateMatchesReady, got[0].GetTemplate())
 	require.Empty(t, got[0].GetType(), "no channel: service-notification picks it from the profile's contact")
-	require.Equal(t, "paid-1", got[0].GetRecipient().GetProfileId())
-	require.EqualValues(t, 5, got[0].GetPayload().AsMap()["count"], "count fills the WhatsApp template's {{1}}")
-	require.NotContains(t, got[0].GetPayload().AsMap(), "teaser")
+	vars := got[0].GetPayload().AsMap()
+	require.EqualValues(t, 2, vars["count"], "count fills the WhatsApp template's {{1}}")
 	ms := matchesOf(t, got[0])
-	require.Len(t, ms, 5)
-	require.Contains(t, ms[0], "score")
-	require.Contains(t, ms[0], "apply_url")
+	require.Len(t, ms, 2)
+	require.Equal(t, "paid-1-o01", ms[0]["canonical_id"])
+	require.Equal(t, "paid-1-o02", ms[1]["canonical_id"])
+	require.EqualValues(t, 98, ms[0]["fit_pct"])
+	require.Equal(t, "https://x.test/paid-1-o01", ms[0]["apply_url"])
+	parts := renderAll(t, got[0])
+	require.Contains(t, parts["html"], "98% fit")
+	require.Contains(t, parts["html"], "https://x.test/paid-1-o01")
+	require.NotContains(t, parts["html"], "Weak")
 
-	free := seed(t, ctx, db, "free-1", "free", true, 5)
-	require.NoError(t, d.Send(ctx, free))
-	require.NoError(t, d.Send(ctx, free), "a redelivered run enqueues once")
-	require.Empty(t, capture.take(), "an unpaid alert is not sent at once")
+	// The same matches again (a redelivered run) and the next best: only
+	// the ones not yet alerted.
+	again := shuffled
+	again.BatchID = "b2"
+	require.NoError(t, d.Send(ctx, again))
+	got = capture.take()
+	require.Len(t, got, 1)
+	ms = matchesOf(t, got[0])
+	require.Len(t, ms, 2)
+	require.Equal(t, "paid-1-o03", ms[0]["canonical_id"])
+	require.Equal(t, "paid-1-o04", ms[1]["canonical_id"])
+
+	// Only a weak match left to name: nothing is sent.
+	require.NoError(t, d.Send(ctx, alerts.Alert{CandidateID: "paid-1", BatchID: "b3", Matches: []alerts.Match{weakMatch}}))
+	require.Empty(t, capture.take(), "a weak alert is worse than none")
+
+	// The last strong one goes out alone.
+	again.BatchID = "b4"
+	require.NoError(t, d.Send(ctx, again))
+	got = capture.take()
+	require.Len(t, got, 1)
+	require.Len(t, matchesOf(t, got[0]), 1)
+	require.NoError(t, d.Send(ctx, alerts.Alert{CandidateID: "paid-1", BatchID: "b5", Matches: paid.Matches}))
+	require.Empty(t, capture.take(), "every strong match was alerted")
+
+	// No receipts store: nothing is sent (nothing could stop a repeat).
+	claims := d.Claims
+	d.Claims = nil
+	require.NoError(t, d.Send(ctx, alerts.Alert{CandidateID: "paid-1", BatchID: "nil-claims", Matches: paid.Matches}))
+	require.Empty(t, capture.take())
+	d.Claims = claims
+
+	// Every-match alerts off: no alert (a first-match alert still goes out).
+	quiet := seed(t, ctx, db, "paid-2", "paid", false, 1)
+	require.NoError(t, d.Send(ctx, quiet))
+	require.Empty(t, capture.take())
+	quiet.FirstMatch = true
+	quiet.BatchID = "first"
+	require.NoError(t, d.Send(ctx, quiet))
+	require.Len(t, capture.take(), 1)
+}
+
+// A free (unsubscribed) candidate gets nothing at once. After the free-tier
+// delay they get one teaser: their best strong match found by then, without
+// the fit score or apply link, how many more strong matches they have, that
+// subscribers got it straight away, the local Starter price and a one-tap
+// subscribe link into checkout. One teaser per delay window; none when no
+// match is strong enough.
+func TestDispatcher_FreeTeaser(t *testing.T) {
+	ctx := context.Background()
+	db := testhelpers.PostgresContainer(t, ctx)
+	limits := freetier.Default()
+	require.Positive(t, limits.AlertDelayHours, "the shipped free tier delays alerts")
+	capture, d := newDispatcher(t, db, limits)
+
+	free := seed(t, ctx, db, "free-1", "free", false, 5) // 0.98 .. 0.94, alerts off: the teaser needs no opt-in
+	require.NoError(t, d.Send(ctx, alerts.Alert{CandidateID: "free-1", BatchID: "b1", Matches: free.Matches[2:3]}))
+	require.NoError(t, d.Send(ctx, alerts.Alert{CandidateID: "free-1", BatchID: "b2", Matches: free.Matches[3:]}))
+	require.Empty(t, capture.take(), "nothing is sent to a free candidate at once")
 	var rows int
 	var dueIn float64
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*), COALESCE(max(EXTRACT(EPOCH FROM next_attempt_at - now())), 0)
 		FROM match_alert_outbox WHERE candidate_id = 'free-1' AND status = 'pending'`).Scan(&rows, &dueIn))
-	require.Equal(t, 1, rows)
+	require.Equal(t, 1, rows, "one teaser per delay window")
 	require.InDelta(t, limits.AlertDelay().Seconds(), dueIn, 60)
 
 	n, err := d.DeliverDue(ctx, 10)
 	require.NoError(t, err)
 	require.Zero(t, n, "nothing is due before the delay")
-	require.Empty(t, capture.take())
 
-	// Fixture: the delay has passed.
-	_, err = db.ExecContext(ctx, `UPDATE match_alert_outbox SET next_attempt_at = now() - interval '1 second'`)
-	require.NoError(t, err)
+	dueNow(t, ctx, db)
 	n, err = d.DeliverDue(ctx, 10)
 	require.NoError(t, err)
 	require.Equal(t, 1, n)
-	got = capture.take()
+	got := capture.take()
 	require.Len(t, got, 1)
 	require.Equal(t, notify.DefaultTemplateMatchesFree, got[0].GetTemplate())
-	require.Empty(t, got[0].GetType(), "the free-tier alert names no channel either")
-	vars := got[0].GetPayload().AsMap()
-	require.EqualValues(t, 5, vars["count"])
-	require.EqualValues(t, 2, vars["locked_count"])
-	require.Equal(t, "2 new jobs match your CV. See them all", vars["teaser"], "the locked part is a teaser")
-	require.Equal(t, "https://site.test/pricing/", vars["upgrade_url"])
-	ms = matchesOf(t, got[0])
-	require.Len(t, ms, limits.VisibleMatches, "only the unlocked matches")
-	for i, m := range ms {
-		require.Equal(t, fmt.Sprintf("free-1-o%02d", i+1), m["canonical_id"])
-		require.NotContains(t, m, "score")
-		require.NotContains(t, m, "apply_url")
-	}
-	require.NotContains(t, fmt.Sprint(vars), "free-1-o04")
-	require.NotContains(t, fmt.Sprint(vars), "free-1-o05")
 	require.NotEmpty(t, got[0].GetId(), "a delayed alert carries its outbox id, so a retry is stored once")
-
-	n, err = d.DeliverDue(ctx, 10)
-	require.NoError(t, err)
-	require.Zero(t, n, "a delivered alert is not sent again")
-
-	// An alert whose matches are all locked becomes a pure teaser after the
-	// delay: a count and the upgrade link, nothing of the jobs.
-	lockedOnly := alerts.Alert{CandidateID: "free-1", BatchID: "batch-locked", Matches: []alerts.Match{free.Matches[3], free.Matches[4]}}
-	require.NoError(t, d.Send(ctx, lockedOnly))
-	require.Empty(t, capture.take(), "a teaser waits the delay too")
-	_, err = db.ExecContext(ctx, `UPDATE match_alert_outbox SET next_attempt_at = now() - interval '1 second' WHERE dedupe_key = 'free-1|batch-locked'`)
-	require.NoError(t, err)
-	n, err = d.DeliverDue(ctx, 10)
-	require.NoError(t, err)
-	require.Equal(t, 1, n)
-	got = capture.take()
-	require.Len(t, got, 1)
-	require.Equal(t, notify.DefaultTemplateMatchesFree, got[0].GetTemplate())
-	vars = got[0].GetPayload().AsMap()
-	require.Equal(t, "2 new jobs match your CV. See them all", vars["teaser"])
-	require.Equal(t, "https://site.test/pricing/", vars["upgrade_url"])
-	require.EqualValues(t, 2, vars["locked_count"])
-	require.Empty(t, matchesOf(t, got[0]))
-	for _, leak := range []string{"free-1-o04", "free-1-o05", "Title", "0.9", "x.test"} {
-		require.NotContains(t, fmt.Sprint(vars), leak, "the teaser carries nothing of a locked job")
+	vars := got[0].GetPayload().AsMap()
+	ms := matchesOf(t, got[0])
+	require.Len(t, ms, 1, "one match")
+	require.Equal(t, "free-1-o01", ms[0]["canonical_id"], "the best strong match, whatever the trigger named")
+	require.NotContains(t, ms[0], "score")
+	require.NotContains(t, ms[0], "apply_url")
+	require.NotContains(t, fmt.Sprint(vars), "x.test", "no apply link")
+	require.EqualValues(t, 1, vars["count"])
+	require.EqualValues(t, 4, vars["more_count"])
+	require.Equal(t, "KES 1,300", vars["price"])
+	require.Equal(t, "2 days", vars["delay_text"])
+	require.Equal(t, "https://site.test/dashboard/?renew=starter#billing", vars["subscribe_url"])
+	require.Equal(t, "https://site.test/jobs/free-1-o01/", vars["job_url"])
+	parts := renderAll(t, got[0])
+	for _, part := range []string{"html", "text"} {
+		require.Contains(t, parts[part], "Title free-1-o01", part)
+		require.Contains(t, parts[part], "2 days ago", part)
+		require.Contains(t, parts[part], "4 more strong matches", part)
+		require.Contains(t, parts[part], "KES 1,300", part)
+		require.Contains(t, parts[part], "https://site.test/dashboard/?renew=starter#billing", part)
 	}
+	require.Contains(t, parts["whatsapp"], "Title free-1-o01")
+	require.Contains(t, parts["whatsapp"], "KES 1,300")
 
-	// One locked match reads in the singular; a large batch is capped at
-	// the locked preview.
-	one := alerts.Alert{CandidateID: "free-1", BatchID: "batch-one", Matches: []alerts.Match{free.Matches[4]}}
-	many := alerts.Alert{CandidateID: "free-1", BatchID: "batch-many"}
-	for i := 0; i < 20; i++ {
-		many.Matches = append(many.Matches, alerts.Match{CanonicalID: fmt.Sprintf("elsewhere-%d", i), Title: "T", Score: 0.9})
-	}
-	require.NoError(t, d.Send(ctx, one))
-	require.NoError(t, d.Send(ctx, many))
-	_, err = db.ExecContext(ctx, `UPDATE match_alert_outbox SET next_attempt_at = now() - interval '1 second' WHERE status = 'pending'`)
+	// The next window's teaser names the next best; a match is never named twice.
+	_, err = db.ExecContext(ctx, `UPDATE match_alert_outbox SET created_at = now() - interval '3 days' WHERE candidate_id = 'free-1'`)
 	require.NoError(t, err)
+	d.Now = func() time.Time { return time.Now().Add(3 * 24 * time.Hour) }
+	require.NoError(t, d.Send(ctx, alerts.Alert{CandidateID: "free-1", BatchID: "b3", Matches: free.Matches[:1]}))
+	dueNow(t, ctx, db)
 	_, err = d.DeliverDue(ctx, 10)
 	require.NoError(t, err)
-	teasers := map[string]bool{}
-	for _, msg := range capture.take() {
-		teasers[fmt.Sprint(msg.GetPayload().AsMap()["teaser"])] = true
-	}
-	require.Equal(t, map[string]bool{
-		"1 new job matches your CV. See it":                                          true,
-		fmt.Sprintf("%d new jobs match your CV. See them all", limits.LockedPreview): true,
-	}, teasers)
+	got = capture.take()
+	require.Len(t, got, 1)
+	require.Equal(t, "free-1-o02", matchesOf(t, got[0])[0]["canonical_id"])
+	require.EqualValues(t, 3, got[0].GetPayload().AsMap()["more_count"])
 
-	// Alerts turned off while one waited: it is dropped, not sent.
-	quiet := seed(t, ctx, db, "free-2", "free", true, 2)
+	// A free candidate whose matches are all weak gets no teaser.
+	_, err = db.ExecContext(ctx, `INSERT INTO candidate_profiles (id, profile_id, subscription) VALUES ('free-weak', 'free-weak', 'free')`)
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, `INSERT INTO opportunities (canonical_id, slug, kind, title, apply_url, status)
+		VALUES ('fw-1', 'fw-1', 'job', 'Weak', 'https://x.test/fw-1', 'active')`)
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, `INSERT INTO candidate_matches (match_id, candidate_id, opportunity_id, status, score)
+		VALUES ('m-fw-1', 'free-weak', 'fw-1', 'new', 0.80)`)
+	require.NoError(t, err)
+	require.NoError(t, d.Send(ctx, alerts.Alert{CandidateID: "free-weak", BatchID: "b", Matches: []alerts.Match{{CanonicalID: "fw-1", Score: 0.80}}}))
+	dueNow(t, ctx, db)
+	_, err = d.DeliverDue(ctx, 10)
+	require.NoError(t, err)
+	require.Empty(t, capture.take())
+
+	// No email: nothing is queued.
+	off := seed(t, ctx, db, "free-3", "free", false, 2)
+	d.WantsTeaser = func(_ context.Context, cand string) bool { return cand != "free-3" }
+	require.NoError(t, d.Send(ctx, off))
+	var queued int
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM match_alert_outbox WHERE candidate_id = 'free-3'`).Scan(&queued))
+	require.Zero(t, queued)
+
+	// Turned email off while the teaser waited: dropped, not sent.
+	quiet := seed(t, ctx, db, "free-2", "free", false, 2)
 	require.NoError(t, d.Send(ctx, quiet))
-	_, err = db.ExecContext(ctx, `UPDATE candidate_profiles SET match_alerts = false WHERE id = 'free-2'`)
-	require.NoError(t, err)
-	_, err = db.ExecContext(ctx, `UPDATE match_alert_outbox SET next_attempt_at = now() - interval '1 second' WHERE candidate_id = 'free-2'`)
-	require.NoError(t, err)
+	d.WantsTeaser = func(_ context.Context, cand string) bool { return cand != "free-2" }
+	dueNow(t, ctx, db)
 	n, err = d.DeliverDue(ctx, 10)
 	require.NoError(t, err)
 	require.Zero(t, n)
@@ -233,9 +339,9 @@ func TestDispatcher_DelaysUnpaidAlerts(t *testing.T) {
 	require.Equal(t, "sent", status, "settled without a send")
 }
 
-// A delayed first-match alert (the empty shortlist's promise) is delivered to
-// a candidate without every-match alerts, and dropped once they turn email
-// off while it waits.
+// A free candidate's delayed first-match alert (the empty shortlist's
+// promise) is a teaser: delivered without every-match alerts on, and dropped
+// once they turn email off while it waits.
 func TestDispatcher_FirstMatchAlertRechecksEmailNotAlerts(t *testing.T) {
 	ctx := context.Background()
 	db := testhelpers.PostgresContainer(t, ctx)
@@ -247,9 +353,11 @@ func TestDispatcher_FirstMatchAlertRechecksEmailNotAlerts(t *testing.T) {
 		Notify:          cli,
 		SiteURL:         "https://site.test",
 		FreeTier:        &freetier.Gate{Limits: freetier.Default(), Tier: freetier.SQLTier{DB: db}, Shortlist: matching.NewStore(db)},
+		Claims:          matching.NewStore(db),
 		DB:              func(context.Context, bool) *gorm.DB { return g },
 		WantsAlerts:     func(context.Context, string) bool { return false },
 		WantsFirstMatch: func(_ context.Context, cand string) bool { return emailOn[cand] },
+		WantsTeaser:     func(_ context.Context, cand string) bool { return emailOn[cand] },
 	}
 	for _, cand := range []string{"first-1", "first-2"} {
 		a := seed(t, ctx, db, cand, "free", false, 1)
@@ -281,6 +389,7 @@ func TestDispatcher_LeavesOutNotForMe(t *testing.T) {
 		Notify:   cli,
 		SiteURL:  "https://site.test",
 		FreeTier: &freetier.Gate{Limits: limits, Tier: freetier.SQLTier{DB: db}, Shortlist: matching.NewStore(db)},
+		Claims:   matching.NewStore(db),
 		Hidden:   fs.HiddenOpportunityIDs,
 	}
 	a := seed(t, ctx, db, "paid-nfm", "paid", true, 3)
@@ -316,6 +425,7 @@ func TestDispatcher_NotForMeFailsClosedAndKeepsTheFirstMatchPromise(t *testing.T
 		Notify:   cli,
 		SiteURL:  "https://site.test",
 		FreeTier: &freetier.Gate{Limits: limits, Tier: freetier.SQLTier{DB: db}, Shortlist: matching.NewStore(db)},
+		Claims:   matching.NewStore(db),
 		Hidden: func(ctx context.Context, cand string) (map[string]struct{}, error) {
 			if hiddenErr != nil {
 				return nil, hiddenErr

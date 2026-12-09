@@ -143,7 +143,7 @@ func writeUploadError(w http.ResponseWriter, err error, write func(status int, c
 		return
 	}
 	switch ue.Code {
-	case cvupload.CodeTextExtraction, cvupload.CodeEmptyCV:
+	case cvupload.CodeTextExtraction, cvupload.CodeEmptyCV, cvupload.CodeUnsupportedDocument:
 		write(http.StatusUnprocessableEntity, ue.Code, ue.Message)
 	case cvupload.CodeDocumentTooLarge:
 		write(http.StatusRequestEntityTooLarge, ue.Code, ue.Message)
