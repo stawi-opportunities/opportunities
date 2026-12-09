@@ -134,10 +134,10 @@ Africa".
 
 | Page | Primary CTA | Secondary |
 |---|---|---|
-| Home | Get my free matches | Search jobs (hero form) |
-| /jobs/, country, category, kind lists | Get my free matches (CTA band, signed out) | Filters |
+| Home | Create my free account | Search jobs (hero form) |
+| /jobs/, country, category, kind lists | Create my free account (CTA band, signed out) | Filters |
 | Job page | Apply on {host} (sign in) | How to apply (members) |
-| Pricing | Choose Starter | Get my ATS report; Get my free matches |
+| Pricing | Choose Starter | Get my ATS report; Create my free account |
 | Dashboard locked matches | See plans and upgrade | — |
 | How-to-apply lock | Subscribe | Sign in |
 | Guide: fake jobs | Browse open jobs | Get matched to your CV |

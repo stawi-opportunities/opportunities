@@ -164,6 +164,16 @@ func (d *Deps) RematchAfterNudge(ctx context.Context, key string) error {
 	if d.KNN == nil {
 		return done()
 	}
+	// No automatic matching for free seekers (owner decision 2026-12-09):
+	// their matches are updated above, nothing new is matched.
+	paid, err := d.FreeTier.Paid(ctx, key)
+	if err != nil {
+		return fmt.Errorf("rematch: tier: %w", err)
+	}
+	if !paid {
+		log.Info("location-nudge: matches updated (free seeker: no re-match)")
+		return done()
+	}
 	ranked, embedding := seekerForRefresh(ctx, d, idx.Embedding, key, matchKey)
 	gapKey := strings.TrimSpace(idx.CandidateID)
 	if gapKey == "" {

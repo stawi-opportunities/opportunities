@@ -177,6 +177,32 @@ VALUES ('m_dv', 'u_dv', 'o_dv', 'new', 0.7, '')
 	require.Equal(t, beforeEvts, afterEvts, "idempotent replay must not duplicate events")
 }
 
+// Saving rules rematches a subscriber, never a free seeker: no automatic
+// matching for free seekers. The paid control proves the rematch would
+// have written matches.
+func TestRulesPut_RematchesOnlySubscribers(t *testing.T) {
+	mux, db, ctx := setupExtensionEnvTier(t, nil, true)
+	emb := unitVec1024(0)
+	seedOpp(t, db, ctx, "opp_rules", emb, "job", "KE")
+	for _, tc := range []struct {
+		cand, sub, plan string
+		wantMatches     bool
+	}{
+		{"u_rules_free", "free", "", false},
+		{"u_rules_paid", "paid", "starter", true},
+	} {
+		seedProfile(t, db, ctx, tc.cand, tc.sub, tc.plan)
+		seedIndex(t, db, ctx, tc.cand, emb, []string{"job"}, []string{"KE"}, 0.1)
+		custom := applications.DefaultRules()
+		custom.MinScore = 0.1
+		w := doMe(t, mux, "PUT", "/api/me/rules", custom, tc.cand, "k-"+tc.cand)
+		require.Equal(t, http.StatusOK, w.Code, "body=%s", w.Body.String())
+		var n int
+		require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM candidate_matches WHERE candidate_id = $1`, tc.cand).Scan(&n))
+		require.Equal(t, tc.wantMatches, n > 0, tc.cand)
+	}
+}
+
 func TestRulesGetDefaultThenPut(t *testing.T) {
 	mux, _, _ := setupExtensionEnv(t)
 	// GET without prior PUT → default rules

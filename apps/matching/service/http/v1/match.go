@@ -160,13 +160,7 @@ func MatchHandler(deps MatchDeps) http.HandlerFunc {
 		// Free seekers get no automatic matching (owner decision
 		// 2026-12-09): no search runs for them; they learn how many matches
 		// they are missing, never which.
-		if paid, pErr := deps.FreeTier.Paid(ctx, candidateID); pErr != nil || !paid {
-			if pErr != nil {
-				log.WithError(pErr).Error("match: tier lookup failed")
-				http.Error(w, `{"error":"could not load your plan"}`, http.StatusBadGateway)
-				return
-			}
-			view, vErr := deps.FreeTier.View(ctx, candidateID, candidateID)
+		if view, vErr := deps.FreeTier.View(ctx, candidateID, candidateID); vErr != nil || !view.Paid {
 			if vErr != nil {
 				log.WithError(vErr).Error("match: free tier lookup failed")
 				http.Error(w, `{"error":"could not load your plan"}`, http.StatusBadGateway)

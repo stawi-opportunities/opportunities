@@ -108,3 +108,42 @@ func TestLocationNudge_ShownRematchedAndReset(t *testing.T) {
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &es))
 	require.False(t, es.Empty, "the restored match fills the shortlist (the cache was dropped)")
 }
+
+// The re-match after a location nudge changes runs for a subscriber only:
+// a free seeker's matches are updated, nothing new is matched.
+func TestRematchAfterNudge_MatchesOnlySubscribers(t *testing.T) {
+	ctx := context.Background()
+	owner, db := testhelpers.PostgresWithAppRole(t, ctx)
+	store := matching.NewStore(db)
+	deps := &v1.Deps{
+		DB: db, Matches: store, MatchEvents: matching.NewEventLog(db), Rules: matching.NewRulesStore(db),
+		IndexStore: matching.NewIndexStore(db), KNN: matching.NewKNN(db), Reranker: matching.NoopReranker{},
+		Weights: matching.DefaultWeights(), Debouncer: matching.NewMemoryDebouncer(),
+		IdempotencyStore: applications.NewIdempotencyStore(db, time.Hour),
+		FreeTier:         &freetier.Gate{Limits: freetier.Default(), Tier: freetier.SQLTier{DB: db}, Shortlist: store, MinScore: 0.70},
+		Titles:           nurseTitleSim{}, DefaultMinScore: 0.70,
+		EmptyStates: v1.NewEmptyStateCache(emptyStateCaches(), v1.EmptyStateCacheName),
+		Feedback:    matching.NewFeedbackStore(db),
+	}
+	emb := unitVec1024(0)
+	seedOpp(t, owner, ctx, "opp_nudge_ke", emb, "job", "KE")
+	_, err := owner.ExecContext(ctx, `UPDATE opportunities SET title='Registered Nurse', issuing_entity=canonical_id`)
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		cand, sub, plan string
+		want            bool
+	}{
+		{"u_nudge_free", "free", "", false},
+		{"u_nudge_paid", "paid", "starter", true},
+	} {
+		seedProfile(t, owner, ctx, tc.cand, tc.sub, tc.plan)
+		_, err := owner.ExecContext(ctx, `UPDATE candidate_profiles SET current_title='Registered Nurse', seniority='Senior',
+			years_experience=8 WHERE id=$1`, tc.cand)
+		require.NoError(t, err)
+		seedIndex(t, owner, ctx, tc.cand, emb, []string{"job"}, nil, 0.45)
+		require.NoError(t, deps.RematchAfterNudge(ctx, tc.cand))
+		var n int
+		require.NoError(t, owner.QueryRowContext(ctx, `SELECT count(*) FROM candidate_matches WHERE candidate_id = $1`, tc.cand).Scan(&n))
+		require.Equal(t, tc.want, n > 0, tc.cand)
+	}
+}

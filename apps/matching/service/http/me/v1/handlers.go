@@ -468,9 +468,15 @@ func putRules(d *Deps) http.HandlerFunc {
 			ProblemFromError(w, err)
 			return
 		}
-		// Best-effort Path C trigger. Errors logged but not propagated —
-		// the rules write succeeded and the change is committed.
-		if d.IndexStore != nil && d.Debouncer != nil && d.KNN != nil {
+		// Best-effort Path C trigger, for subscribers only: free seekers get
+		// no automatic matching (owner decision 2026-12-09). Errors logged
+		// but not propagated — the rules write succeeded and the change is
+		// committed. A failed tier lookup skips the rematch.
+		paid, perr := d.FreeTier.Paid(r.Context(), cand)
+		if perr != nil {
+			util.Log(r.Context()).WithError(perr).Warn("rules: tier lookup failed; no rematch")
+		}
+		if perr == nil && paid && d.IndexStore != nil && d.Debouncer != nil && d.KNN != nil {
 			if idx, ierr := d.IndexStore.Get(r.Context(), cand); ierr == nil {
 				seeker, embedding := seekerForRefresh(r.Context(), d, idx.Embedding, cand)
 				_, _ = matching.RunCandidateChange(r.Context(), matching.CandidateChange{
@@ -533,7 +539,8 @@ func refreshMatches(d *Deps) http.HandlerFunc {
 		}
 		paid, err := d.FreeTier.Paid(ctx, profileID)
 		if err != nil {
-			ProblemFromError(w, err)
+			util.Log(ctx).WithError(err).Error("matches/refresh: tier lookup failed")
+			httpmw.ProblemJSON(w, http.StatusBadGateway, "tier_lookup_failed", "could not load your plan")
 			return
 		}
 
@@ -579,7 +586,6 @@ func refreshMatches(d *Deps) http.HandlerFunc {
 				"ok":                    true,
 				"matches_written":       0,
 				"subscription_required": true,
-				"proof":                 true,
 			})
 			return
 		}
@@ -590,13 +596,7 @@ func refreshMatches(d *Deps) http.HandlerFunc {
 		}
 
 		ent := billing.EntitlementsForProfile(sub, planID)
-		if !paid {
-			ent = billing.EntitlementsFor("")
-		}
 		since := time.Now().UTC().Add(-30 * 24 * time.Hour)
-		if !paid {
-			since = time.Now().UTC().Add(-90 * 24 * time.Hour)
-		}
 		minScore := effectiveMinScore(idx.MinScore, d.DefaultMinScore)
 		if minScore < 0.70 && d.DefaultMinScore >= 0.70 {
 			minScore = d.DefaultMinScore
@@ -636,22 +636,17 @@ func refreshMatches(d *Deps) http.HandlerFunc {
 			d.settleFirstMatch(ctx, matchKey)
 		}
 		written, above := res.MatchesWritten, res.ScoredAboveMin
-		if !paid {
-			// The free tier never learns how many matches lie beyond it.
-			most := d.FreeTier.Lim().VisibleMatches + d.FreeTier.Lim().LockedPreview
-			written, above = min(written, most), min(above, most)
-		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"ok":               true,
-			"matches_written":  written,
-			"opps_scanned":     res.OppsScanned,
-			"scored_above_min": above,
-			"run_id":           res.RunID,
-			"min_score":        minScore,
-			"reason":           res.Reason,
-			"invoke_limit":     ent.InvokeDailyLimit,
-			"proof":            !paid,
+			"ok":                    true,
+			"matches_written":       written,
+			"opps_scanned":          res.OppsScanned,
+			"scored_above_min":      above,
+			"run_id":                res.RunID,
+			"min_score":             minScore,
+			"reason":                res.Reason,
+			"invoke_limit":          ent.InvokeDailyLimit,
+			"subscription_required": false,
 		})
 	}
 }

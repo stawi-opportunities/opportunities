@@ -41,7 +41,7 @@
         {{ partial "inline/plan-feature.html" (printf "Save up to %d jobs" (int $free.savedJobsLimit)) }}
         {{ partial "inline/plan-feature.html" "Free job-fit check: paste any job advert" }}
       </ul>
-      <a href="/login/?next=/onboarding/" class="btn-secondary btn-block mt-5">Get my free matches</a>
+      <a href="/login/?next=/onboarding/" class="btn-secondary btn-block mt-5">Create my free account</a>
     </article>
     {{ with hugo.Data.plans.atsReport }}
     <article class="flex flex-col rounded-xl bg-surface-muted p-5 sm:p-6" data-plan="{{ .id }}" aria-labelledby="ats-report-h">
