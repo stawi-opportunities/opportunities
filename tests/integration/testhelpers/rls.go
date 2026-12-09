@@ -24,7 +24,7 @@ import (
 func PostgresWithAppRole(t *testing.T, ctx context.Context) (owner, app *sql.DB) {
 	t.Helper()
 	dsn := PostgresDSN(t, ctx)
-	owner = openFramePool(t, ctx, dsn)
+	owner = OpenFramePool(t, ctx, dsn)
 	ApplyGreenfieldSchema(t, ctx, owner)
 
 	suffix := make([]byte, 6)
