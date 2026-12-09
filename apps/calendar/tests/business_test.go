@@ -2,14 +2,17 @@ package tests
 
 import (
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/pitabwire/frame/v3/datastore"
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 
 	"github.com/stawi-opportunities/opportunities/apps/calendar/service/business"
 	"github.com/stawi-opportunities/opportunities/apps/calendar/service/models"
+	"github.com/stawi-opportunities/opportunities/apps/calendar/service/repository"
 )
 
 type BusinessSuite struct {
@@ -280,13 +283,17 @@ func (s *BusinessSuite) TestExportDrain_RetriesRowsOfAnExpiredLease() {
 // I-1: an export drain that holds a batch longer than its lease must not
 // export the rows another drain reclaimed in the meantime (a duplicate
 // external event per booking otherwise).
+//
+// The lease bounds one row's delivery, not the batch: each row is renewed
+// right before it is delivered. So the scenario is a drain paused inside
+// its first delivery while the rest of its batch lapses. The test pauses
+// the first drain in the provider and lapses the other rows' leases in the
+// database, instead of racing wall-clock sleeps against a short lease (a
+// slow runner then stretched one delivery past the lease and the second
+// drain legitimately reclaimed the in-flight row).
 func (s *BusinessSuite) TestExportDrain_LeaseExpiredMidBatch_ExportsEachBookingOnce() {
 	t := s.T()
 	ctx, deps := s.CreateService(t)
-	// Drain everything other tests left pending so only this test's rows are in play.
-	deps.Svc.DrainExportOutbox(ctx, 200)
-	deps.Memory.ExportDelay = 60 * time.Millisecond
-	deps.Svc.ExportLease = 100 * time.Millisecond
 	actor := ClaimsContext(ctx, "t1", "p1", "user-4")
 	res, err := deps.Svc.EnsureResource(actor, business.EnsureResourceInput{
 		Type: "person", SubjectKind: "profile", SubjectID: "prof_midbatch", Timezone: "UTC",
@@ -300,35 +307,70 @@ func (s *BusinessSuite) TestExportDrain_LeaseExpiredMidBatch_ExportsEachBookingO
 	require.NoError(t, err)
 	slots, err := deps.Svc.ListSlots(actor, []string{res.ID}, 30, time.Time{}, time.Time{})
 	require.NoError(t, err)
-	booked := 0
+	bookingByUID := map[string]string{}
 	var lastEnd time.Time
 	for _, sl := range slots {
-		if booked == 5 {
+		if len(bookingByUID) == 5 {
 			break
 		}
 		if sl.Start.Before(lastEnd) {
 			continue
 		}
-		_, _, err := deps.Svc.CreateBooking(actor, business.CreateBookingInput{
+		b, _, err := deps.Svc.CreateBooking(actor, business.CreateBookingInput{
 			Lines: []models.BookingLine{{ResourceID: res.ID}}, Start: sl.Start, End: sl.End,
 			Status: models.BookingConfirmed, IdempotencyKey: "midbatch-" + sl.Start.String(),
 		})
 		require.NoError(t, err)
+		bookingByUID[b.ICSUID] = b.ID
 		lastEnd = sl.End
-		booked++
 	}
-	require.Equal(t, 5, booked)
-	before := deps.Memory.ExportCalls()
+	require.Len(t, bookingByUID, 5)
 
-	var wg sync.WaitGroup
-	wg.Add(2)
-	go func() { defer wg.Done(); deps.Svc.DrainExportOutbox(ctx, 100) }()
+	paused := make(chan string, 1)
+	resume := make(chan struct{})
+	release := sync.OnceFunc(func() { close(resume) })
+	t.Cleanup(release) // a failed assertion must not leave the first drain parked
+	// Only the first delivery parks (sync.Once would also block the second
+	// drain's deliveries until the first returned).
+	var parked atomic.Bool
+	deps.Memory.BeforeExport = func(ev models.ExternalEvent) {
+		if parked.CompareAndSwap(false, true) {
+			paused <- ev.UID
+			<-resume
+		}
+	}
+
+	sentFirst := make(chan int, 1)
 	go func() {
-		defer wg.Done()
-		time.Sleep(120 * time.Millisecond) // the first drain's batch lease has lapsed
-		deps.Svc.DrainExportOutbox(ctx, 100)
+		n, _ := deps.Svc.DrainExportOutbox(ctx, 100)
+		sentFirst <- n
 	}()
-	wg.Wait()
+	var inFlight string
+	select {
+	case uid := <-paused:
+		inFlight = bookingByUID[uid]
+	case <-time.After(30 * time.Second):
+		t.Fatal("the first drain never started a delivery")
+	}
+	require.NotEmpty(t, inFlight)
 
-	require.Equal(t, 5, deps.Memory.ExportCalls()-before, "each booking is exported exactly once")
+	// The first drain holds all five rows and is delivering one; the other
+	// four were claimed but not yet renewed. Their leases lapse.
+	owner := s.OwnerDatastore(t, deps)
+	db := owner.GetPool(ctx, datastore.DefaultPoolName).DB(repository.SystemScope(ctx, "test"), false)
+	lapsed := db.Table(models.SyncOutbox{}.TableName()).
+		Where("status = ? AND booking_id <> ?", models.OutboxSending, inFlight).
+		Update("lease_until", time.Now().Add(-time.Minute))
+	require.NoError(t, lapsed.Error)
+	require.EqualValues(t, 4, lapsed.RowsAffected, "the first drain holds the rest of its batch")
+
+	sentSecond, errsSecond := deps.Svc.DrainExportOutbox(ctx, 100)
+	release()
+	require.Zero(t, errsSecond)
+	require.Equal(t, 4, sentSecond, "the second drain reclaims and exports the lapsed rows")
+	require.Equal(t, 1, <-sentFirst, "the first drain exports only the row it still holds")
+
+	require.Equal(t, 5, deps.Memory.ExportCalls(), "each booking is exported exactly once")
+	again, _ := deps.Svc.DrainExportOutbox(ctx, 100)
+	require.Zero(t, again, "every row is sent")
 }

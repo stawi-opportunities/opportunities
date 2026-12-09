@@ -100,6 +100,9 @@ type MemoryProvider struct {
 	Events map[string]models.ExternalEvent // key: external event id
 	// ExportDelay holds each export (tests use it to overlap drains).
 	ExportDelay time.Duration
+	// BeforeExport, when set, runs at the start of each export (tests use
+	// it to pause a drain mid-delivery). Set it before any drain runs.
+	BeforeExport func(event models.ExternalEvent)
 
 	mu          sync.Mutex
 	exportCalls int
@@ -139,6 +142,9 @@ func (m *MemoryProvider) ImportBusy(_ context.Context, conn *models.ExternalConn
 }
 
 func (m *MemoryProvider) ExportBooking(_ context.Context, _ *models.ExternalConnection, event models.ExternalEvent) (string, error) {
+	if m.BeforeExport != nil {
+		m.BeforeExport(event)
+	}
 	if m.ExportDelay > 0 {
 		time.Sleep(m.ExportDelay)
 	}
