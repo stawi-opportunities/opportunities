@@ -80,7 +80,9 @@ describe('SettingsNotifications — messages on your phone', () => {
     renderSettings();
 
     const wa = await screen.findByRole('switch', { name: 'WhatsApp' });
-    await waitFor(() => expect(wa).toHaveAttribute('aria-checked', 'true'));
+    // The switches start on before the settings load; wait for the load.
+    await waitFor(() => expect(wa).toBeEnabled());
+    expect(wa).toHaveAttribute('aria-checked', 'true');
     fireEvent.click(wa);
     expect(wa).toHaveAttribute('aria-checked', 'false');
     fireEvent.click(screen.getByRole('button', { name: 'Save preferences' }));
