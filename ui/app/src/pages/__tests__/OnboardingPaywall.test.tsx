@@ -79,35 +79,29 @@ beforeEach(() => {
 
 async function paywall() {
   render(<Onboarding />);
-  return screen.findByRole('radiogroup', { name: 'Choose a plan' });
+  return screen.findByTestId('plan-comparison');
 }
 
-const radio = (name: RegExp) => screen.getByRole('radio', { name });
 const confirm = () => screen.getByTestId('confirm-payment');
 
 describe('onboarding paywall', () => {
-  it('tapping plans only selects them: no profile submit, no checkout', async () => {
+  it('shows free and the paid plan side by side; nothing is paid or saved until Subscribe', async () => {
     await paywall();
-    expect(radio(/starter/i)).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByRole('heading', { name: 'Free' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Starter' })).toBeInTheDocument();
     // Starter is the only plan offered (owner decision 2026-11-29).
-    expect(screen.queryByRole('radio', { name: /managed/i })).toBeNull();
-
-    fireEvent.click(radio(/starter/i));
-    expect(radio(/starter/i)).toHaveAttribute('aria-checked', 'true');
-    expect(confirm()).toHaveTextContent(/Starter/);
-
-    // Let any (regressed) async pay-on-tap chain run before asserting it didn't.
+    expect(screen.queryByRole('heading', { name: /managed/i })).toBeNull();
+    expect(confirm()).toHaveTextContent('Subscribe: US$10 a month');
+    expect(screen.getByTestId('start-free')).toHaveTextContent('Continue free');
     await act(async () => {
       await new Promise((r) => setTimeout(r, 0));
     });
     expect(startCheckout).not.toHaveBeenCalled();
     expect(submit).not.toHaveBeenCalled();
-    expect(saveDraft).not.toHaveBeenCalled();
   });
 
-  it('checkout starts only from the confirm button, for the selected plan, after the profile saves', async () => {
+  it('checkout starts from Subscribe, for the offered plan, after the profile saves', async () => {
     await paywall();
-    fireEvent.click(radio(/starter/i));
     fireEvent.click(confirm());
     await waitFor(() => expect(startCheckout).toHaveBeenCalledTimes(1));
     expect(startCheckout).toHaveBeenCalledWith({ plan_id: 'starter' });
@@ -124,9 +118,7 @@ describe('onboarding paywall', () => {
       messages: [],
     });
     await paywall();
-    await waitFor(() => expect(radio(/starter/i)).toHaveAttribute('aria-checked', 'true'));
-    expect(confirm()).toHaveTextContent(/Starter/);
-    expect(confirm()).not.toHaveTextContent(/Managed/);
+    expect(screen.queryByRole('heading', { name: /managed/i })).toBeNull();
     fireEvent.click(confirm());
     await waitFor(() => expect(startCheckout).toHaveBeenCalledWith({ plan_id: 'starter' }));
   });
@@ -163,7 +155,7 @@ describe('onboarding paywall', () => {
     warn.mockRestore();
   });
 
-  it('"Skip for now" saves the profile and opens the free dashboard (free tier on)', async () => {
+  it('"Continue free" saves the profile and opens the free dashboard (free tier on)', async () => {
     const assign = vi.fn();
     const original = window.location;
     Object.defineProperty(window, 'location', {
@@ -178,7 +170,7 @@ describe('onboarding paywall', () => {
     });
     try {
       await paywall();
-      fireEvent.click(screen.getByRole('button', { name: /skip for now/i }));
+      fireEvent.click(screen.getByTestId('start-free'));
       await waitFor(() => expect(assign).toHaveBeenCalledWith('/dashboard/?welcome=1#matches'));
       expect(submit).toHaveBeenCalled();
       expect(startCheckout).not.toHaveBeenCalled();

@@ -80,6 +80,9 @@ type onboardPayload struct {
 	Phone string `json:"phone,omitempty"`
 	// WhatsAppAlerts opts the seeker in to match alerts on WhatsApp.
 	WhatsAppAlerts bool `json:"whatsapp_alerts,omitempty"`
+	// WorkDetails are the occupation answers of the simple (no-CV) path
+	// (domain.WorkYears, WorkLiveIn, …). Unknown keys or values are dropped.
+	WorkDetails map[string]string `json:"work_details,omitempty"`
 }
 
 // maxOnboardPhone bounds the phone field: a number with spaces and a
@@ -221,6 +224,12 @@ func applyOnboarding(c *domain.CandidateProfile, in onboardPayload, contactIDs [
 		domain.SplitList(domain.JoinList(in.JobTypes)), domain.SplitList(c.PreferredRoles)))
 	if town := strings.TrimSpace(in.Town); town != "" {
 		c.PreferredLocations = domain.JoinList(domain.MergeList([]string{town}, domain.SplitList(c.PreferredLocations)))
+	}
+	if details := domain.CleanWorkDetails(in.WorkDetails); len(details) > 0 {
+		c.WorkDetails = c.WorkDetails.Merge(details)
+		if years := details.YearsFloor(); years > 0 {
+			c.YearsExperience = years
+		}
 	}
 	if in.WhatsAppAlerts {
 		// "Send me job alerts on WhatsApp" opts into match alerts; the channel

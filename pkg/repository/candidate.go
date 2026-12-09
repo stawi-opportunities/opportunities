@@ -175,6 +175,14 @@ func (r *CandidateRepository) SaveOnboarding(ctx context.Context, c *domain.Cand
 	if len(c.CVContactIDs) > 0 {
 		cols["cv_contact_ids"] = c.CVContactIDs
 	}
+	// The occupation answers (merged by the caller) and the years they
+	// imply, likewise only when given.
+	if len(c.WorkDetails) > 0 {
+		cols["work_details"] = c.WorkDetails
+	}
+	if c.YearsExperience > 0 {
+		cols["years_experience"] = c.YearsExperience
+	}
 	res := r.db(ctx, false).Model(&domain.CandidateProfile{}).
 		Where("id = ?", c.ID).
 		Updates(cols)

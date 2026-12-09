@@ -50,6 +50,8 @@ export interface CandidateState {
    * stays processing until readyAfterMs after the upload, then reports `outcome`.
    */
   cvAsync?: { readyAfterMs: number; outcome: 'done' | 'failed'; gap?: boolean; startedAt?: number };
+  /** profile_fields a synchronous PUT /me/cv answers with (what the CV reading found). */
+  cvUploadProfileFields?: Record<string, unknown>;
   /** Make the next PUT /me/cv fail with this status and problem body. */
   cvUploadError?: { status: number; body: Record<string, unknown> };
   /**
@@ -240,7 +242,12 @@ async function candidateApi(route: Route, s: CandidateState) {
       s.cvAsync.startedAt = Date.now();
       return json(202, { ok: true, cv_length: 1200, structure_status: 'processing', structure_job_id: 'job-1', fully_processed: false });
     }
-    return json(200, { ok: true, cv_length: 1200, fully_processed: true });
+    return json(200, {
+      ok: true,
+      cv_length: 1200,
+      fully_processed: true,
+      ...(s.cvUploadProfileFields ? { profile_fields: s.cvUploadProfileFields } : {}),
+    });
   }
   if (path === '/me/onboarding' && method === 'GET') return json(200, s.draft);
   if (path === '/me/onboarding') {

@@ -122,6 +122,7 @@ export function PostForm({
         </legend>
         <OccupationPicker
           mode="single"
+          showIcons={false}
           label={c('job.title')}
           selected={f.occupation ? [f.occupation] : []}
           onToggle={(label) =>

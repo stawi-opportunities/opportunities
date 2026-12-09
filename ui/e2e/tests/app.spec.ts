@@ -28,43 +28,37 @@ test.beforeEach(async ({ page }) => {
 });
 
 test.describe('sign-up → onboarding → free shortlist', () => {
-  test('a new user answers three short screens, sees the capped shortlist, then the subscribe prompt', async ({ page }) => {
+  test('a new user answers simple questions, picks free over the plan, sees the capped shortlist', async ({ page }) => {
     const state = candidateState({
       cvPresent: false,
       draft: { step: 1, fields: {}, messages: [] },
     });
     await signIn(page, state, '/onboarding/');
 
-    await expect(page.getByText('Step 1 of 3: The work you want')).toBeVisible();
+    await page.getByRole('button', { name: /No, I don’t have a CV/ }).click();
     // A job is required before moving on.
-    await page.getByTestId('basics-next').click();
-    await expect(page.getByText('Pick a job or type the one you want.')).toBeVisible();
-
-    await page.getByLabel(/Another job/).fill('Registered nurse');
-    await page.locator('input[type=file]').setInputFiles({
-      name: 'amina-cv.pdf',
-      mimeType: 'application/pdf',
-      buffer: Buffer.from('%PDF-1.4 fixture'),
-    });
-    await expect(page.getByText('amina-cv.pdf added')).toBeVisible();
-    expect(state.posts['/me/cv']).toHaveLength(1);
-    await page.getByTestId('basics-next').click();
-
-    await expect(page.getByText('Step 2 of 3: Where')).toBeVisible();
-    await page.getByRole('form', { name: 'Tell us the job you want' }).getByLabel('Country').selectOption('KE');
-    await page.getByTestId('basics-next').click();
-    await expect(page.getByText('Step 3 of 3: When you can start')).toBeVisible();
-    await page.getByTestId('basics-finish').click();
-    await page.waitForURL('**/dashboard/?welcome=1#matches');
+    await page.getByTestId('simple-next').click();
+    await expect(page.getByTestId('simple-error')).toContainText('Tap the work you do');
+    await page.getByTestId('other-job').click();
+    await page.getByLabel('Type the work you do').fill('Registered nurse');
+    await page.getByTestId('simple-next').click();
+    await page.getByRole('button', { name: /More than 5 years/ }).click();
+    await page.getByRole('button', { name: /Kenya/ }).click();
+    await page.getByTestId('simple-skip').click();
+    await page.getByTestId('simple-finish').click();
 
     // The profile was saved with the answers, then the first match pass ran.
+    await expect(page.getByTestId('plan-comparison')).toBeVisible();
     expect(state.posts['/candidates/onboard']?.at(-1)).toMatchObject({
       target_job_title: 'Registered nurse',
       country: 'KE',
       preferred_languages: ['en', 'sw'],
+      work_details: { years: 'gt5' },
     });
     expect(state.posts['/me/matches/refresh']?.length).toBeGreaterThanOrEqual(1);
 
+    await page.getByTestId('start-free').click();
+    await page.waitForURL('**/dashboard/?welcome=1#matches');
     await expect(page.getByTestId('welcome-matches')).toBeVisible();
     await expectFreeShortlist(page);
     await expect(page.getByTestId('subscribe-prompt')).toBeVisible();
@@ -191,18 +185,16 @@ test.describe('locked preview fits its prompt', () => {
 });
 
 test.describe('paywall', () => {
-  test('only Starter is offered; Continue starts checkout for it', async ({ page }) => {
+  test('only Starter is offered beside free; Subscribe starts checkout for it', async ({ page }) => {
     const state = candidateState({ checkout: { redirect_url: `${PAY_HOST}/checkout/abc` } });
     await signIn(page, state, '/onboarding/?plan=starter');
     await stubPaymentPage(page);
-    const group = page.getByRole('radiogroup', { name: 'Choose a plan' });
-    await expect(group).toBeVisible();
-    await expect(group.getByRole('radio')).toHaveCount(1);
-    await expect(group.getByRole('radio', { name: /starter/i })).toHaveAttribute('aria-checked', 'true');
+    const plans = page.getByTestId('plan-comparison');
+    await expect(plans).toBeVisible();
+    await expect(plans.locator('[data-plan]')).toHaveCount(2);
+    await expect(plans.locator('[data-plan="starter"]')).toBeVisible();
+    await expect(plans.locator('[data-plan="free"]')).toBeVisible();
     await expect(page.getByText(/managed|dedicated agent|priority/i)).toHaveCount(0);
-    // Selecting never navigates or calls checkout.
-    await group.getByRole('radio', { name: /starter/i }).click();
-    await expect(page).toHaveURL(/\/onboarding\/\?plan=starter$/);
     expect(state.posts['/billing/checkout']).toBeUndefined();
 
     await page.getByTestId('confirm-payment').click();
@@ -212,8 +204,9 @@ test.describe('paywall', () => {
 
   test('an old ?plan=managed link still lands on Starter', async ({ page }) => {
     await signIn(page, candidateState(), '/onboarding/?plan=managed');
-    const group = page.getByRole('radiogroup', { name: 'Choose a plan' });
-    await expect(group.getByRole('radio', { name: /starter/i })).toHaveAttribute('aria-checked', 'true');
+    const plans = page.getByTestId('plan-comparison');
+    await expect(plans.locator('[data-plan="starter"]')).toBeVisible();
+    await expect(plans.locator('[data-plan="managed"]')).toHaveCount(0);
   });
 
   test('a checkout failure is shown, nothing is charged, and it can be retried', async ({ page }) => {

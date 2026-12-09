@@ -38,6 +38,11 @@ export interface OnboardingPayload {
   phone?: string;
   /** Opt in to match alerts on WhatsApp. */
   whatsapp_alerts?: boolean;
+  /**
+   * Occupation answers of the simple (no-CV) path: years, live_in,
+   * driving_licence, own_motorbike (pkg/domain/work_details.go).
+   */
+  work_details?: Record<string, string>;
 }
 
 /**

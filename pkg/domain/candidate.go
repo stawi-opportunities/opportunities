@@ -104,6 +104,12 @@ type CandidateProfile struct {
 	USWorkAuth         *bool  `gorm:"type:bool" json:"us_work_auth"`
 	NeedsSponsorship   *bool  `gorm:"type:bool" json:"needs_sponsorship"`
 	WantsATSReport     bool   `gorm:"not null;default:false" json:"wants_ats_report"`
+	// WorkDetails are the occupation answers the simple (no-CV) onboarding
+	// asks instead of office fields: years doing the work, live-in for a
+	// house help, a driving licence or own motorbike for a driver or rider.
+	// Only WorkDetailKeys with their allowed values are ever stored
+	// (CleanWorkDetails).
+	WorkDetails WorkDetails `gorm:"type:jsonb;not null;default:'{}'" json:"work_details"`
 
 	// Subscription billing (links to service-payment / product ledger).
 	// SubscriptionID is the grant key of a one-month pass (its checkout's

@@ -358,14 +358,16 @@ test.describe('applying on a post\'s page', () => {
     await panel.getByTestId('apply-onboard').click();
     await page.waitForURL((u) => u.pathname === '/onboarding/');
 
-    await expect(page.getByText('What work are you looking for?')).toBeVisible({ timeout: 20_000 });
+    await page.getByRole('button', { name: /No, I don’t have a CV/ }).click({ timeout: 20_000 });
     await page.getByRole('button', { name: /^Cook/ }).click();
-    await page.getByTestId('basics-next').click();
-    await page.getByRole('form', { name: 'Tell us the job you want' }).getByLabel('Country').selectOption('KE');
-    await page.getByLabel(/Town or area/).fill('Kisumu');
-    await page.getByTestId('basics-next').click();
-    await expect(page.getByText('When can you start?')).toBeVisible();
-    await page.getByTestId('basics-finish').click();
+    await page.getByTestId('simple-next').click();
+    await page.getByRole('button', { name: /1 to 2 years/ }).click();
+    await page.getByRole('button', { name: /Kenya/ }).click();
+    await page.getByLabel('Town or area').fill('Kisumu');
+    await page.getByTestId('simple-next').click();
+    await page.getByTestId('simple-finish').click();
+    // Free or the plan; free goes straight back to the job.
+    await page.getByTestId('start-free').click();
 
     await page.waitForURL((u) => u.pathname === `/jobs/${POST_SLUG}/` && u.hash === '#apply', { timeout: 20_000 });
     const form = page.getByTestId('apply-form');
