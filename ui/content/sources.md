@@ -43,5 +43,5 @@ can carry your search over.
 
 ## Something wrong?
 
-If a listing is out of date, wrong or a scam, use **Report this listing** on
-the job's page, or [contact us](/about/#contact).
+If a listing is out of date, wrong or a scam, use **Report this ad** on the
+job's page, or [contact us](/about/#contact).

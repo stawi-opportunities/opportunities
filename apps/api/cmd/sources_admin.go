@@ -195,7 +195,8 @@ func registerSourcesAdmin(ctx context.Context, mux *http.ServeMux, cfg *apiConfi
 	verifyClient := newSourceVerifyClient(cfg.HTTPTimeoutSec)
 	// Admin dry runs fetch real boards: obey robots.txt and pace each host
 	// as the crawler does.
-	connClient := httpx.NewClientFromDoer(verifyClient, cfg.UserAgent).RespectRobots()
+	connClient := httpx.NewClientFromDoer(verifyClient, cfg.UserAgent).
+		WithReliefWebAppName(cfg.ReliefWebAppName).RespectRobots()
 	connReg := buildAdminConnectorRegistry(connClient, httpx.NewHostLimiter(adminHostInterval))
 	verifier := sourceverify.NewVerifier(sourceverify.Config{
 		HTTP:       verifyClient,
@@ -286,10 +287,11 @@ func registerSourcesAdmin(ctx context.Context, mux *http.ServeMux, cfg *apiConfi
 		Sources:    repo,
 		Recipes:    recipeRepo,
 		DryRun: sourcedryrun.New(sourcedryrun.Config{
-			HTTP:      verifyClient,
-			Robots:    sourceverify.NewRobotsHTTPChecker(verifyClient),
-			UserAgent: cfg.UserAgent,
-			Kinds:     reg,
+			HTTP:             verifyClient,
+			Robots:           sourceverify.NewRobotsHTTPChecker(verifyClient),
+			UserAgent:        cfg.UserAgent,
+			ReliefWebAppName: cfg.ReliefWebAppName,
+			Kinds:            reg,
 			Connectors: func(c *httpx.Client) *connectors.Registry {
 				return buildAdminConnectorRegistry(c, httpx.NewHostLimiter(adminHostInterval))
 			},

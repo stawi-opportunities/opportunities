@@ -53,7 +53,7 @@ func (c *Client) withReliefWebAppName(rawURL string) (string, error) {
 		return rawURL, nil
 	}
 	if c.reliefWebAppName == "" {
-		return "", fmt.Errorf("%w: reliefweb appname", ErrCredentialMissing)
+		return "", fmt.Errorf("%s: %w: reliefweb appname", rawURL, ErrCredentialMissing)
 	}
 	q := u.Query()
 	if q.Get("appname") == c.reliefWebAppName && len(q["appname"]) == 1 {
@@ -66,7 +66,7 @@ func (c *Client) withReliefWebAppName(rawURL string) (string, error) {
 
 // RobotsExemptEndpoint reports whether rawURL is the endpoint of the robots
 // exemption, whatever its query: a source's base URL names the endpoint and
-// the recipe adds the registered appname when it fetches. Source and recipe
+// the client adds the configured appname when it fetches. Source and recipe
 // verification use it, so they do not report a URL the crawler may fetch as
 // disallowed.
 //

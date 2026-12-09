@@ -734,8 +734,8 @@ func (e *Executor) Page(ctx context.Context, src domain.Source, st PageState) (i
 // windowFeedHosts are listing hosts known to return only the newest
 // postings (checked 2026-11-30): RemoteOK's API (remoteok.com, also served
 // as remoteok.io) answers the latest 100 (three days' worth), Jobicy's at
-// most count=50 (about an hour), and the ReliefWeb recipe asks for the
-// latest 500. A stored recipe for one of them (generated or edited, whatever
+// most count=50 (about an hour), and the ReliefWeb recipes read the
+// newest published postings. A stored recipe for one of them (generated or edited, whatever
 // its pagination rule) is never complete.
 var windowFeedHosts = []string{
 	"remoteok.com",

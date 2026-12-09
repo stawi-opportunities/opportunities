@@ -124,6 +124,11 @@ type apiConfig struct {
 	// reachability and robots.txt probes.
 	UserAgent string `env:"USER_AGENT" envDefault:"stawi-source-verifier/1.0"`
 
+	// ReliefWebAppName is the appname ReliefWeb approved (the crawler's
+	// RELIEFWEB_APPNAME): admin dry runs of ReliefWeb sources send it as
+	// the crawler does.
+	ReliefWebAppName string `env:"RELIEFWEB_APPNAME" envDefault:""`
+
 	// ValkeyURL points at the platform Valkey instance. Used by the
 	// view + apply counters and the /opportunities/{slug}/stats
 	// endpoint. Empty disables the counters surface — the analytics

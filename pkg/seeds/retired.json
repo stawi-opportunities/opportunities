@@ -3,9 +3,18 @@
     "id": "myjobmag-page1-2026-11",
     "reason": "replaced by the MyJobMag job-sitemap sources (seeds/africa/myjobmag-sitemaps.json); the listing-page rows read page 1 only",
     "sources": [
-      { "source_type": "generic_html", "base_url": "https://www.myjobmag.co.ke" },
-      { "source_type": "generic_html", "base_url": "https://www.myjobmag.com" },
-      { "source_type": "generic_html", "base_url": "https://www.myjobmag.co.za" }
+      {
+        "source_type": "generic_html",
+        "base_url": "https://www.myjobmag.co.ke"
+      },
+      {
+        "source_type": "generic_html",
+        "base_url": "https://www.myjobmag.com"
+      },
+      {
+        "source_type": "generic_html",
+        "base_url": "https://www.myjobmag.co.za"
+      }
     ]
   },
   {
@@ -13,8 +22,14 @@
     "dropped": true,
     "reason": "The Muse's public API is gone (404); Arbeitnow's API terms ask a commercial fee (owner 2026-12-01: keep it retired)",
     "sources": [
-      { "source_type": "api", "base_url": "https://www.themuse.com" },
-      { "source_type": "api", "base_url": "https://arbeitnow.com" }
+      {
+        "source_type": "api",
+        "base_url": "https://www.themuse.com"
+      },
+      {
+        "source_type": "api",
+        "base_url": "https://arbeitnow.com"
+      }
     ]
   },
   {
@@ -22,19 +37,150 @@
     "dropped": true,
     "reason": "api.smartrecruiters.com robots.txt allows only LinkedInBot (User-agent: * Disallow: /): the smartrecruiters_api engine cannot crawl honestly",
     "sources": [],
-    "source_types": ["smartrecruiters_api"]
-    },
+    "source_types": [
+      "smartrecruiters_api"
+    ]
+  },
   {
     "id": "oneacrefund-terms-2026-11",
     "dropped": true,
     "reason": "One Acre Fund's terms of use forbid copying, republishing or commercially exploiting its content; its Greenhouse boards (oneacrefund, oafkenya) leave the greenhouse-africa tenant list and are on the crawlpolicy deny list. These rows are standalone sources an earlier release may have minted for its boards or site; their listings age out",
     "sources": [
-      { "source_type": "generic_html", "base_url": "https://boards.greenhouse.io/oneacrefund" },
-      { "source_type": "generic_html", "base_url": "https://boards.greenhouse.io/oafkenya" },
-      { "source_type": "generic_html", "base_url": "https://job-boards.greenhouse.io/oneacrefund" },
-      { "source_type": "generic_html", "base_url": "https://job-boards.greenhouse.io/oafkenya" },
-      { "source_type": "generic_html", "base_url": "https://oneacrefund.org" },
-      { "source_type": "generic_html", "base_url": "https://www.oneacrefund.org" }
+      {
+        "source_type": "generic_html",
+        "base_url": "https://boards.greenhouse.io/oneacrefund"
+      },
+      {
+        "source_type": "generic_html",
+        "base_url": "https://boards.greenhouse.io/oafkenya"
+      },
+      {
+        "source_type": "generic_html",
+        "base_url": "https://job-boards.greenhouse.io/oneacrefund"
+      },
+      {
+        "source_type": "generic_html",
+        "base_url": "https://job-boards.greenhouse.io/oafkenya"
+      },
+      {
+        "source_type": "generic_html",
+        "base_url": "https://oneacrefund.org"
+      },
+      {
+        "source_type": "generic_html",
+        "base_url": "https://www.oneacrefund.org"
+      }
+    ]
+  },
+  {
+    "id": "reliefweb-per-country-2026-12",
+    "dropped": true,
+    "reason": "replaced by the worldwide ReliefWeb source (https://api.reliefweb.int/v2/jobs, every published posting): the per-country sources read the same postings, and a posting read by both would be stored twice (the worldwide rows name no town, so the cross-board dedupe key cannot merge them). They never ingested (appname pending, description path broken)",
+    "sources": [
+      {
+        "source_type": "api",
+        "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=KEN"
+      },
+      {
+        "source_type": "api",
+        "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=NGA"
+      },
+      {
+        "source_type": "api",
+        "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=UGA"
+      },
+      {
+        "source_type": "api",
+        "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=GHA"
+      },
+      {
+        "source_type": "api",
+        "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=ETH"
+      },
+      {
+        "source_type": "api",
+        "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=SSD"
+      },
+      {
+        "source_type": "api",
+        "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=RWA"
+      },
+      {
+        "source_type": "api",
+        "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=SOM"
+      },
+      {
+        "source_type": "api",
+        "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=TZA"
+      },
+      {
+        "source_type": "api",
+        "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=ZAF"
+      },
+      {
+        "source_type": "api",
+        "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=COD"
+      },
+      {
+        "source_type": "api",
+        "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=SDN"
+      },
+      {
+        "source_type": "api",
+        "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=MOZ"
+      },
+      {
+        "source_type": "api",
+        "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=MWI"
+      },
+      {
+        "source_type": "api",
+        "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=ZMB"
+      },
+      {
+        "source_type": "api",
+        "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=ZWE"
+      },
+      {
+        "source_type": "api",
+        "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=SLE"
+      },
+      {
+        "source_type": "api",
+        "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=LBR"
+      },
+      {
+        "source_type": "api",
+        "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=CMR"
+      },
+      {
+        "source_type": "api",
+        "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=SEN"
+      },
+      {
+        "source_type": "api",
+        "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=MLI"
+      },
+      {
+        "source_type": "api",
+        "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=NER"
+      },
+      {
+        "source_type": "api",
+        "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=BFA"
+      },
+      {
+        "source_type": "api",
+        "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=TCD"
+      },
+      {
+        "source_type": "api",
+        "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=CAF"
+      },
+      {
+        "source_type": "api",
+        "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=BDI"
+      }
     ]
   }
 ]

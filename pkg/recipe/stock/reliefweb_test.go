@@ -19,8 +19,8 @@ import (
 
 // ReliefWeb's jobs API (api.reliefweb.int/v2/jobs, read 2026-12-09 with the
 // approved appname): the newest published postings of humanitarian and
-// development organisations worldwide, 100 a page (a page of 200 full
-// records was cut short by the server), offset-paged. The fixture is a real
+// development organisations worldwide, 50 a page (larger pages of full
+// records were cut short by the server), offset-paged. The fixture is a real
 // page trimmed to 14 records (bodies cut to 1,500 characters): three
 // tenders or calls for proposals, which are procurement notices rather than
 // jobs and are left out, and eleven jobs and consultancies in Kenya, Egypt,

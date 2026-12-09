@@ -47,8 +47,7 @@ func TestSeedLoad_AfricanSourcesGetTheirRecipes(t *testing.T) {
 		{domain.SourceSitemap, "https://www.myjobmag.com", "NG", domain.SourceActive, "sitemap"},
 		{domain.SourceSitemap, "https://www.myjobmag.co.za", "ZA", domain.SourceActive, "sitemap"},
 		{domain.SourceAPI, "https://boards-api.greenhouse.io", "", domain.SourceActive, "api"},
-		{domain.SourceAPI, "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=KEN", "KE", domain.SourceActive, "api"},
-		{domain.SourceAPI, "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=UGA", "UG", domain.SourceActive, "api"},
+		{domain.SourceAPI, "https://api.reliefweb.int/v2/jobs", "", domain.SourceActive, "api"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.baseURL, func(t *testing.T) {

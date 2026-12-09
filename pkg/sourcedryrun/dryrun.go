@@ -80,7 +80,10 @@ type Config struct {
 	HTTP      httpx.HTTPDoer
 	Robots    RobotsChecker
 	UserAgent string
-	Kinds     *opportunity.Registry
+	// ReliefWebAppName is set on requests to ReliefWeb's jobs API
+	// (httpx.Client.WithReliefWebAppName); unset, they are not sent.
+	ReliefWebAppName string
+	Kinds            *opportunity.Registry
 	// Connectors builds the connector registry over the given client (the
 	// robots-gated one), for sources without a recipe.
 	Connectors func(*httpx.Client) *connectors.Registry
@@ -208,7 +211,7 @@ func (r *Runner) Run(ctx context.Context, req Request) (*Report, error) {
 		rep.Refused, rep.Detail, rep.Verdict = RefusedRobots, "robots.txt disallows "+listing, "refused"
 		return rep, nil
 	}
-	client := httpx.NewClientFromDoer(gate, r.cfg.UserAgent)
+	client := httpx.NewClientFromDoer(gate, r.cfg.UserAgent).WithReliefWebAppName(r.cfg.ReliefWebAppName)
 
 	var accepted []domain.ExternalOpportunity
 	collect := func(items []domain.ExternalOpportunity) {

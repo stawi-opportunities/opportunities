@@ -27,7 +27,7 @@
       "param": "offset",
       "first_page": 0,
       "step": 50,
-      "max_pages": 25,
+      "max_pages": 24,
       "delay_ms": 2000
     },
     "exclude_records": {

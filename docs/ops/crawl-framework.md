@@ -982,11 +982,14 @@ Recipe tab: edit JSON, live dry-run, activate, history/rollback, queue AI genera
 Approved appname 2026-12-09 (owner). Sources: `ReliefWeb API jobs:
 worldwide` (`https://api.reliefweb.int/v2/jobs`, stock recipe
 `reliefweb-api-jobs-worldwide`, active, every 12h) and the per-country
-seeds (`reliefweb-api-jobs`, newest 100 per country).
+seeds it replaces (`reliefweb-api-jobs`, retired as
+`reliefweb-per-country-2026-12`: a posting read by both would be stored
+twice, since the worldwide rows name no town and the cross-board dedupe key
+needs one; they never ingested).
 
 - **What a pass reads.** `preset=latest` (published postings, newest
   first), `profile=full` without the markdown body and how-to-apply copies
-  (`fields[exclude]`), 50 a page, offset-paged up to 25 pages: about 1,000
+  (`fields[exclude]`), 50 a page, offset-paged up to 25 requests (offsets 0 to 1,200): about 1,000
   postings (998 published on 2026-12-09; a dry run accepted 978 of 978).
   ReliefWeb's server resets HTTP/2 streams on large pages (200 full
   records were cut short, 100 sometimes), so pages stay small. It is a
