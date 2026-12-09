@@ -547,6 +547,14 @@ export interface Strings {
   'settings.saveNotifications': string;
   'settings.notificationsSaved': string;
   'settings.notificationsFailed': string;
+  'settings.phoneMessages': string;
+  'settings.phoneMessagesHint': string;
+  'settings.whatsapp': string;
+  'settings.whatsappHint': string;
+  'settings.sms': string;
+  'settings.smsHint': string;
+  'settings.phoneNotChosen': string;
+  'settings.phoneEmailOnly': string;
   'settings.comingSoon': string;
   'settings.security': string;
   'settings.changePassword': string;
@@ -1222,6 +1230,18 @@ const en: Strings = {
   'settings.saveNotifications': 'Save preferences',
   'settings.notificationsSaved': 'Notification preferences saved.',
   'settings.notificationsFailed': 'Failed to save notification preferences.',
+  'settings.phoneMessages': 'Messages on your phone',
+  'settings.phoneMessagesHint':
+    'We tell you about new jobs that fit you on the phone number on your account.',
+  'settings.whatsapp': 'WhatsApp',
+  'settings.whatsappHint': 'Get job messages on WhatsApp. Needs internet (a little data).',
+  'settings.sms': 'SMS (text message)',
+  'settings.smsHint':
+    'Get short text messages. Works on any phone, no internet needed. We use SMS when WhatsApp is off or does not work.',
+  'settings.phoneNotChosen':
+    'You have not chosen yet. For now we send to your phone on WhatsApp first, or by SMS if WhatsApp does not work.',
+  'settings.phoneEmailOnly':
+    'Both are off, so we will reach you only by email. If you have no email on your account, we will not send you job messages.',
   'settings.comingSoon': 'Coming soon',
   'settings.security': 'Security',
   'settings.changePassword': 'Change password',

@@ -59,6 +59,11 @@ export interface CandidateState {
   feedback?: Record<string, { vote: string; reason?: string; reason_text?: string }>;
   /** Location nudge in force (with `feedback`): ISO-2 countries. */
   nudge?: string[];
+  /**
+   * GET /me/notifications body; a PUT merges into it (as the matching API
+   * saves it). Default empty.
+   */
+  notifications?: Record<string, unknown>;
   /** GET /me/profile-fields body (saved preferences); default empty. */
   profileFields?: Record<string, unknown>;
   /**
@@ -337,7 +342,15 @@ async function candidateApi(route: Route, s: CandidateState) {
     return portfolioApi(route, s, path, method);
   }
   if (path === '/me/profile-fields') return json(200, s.profileFields ?? {});
-  if (path === '/me/notifications') return json(200, {});
+  if (path === '/me/notifications') {
+    if (method === 'PUT') {
+      const b = (s.posts[path]?.at(-1) ?? {}) as Record<string, unknown>;
+      const chosen = 'whatsapp' in b || !!s.notifications?.channels_chosen;
+      s.notifications = { ...(s.notifications ?? {}), ...b, channels_chosen: chosen };
+      return json(200, { ok: true, ...s.notifications });
+    }
+    return json(200, s.notifications ?? {});
+  }
   if (path.startsWith('/billing/')) return json(200, { items: [] });
   return json(200, {});
 }

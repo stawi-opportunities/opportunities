@@ -7,6 +7,7 @@ import {
 } from '@/api/profile';
 import { Panel } from '@/components/dashboard/Panel';
 import { useToast } from '@/hooks/useToast';
+import { SwitchRow } from '@/components/ui/Switch';
 import type { StringKey } from '@/i18n/strings';
 
 type DigestCadence = 'twice_daily' | 'daily' | 'weekly' | 'off';
@@ -20,6 +21,11 @@ export function SettingsNotifications({ t }: { t: (k: StringKey, fallback?: stri
   const [matchAlerts, setMatchAlerts] = useState(false);
   const [weeklySummary, setWeeklySummary] = useState(true);
   const [marketing, setMarketing] = useState(false);
+  const [whatsapp, setWhatsapp] = useState(true);
+  const [sms, setSms] = useState(true);
+  // A choice is saved only once the seeker has made one (here or before):
+  // saving the email settings must not turn the defaults into a choice.
+  const [channelsChosen, setChannelsChosen] = useState(false);
   const [loaded, setLoaded] = useState(false);
 
   const prefsQuery = useQuery({
@@ -37,6 +43,9 @@ export function SettingsNotifications({ t }: { t: (k: StringKey, fallback?: stri
     setMatchAlerts(!!d.match_alerts);
     setWeeklySummary(!!d.weekly_summary);
     setMarketing(!!d.marketing_emails);
+    setWhatsapp(d.whatsapp ?? true);
+    setSms(d.sms ?? true);
+    setChannelsChosen(!!d.channels_chosen);
     setLoaded(true);
   }, [prefsQuery.data, loaded]);
 
@@ -52,8 +61,18 @@ export function SettingsNotifications({ t }: { t: (k: StringKey, fallback?: stri
       match_alerts: matchAlerts,
       weekly_summary: weeklySummary,
       marketing_emails: marketing,
+      ...(channelsChosen ? { whatsapp, sms } : {}),
     });
-  }, [digest, matchAlerts, weeklySummary, marketing, mutation]);
+  }, [digest, matchAlerts, weeklySummary, marketing, channelsChosen, whatsapp, sms, mutation]);
+
+  const chooseWhatsapp = (on: boolean) => {
+    setWhatsapp(on);
+    setChannelsChosen(true);
+  };
+  const chooseSms = (on: boolean) => {
+    setSms(on);
+    setChannelsChosen(true);
+  };
 
   const DIGEST_OPTIONS: { value: DigestCadence; labelKey: StringKey }[] = [
     { value: 'twice_daily', labelKey: 'settings.twiceDaily' },
@@ -85,53 +104,50 @@ export function SettingsNotifications({ t }: { t: (k: StringKey, fallback?: stri
           </div>
         </fieldset>
 
-        <div className="flex items-center justify-between gap-4">
-          <div>
-            <p className="text-sm font-medium text-main">{t('settings.matchAlerts')}</p>
-            <p className="text-xs text-secondary">{t('settings.matchAlertsHint')}</p>
-          </div>
-          <label className="relative inline-flex cursor-pointer items-center">
-            <input
-              type="checkbox"
-              checked={matchAlerts}
-              onChange={(e) => setMatchAlerts(e.target.checked)}
-              className="peer sr-only"
-            />
-            <div className="h-5 w-9 rounded-full bg-surface-hover after:absolute after:left-[2px] after:top-[2px] after:h-4 after:w-4 after:rounded-full after:bg-surface after:transition-all peer-checked:bg-brand peer-checked:after:translate-x-full" />
-          </label>
-        </div>
+        <SwitchRow
+          label={t('settings.matchAlerts')}
+          hint={t('settings.matchAlertsHint')}
+          checked={matchAlerts}
+          onChange={setMatchAlerts}
+        />
+        <SwitchRow
+          label={t('settings.weeklySummary')}
+          hint={t('settings.weeklySummaryHint')}
+          checked={weeklySummary}
+          onChange={setWeeklySummary}
+        />
+        <SwitchRow
+          label={t('settings.marketingEmails')}
+          hint={t('settings.marketingEmailsHint')}
+          checked={marketing}
+          onChange={setMarketing}
+        />
 
-        <div className="flex items-center justify-between gap-4">
-          <div>
-            <p className="text-sm font-medium text-main">{t('settings.weeklySummary')}</p>
-            <p className="text-xs text-secondary">{t('settings.weeklySummaryHint')}</p>
-          </div>
-          <label className="relative inline-flex cursor-pointer items-center">
-            <input
-              type="checkbox"
-              checked={weeklySummary}
-              onChange={(e) => setWeeklySummary(e.target.checked)}
-              className="peer sr-only"
-            />
-            <div className="h-5 w-9 rounded-full bg-surface-hover after:absolute after:left-[2px] after:top-[2px] after:h-4 after:w-4 after:rounded-full after:bg-surface after:transition-all peer-checked:bg-brand peer-checked:after:translate-x-full" />
-          </label>
-        </div>
-
-        <div className="flex items-center justify-between gap-4">
-          <div>
-            <p className="text-sm font-medium text-main">{t('settings.marketingEmails')}</p>
-            <p className="text-xs text-secondary">{t('settings.marketingEmailsHint')}</p>
-          </div>
-          <label className="relative inline-flex cursor-pointer items-center">
-            <input
-              type="checkbox"
-              checked={marketing}
-              onChange={(e) => setMarketing(e.target.checked)}
-              className="peer sr-only"
-            />
-            <div className="h-5 w-9 rounded-full bg-surface-hover after:absolute after:left-[2px] after:top-[2px] after:h-4 after:w-4 after:rounded-full after:bg-surface after:transition-all peer-checked:bg-brand peer-checked:after:translate-x-full" />
-          </label>
-        </div>
+        <fieldset className="space-y-3 rounded-lg border border-muted p-4">
+          <legend className="px-1 text-sm font-semibold text-main">
+            {t('settings.phoneMessages')}
+          </legend>
+          <p className="text-xs text-secondary">{t('settings.phoneMessagesHint')}</p>
+          <SwitchRow
+            label={t('settings.whatsapp')}
+            hint={t('settings.whatsappHint')}
+            checked={whatsapp}
+            onChange={chooseWhatsapp}
+          />
+          <SwitchRow
+            label={t('settings.sms')}
+            hint={t('settings.smsHint')}
+            checked={sms}
+            onChange={chooseSms}
+          />
+          {!channelsChosen ? (
+            <p className="text-xs text-secondary">{t('settings.phoneNotChosen')}</p>
+          ) : !whatsapp && !sms ? (
+            <p role="status" className="rounded-md bg-surface-muted px-3 py-2 text-xs text-main">
+              {t('settings.phoneEmailOnly')}
+            </p>
+          ) : null}
+        </fieldset>
 
         <div className="pt-2">
           <button

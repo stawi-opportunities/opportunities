@@ -305,6 +305,21 @@ func main() {
 		persistStore = matching.NewStore(sqlDB)
 	}
 
+	// Platform clients for files + profile contacts (same OAuth machinery).
+	// ProfileService is the canonical contact store (email / MSISDN).
+	var platClients *services.Clients
+	if cfg.FileServiceURI != "" || cfg.ProfileServiceURI != "" {
+		var platErr error
+		platClients, platErr = services.NewClients(ctx, &cfg, services.ClientConfig{
+			FileURI:    cfg.FileServiceURI,
+			ProfileURI: cfg.ProfileServiceURI,
+			HTTPClient: svc.HTTPClientManager().Client(ctx),
+		})
+		if platErr != nil {
+			log.WithError(platErr).Warn("platform: files/profile client init reported an error")
+		}
+	}
+
 	// Notification client ΓÇö same constructs as service-profile:
 	// connection.NewServiceClient ΓåÆ NotificationServiceClient ΓåÆ Send(template+payload).
 	var notificationCli notificationv1connect.NotificationServiceClient
@@ -313,7 +328,18 @@ func main() {
 		if nErr != nil {
 			log.WithError(nErr).Fatal("notify: notification client")
 		}
-		notificationCli = cli
+		// A seeker's message goes on the phone channels they chose in
+		// Settings (notify.DecideRoute); messages that name their channel or
+		// contact pass through.
+		var profiles notify.ProfileGetter
+		if platClients != nil && platClients.Profile != nil {
+			profiles = platClients.Profile
+		}
+		notificationCli = notify.WithMessageChannels(cli,
+			func(ctx context.Context, profileID string) (notify.ChannelPrefs, error) {
+				return notify.MessageChannels(ctx, sqlDB, profileID)
+			},
+			profiles, notify.TemplateChannels(notify.SyncCatalog(notifyTemplatesFromConfig(&cfg))))
 		if transient, perr := notify.ProbeSender(ctx, cli, notify.RequiredTemplateNamesFor(notifyTemplatesFromConfig(&cfg))...); perr != nil {
 			if !transient {
 				log.WithError(perr).Fatal("notify: sender partition not ready (run the setup Job)")
@@ -692,22 +718,13 @@ func main() {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string][]string{"enabled_kinds": kinds})
 	})
-	// Platform clients for files + profile contacts (same OAuth machinery).
-	// ProfileService is the canonical contact store (email / MSISDN).
+	// Files and profile contacts use the platform clients built above.
 	var cvFiles placement.FileStore = &placement.ArchiveFileStore{Archive: arch}
 	// platformFiles is the files-service store when configured (portfolio
 	// photos use it when matching has no R2 credentials).
 	var platformFiles *placement.FilesServiceStore
 	var contactDir profilecontacts.Directory = profilecontacts.Nil{}
 	if cfg.FileServiceURI != "" || cfg.ProfileServiceURI != "" {
-		platClients, platErr := services.NewClients(ctx, &cfg, services.ClientConfig{
-			FileURI:    cfg.FileServiceURI,
-			ProfileURI: cfg.ProfileServiceURI,
-			HTTPClient: svc.HTTPClientManager().Client(ctx),
-		})
-		if platErr != nil {
-			log.WithError(platErr).Warn("platform: files/profile client init reported an error")
-		}
 		if platClients != nil && platClients.Files != nil {
 			platformFiles = &placement.FilesServiceStore{Client: platClients.Files}
 			cvFiles = platformFiles
