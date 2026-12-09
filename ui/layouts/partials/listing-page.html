@@ -60,11 +60,65 @@
           <span class="skeleton ml-auto h-10 w-32 rounded-full"></span>
         </div>
         <p class="meta mt-5 min-h-[1.5rem]">Loading {{ lower $meta.label }}…</p>
+        {{ if eq $kind "job" }}
         <ul class="list-rows mt-2" aria-hidden="true">
           {{ range seq 8 }}
           <li class="flex gap-4 py-5"><span class="skeleton h-12 w-12 shrink-0 rounded-leaf-sm"></span><span class="flex flex-1 flex-col gap-2.5 pt-1"><span class="skeleton h-4 w-3/5"></span><span class="skeleton h-3.5 w-2/5"></span></span><span class="skeleton hidden h-3.5 w-20 sm:block"></span></li>
           {{ end }}
         </ul>
+        {{ else }}
+        {{- $featured := dict
+          "tender" (slice
+            (dict "mono" "C" "title" "Construction & Civil Works" "org" "Roads, Buildings & Infrastructure" "loc" "Uganda, Kenya, Nigeria, South Africa" "q" "construction")
+            (dict "mono" "I" "title" "IT, Telecoms & Software" "org" "Systems, Hardware & Connectivity" "loc" "East & West Africa" "q" "software")
+            (dict "mono" "M" "title" "Medical & Lab Supplies" "org" "Hospital Equipment & Pharmaceuticals" "loc" "Uganda, Kenya, Tanzania" "q" "medical")
+            (dict "mono" "A" "title" "Consultancy & Advisory" "org" "Audits, Research & Evaluations" "loc" "Africa & Remote" "q" "consultancy")
+            (dict "mono" "L" "title" "Logistics, Fleet & Fuel" "org" "Transport, Vehicles & Warehousing" "loc" "Uganda, Kenya, Nigeria" "q" "transport")
+            (dict "mono" "S" "title" "Office & General Supplies" "org" "Stationery, Furniture & Printing" "loc" "Kampala, Nairobi, Lagos, Accra" "q" "supplies")
+          )
+          "scholarship" (slice
+            (dict "mono" "U" "title" "Undergraduate Scholarships" "org" "University Tuition & Bursaries" "loc" "Africa & International" "q" "undergraduate")
+            (dict "mono" "M" "title" "Masters & Postgraduate" "org" "Fully Funded & Partial Fellowships" "loc" "UK, Europe, US & Africa" "q" "masters")
+            (dict "mono" "P" "title" "PhD & Research Fellowships" "org" "Doctoral & Academic Grants" "loc" "Global & Regional" "q" "phd")
+            (dict "mono" "S" "title" "STEM, Tech & Engineering" "org" "Science, Computing & Innovation" "loc" "Africa & Global" "q" "engineering")
+            (dict "mono" "H" "title" "Health, Medicine & Nursing" "org" "Clinical & Public Health Training" "loc" "East & Southern Africa" "q" "health")
+            (dict "mono" "W" "title" "Women in Leadership & Business" "org" "MBA, Executive & Leadership Awards" "loc" "Pan-African & Global" "q" "leadership")
+          )
+          "funding" (slice
+            (dict "mono" "G" "title" "SME & Startup Grants" "org" "Non-Dilutive Seed & Growth Funding" "loc" "Uganda, Kenya, Nigeria, Ghana" "q" "grant")
+            (dict "mono" "A" "title" "Agriculture & Agribusiness" "org" "Climate-Smart & Value Chain Funds" "loc" "East & West Africa" "q" "agriculture")
+            (dict "mono" "C" "title" "Climate, Green & Clean Energy" "org" "Solar, Sustainability & Conservation" "loc" "Pan-African" "q" "climate")
+            (dict "mono" "N" "title" "NGO & Community Development" "org" "Social Impact & Civil Society Grants" "loc" "Uganda, Kenya, Tanzania, Nigeria" "q" "community")
+            (dict "mono" "T" "title" "Tech, AI & Digital Innovation" "org" "Accelerators & Venture Challenges" "loc" "Africa & Remote" "q" "innovation")
+            (dict "mono" "W" "title" "Women & Youth Enterprise" "org" "Inclusive Business & Micro-Grants" "loc" "Sub-Saharan Africa" "q" "women")
+          )
+          "deal" (slice
+            (dict "mono" "T" "title" "Software & Cloud Credits" "org" "SaaS Discounts & Startup Perks" "loc" "Online · Africa" "q" "software")
+            (dict "mono" "L" "title" "Training & Certification Deals" "org" "Discounted Courses & Bootcamps" "loc" "Online & Local" "q" "training")
+            (dict "mono" "B" "title" "Business & Workspace Tools" "org" "Accounting, Legal & Coworking Offers" "loc" "Kampala, Nairobi, Lagos" "q" "business")
+            (dict "mono" "E" "title" "Electronics & Work Gear" "org" "Laptops, Phones & Office Equipment" "loc" "Uganda, Kenya, Nigeria" "q" "laptop")
+          )
+        -}}
+        {{- with index $featured $kind }}
+        <ul class="mt-2 [&>li:last-child]:border-b [&>li]:border-t [&>li]:border-b-0">
+          {{- range . }}
+          <li class="border-b border-muted last:border-b-0">
+            <a href="?q={{ .q }}" class="group grid grid-cols-[3rem_minmax(0,1fr)] items-start gap-x-4 gap-y-1 rounded-lg py-5 outline-offset-[-3px] sm:grid-cols-[3rem_minmax(0,1fr)_auto]">
+              <span class="grid h-12 w-12 shrink-0 place-items-center rounded-leaf-sm bg-surface-muted text-lg font-bold text-brand-ink" aria-hidden="true">{{ .mono }}</span>
+              <span class="min-w-0">
+                <span class="block break-words text-[1.0625rem] font-semibold leading-snug text-main [overflow-wrap:anywhere] group-hover:text-brand-ink group-hover:underline group-hover:underline-offset-[3px] sm:text-lg">{{ .title }}</span>
+                <span class="mt-0.5 block break-words text-sm text-secondary [overflow-wrap:anywhere]">{{ .org }}</span>
+              </span>
+              <span class="col-start-2 flex flex-wrap gap-x-3 text-sm text-secondary sm:col-start-3 sm:block sm:text-right">
+                <span class="block font-semibold text-main sm:whitespace-nowrap">{{ .loc }}</span>
+                <span class="block sm:whitespace-nowrap">Explore</span>
+              </span>
+            </a>
+          </li>
+          {{- end }}
+        </ul>
+        {{- end }}
+        {{ end }}
       </div>
     </div>
   </div>

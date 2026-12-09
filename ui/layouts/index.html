@@ -1,4 +1,4 @@
-﻿{{ define "main" }}
+{{ define "main" }}
 {{- $brand := hugo.Data.brand -}}
 {{/* Signed-in visitors go straight to their shortlist. */}}
 <div id="mount-home-redirect"></div>
@@ -125,6 +125,24 @@
   </ul>
 </section>
 
+<section class="container-page pb-14 sm:pb-20" aria-labelledby="guides-h">
+  <div class="flex flex-wrap items-end justify-between gap-4">
+    <div>
+      <h2 id="guides-h" class="text-4xl"><span class="tone-light">Job &amp; career</span> guides.</h2>
+      <p class="mt-2 text-secondary">Practical steps to pass CV screening, spot fake job adverts, and win more interviews.</p>
+    </div>
+    <a href="/guides/" class="link">Browse all guides</a>
+  </div>
+  <ul class="mt-8 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+    {{ partial "tile-link.html" (dict "href" "/guides/ats-friendly-cv/" "title" "Write an ATS-friendly CV" "sub" "Formatting and keywords that pass screening software.") }}
+    {{ partial "tile-link.html" (dict "href" "/guides/fake-job-scams/" "title" "Spot a fake job advert" "sub" "Red flags and checks before sharing personal details.") }}
+    {{ range first 2 (where site.RegularPages "Section" "guides") }}
+      {{ if and (ne .RelPermalink "/guides/ats-friendly-cv/") (ne .RelPermalink "/guides/fake-job-scams/") }}
+        {{ partial "tile-link.html" (dict "href" .RelPermalink "title" .Title "sub" (.Description | default .Summary | plainify | truncate 90)) }}
+      {{ end }}
+    {{ end }}
+  </ul>
+</section>
 <section class="block-inset block-forest" aria-labelledby="hire-h">
   <div class="container-page flex flex-col items-start justify-between gap-6 py-12 sm:py-16 md:flex-row md:items-center">
     <div>

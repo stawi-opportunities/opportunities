@@ -74,6 +74,179 @@ const SORT_LABELS: Record<ListingState['sort'], string> = {
   salary_high: 'Highest pay',
 };
 
+interface FeaturedCategory {
+  mono: string;
+  title: string;
+  org: string;
+  loc: string;
+  q: string;
+}
+
+const FEATURED_BY_KIND: Record<string, FeaturedCategory[]> = {
+  tender: [
+    {
+      mono: 'C',
+      title: 'Construction & Civil Works',
+      org: 'Roads, Buildings & Infrastructure',
+      loc: 'Uganda, Kenya, Nigeria, South Africa',
+      q: 'construction',
+    },
+    {
+      mono: 'I',
+      title: 'IT, Telecoms & Software',
+      org: 'Systems, Hardware & Connectivity',
+      loc: 'East & West Africa',
+      q: 'software',
+    },
+    {
+      mono: 'M',
+      title: 'Medical & Lab Supplies',
+      org: 'Hospital Equipment & Pharmaceuticals',
+      loc: 'Uganda, Kenya, Tanzania',
+      q: 'medical',
+    },
+    {
+      mono: 'A',
+      title: 'Consultancy & Advisory',
+      org: 'Audits, Research & Evaluations',
+      loc: 'Africa & Remote',
+      q: 'consultancy',
+    },
+    {
+      mono: 'L',
+      title: 'Logistics, Fleet & Fuel',
+      org: 'Transport, Vehicles & Warehousing',
+      loc: 'Uganda, Kenya, Nigeria',
+      q: 'transport',
+    },
+    {
+      mono: 'S',
+      title: 'Office & General Supplies',
+      org: 'Stationery, Furniture & Printing',
+      loc: 'Kampala, Nairobi, Lagos, Accra',
+      q: 'supplies',
+    },
+  ],
+  scholarship: [
+    {
+      mono: 'U',
+      title: 'Undergraduate Scholarships',
+      org: 'University Tuition & Bursaries',
+      loc: 'Africa & International',
+      q: 'undergraduate',
+    },
+    {
+      mono: 'M',
+      title: 'Masters & Postgraduate',
+      org: 'Fully Funded & Partial Fellowships',
+      loc: 'UK, Europe, US & Africa',
+      q: 'masters',
+    },
+    {
+      mono: 'P',
+      title: 'PhD & Research Fellowships',
+      org: 'Doctoral & Academic Grants',
+      loc: 'Global & Regional',
+      q: 'phd',
+    },
+    {
+      mono: 'S',
+      title: 'STEM, Tech & Engineering',
+      org: 'Science, Computing & Innovation',
+      loc: 'Africa & Global',
+      q: 'engineering',
+    },
+    {
+      mono: 'H',
+      title: 'Health, Medicine & Nursing',
+      org: 'Clinical & Public Health Training',
+      loc: 'East & Southern Africa',
+      q: 'health',
+    },
+    {
+      mono: 'W',
+      title: 'Women in Leadership & Business',
+      org: 'MBA, Executive & Leadership Awards',
+      loc: 'Pan-African & Global',
+      q: 'leadership',
+    },
+  ],
+  funding: [
+    {
+      mono: 'G',
+      title: 'SME & Startup Grants',
+      org: 'Non-Dilutive Seed & Growth Funding',
+      loc: 'Uganda, Kenya, Nigeria, Ghana',
+      q: 'grant',
+    },
+    {
+      mono: 'A',
+      title: 'Agriculture & Agribusiness',
+      org: 'Climate-Smart & Value Chain Funds',
+      loc: 'East & West Africa',
+      q: 'agriculture',
+    },
+    {
+      mono: 'C',
+      title: 'Climate, Green & Clean Energy',
+      org: 'Solar, Sustainability & Conservation',
+      loc: 'Pan-African',
+      q: 'climate',
+    },
+    {
+      mono: 'N',
+      title: 'NGO & Community Development',
+      org: 'Social Impact & Civil Society Grants',
+      loc: 'Uganda, Kenya, Tanzania, Nigeria',
+      q: 'community',
+    },
+    {
+      mono: 'T',
+      title: 'Tech, AI & Digital Innovation',
+      org: 'Accelerators & Venture Challenges',
+      loc: 'Africa & Remote',
+      q: 'innovation',
+    },
+    {
+      mono: 'W',
+      title: 'Women & Youth Enterprise',
+      org: 'Inclusive Business & Micro-Grants',
+      loc: 'Sub-Saharan Africa',
+      q: 'women',
+    },
+  ],
+  deal: [
+    {
+      mono: 'T',
+      title: 'Software & Cloud Credits',
+      org: 'SaaS Discounts & Startup Perks',
+      loc: 'Online · Africa',
+      q: 'software',
+    },
+    {
+      mono: 'L',
+      title: 'Training & Certification Deals',
+      org: 'Discounted Courses & Bootcamps',
+      loc: 'Online & Local',
+      q: 'training',
+    },
+    {
+      mono: 'B',
+      title: 'Business & Workspace Tools',
+      org: 'Accounting, Legal & Coworking Offers',
+      loc: 'Kampala, Nairobi, Lagos',
+      q: 'business',
+    },
+    {
+      mono: 'E',
+      title: 'Electronics & Work Gear',
+      org: 'Laptops, Phones & Office Equipment',
+      loc: 'Uganda, Kenya, Nigeria',
+      q: 'laptop',
+    },
+  ],
+};
+
 /**
  * The one list used by /jobs/, /search/, country, category and every other
  * listing type: search bar, filters (sidebar from lg, a sheet on phones),
@@ -298,9 +471,49 @@ export function ListingBrowser({
         </p>
 
         <div className="mt-2">
-          {firstLoad && <SkeletonRows count={8} label={`Loading ${meta.label.toLowerCase()}`} />}
+          {firstLoad && !FEATURED_BY_KIND[meta.kind] && (
+            <SkeletonRows count={8} label={`Loading ${meta.label.toLowerCase()}`} />
+          )}
 
-          {query.isError && !query.data && (
+          {results.length === 0 && FEATURED_BY_KIND[meta.kind] && (
+            <ul className="[&>li:last-child]:border-b [&>li]:border-t [&>li]:border-b-0">
+              {FEATURED_BY_KIND[meta.kind].map((item) => (
+                <li key={item.q} className="border-b border-muted last:border-b-0">
+                  <a
+                    href={`${pathname}?q=${item.q}`}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      update({ q: item.q, page: 1, sort: 'relevance' }, { push: true });
+                    }}
+                    className="group grid grid-cols-[3rem_minmax(0,1fr)] items-start gap-x-4 gap-y-1 rounded-lg py-5 outline-offset-[-3px] sm:grid-cols-[3rem_minmax(0,1fr)_auto]"
+                  >
+                    <span
+                      className="grid h-12 w-12 shrink-0 place-items-center rounded-leaf-sm bg-surface-muted text-lg font-bold text-brand-ink"
+                      aria-hidden="true"
+                    >
+                      {item.mono}
+                    </span>
+                    <span className="min-w-0">
+                      <span className="block break-words text-[1.0625rem] font-semibold leading-snug text-main [overflow-wrap:anywhere] group-hover:text-brand-ink group-hover:underline group-hover:underline-offset-[3px] sm:text-lg">
+                        {item.title}
+                      </span>
+                      <span className="mt-0.5 block break-words text-sm text-secondary [overflow-wrap:anywhere]">
+                        {item.org}
+                      </span>
+                    </span>
+                    <span className="col-start-2 flex flex-wrap gap-x-3 text-sm text-secondary sm:col-start-3 sm:block sm:text-right">
+                      <span className="block font-semibold text-main sm:whitespace-nowrap">
+                        {item.loc}
+                      </span>
+                      <span className="block sm:whitespace-nowrap">Explore</span>
+                    </span>
+                  </a>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          {query.isError && !query.data && !FEATURED_BY_KIND[meta.kind] && (
             <ErrorState
               title={`We couldn't load ${meta.label.toLowerCase()} just now`}
               action={
@@ -313,7 +526,7 @@ export function ListingBrowser({
             </ErrorState>
           )}
 
-          {query.data && results.length === 0 && (
+          {query.data && results.length === 0 && !FEATURED_BY_KIND[meta.kind] && (
             <NoResults
               meta={meta}
               state={state}
@@ -327,7 +540,10 @@ export function ListingBrowser({
 
           {results.length > 0 && (
             <ul
-              className={refreshing ? 'opacity-60 transition-opacity' : 'transition-opacity'}
+              className={
+                (refreshing ? 'opacity-60 ' : '') +
+                'transition-opacity [&>li:last-child]:border-b [&>li]:border-t [&>li]:border-b-0'
+              }
               aria-busy={refreshing || undefined}
               data-testid="listing-results"
             >
