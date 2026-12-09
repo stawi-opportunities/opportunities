@@ -206,6 +206,15 @@ export interface NotificationPrefs {
   match_alerts: boolean;
   weekly_summary: boolean;
   marketing_emails: boolean;
+  /**
+   * Messages on your phone. Sent together or not at all: a PUT without them
+   * keeps the seeker's choice. Until `channels_chosen`, GET reports what
+   * happens today (WhatsApp first, SMS when WhatsApp does not work).
+   */
+  whatsapp?: boolean;
+  sms?: boolean;
+  /** Read-only: the seeker has set the phone channels in Settings. */
+  channels_chosen?: boolean;
 }
 
 /**
@@ -290,7 +299,9 @@ export async function fetchNotificationPrefs(): Promise<NotificationPrefs> {
 /**
  * PUT notifications — digest schedule (gateway /matching/… first).
  */
-export async function updateNotificationPrefs(prefs: NotificationPrefs): Promise<{ ok: boolean }> {
+export async function updateNotificationPrefs(
+  prefs: NotificationPrefs
+): Promise<{ ok: boolean } & Partial<NotificationPrefs>> {
   let lastErr: unknown;
   for (const path of NOTIFICATION_PATHS) {
     try {

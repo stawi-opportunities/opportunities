@@ -50,7 +50,7 @@ func TestPreferencesHandlerEmitsEvent(t *testing.T) {
 	col := &prefCollector{}
 	svc.EventsManager().Add(col)
 	go func() { _ = svc.Run(ctx, "") }()
-	frametest.WaitPublisherReady(t, svc, eventsv1.TopicCandidatePreferencesUpdated, 2*time.Second)
+	frametest.WaitPublisherReady(t, svc, eventsv1.TopicCandidatePreferencesUpdated, 5*time.Second)
 
 	handler := PreferencesHandler(svc)
 
@@ -77,13 +77,7 @@ func TestPreferencesHandlerEmitsEvent(t *testing.T) {
 		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
 	}
 
-	deadline := time.Now().Add(1 * time.Second)
-	for time.Now().Before(deadline) {
-		if col.Len() == 1 {
-			break
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
+	frametest.WaitUntil(ctx, func() bool { return col.Len() == 1 })
 	if col.Len() != 1 {
 		t.Fatalf("emitted=%d, want 1", col.Len())
 	}

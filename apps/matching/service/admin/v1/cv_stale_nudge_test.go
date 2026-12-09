@@ -70,13 +70,7 @@ func TestCVStaleNudgeHandlerEmitsOneEventPerStaleCandidate(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
 	}
-	deadline := time.Now().Add(1 * time.Second)
-	for time.Now().Before(deadline) {
-		if col.Len() == 2 {
-			break
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
+	frametest.WaitUntil(ctx, func() bool { return col.Len() == 2 })
 	if col.Len() != 2 {
 		t.Fatalf("emitted=%d, want 2", col.Len())
 	}
