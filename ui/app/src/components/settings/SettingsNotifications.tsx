@@ -1,5 +1,5 @@
 import { useState, useCallback, useEffect } from 'react';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   fetchNotificationPrefs,
   updateNotificationPrefs,
@@ -7,6 +7,7 @@ import {
 } from '@/api/profile';
 import { Panel } from '@/components/dashboard/Panel';
 import { useToast } from '@/hooks/useToast';
+import { SwitchRow } from '@/components/ui/Switch';
 import type { StringKey } from '@/i18n/strings';
 
 type DigestCadence = 'twice_daily' | 'daily' | 'weekly' | 'off';
@@ -15,11 +16,17 @@ const DIGEST_VALUES: DigestCadence[] = ['twice_daily', 'daily', 'weekly', 'off']
 
 export function SettingsNotifications({ t }: { t: (k: StringKey, fallback?: string) => string }) {
   const { push } = useToast();
+  const queryClient = useQueryClient();
 
   const [digest, setDigest] = useState<DigestCadence>('weekly');
   const [matchAlerts, setMatchAlerts] = useState(false);
   const [weeklySummary, setWeeklySummary] = useState(true);
   const [marketing, setMarketing] = useState(false);
+  const [whatsapp, setWhatsapp] = useState(true);
+  const [sms, setSms] = useState(true);
+  // A choice is saved only once the seeker has made one (here or before):
+  // saving the email settings must not turn the defaults into a choice.
+  const [channelsChosen, setChannelsChosen] = useState(false);
   const [loaded, setLoaded] = useState(false);
 
   const prefsQuery = useQuery({
@@ -37,12 +44,27 @@ export function SettingsNotifications({ t }: { t: (k: StringKey, fallback?: stri
     setMatchAlerts(!!d.match_alerts);
     setWeeklySummary(!!d.weekly_summary);
     setMarketing(!!d.marketing_emails);
+    setWhatsapp(d.whatsapp ?? true);
+    setSms(d.sms ?? true);
+    setChannelsChosen(!!d.channels_chosen);
     setLoaded(true);
   }, [prefsQuery.data, loaded]);
 
   const mutation = useMutation({
     mutationFn: (prefs: NotificationPrefs) => updateNotificationPrefs(prefs),
-    onSuccess: () => push(t('settings.notificationsSaved'), 'success'),
+    onSuccess: (saved, sent) => {
+      // The server's answer is the truth (it reports the channel choice
+      // even when this save did not send one); keep the cache in step so
+      // coming back to the tab shows it.
+      const fields: Partial<NotificationPrefs> & { ok?: boolean } = { ...saved };
+      delete fields.ok;
+      const next: NotificationPrefs = { ...sent, ...fields };
+      queryClient.setQueryData(['me', 'notifications'], next);
+      if (typeof next.whatsapp === 'boolean') setWhatsapp(next.whatsapp);
+      if (typeof next.sms === 'boolean') setSms(next.sms);
+      if (typeof next.channels_chosen === 'boolean') setChannelsChosen(next.channels_chosen);
+      push(t('settings.notificationsSaved'), 'success');
+    },
     onError: () => push(t('settings.notificationsFailed'), 'error'),
   });
 
@@ -52,8 +74,18 @@ export function SettingsNotifications({ t }: { t: (k: StringKey, fallback?: stri
       match_alerts: matchAlerts,
       weekly_summary: weeklySummary,
       marketing_emails: marketing,
+      ...(channelsChosen ? { whatsapp, sms } : {}),
     });
-  }, [digest, matchAlerts, weeklySummary, marketing, mutation]);
+  }, [digest, matchAlerts, weeklySummary, marketing, channelsChosen, whatsapp, sms, mutation]);
+
+  const chooseWhatsapp = (on: boolean) => {
+    setWhatsapp(on);
+    setChannelsChosen(true);
+  };
+  const chooseSms = (on: boolean) => {
+    setSms(on);
+    setChannelsChosen(true);
+  };
 
   const DIGEST_OPTIONS: { value: DigestCadence; labelKey: StringKey }[] = [
     { value: 'twice_daily', labelKey: 'settings.twiceDaily' },
@@ -85,59 +117,61 @@ export function SettingsNotifications({ t }: { t: (k: StringKey, fallback?: stri
           </div>
         </fieldset>
 
-        <div className="flex items-center justify-between gap-4">
-          <div>
-            <p className="text-sm font-medium text-main">{t('settings.matchAlerts')}</p>
-            <p className="text-xs text-secondary">{t('settings.matchAlertsHint')}</p>
-          </div>
-          <label className="relative inline-flex cursor-pointer items-center">
-            <input
-              type="checkbox"
-              checked={matchAlerts}
-              onChange={(e) => setMatchAlerts(e.target.checked)}
-              className="peer sr-only"
-            />
-            <div className="h-5 w-9 rounded-full bg-surface-hover after:absolute after:left-[2px] after:top-[2px] after:h-4 after:w-4 after:rounded-full after:bg-surface after:transition-all peer-checked:bg-brand peer-checked:after:translate-x-full" />
-          </label>
-        </div>
+        <SwitchRow
+          label={t('settings.matchAlerts')}
+          hint={t('settings.matchAlertsHint')}
+          checked={matchAlerts}
+          onChange={setMatchAlerts}
+        />
+        <SwitchRow
+          label={t('settings.weeklySummary')}
+          hint={t('settings.weeklySummaryHint')}
+          checked={weeklySummary}
+          onChange={setWeeklySummary}
+        />
+        <SwitchRow
+          label={t('settings.marketingEmails')}
+          hint={t('settings.marketingEmailsHint')}
+          checked={marketing}
+          onChange={setMarketing}
+        />
 
-        <div className="flex items-center justify-between gap-4">
-          <div>
-            <p className="text-sm font-medium text-main">{t('settings.weeklySummary')}</p>
-            <p className="text-xs text-secondary">{t('settings.weeklySummaryHint')}</p>
+        <fieldset className="space-y-3 rounded-lg border border-muted p-4">
+          <legend className="px-1 text-sm font-semibold text-main">
+            {t('settings.phoneMessages')}
+          </legend>
+          <p className="text-xs text-secondary">{t('settings.phoneMessagesHint')}</p>
+          <SwitchRow
+            label={t('settings.whatsapp')}
+            hint={t('settings.whatsappHint')}
+            checked={whatsapp}
+            onChange={chooseWhatsapp}
+            disabled={!loaded}
+          />
+          <SwitchRow
+            label={t('settings.sms')}
+            hint={t('settings.smsHint')}
+            checked={sms}
+            onChange={chooseSms}
+            disabled={!loaded}
+          />
+          {!channelsChosen && (
+            <p className="text-xs text-secondary">{t('settings.phoneNotChosen')}</p>
+          )}
+          <div role="status">
+            {channelsChosen && !whatsapp && !sms && (
+              <p className="rounded-md bg-surface-muted px-3 py-2 text-xs text-main">
+                {t('settings.phoneEmailOnly')}
+              </p>
+            )}
           </div>
-          <label className="relative inline-flex cursor-pointer items-center">
-            <input
-              type="checkbox"
-              checked={weeklySummary}
-              onChange={(e) => setWeeklySummary(e.target.checked)}
-              className="peer sr-only"
-            />
-            <div className="h-5 w-9 rounded-full bg-surface-hover after:absolute after:left-[2px] after:top-[2px] after:h-4 after:w-4 after:rounded-full after:bg-surface after:transition-all peer-checked:bg-brand peer-checked:after:translate-x-full" />
-          </label>
-        </div>
-
-        <div className="flex items-center justify-between gap-4">
-          <div>
-            <p className="text-sm font-medium text-main">{t('settings.marketingEmails')}</p>
-            <p className="text-xs text-secondary">{t('settings.marketingEmailsHint')}</p>
-          </div>
-          <label className="relative inline-flex cursor-pointer items-center">
-            <input
-              type="checkbox"
-              checked={marketing}
-              onChange={(e) => setMarketing(e.target.checked)}
-              className="peer sr-only"
-            />
-            <div className="h-5 w-9 rounded-full bg-surface-hover after:absolute after:left-[2px] after:top-[2px] after:h-4 after:w-4 after:rounded-full after:bg-surface after:transition-all peer-checked:bg-brand peer-checked:after:translate-x-full" />
-          </label>
-        </div>
+        </fieldset>
 
         <div className="pt-2">
           <button
             type="button"
             onClick={handleSave}
-            disabled={mutation.isPending || prefsQuery.isLoading}
+            disabled={mutation.isPending || !loaded}
             className="min-h-[44px] rounded-md bg-brand px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-brand-deep disabled:opacity-50"
           >
             {mutation.isPending ? t('common.loading') : t('settings.saveNotifications')}

@@ -211,6 +211,15 @@ export interface NotificationPrefs {
   match_alerts: boolean;
   weekly_summary: boolean;
   marketing_emails: boolean;
+  /**
+   * Messages on your phone. Sent together or not at all: a PUT without them
+   * keeps the seeker's choice. Until `channels_chosen`, GET reports what
+   * happens today (WhatsApp first, SMS when WhatsApp does not work).
+   */
+  whatsapp?: boolean;
+  sms?: boolean;
+  /** Read-only: the seeker has set the phone channels in Settings. */
+  channels_chosen?: boolean;
 }
 
 /**
@@ -295,7 +304,9 @@ export async function fetchNotificationPrefs(): Promise<NotificationPrefs> {
 /**
  * PUT notifications — digest schedule (gateway /matching/… first).
  */
-export async function updateNotificationPrefs(prefs: NotificationPrefs): Promise<{ ok: boolean }> {
+export async function updateNotificationPrefs(
+  prefs: NotificationPrefs
+): Promise<{ ok: boolean } & Partial<NotificationPrefs>> {
   let lastErr: unknown;
   for (const path of NOTIFICATION_PATHS) {
     try {
@@ -330,21 +341,59 @@ export async function changePassword(
 }
 
 /**
- * POST data-export request (matching gateway).
+ * POST /matching/me/export-data — everything Stawi CV holds about the seeker
+ * for job matching, as one JSON document (the caller saves it as a file).
  */
-export async function requestDataExport(): Promise<{ ok: boolean }> {
-  return authRuntime().fetch('/matching/me/export-data', { method: 'POST' });
+export async function exportMyData(): Promise<Record<string, unknown>> {
+  return authRuntime().fetch('/matching/me/export-data', { method: 'POST', timeoutMs: 60_000 });
+}
+
+export interface DeleteAccountResult {
+  deleted: boolean;
+  /** Rows removed per table. */
+  removed?: Record<string, number>;
+  /** What stays, in plain words. */
+  kept?: string[];
 }
 
 /**
- * DELETE account (matching gateway path when available).
+ * DELETE /matching/me — removes everything the seeker owns on the
+ * opportunities side. The sign-in account itself is not touched. Refused
+ * with 409 plan_renews while a monthly plan still renews and 409
+ * payment_pending while a payment is in progress.
  */
-export async function deleteAccount(reason?: string): Promise<{ ok: boolean }> {
-  return authRuntime().fetch('/matching/me', {
-    method: 'DELETE',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ reason }),
-  });
+export async function deleteAccount(): Promise<DeleteAccountResult> {
+  return authRuntime().fetch('/matching/me', { method: 'DELETE', timeoutMs: 60_000 });
+}
+
+/** A problem+json answer read back from an API error. */
+export interface ApiProblem {
+  status?: number;
+  title?: string;
+  detail?: string;
+}
+
+/**
+ * Reads the status and problem+json body @stawi/auth-runtime embeds in the
+ * errors it throws ("API 409: {...}"). Returns {} when there is none.
+ */
+export function apiProblem(err: unknown): ApiProblem {
+  const raw = err instanceof Error ? err.message : typeof err === 'string' ? err : '';
+  const out: ApiProblem = {};
+  const status = /\b([1-5]\d\d)\b/.exec(raw);
+  if (status) out.status = Number(status[1]);
+  const start = raw.indexOf('{');
+  if (start >= 0) {
+    try {
+      const body = JSON.parse(raw.slice(start)) as ApiProblem;
+      if (typeof body.status === 'number') out.status = body.status;
+      if (typeof body.title === 'string') out.title = body.title;
+      if (typeof body.detail === 'string') out.detail = body.detail;
+    } catch {
+      /* not JSON */
+    }
+  }
+  return out;
 }
 
 export type SubscriptionKind = 'subscription' | 'pass' | '';

@@ -71,6 +71,16 @@ const SCREENS: { name: string; next: string; state: () => CandidateState; ready:
     },
   },
   {
+    name: 'settings, Account (delete confirm open)',
+    next: '/dashboard/#settings',
+    state: () => candidateState(),
+    ready: async (p) => {
+      await p.getByRole('tab', { name: 'Account' }).click();
+      await p.getByRole('button', { name: 'Delete my account' }).click();
+      await expect(p.getByRole('region', { name: 'Delete your account?' })).toBeVisible();
+    },
+  },
+  {
     name: 'onboarding step 1',
     next: '/onboarding/',
     state: () => candidateState({ cvPresent: false, draft: { step: 1, fields: {}, messages: [] } }),

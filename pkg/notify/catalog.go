@@ -94,7 +94,8 @@ func whatsAppTemplateLanguages() map[string]any {
 }
 
 // matchesWhatsAppBody is the "whatsapp" body of the match alert templates: the
-// text of MetaTemplateMatches, which is what a WhatsApp recipient reads.
+// text of MetaTemplateMatches, which is what a WhatsApp recipient reads. It is
+// also their "sms" body, for a seeker who chose SMS over WhatsApp.
 const matchesWhatsAppBody = "Hi! You have {{printf \"%.0f\" .count}} new job matches on " + brand.Name + ". See them: {{.dashboard_url}}"
 
 func catalog(cfg Templates) []Definition {
@@ -117,6 +118,7 @@ func catalog(cfg Templates) []Definition {
 </body></html>`,
 				"text":     "New match{{if .title}}: {{.title}}{{end}}{{if .company}} at {{.company}}{{end}}.\nOpen: {{.dashboard_url}}\n",
 				"whatsapp": matchesWhatsAppBody,
+				"sms":      matchesWhatsAppBody,
 			},
 		},
 		{
@@ -141,6 +143,7 @@ func catalog(cfg Templates) []Definition {
 </body></html>`,
 				"text":     "{{range .matches}}- {{.title}}{{if .company}} @ {{.company}}{{end}}\n{{end}}{{if .matches}}Dashboard: {{.dashboard_url}}\n{{end}}{{if .teaser}}{{.teaser}}: {{.upgrade_url}}\n{{end}}",
 				"whatsapp": matchesWhatsAppBody,
+				"sms":      matchesWhatsAppBody,
 			},
 		},
 		{
@@ -169,6 +172,7 @@ func catalog(cfg Templates) []Definition {
 </body></html>`,
 				"text":     "Your top matches ({{if .count}}{{printf \"%.0f\" .count}}{{end}}):\n{{range .matches}}- {{.title}}{{if .company}} @ {{.company}}{{end}}\n{{end}}\nDashboard: {{.dashboard_url}}\n",
 				"whatsapp": matchesWhatsAppBody,
+				"sms":      matchesWhatsAppBody,
 			},
 		},
 		{
