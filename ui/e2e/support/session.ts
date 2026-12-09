@@ -64,6 +64,12 @@ export interface CandidateState {
    * saves it). Default empty.
    */
   notifications?: Record<string, unknown>;
+  /**
+   * GET /me/employer-discovery body; a PUT sets it. Default: not
+   * discoverable. `discoveryFails`: answer the PUT with a 502.
+   */
+  discovery?: { discoverable: boolean; since?: string };
+  discoveryFails?: boolean;
   /** GET /me/profile-fields body (saved preferences); default empty. */
   profileFields?: Record<string, unknown>;
   /**
@@ -340,6 +346,16 @@ async function candidateApi(route: Route, s: CandidateState) {
   }
   if (path === '/me/portfolio' || path.startsWith('/me/portfolio/') || path.startsWith('/portfolio/photos/')) {
     return portfolioApi(route, s, path, method);
+  }
+  if (path === '/me/employer-discovery') {
+    if (method === 'PUT') {
+      if (s.discoveryFails) return json(502, { title: 'could not save the preference' });
+      const b = (s.posts[path]?.at(-1) ?? {}) as { discoverable?: boolean };
+      s.discovery = b.discoverable
+        ? { discoverable: true, since: s.discovery?.since ?? iso(NOW) }
+        : { discoverable: false };
+    }
+    return json(200, s.discovery ?? { discoverable: false });
   }
   if (path === '/me/profile-fields') return json(200, s.profileFields ?? {});
   if (path === '/me/notifications') {

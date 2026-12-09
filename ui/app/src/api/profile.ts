@@ -585,3 +585,26 @@ export function uploadErrorMessage(err: unknown): { text: string; kind: 'error' 
   }
   return { text: 'Could not upload your CV. Please try again.', kind: 'error' };
 }
+
+/** The seeker's opt-in to being found by employers in Stawi CV Hire. */
+export interface EmployerDiscovery {
+  discoverable: boolean;
+  /** When they opted in (only while discoverable). */
+  since?: string;
+}
+
+const EMPLOYER_DISCOVERY_PATH = '/matching/me/employer-discovery';
+
+/** GET /me/employer-discovery. */
+export async function fetchEmployerDiscovery(): Promise<EmployerDiscovery> {
+  return authRuntime().fetch<EmployerDiscovery>(EMPLOYER_DISCOVERY_PATH, { method: 'GET' });
+}
+
+/** PUT /me/employer-discovery: opt in (true) or withdraw (false). */
+export async function updateEmployerDiscovery(discoverable: boolean): Promise<EmployerDiscovery> {
+  return authRuntime().fetch<EmployerDiscovery>(EMPLOYER_DISCOVERY_PATH, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ discoverable }),
+  });
+}
