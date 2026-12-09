@@ -29,7 +29,21 @@ type Definition struct {
 // Catalog returns every opportunities template that must exist in service-notification.
 // Names come from cfg (resolved via Templates helpers) so env overrides stay consistent.
 func Catalog(cfg Templates) []Definition {
-	defs := catalog(cfg)
+	return escapeHTML(catalog(cfg))
+}
+
+// SyncCatalog is every template the setup Job saves in service-notification:
+// the Catalog plus the ATS app's job posting messages (the WhatsApp/SMS
+// post intake replies and the paid posting messages), which the ATS sends
+// but never saves.
+func SyncCatalog(cfg Templates) []Definition {
+	defs := Catalog(cfg)
+	defs = append(defs, escapeHTML(IntakeCatalog(cfg.PostIntakeLink, cfg.PostIntakeHelp))...)
+	return append(defs, escapeHTML(PostingCatalog(cfg.PostIntakePay, cfg.PostExpiring))...)
+}
+
+// escapeHTML escapes the variables of every html body in defs.
+func escapeHTML(defs []Definition) []Definition {
 	for i := range defs {
 		if h, ok := defs[i].Data["html"]; ok {
 			defs[i].Data["html"] = escapeHTMLVars(h)

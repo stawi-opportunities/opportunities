@@ -1,9 +1,12 @@
 package tests
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"strings"
+	"testing"
+	"text/template"
 	"time"
 
 	commonv1 "buf.build/gen/go/antinvestor/common/protocolbuffers/go/common/v1"
@@ -20,26 +23,78 @@ import (
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/handlers"
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/models"
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/repository"
+	"github.com/stawi-opportunities/opportunities/pkg/notify"
 )
 
 const swahiliPost = "KAZI: Mpishi\nMJI: Nakuru\nMSHAHARA: 15,000 kwa mwezi\nKUANZA: sasa\nMAWASILIANO: whatsapp\n" +
 	"MAELEZO: Kupika chakula cha mchana na jioni kwa familia ya watu watano."
 
-// intakeReplies is the intake replies queued for phone, oldest first.
-func (s *PostSuite) intakeReplies(ctx context.Context, deps *Deps, phone string) []business.IntakeReply {
+// intakePayloads is the intake reply payloads queued for phone, oldest
+// first, as the outbox worker reads them.
+func (s *PostSuite) intakePayloads(ctx context.Context, deps *Deps, phone string) []map[string]any {
 	t := s.T()
 	pool := deps.Frame.DatastoreManager().GetPool(ctx, datastore.DefaultPoolName)
 	var rows []models.OutboxMessage
 	require.NoError(t, pool.DB(repository.SystemScope(ctx, "test"), true).
 		Where("kind = ? AND payload_json LIKE ?", models.OutboxKindPostIntakeReply, "%"+phone+"%").
 		Order("created_at, id").Find(&rows).Error)
-	out := make([]business.IntakeReply, 0, len(rows))
+	out := make([]map[string]any, 0, len(rows))
 	for _, r := range rows {
+		var payload map[string]any
+		require.NoError(t, json.Unmarshal([]byte(r.PayloadJSON), &payload))
+		out = append(out, payload)
+	}
+	return out
+}
+
+// intakeReplies is the intake replies queued for phone, oldest first.
+func (s *PostSuite) intakeReplies(ctx context.Context, deps *Deps, phone string) []business.IntakeReply {
+	t := s.T()
+	payloads := s.intakePayloads(ctx, deps, phone)
+	out := make([]business.IntakeReply, 0, len(payloads))
+	for _, p := range payloads {
+		raw, err := json.Marshal(p)
+		require.NoError(t, err)
 		var rep business.IntakeReply
-		require.NoError(t, json.Unmarshal([]byte(r.PayloadJSON), &rep))
+		require.NoError(t, json.Unmarshal(raw, &rep))
 		out = append(out, rep)
 	}
 	return out
+}
+
+// renderSyncedReply renders a queued intake reply payload with the template
+// the setup Job saves for it (notify.SyncCatalog) in the reply's language,
+// on both of its channels. Every variable a template uses must be in the
+// payload (missingkey=error), so the template and the payload cannot drift.
+func renderSyncedReply(t *testing.T, payload map[string]any) string {
+	t.Helper()
+	name := notify.DefaultTemplatePostIntakeLink
+	switch payload["kind"] {
+	case business.IntakeReplyHelp:
+		name = notify.DefaultTemplatePostIntakeHelp
+	case business.IntakeReplyPay:
+		name = notify.DefaultTemplatePostIntakePay
+	}
+	lang, _ := payload["lang"].(string)
+	lang = notify.ResolveLanguage(name, lang)
+	var rendered []string
+	for _, d := range notify.SyncCatalog(notify.Templates{}) {
+		if d.Name != name || d.LanguageCode != lang {
+			continue
+		}
+		for _, channel := range []string{"sms", "whatsapp"} {
+			body, ok := d.Data[channel]
+			require.True(t, ok, "%s/%s has no %s body", name, lang, channel)
+			tpl, err := template.New(name).Option("missingkey=error").Parse(body)
+			require.NoError(t, err)
+			var out bytes.Buffer
+			require.NoError(t, tpl.Execute(&out, payload), "%s/%s/%s", name, lang, channel)
+			rendered = append(rendered, out.String())
+		}
+	}
+	require.Len(t, rendered, 2, "the setup Job saves %s in %s", name, lang)
+	require.Equal(t, rendered[0], rendered[1])
+	return rendered[0]
 }
 
 func inbound(id, from, text string) []byte {
@@ -77,6 +132,9 @@ func (s *PostSuite) TestIntake_MessageToDraftToPost() {
 	require.Equal(t, "Cook", r.Job)
 	require.True(t, strings.HasPrefix(r.Link, "https://stawicv.test/post-job/?draft="))
 	token := tokenOf(r.Link)
+	text := renderSyncedReply(t, s.intakePayloads(ctx, deps, phone)[0])
+	require.Contains(t, text, r.Link, "the synced template carries the confirm link")
+	require.Contains(t, text, "tumepokea kazi yako ya Cook", "answered in Swahili with the job")
 
 	poster, stranger := "poster-"+util.IDString(), "stranger-"+util.IDString()
 	deps.Emails.VerifyPhone(poster, phone)
@@ -131,6 +189,10 @@ func (s *PostSuite) TestIntake_HelpAndLimits() {
 	require.Equal(t, business.IntakeReplyHelp, replies[0].Kind)
 	require.Equal(t, "en", replies[0].Lang)
 	require.Equal(t, []string{"town", "details"}, replies[0].Missing)
+	require.Equal(t, "https://stawicv.test/post-job/", replies[0].PostURL)
+	help := renderSyncedReply(t, s.intakePayloads(ctx, deps, phone)[0])
+	require.Contains(t, help, "JOB: House help")
+	require.Contains(t, help, "Or post at https://stawicv.test/post-job/")
 
 	// A message tagged with another partition (misrouted queue) is dropped.
 	guarded := handlers.IntakeHandler{Service: deps.Svc, Partition: "stawicv-partition"}

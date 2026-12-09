@@ -313,6 +313,14 @@ type CandidatesConfig struct {
 	// MessageTemplateATSApplicantNew is created by this setup Job for the
 	// ATS app's "new applicant" message to a free post's poster.
 	MessageTemplateATSApplicantNew string `env:"MESSAGE_TEMPLATE_ATS_APPLICANT_NEW" envDefault:"template.opportunities.ats.applicant.new"`
+	// MessageTemplatePostIntakeLink / _Help / _Pay and
+	// MessageTemplatePostExpiring are created by this setup Job for the ATS
+	// app's job posting messages (the WhatsApp/SMS post intake replies and
+	// the paid posting messages); keep them equal to the ATS app's values.
+	MessageTemplatePostIntakeLink string `env:"MESSAGE_TEMPLATE_POST_INTAKE_LINK" envDefault:"template.opportunities.post.intake.link"`
+	MessageTemplatePostIntakeHelp string `env:"MESSAGE_TEMPLATE_POST_INTAKE_HELP" envDefault:"template.opportunities.post.intake.help"`
+	MessageTemplatePostIntakePay  string `env:"MESSAGE_TEMPLATE_POST_INTAKE_PAY" envDefault:"template.opportunities.post.intake.pay"`
+	MessageTemplatePostExpiring   string `env:"MESSAGE_TEMPLATE_POST_EXPIRING" envDefault:"template.opportunities.post.expiring"`
 	// BillingWebhookSecret is the HMAC-SHA256 key of the payment completion
 	// webhook: X-Payment-Signature = sha256=hex(HMAC(secret,
 	// "<X-Payment-Timestamp>.<raw body>")), timestamp within 5 minutes.

@@ -1,10 +1,6 @@
 package notify
 
 import (
-	"context"
-	"fmt"
-	"strings"
-
 	"github.com/stawi-opportunities/opportunities/pkg/brand"
 )
 
@@ -12,18 +8,21 @@ import (
 // MESSAGE_TEMPLATE_POST_INTAKE_LINK / _HELP). Each has an English and a
 // Swahili version and an "sms" and a "whatsapp" body (plain text). The
 // replies go out inside the 24-hour window the poster's own message opened,
-// so WhatsApp needs no Meta-approved template for them.
+// so WhatsApp sends the body as text: no Meta-approved template (extra
+// "whatsapp") is named, and the Swahili body is never a Meta template. The
+// matching setup Job saves them (SyncCatalog); the ATS only sends them.
 const (
 	DefaultTemplatePostIntakeLink = "template.opportunities.post.intake.link"
 	DefaultTemplatePostIntakeHelp = "template.opportunities.post.intake.help"
 )
 
-// IntakeCatalog is the post-intake reply templates; siteURL is the site
-// origin ("https://stawicv.com") the help text points to.
-func IntakeCatalog(linkName, helpName, siteURL string) []Definition {
+// IntakeCatalog is the post-intake reply templates. Their variables are the
+// ATS reply payload (business.IntakeReply): job and link for the link
+// reply; missing and post_url (the site's post-a-job page) for the help
+// reply. Links come from the payload, never from the template.
+func IntakeCatalog(linkName, helpName string) []Definition {
 	linkName = OrDefault(linkName, DefaultTemplatePostIntakeLink)
 	helpName = OrDefault(helpName, DefaultTemplatePostIntakeHelp)
-	postURL := strings.TrimRight(siteURL, "/") + "/post-job/"
 	both := func(body string) map[string]string { return map[string]string{"sms": body, "whatsapp": body} }
 	return []Definition{
 		{
@@ -40,38 +39,19 @@ func IntakeCatalog(linkName, helpName, siteURL string) []Definition {
 		},
 		{
 			Name: helpName, LanguageCode: "en",
-			Description: "Post intake: how to write a job post message (variables missing).",
+			Description: "Post intake: how to write a job post message (variables missing, post_url).",
 			Data: both(brand.Name + ": to post a job (your first one is free), send one message like this:\n" +
 				"JOB: House help\nTOWN: Kisumu\nPAY: 12000 a month\nSTART: now\n" +
-				"DETAILS: Cooking and cleaning, two children.\nOr post at " + postURL),
+				"DETAILS: Cooking and cleaning, two children.{{if .post_url}}\nOr post at {{.post_url}}{{end}}"),
 		},
 		{
 			Name: helpName, LanguageCode: "sw",
-			Description: "Post intake: jinsi ya kuandika ujumbe wa kazi (missing).",
+			Description: "Post intake: jinsi ya kuandika ujumbe wa kazi (missing, post_url).",
 			Data: both(brand.Name + ": kutangaza kazi (ya kwanza ni bure), tuma ujumbe mmoja hivi:\n" +
 				"KAZI: Msaidizi wa nyumbani\nMJI: Kisumu\nMSHAHARA: 12000 kwa mwezi\nKUANZA: sasa\n" +
-				"MAELEZO: Kupika na kusafisha, watoto wawili.\nAu tangaza kwenye " + postURL),
+				"MAELEZO: Kupika na kusafisha, watoto wawili.{{if .post_url}}\nAu tangaza kwenye {{.post_url}}{{end}}"),
 		},
 	}
-}
-
-// EnsureDefinitions saves each of defs that service-notification does not
-// have yet (in its language).
-func EnsureDefinitions(ctx context.Context, cli TemplateAdmin, defs []Definition) error {
-	RegisterTemplates(defs)
-	if cli == nil {
-		return fmt.Errorf("notify: ensure templates: notification client is nil")
-	}
-	var failed []string
-	for _, def := range defs {
-		if err := ensureOne(ctx, cli, def, false); err != nil {
-			failed = append(failed, def.Name+"/"+def.LanguageCode)
-		}
-	}
-	if len(failed) > 0 {
-		return fmt.Errorf("notify: failed to ensure %d template(s): %s", len(failed), strings.Join(failed, ", "))
-	}
-	return nil
 }
 
 // MetaTemplateNewApplicant is the Meta utility template telling a free post's

@@ -506,6 +506,8 @@ func (s *PostSuite) TestPaidPost_WhatsAppIntakeGetsPaymentLink() {
 	require.Equal(t, "sw", pay.Lang)
 	require.Equal(t, second.GetPayment().GetRedirectUrl(), pay.Link)
 	require.Equal(t, "Cook", pay.Job)
+	payText := renderSyncedReply(t, s.intakePayloads(ctx, deps, phone)[2])
+	require.Contains(t, payText, pay.Link, "the synced template carries the checkout link")
 
 	// Someone else's draft token sends nothing to that number.
 	other := "other-" + util.IDString()

@@ -20,7 +20,8 @@ const (
 	MetaTemplatePostExpiring = "stawi_post_expiring"
 )
 
-// PostingCatalog is the paid-posting templates the ATS ensures at boot.
+// PostingCatalog is the paid-posting templates the ATS sends; the matching
+// setup Job saves them (SyncCatalog).
 func PostingCatalog(payName, expiringName string) []Definition {
 	payName = OrDefault(payName, DefaultTemplatePostIntakePay)
 	expiringName = OrDefault(expiringName, DefaultTemplatePostExpiring)

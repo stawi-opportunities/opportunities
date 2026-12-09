@@ -1952,7 +1952,8 @@ func ensureNotificationTemplates(ctx context.Context, cfg *candidatesconfig.Cand
 	if err := notify.SyncFromConfig(ctx, cli, tpls); err != nil {
 		log.WithError(err).Fatal("setup: sync notification templates")
 	}
-	log.WithField("templates", notify.RequiredTemplateNames()).
+	log.WithField("templates", notify.RequiredTemplateNamesFor(tpls)).
+		WithField("synced", len(notify.SyncCatalog(tpls))).
 		Info("setup: notification templates synced")
 }
 
@@ -1974,5 +1975,10 @@ func notifyTemplatesFromConfig(cfg *candidatesconfig.CandidatesConfig) notify.Te
 		ATSWorkspaceInvite:    cfg.MessageTemplateATSWorkspaceInvite,
 		ATSInterviewProposed:  cfg.MessageTemplateATSInterviewProposed,
 		ATSApplicantNew:       cfg.MessageTemplateATSApplicantNew,
+
+		PostIntakeLink: cfg.MessageTemplatePostIntakeLink,
+		PostIntakeHelp: cfg.MessageTemplatePostIntakeHelp,
+		PostIntakePay:  cfg.MessageTemplatePostIntakePay,
+		PostExpiring:   cfg.MessageTemplatePostExpiring,
 	}
 }

@@ -25,6 +25,14 @@ type Templates struct {
 	ATSInterviewProposed string
 	// ATSApplicantNew must match MESSAGE_TEMPLATE_ATS_APPLICANT_NEW.
 	ATSApplicantNew string
+	// PostIntakeLink / PostIntakeHelp / PostIntakePay are the replies to a
+	// job post sent by WhatsApp or SMS; they must match the ATS app's
+	// MESSAGE_TEMPLATE_POST_INTAKE_LINK / _HELP / _PAY.
+	PostIntakeLink string
+	PostIntakeHelp string
+	PostIntakePay  string
+	// PostExpiring must match the ATS app's MESSAGE_TEMPLATE_POST_EXPIRING.
+	PostExpiring string
 }
 
 // Ready returns the matches-ready template (every-match alert).

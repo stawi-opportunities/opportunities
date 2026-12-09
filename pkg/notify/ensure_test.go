@@ -154,8 +154,13 @@ func TestSyncAll_SavesEveryTemplateWithoutLookingForExistingOnes(t *testing.T) {
 	t.Parallel()
 	admin := &searchCountingAdmin{}
 	require.NoError(t, notify.SyncAll(context.Background(), admin, notify.Templates{}))
-	require.Len(t, admin.saved, len(notify.RequiredTemplateNames()))
-	require.ElementsMatch(t, notify.RequiredTemplateNames(), admin.saved)
+	want := make([]string, 0, len(notify.SyncCatalog(notify.Templates{})))
+	for _, d := range notify.SyncCatalog(notify.Templates{}) {
+		want = append(want, d.Name)
+	}
+	require.Len(t, want, len(notify.RequiredTemplateNames())+7, "the catalog plus 7 job posting templates (name/language)")
+	require.ElementsMatch(t, want, admin.saved)
+	require.Subset(t, admin.saved, notify.RequiredTemplateNames())
 	require.Zero(t, admin.searches, "sync replaces stored copies; it must not skip existing names")
 }
 

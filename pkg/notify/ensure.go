@@ -24,33 +24,34 @@ type TemplateAdmin interface {
 // service-notification. Idempotent: existing names are left as they are.
 // When cli is nil, returns an error so setup can fail loudly.
 func EnsureAll(ctx context.Context, cli TemplateAdmin, cfg Templates) error {
-	return saveAll(ctx, cli, cfg, false)
+	return saveAll(ctx, cli, Catalog(cfg), false)
 }
 
-// SyncAll saves every catalog template, replacing the stored copy, so a
-// release that changes a template's wording (the product name, say) reaches
+// SyncAll saves every SyncCatalog template (the ATS app's job posting
+// messages included), replacing the stored copy, so a release that changes
+// a template's wording (the product name, say) reaches
 // service-notification. The catalog is the source of truth for these
 // templates; TemplateSave upserts by name and language. The setup Job runs
 // it; runtime only fills gaps (EnsureAll).
 func SyncAll(ctx context.Context, cli TemplateAdmin, cfg Templates) error {
-	return saveAll(ctx, cli, cfg, true)
+	return saveAll(ctx, cli, SyncCatalog(cfg), true)
 }
 
-func saveAll(ctx context.Context, cli TemplateAdmin, cfg Templates, replace bool) error {
+func saveAll(ctx context.Context, cli TemplateAdmin, defs []Definition, replace bool) error {
 	if cli == nil {
 		return fmt.Errorf("notify: ensure templates: notification client is nil")
 	}
 	log := util.Log(ctx)
-	defs := Catalog(cfg)
 	RegisterTemplates(defs)
 	var failed []string
 	for _, def := range defs {
+		lang := OrDefault(strings.TrimSpace(def.LanguageCode), FallbackLanguage)
 		if err := ensureOne(ctx, cli, def, replace); err != nil {
-			log.WithError(err).WithField("template", def.Name).Error("notify: ensure template failed")
-			failed = append(failed, def.Name)
+			log.WithError(err).WithField("template", def.Name).WithField("language", lang).Error("notify: ensure template failed")
+			failed = append(failed, def.Name+"/"+lang)
 			continue
 		}
-		log.WithField("template", def.Name).Info("notify: template ensured")
+		log.WithField("template", def.Name).WithField("language", lang).Info("notify: template ensured")
 	}
 	if len(failed) > 0 {
 		return fmt.Errorf("notify: failed to ensure %d template(s): %s", len(failed), strings.Join(failed, ", "))

@@ -1,12 +1,10 @@
 package notify_test
 
 import (
-	"context"
 	"strings"
 	"testing"
 	"text/template"
 
-	notificationv1 "buf.build/gen/go/antinvestor/notification/protocolbuffers/go/notification/v1"
 	"github.com/stretchr/testify/require"
 
 	"github.com/stawi-opportunities/opportunities/pkg/notify"
@@ -46,28 +44,13 @@ func TestMatchAlertTemplatesNameTheMetaTemplate(t *testing.T) {
 
 // A definition's extra is saved with the description and product.
 func TestEnsureOne_SavesExtra(t *testing.T) {
-	cli := &extraAdmin{}
-	var defs []notify.Definition
-	for _, d := range notify.Catalog(notify.Templates{}) {
-		if d.Name == notify.DefaultTemplateMatchesReady {
-			defs = append(defs, d)
-		}
-	}
-	require.NoError(t, notify.EnsureDefinitions(t.Context(), cli, defs))
-	require.Len(t, cli.saved, 1)
-	extra := cli.saved[0].GetExtra().AsMap()
+	cli := &recordingAdmin{}
+	require.NoError(t, notify.SyncAll(t.Context(), cli, notify.Templates{}))
+	req, ok := cli.saved[notify.DefaultTemplateMatchesReady+"/en"]
+	require.True(t, ok)
+	extra := req.GetExtra().AsMap()
 	require.Equal(t, "opportunities", extra["product"])
 	require.Equal(t, notify.MetaTemplateMatches, extra["whatsapp"].(map[string]any)["name"])
-}
-
-type extraAdmin struct {
-	ensureAdmin
-	saved []*notificationv1.TemplateSaveRequest
-}
-
-func (a *extraAdmin) TemplateSave(ctx context.Context, req *notificationv1.TemplateSaveRequest) (*notificationv1.TemplateSaveResponse, error) {
-	a.saved = append(a.saved, req)
-	return a.ensureAdmin.TemplateSave(ctx, req)
 }
 
 // The new-applicant notice reaches a phone-only poster on WhatsApp outside the 24-hour

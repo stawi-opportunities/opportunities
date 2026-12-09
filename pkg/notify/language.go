@@ -9,7 +9,7 @@ import (
 const FallbackLanguage = "en"
 
 // templateLanguages records, per template name, the languages it is
-// defined in, from the catalogs (Catalog, IntakeCatalog). Seeded with the
+// defined in, from the catalogs (SyncCatalog). Seeded with the
 // default template names; a deploy that renames a template registers its
 // catalog (RegisterTemplates, done by EnsureAll, SyncAll and
 // EnsureDefinitions).
@@ -22,8 +22,7 @@ type languageRegistry struct {
 
 func seededLanguages() *languageRegistry {
 	r := &languageRegistry{byName: map[string]map[string]bool{}}
-	r.add(Catalog(Templates{}))
-	r.add(IntakeCatalog("", "", ""))
+	r.add(SyncCatalog(Templates{}))
 	return r
 }
 

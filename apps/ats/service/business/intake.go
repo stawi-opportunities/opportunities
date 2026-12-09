@@ -59,6 +59,9 @@ type IntakeReply struct {
 	Link      string   `json:"link,omitempty"`
 	Job       string   `json:"job,omitempty"`
 	Missing   []string `json:"missing,omitempty"`
+	// PostURL is the site's post-a-job page, in the help reply
+	// (template variable post_url).
+	PostURL string `json:"post_url,omitempty"`
 }
 
 // HandleInbound turns a job post sent by message into a draft and queues
@@ -133,6 +136,7 @@ func (s *Service) replyHelp(ctx context.Context, msgID, phone, contactID, sender
 	}
 	msg, err := intakeOutbox(IntakeReply{
 		Kind: IntakeReplyHelp, Phone: phone, ContactID: contactID, Channel: channel, Lang: parsed.Draft.Lang, Missing: parsed.Missing,
+		PostURL: PostJobURL(s.SiteBaseURL),
 	}, repository.HelpReplyKeyPrefix(sender)+msgID)
 	if err != nil {
 		return err
@@ -160,9 +164,14 @@ func intakeOutbox(r IntakeReply, key string) (*models.OutboxMessage, error) {
 	}, nil
 }
 
+// PostJobURL is the site's post-a-job page.
+func PostJobURL(siteBaseURL string) string {
+	return strings.TrimRight(siteBaseURL, "/") + "/post-job/"
+}
+
 // DraftURL is the confirm page for a message draft's token.
 func DraftURL(siteBaseURL, token string) string {
-	return strings.TrimRight(siteBaseURL, "/") + "/post-job/?draft=" + token
+	return PostJobURL(siteBaseURL) + "?draft=" + token
 }
 
 // ClaimPostDraft opens a message draft for the signed-in caller: it must be

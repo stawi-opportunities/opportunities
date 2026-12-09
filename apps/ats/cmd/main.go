@@ -157,6 +157,12 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 	if err != nil {
 		return nil, fmt.Errorf("ats: notification client: %w", err)
 	}
+	// The job posting messages are saved in service-notification by the
+	// opportunities-matching setup Job (notify.SyncCatalog), never here.
+	// Recording their languages lets a send ask for Swahili only where the
+	// template has it, renamed templates included.
+	notify.RegisterTemplates(notify.IntakeCatalog(cfg.MessageTemplatePostIntakeLink, cfg.MessageTemplatePostIntakeHelp))
+	notify.RegisterTemplates(notify.PostingCatalog(cfg.MessageTemplatePostIntakePay, cfg.MessageTemplatePostExpiring))
 	if notifyClient != nil {
 		// Fail at boot, not on every email, when the sender partition
 		// refuses this service or lacks the template.
@@ -302,13 +308,7 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 
 	if drafts != nil {
 		intakeOpts = append(intakeOpts, frame.WithRegisterSubscriber(handlers.IntakeQueue, intakeURL, handlers.IntakeHandler{Service: biz, Partition: cfg.PostsIntakePartitionID}))
-		if notifyClient != nil {
-			// The replies' templates (English and Swahili, SMS and WhatsApp).
-			if err := notify.EnsureDefinitions(ctx, notifyClient, notify.IntakeCatalog(
-				cfg.MessageTemplatePostIntakeLink, cfg.MessageTemplatePostIntakeHelp, cfg.PublicSiteURL)); err != nil {
-				log.WithError(err).Warn("ats: post intake reply templates not ensured; replies wait in the outbox")
-			}
-		} else {
+		if notifyClient == nil {
 			log.Warn("ats: post intake on without NOTIFICATION_SERVICE_URI: replies wait in the outbox")
 		}
 		log.Info("ats: job posts by WhatsApp/SMS enabled")
@@ -428,12 +428,6 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 			}
 		}
 	}}
-	if postLedger != nil && notifyClient != nil {
-		if err := notify.EnsureDefinitions(ctx, notifyClient, notify.PostingCatalog(
-			cfg.MessageTemplatePostIntakePay, cfg.MessageTemplatePostExpiring)); err != nil {
-			log.WithError(err).Warn("ats: paid posting templates not ensured; those messages wait in the outbox")
-		}
-	}
 
 	allowDev := !cfg.AuthRequireJWT
 	var authenticator security.Authenticator
