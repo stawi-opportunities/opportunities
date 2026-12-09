@@ -59,6 +59,11 @@ export interface CandidateState {
   feedback?: Record<string, { vote: string; reason?: string; reason_text?: string }>;
   /** Location nudge in force (with `feedback`): ISO-2 countries. */
   nudge?: string[];
+  /**
+   * GET /me/notifications body; a PUT merges into it (as the matching API
+   * saves it). Default empty.
+   */
+  notifications?: Record<string, unknown>;
   /** GET /me/profile-fields body (saved preferences); default empty. */
   profileFields?: Record<string, unknown>;
   /**
@@ -81,6 +86,10 @@ export interface CandidateState {
   applied?: unknown[];
   /** Answer PUT /me/applications/{id}/stage with this status instead. */
   stageError?: number;
+  /** Make DELETE /me fail with this status and problem body. */
+  deleteError?: { status: number; body: Record<string, unknown> };
+  /** Set once DELETE /me succeeded. */
+  deleted?: boolean;
 }
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -372,8 +381,39 @@ async function candidateApi(route: Route, s: CandidateState) {
       updated: app.stage !== before.stage || app.channel !== before.channel,
     });
   }
+  if (path === '/me' && method === 'DELETE') {
+    if (s.deleteError) {
+      return route.fulfill({
+        status: s.deleteError.status,
+        headers: { ...cors(), 'content-type': 'application/problem+json' },
+        body: JSON.stringify(s.deleteError.body),
+      });
+    }
+    s.deleted = true;
+    return json(200, { deleted: true, removed: { candidate_profiles: 1 }, kept: [] });
+  }
+  if (path === '/me/export-data' && method === 'POST') {
+    return route.fulfill({
+      status: 200,
+      headers: { ...cors(), 'content-disposition': 'attachment; filename="stawi-cv-my-data-2026-12-09.json"' },
+      json: {
+        exported_at: '2026-12-09T10:00:00Z',
+        profile: { name: 'Amina W', current_title: 'Registered nurse' },
+        saved_jobs: [{ opportunity_id: 'opp-1', title: 'Night nurse' }],
+        portfolio: s.portfolio ?? null,
+      },
+    });
+  }
   if (path === '/me/profile-fields') return json(200, s.profileFields ?? {});
-  if (path === '/me/notifications') return json(200, {});
+  if (path === '/me/notifications') {
+    if (method === 'PUT') {
+      const b = (s.posts[path]?.at(-1) ?? {}) as Record<string, unknown>;
+      const chosen = 'whatsapp' in b || !!s.notifications?.channels_chosen;
+      s.notifications = { ...(s.notifications ?? {}), ...b, channels_chosen: chosen };
+      return json(200, { ok: true, ...s.notifications });
+    }
+    return json(200, s.notifications ?? {});
+  }
   if (path.startsWith('/billing/')) return json(200, { items: [] });
   return json(200, {});
 }
@@ -421,6 +461,10 @@ export async function routeSession(page: Page, state: CandidateState) {
         back.searchParams.set('code', 'code-fixture');
         back.searchParams.set('state', url.searchParams.get('state')!);
         return route.fulfill({ status: 302, headers: { location: back.toString() } });
+      }
+      if (url.pathname === '/oauth2/sessions/logout') {
+        const back = url.searchParams.get('post_logout_redirect_uri') ?? '/';
+        return route.fulfill({ status: 302, headers: { location: back } });
       }
       if (url.pathname === '/oauth2/token') {
         return route.fulfill({ status: 200, headers: cors(), json: tokens() });

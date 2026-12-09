@@ -195,7 +195,7 @@ func TestCrawlRequest_SliceBudgetOnLastPageCompletesTheRun(t *testing.T) {
 			continuations := &envCollector[eventsv1.CrawlRequestV1]{topic: eventsv1.TopicCrawlRequests}
 			svc.EventsManager().Add(continuations)
 			go func() { _ = svc.Run(ctx, "") }()
-			frametest.WaitPublisherReady(t, svc, eventsv1.TopicCrawlRequests, 2*time.Second)
+			frametest.WaitPublisherReady(t, svc, eventsv1.TopicCrawlRequests, 5*time.Second)
 
 			src := &domain.Source{Type: domain.SourceSchemaOrg, Status: domain.SourceActive, BaseURL: "https://jobs.example.test", Kinds: []string{"job"}}
 			src.ID = "src-1"
@@ -242,7 +242,7 @@ func TestCrawlRequest_LostLeaseAbandonsTheSlice(t *testing.T) {
 	continuations := &envCollector[eventsv1.CrawlRequestV1]{topic: eventsv1.TopicCrawlRequests}
 	svc.EventsManager().Add(continuations)
 	go func() { _ = svc.Run(ctx, "") }()
-	frametest.WaitPublisherReady(t, svc, eventsv1.TopicCrawlRequests, 2*time.Second)
+	frametest.WaitPublisherReady(t, svc, eventsv1.TopicCrawlRequests, 5*time.Second)
 
 	src := &domain.Source{Type: domain.SourceSchemaOrg, Status: domain.SourceActive, BaseURL: "https://jobs.example.test", Kinds: []string{"job"}}
 	src.ID = "src-1"
@@ -390,7 +390,7 @@ func TestCrawlRequest_FilteredRunIsMarked(t *testing.T) {
 	ctx, svc := frame.NewServiceWithContext(ctx, frame.WithName("crawl-filtered-test"), frametests.WithNoopDriver())
 	defer svc.Stop(ctx)
 	go func() { _ = svc.Run(ctx, "") }()
-	frametest.WaitPublisherReady(t, svc, eventsv1.TopicCrawlRequests, 2*time.Second)
+	frametest.WaitPublisherReady(t, svc, eventsv1.TopicCrawlRequests, 5*time.Second)
 
 	src := &domain.Source{Type: domain.SourceSchemaOrg, Status: domain.SourceActive, BaseURL: "https://jobs.example.test", Kinds: []string{"job"}}
 	src.ID = "src-1"

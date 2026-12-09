@@ -27,11 +27,13 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/profilecontacts"
 )
 
-// TextExtractor converts PDF / DOCX bytes to plain text. ctx bounds the
-// wait for a parser slot and the parse itself.
+// TextExtractor converts PDF / DOCX / DOC bytes to plain text. ctx bounds
+// the wait for a parser slot and the parse itself.
 type TextExtractor interface {
 	FromPDF(ctx context.Context, data []byte) (string, error)
 	FromDOCX(ctx context.Context, data []byte) (string, error)
+	// FromDOC reads Word 97-2003 files.
+	FromDOC(ctx context.Context, data []byte) (string, error)
 }
 
 // StructureExtractor turns plain CV text into structured profile fields.
@@ -122,9 +124,11 @@ const (
 	CodeDocumentTooLarge     = "document_too_large"
 	CodeTextExtraction       = "text_extraction_failed"
 	CodeEmptyCV              = "empty_cv"
-	CodeRateLimited          = "rate_limited"
-	CodeEnqueueFailed        = candidatestore.CVJobEnqueueFailed
-	CodeStoreUnavailable     = "profile_read_failed"
+	// CodeUnsupportedDocument: a password-protected or pre-Word 97 file.
+	CodeUnsupportedDocument = "unsupported_document"
+	CodeRateLimited         = "rate_limited"
+	CodeEnqueueFailed       = candidatestore.CVJobEnqueueFailed
+	CodeStoreUnavailable    = "profile_read_failed"
 	// CodeParserBusy: every document parser slot stayed busy.
 	CodeParserBusy = "parser_busy"
 )
@@ -207,6 +211,9 @@ func (s *Service) Upload(ctx context.Context, in Input) (*Result, error) {
 	}
 	if errors.Is(err, extraction.ErrCVDocumentTooLarge) {
 		return nil, &Error{Code: CodeDocumentTooLarge, Message: "cv document exceeds size limits", Err: err}
+	}
+	if errors.Is(err, extraction.ErrCVDocumentUnsupported) {
+		return nil, &Error{Code: CodeUnsupportedDocument, Message: "this Word file is password-protected or too old to read; save it as PDF or .docx", Err: err}
 	}
 	if err != nil {
 		return nil, &Error{Code: CodeTextExtraction, Message: "could not read text from the cv file", Err: err}
@@ -498,12 +505,14 @@ func extractText(ctx context.Context, ex TextExtractor, filename string, body []
 		return ex.FromPDF(ctx, body)
 	case strings.HasSuffix(lower, ".docx"):
 		return ex.FromDOCX(ctx, body)
+	case strings.HasSuffix(lower, ".doc"):
+		return ex.FromDOC(ctx, body)
 	case strings.HasSuffix(lower, ".txt"), strings.HasSuffix(lower, ".text"), strings.HasSuffix(lower, ".md"):
 		return string(body), nil
 	case strings.HasSuffix(lower, ".rtf"):
 		return stripRTF(string(body)), nil
 	default:
-		return "", errors.New("unsupported file type (pdf, docx, txt, rtf accepted)")
+		return "", errors.New("unsupported file type (pdf, docx, doc, txt, rtf accepted)")
 	}
 }
 

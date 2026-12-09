@@ -37,6 +37,7 @@ type fakeText struct{ text string }
 
 func (f *fakeText) FromPDF(context.Context, []byte) (string, error)  { return f.text, nil }
 func (f *fakeText) FromDOCX(context.Context, []byte) (string, error) { return f.text, nil }
+func (f *fakeText) FromDOC(context.Context, []byte) (string, error)  { return f.text, nil }
 
 type fakeExtractor struct{ fields *extraction.CVFields }
 
