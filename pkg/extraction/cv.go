@@ -66,7 +66,7 @@ type EducationEntry struct {
 }
 
 // ExtractTextFromFile routes extraction by file extension.
-// Supported extensions: .pdf, .docx, .txt (and plain fallback for unknown).
+// Supported extensions: .pdf, .docx, .doc, .txt (and plain fallback for unknown).
 func ExtractTextFromFile(data []byte, filename string) (string, error) {
 	lower := strings.ToLower(filename)
 	switch {
@@ -74,6 +74,8 @@ func ExtractTextFromFile(data []byte, filename string) (string, error) {
 		return ExtractTextFromPDF(data)
 	case strings.HasSuffix(lower, ".docx"):
 		return ExtractTextFromDOCX(data)
+	case strings.HasSuffix(lower, ".doc"):
+		return ExtractTextFromDOC(data)
 	case strings.HasSuffix(lower, ".txt"):
 		return string(data), nil
 	default:

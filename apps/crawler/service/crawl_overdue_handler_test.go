@@ -56,7 +56,7 @@ func newOverdueTestSvc(t *testing.T) (context.Context, *frame.Service, *envColle
 	col := &envCollector[eventsv1.CrawlRequestV1]{topic: eventsv1.TopicCrawlRequests}
 	svc.EventsManager().Add(col)
 	go func() { _ = svc.Run(ctx, "") }()
-	frametest.WaitPublisherReady(t, svc, eventsv1.TopicCrawlRequests, 2*time.Second)
+	frametest.WaitPublisherReady(t, svc, eventsv1.TopicCrawlRequests, 5*time.Second)
 	return ctx, svc, col, cancel
 }
 

@@ -32,6 +32,7 @@ import (
 	candidatesconfig "github.com/stawi-opportunities/opportunities/apps/matching/config"
 	adminv1 "github.com/stawi-opportunities/opportunities/apps/matching/service/admin/v1"
 	"github.com/stawi-opportunities/opportunities/apps/matching/service/alerts"
+	"github.com/stawi-opportunities/opportunities/apps/matching/service/business/account"
 	"github.com/stawi-opportunities/opportunities/apps/matching/service/business/cvupload"
 	eventv1 "github.com/stawi-opportunities/opportunities/apps/matching/service/events/v1"
 	meV1 "github.com/stawi-opportunities/opportunities/apps/matching/service/http/me/v1"
@@ -71,6 +72,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/redact"
 	"github.com/stawi-opportunities/opportunities/pkg/repository"
 	"github.com/stawi-opportunities/opportunities/pkg/savedjobs"
+	"github.com/stawi-opportunities/opportunities/pkg/seekerdata"
 	"github.com/stawi-opportunities/opportunities/pkg/services"
 	"github.com/stawi-opportunities/opportunities/pkg/setupmode"
 	"github.com/stawi-opportunities/opportunities/pkg/telemetry"
@@ -305,6 +307,21 @@ func main() {
 		persistStore = matching.NewStore(sqlDB)
 	}
 
+	// Platform clients for files + profile contacts (same OAuth machinery).
+	// ProfileService is the canonical contact store (email / MSISDN).
+	var platClients *services.Clients
+	if cfg.FileServiceURI != "" || cfg.ProfileServiceURI != "" {
+		var platErr error
+		platClients, platErr = services.NewClients(ctx, &cfg, services.ClientConfig{
+			FileURI:    cfg.FileServiceURI,
+			ProfileURI: cfg.ProfileServiceURI,
+			HTTPClient: svc.HTTPClientManager().Client(ctx),
+		})
+		if platErr != nil {
+			log.WithError(platErr).Warn("platform: files/profile client init reported an error")
+		}
+	}
+
 	// Notification client ΓÇö same constructs as service-profile:
 	// connection.NewServiceClient ΓåÆ NotificationServiceClient ΓåÆ Send(template+payload).
 	var notificationCli notificationv1connect.NotificationServiceClient
@@ -313,7 +330,18 @@ func main() {
 		if nErr != nil {
 			log.WithError(nErr).Fatal("notify: notification client")
 		}
-		notificationCli = cli
+		// A seeker's message goes on the phone channels they chose in
+		// Settings (notify.DecideRoute); messages that name their channel or
+		// contact pass through.
+		var profiles notify.ProfileGetter
+		if platClients != nil && platClients.Profile != nil {
+			profiles = platClients.Profile
+		}
+		notificationCli = notify.WithMessageChannels(cli,
+			func(ctx context.Context, profileID string) (notify.ChannelPrefs, error) {
+				return notify.MessageChannels(ctx, sqlDB, profileID)
+			},
+			profiles, notify.TemplateChannels(notify.SyncCatalog(notifyTemplatesFromConfig(&cfg))))
 		if transient, perr := notify.ProbeSender(ctx, cli, notify.RequiredTemplateNamesFor(notifyTemplatesFromConfig(&cfg))...); perr != nil {
 			if !transient {
 				log.WithError(perr).Fatal("notify: sender partition not ready (run the setup Job)")
@@ -705,22 +733,13 @@ func main() {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string][]string{"enabled_kinds": kinds})
 	})
-	// Platform clients for files + profile contacts (same OAuth machinery).
-	// ProfileService is the canonical contact store (email / MSISDN).
+	// Files and profile contacts use the platform clients built above.
 	var cvFiles placement.FileStore = &placement.ArchiveFileStore{Archive: arch}
 	// platformFiles is the files-service store when configured (portfolio
 	// photos use it when matching has no R2 credentials).
 	var platformFiles *placement.FilesServiceStore
 	var contactDir profilecontacts.Directory = profilecontacts.Nil{}
 	if cfg.FileServiceURI != "" || cfg.ProfileServiceURI != "" {
-		platClients, platErr := services.NewClients(ctx, &cfg, services.ClientConfig{
-			FileURI:    cfg.FileServiceURI,
-			ProfileURI: cfg.ProfileServiceURI,
-			HTTPClient: svc.HTTPClientManager().Client(ctx),
-		})
-		if platErr != nil {
-			log.WithError(platErr).Warn("platform: files/profile client init reported an error")
-		}
 		if platClients != nil && platClients.Files != nil {
 			platformFiles = &placement.FilesServiceStore{Client: platClients.Files}
 			cvFiles = platformFiles
@@ -1512,13 +1531,28 @@ func main() {
 	// private: served only through signed URLs handed to the owner and,
 	// via the ATS (which checks the application and its consent), to
 	// employers the seeker applied to.
+	portfolioSvc := newPortfolioService(ctx, &cfg, dbFn, platformFiles)
 	httpv1.PortfolioRoutes{
 		Seeker: authMW,
 		Internal: func(h http.Handler) http.Handler {
 			return httpmw.RequireServiceCaller(authenticator, talentCallers, cfg.GetResourceAudience(), h)
 		},
 		Admin: func(h http.Handler) http.Handler { return httpmw.RequireAdmin(adminAuth, h) },
-	}.Register(mux, newPortfolioService(ctx, &cfg, dbFn, platformFiles))
+	}.Register(mux, portfolioSvc)
+
+	// Settings, Account: delete everything the seeker owns here, or download
+	// it. The sign-in account itself stays with the profile service.
+	accountSvc := &account.Service{
+		Store:     seekerdata.NewStore(dbFn),
+		Portfolio: portfolioSvc,
+	}
+	if checkoutStore != nil {
+		accountSvc.Payments = checkoutStore
+	}
+	if platformFiles != nil {
+		accountSvc.CVFiles = &placement.FilesObjects{Store: platformFiles}
+	}
+	httpv1.AccountRoutes{Seeker: authMW}.Register(mux, accountSvc)
 
 	// definitions.changed.v1 broadcast ΓÇö invalidates the loader cache
 	// and live-rebuilds the kind registry on admin edits. Registered as
@@ -1637,6 +1671,9 @@ func (textExtractor) FromPDF(ctx context.Context, b []byte) (string, error) {
 }
 func (textExtractor) FromDOCX(_ context.Context, b []byte) (string, error) {
 	return extraction.ExtractTextFromDOCX(b)
+}
+func (textExtractor) FromDOC(_ context.Context, b []byte) (string, error) {
+	return extraction.ExtractTextFromDOC(b)
 }
 
 // firstCSVToken returns the first non-empty comma-separated token (for

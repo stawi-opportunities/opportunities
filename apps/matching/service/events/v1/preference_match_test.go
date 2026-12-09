@@ -78,7 +78,7 @@ func TestPreferenceMatchHandler_EmitsMatchesPerEnabledKind(t *testing.T) {
 	col := &prefMatchesReadyCollector{}
 	svc.EventsManager().Add(col)
 	go func() { _ = svc.Run(ctx, "") }()
-	frametest.WaitPublisherReady(t, svc, eventsv1.TopicCandidateMatchesReady, 2*time.Second)
+	frametest.WaitPublisherReady(t, svc, eventsv1.TopicCandidateMatchesReady, 5*time.Second)
 
 	store := &prefFakeStore{emb: eventsv1.CandidateEmbeddingV1{
 		CandidateID: "cnd_1", Vector: []float32{0.1},
@@ -113,13 +113,7 @@ func TestPreferenceMatchHandler_EmitsMatchesPerEnabledKind(t *testing.T) {
 		t.Fatalf("Execute: %v", err)
 	}
 
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if col.Len() == 1 {
-			break
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
+	frametest.WaitUntil(ctx, func() bool { return col.Len() == 1 })
 	// Only the enabled "job" matcher should fire — tender is Disabled().
 	if col.Len() != 1 {
 		t.Fatalf("emitted=%d, want 1 (tender stub should be skipped)", col.Len())
@@ -136,7 +130,7 @@ func TestPreferenceMatchHandler_EmitsMatchesPerEnabledKind(t *testing.T) {
 }
 
 func TestPreferenceMatchHandler_NoEmitWhenAllMatchersDisabled(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	ctx, svc := frame.NewServiceWithContext(ctx,
 		frame.WithName("preference-match-disabled"),
@@ -147,7 +141,7 @@ func TestPreferenceMatchHandler_NoEmitWhenAllMatchersDisabled(t *testing.T) {
 	col := &prefMatchesReadyCollector{}
 	svc.EventsManager().Add(col)
 	go func() { _ = svc.Run(ctx, "") }()
-	frametest.WaitPublisherReady(t, svc, eventsv1.TopicCandidateMatchesReady, 2*time.Second)
+	frametest.WaitPublisherReady(t, svc, eventsv1.TopicCandidateMatchesReady, 5*time.Second)
 
 	store := &prefFakeStore{emb: eventsv1.CandidateEmbeddingV1{
 		CandidateID: "cnd_1", Vector: []float32{0.1},

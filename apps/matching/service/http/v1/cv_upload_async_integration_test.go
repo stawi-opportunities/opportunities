@@ -14,6 +14,8 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -122,6 +124,7 @@ type textOut struct{ text string }
 
 func (t textOut) FromPDF(context.Context, []byte) (string, error)  { return t.text, nil }
 func (t textOut) FromDOCX(context.Context, []byte) (string, error) { return t.text, nil }
+func (t textOut) FromDOC(context.Context, []byte) (string, error)  { return t.text, nil }
 
 const cvText = "Jane Doe\njane@example.com\n+256700111222\nSenior Go engineer building distributed systems for eight years."
 
@@ -601,6 +604,43 @@ func (s *CVUploadAsyncSuite) TestDOCXBombIsRejectedWith413() {
 	s.Empty(s.collector.forCandidate(id), "a rejected document queues nothing")
 }
 
+func (s *CVUploadAsyncSuite) TestWordDOCUploadIsRead() {
+	model := &scriptedStructure{fields: &extraction.CVFields{Name: "Grace Achieng"}}
+	cvs := s.service(model)
+	cvs.Text = realTextExtractor{}
+	id := s.newCandidate()
+	doc, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "..", "pkg", "extraction", "testdata", "cv_ascii.doc"))
+	s.Require().NoError(err)
+
+	rec := s.putCV(cvs, id, "Grace CV.DOC", doc)
+
+	s.Equal(http.StatusAccepted, rec.Code, rec.Body.String())
+	text, _ := decodeBody(s.T(), rec)["extracted_text"].(string)
+	s.Contains(text, "Grace Achieng")
+	s.Contains(text, "Head cook, Lakeside Hotel")
+	s.Require().Eventually(func() bool { return len(s.collector.forCandidate(id)) == 1 },
+		10*time.Second, 20*time.Millisecond, "the readable .doc is queued for sectioning")
+}
+
+func (s *CVUploadAsyncSuite) TestUnsupportedWordFileGetsItsOwnCode() {
+	model := &scriptedStructure{fields: &extraction.CVFields{Name: "x"}}
+	cvs := s.service(model)
+	cvs.Text = failingText{err: fmt.Errorf("wrapped: %w", extraction.ErrCVDocumentUnsupported)}
+	id := s.newCandidate()
+
+	rec := s.putCV(cvs, id, "old.doc", []byte("x"))
+
+	s.Equal(http.StatusUnprocessableEntity, rec.Code, rec.Body.String())
+	s.Equal("unsupported_document", decodeBody(s.T(), rec)["title"])
+	s.Empty(s.collector.forCandidate(id))
+}
+
+type failingText struct{ err error }
+
+func (f failingText) FromPDF(context.Context, []byte) (string, error)  { return "", f.err }
+func (f failingText) FromDOCX(context.Context, []byte) (string, error) { return "", f.err }
+func (f failingText) FromDOC(context.Context, []byte) (string, error)  { return "", f.err }
+
 // A chat turn saved while the model runs survives the consumer's draft
 // update (compare-and-set on the real draft row).
 func (s *CVUploadAsyncSuite) TestChatTurnSavedDuringSectioningSurvives() {
@@ -884,6 +924,7 @@ func (c *countingText) FromPDF(context.Context, []byte) (string, error) {
 	return " ", nil
 }
 func (c *countingText) FromDOCX(context.Context, []byte) (string, error) { return c.FromPDF(nil, nil) }
+func (c *countingText) FromDOC(context.Context, []byte) (string, error)  { return c.FromPDF(nil, nil) }
 
 // A newer upload that has not reached the queue (reserved) does not
 // supersede the queued one: it may still fail to enqueue.
@@ -1010,6 +1051,9 @@ func (realTextExtractor) FromPDF(ctx context.Context, b []byte) (string, error) 
 }
 func (realTextExtractor) FromDOCX(_ context.Context, b []byte) (string, error) {
 	return extraction.ExtractTextFromDOCX(b)
+}
+func (realTextExtractor) FromDOC(_ context.Context, b []byte) (string, error) {
+	return extraction.ExtractTextFromDOC(b)
 }
 
 // docxBomb is a small DOCX whose word/document.xml decompresses to size

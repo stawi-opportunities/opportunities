@@ -161,6 +161,8 @@ func contentTypeFromName(name string) string {
 		return "application/pdf"
 	case ".docx":
 		return "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+	case ".doc":
+		return "application/msword"
 	case ".txt", ".text", ".md":
 		return "text/plain"
 	case ".rtf":

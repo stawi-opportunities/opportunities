@@ -170,6 +170,12 @@ func Send(ctx context.Context, cli notificationv1connect.NotificationServiceClie
 		Data: []*notificationv1.Notification{n},
 	}
 	resp, err := cli.Send(ctx, req)
+	if errors.Is(err, ErrNoAllowedChannel) {
+		// The recipient's channel choice rules every channel out: done,
+		// nothing to retry.
+		log.Info("notify: not sent: no channel the recipient allows")
+		return nil
+	}
 	if err != nil {
 		log.WithError(err).Error("notify: NotificationService.Send failed")
 		return err

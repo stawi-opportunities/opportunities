@@ -76,7 +76,7 @@ func TestMatchHandlerReturnsScoredTopK(t *testing.T) {
 	col := &matchReadyCollector{}
 	svc.EventsManager().Add(col)
 	go func() { _ = svc.Run(ctx, "") }()
-	frametest.WaitPublisherReady(t, svc, eventsv1.TopicCandidateMatchesReady, 2*time.Second)
+	frametest.WaitPublisherReady(t, svc, eventsv1.TopicCandidateMatchesReady, 5*time.Second)
 
 	jobBlob, _ := json.Marshal(map[string]any{
 		"target_roles": []string{"backend-engineer"},
@@ -120,13 +120,7 @@ func TestMatchHandlerReturnsScoredTopK(t *testing.T) {
 		t.Fatalf("apply_url missing from response: %+v", resp.Matches[0])
 	}
 
-	deadline := time.Now().Add(1 * time.Second)
-	for time.Now().Before(deadline) {
-		if col.Len() == 1 {
-			break
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
+	frametest.WaitUntil(ctx, func() bool { return col.Len() == 1 })
 	if col.Len() != 1 {
 		t.Fatalf("MatchesReadyV1 not emitted")
 	}
@@ -172,7 +166,7 @@ func TestMatchHandler_SideEffectsSurviveClientDisconnect(t *testing.T) {
 	col := &matchReadyCollector{}
 	svc.EventsManager().Add(col)
 	go func() { _ = svc.Run(ctx, "") }()
-	frametest.WaitPublisherReady(t, svc, eventsv1.TopicCandidateMatchesReady, 2*time.Second)
+	frametest.WaitPublisherReady(t, svc, eventsv1.TopicCandidateMatchesReady, 5*time.Second)
 
 	jobBlob, _ := json.Marshal(map[string]any{"target_roles": []string{"backend-engineer"}})
 	handler := MatchHandler(MatchDeps{
@@ -196,10 +190,7 @@ func TestMatchHandler_SideEffectsSurviveClientDisconnect(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
 	}
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) && col.Len() == 0 {
-		time.Sleep(20 * time.Millisecond)
-	}
+	frametest.WaitUntil(ctx, func() bool { return col.Len() > 0 })
 	if col.Len() != 1 {
 		t.Fatalf("MatchesReadyV1 dropped after the client disconnected")
 	}

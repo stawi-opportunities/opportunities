@@ -87,7 +87,7 @@ func teaserVars(more float64) map[string]any {
 func TestCatalog_FreeTeaserRenders(t *testing.T) {
 	def := catalogByName(notify.Templates{})[notify.DefaultTemplateMatchesFree]
 	require.NotEmpty(t, def.Name)
-	require.Equal(t, "A strong match for your CV: Go Engineer", renderPart(t, def, "subject", teaserVars(4)))
+	require.Equal(t, "A strong match for you: Go Engineer", renderPart(t, def, "subject", teaserVars(4)))
 	for _, part := range []string{"html", "text", "whatsapp"} {
 		out := renderPart(t, def, part, teaserVars(4))
 		require.Contains(t, out, "Go Engineer", part)
@@ -152,8 +152,8 @@ func TestCatalog_SubjectLines(t *testing.T) {
 		{"alert, one match", notify.DefaultTemplateMatchesReady, map[string]any{"matches": []any{map[string]any{"title": "Data Analyst"}}}, "A strong new match: Data Analyst"},
 		{"alert, two matches", notify.DefaultTemplateMatchesReady, map[string]any{"several": true, "matches": []any{map[string]any{"title": "Data Analyst"}}}, "Your 2 best new matches: Data Analyst"},
 		{"digest, two", notify.DefaultTemplateMatchesDigest, map[string]any{"several": true}, "Your 2 best new matches"},
-		{"digest, one", notify.DefaultTemplateMatchesDigest, map[string]any{}, "A strong new match for your CV"},
-		{"teaser", notify.DefaultTemplateMatchesFree, map[string]any{"title": "Data Analyst"}, "A strong match for your CV: Data Analyst"},
+		{"digest, one", notify.DefaultTemplateMatchesDigest, map[string]any{}, "A strong new match for you"},
+		{"teaser", notify.DefaultTemplateMatchesFree, map[string]any{"title": "Data Analyst"}, "A strong match for you: Data Analyst"},
 		{"weekly jobs in a country", notify.DefaultTemplateWeeklyJobsDigest, map[string]any{"country": "Kenya"}, "New jobs this week in Kenya. See which fit your CV"},
 		{"weekly jobs", notify.DefaultTemplateWeeklyJobsDigest, map[string]any{}, "New jobs this week. See which fit your CV"},
 	}

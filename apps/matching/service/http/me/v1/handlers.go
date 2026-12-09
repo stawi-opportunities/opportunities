@@ -997,6 +997,43 @@ type notificationPrefsResp struct {
 	MatchAlerts     bool   `json:"match_alerts"`
 	WeeklySummary   bool   `json:"weekly_summary"`
 	MarketingEmails bool   `json:"marketing_emails"`
+	// WhatsApp and SMS are the "messages on your phone" channels.
+	// ChannelsChosen is false until the seeker sets them; until then they
+	// report what happens today (messageChannels).
+	WhatsApp       bool `json:"whatsapp"`
+	SMS            bool `json:"sms"`
+	ChannelsChosen bool `json:"channels_chosen"`
+}
+
+// notificationPrefsReq is the PUT body. WhatsApp and SMS are sent together
+// or not at all: a client that omits both leaves the choice as it is.
+type notificationPrefsReq struct {
+	EmailDigest     string `json:"email_digest"`
+	MatchAlerts     bool   `json:"match_alerts"`
+	WeeklySummary   bool   `json:"weekly_summary"`
+	MarketingEmails bool   `json:"marketing_emails"`
+	WhatsApp        *bool  `json:"whatsapp"`
+	SMS             *bool  `json:"sms"`
+}
+
+// messageChannels is what the seeker's phone messages do: their choice once
+// made, otherwise service-notification's default (WhatsApp, then SMS when
+// WhatsApp cannot be used), or WhatsApp only for an onboarding WhatsApp
+// opt-in (notify.DecideRoute).
+func messageChannels(chosen, whatsapp, sms bool) (bool, bool) {
+	if chosen {
+		return whatsapp, sms
+	}
+	return true, !whatsapp
+}
+
+// defaultNotificationPrefs is a new account's settings.
+func defaultNotificationPrefs() notificationPrefsResp {
+	wa, sms := messageChannels(false, false, false)
+	return notificationPrefsResp{
+		EmailDigest: matching.DigestWeekly, MatchAlerts: false, WeeklySummary: true,
+		WhatsApp: wa, SMS: sms,
+	}
 }
 
 // NotificationsHandler serves GET+PUT for gateway-visible /me/notifications.
@@ -1021,46 +1058,43 @@ func getNotifications(d *Deps) http.HandlerFunc {
 			return
 		}
 		var (
-			digest   string
-			matchAl  bool
-			weekly   bool
-			market   bool
-			commMail bool
+			digest         string
+			matchAl        bool
+			weekly         bool
+			market         bool
+			whatsapp, sms  bool
+			channelsChosen bool
 		)
 		err := d.DB.QueryRowContext(r.Context(), `
 SELECT COALESCE(email_digest, 'weekly'),
        COALESCE(match_alerts, false),
        COALESCE(weekly_summary, true),
        COALESCE(marketing_emails, false),
-       COALESCE(comm_email, true)
-FROM candidate_profiles WHERE `+domain.CandidateKeyWhere+` `+domain.CandidateKeyPick, cand).Scan(&digest, &matchAl, &weekly, &market, &commMail)
+       COALESCE(comm_whatsapp, false),
+       COALESCE(comm_sms, false),
+       message_channels_chosen_at IS NOT NULL
+FROM candidate_profiles WHERE `+domain.CandidateKeyWhere+` `+domain.CandidateKeyPick, cand).
+			Scan(&digest, &matchAl, &weekly, &market, &whatsapp, &sms, &channelsChosen)
 		if errors.Is(err, sql.ErrNoRows) {
 			// New account defaults — still return a valid prefs object.
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(notificationPrefsResp{
-				EmailDigest: matching.DigestWeekly, MatchAlerts: false, WeeklySummary: true,
-			})
+			_ = json.NewEncoder(w).Encode(defaultNotificationPrefs())
 			return
 		}
 		if err != nil {
-			// Columns may not exist yet on a lagging migrate — fall back to defaults.
-			if strings.Contains(err.Error(), "email_digest") || strings.Contains(err.Error(), "does not exist") {
-				w.Header().Set("Content-Type", "application/json")
-				_ = json.NewEncoder(w).Encode(notificationPrefsResp{
-					EmailDigest: matching.DigestWeekly, MatchAlerts: false, WeeklySummary: true,
-				})
-				return
-			}
 			ProblemFromError(w, err)
 			return
 		}
-		_ = commMail // channel reserved for multi-channel digests
+		whatsapp, sms = messageChannels(channelsChosen, whatsapp, sms)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(notificationPrefsResp{
 			EmailDigest:     matching.NormalizeDigestCadence(digest),
 			MatchAlerts:     matchAl,
 			WeeklySummary:   weekly,
 			MarketingEmails: market,
+			WhatsApp:        whatsapp,
+			SMS:             sms,
+			ChannelsChosen:  channelsChosen,
 		})
 	}
 }
@@ -1072,28 +1106,47 @@ func putNotifications(d *Deps) http.HandlerFunc {
 			httpmw.ProblemJSON(w, http.StatusServiceUnavailable, "unavailable", "database not configured")
 			return
 		}
-		var body notificationPrefsResp
+		var body notificationPrefsReq
 		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil {
 			httpmw.ProblemJSON(w, http.StatusBadRequest, "invalid_json", "invalid notification preferences body")
 			return
 		}
+		if (body.WhatsApp == nil) != (body.SMS == nil) {
+			httpmw.ProblemJSON(w, http.StatusBadRequest, "invalid_channels", "send whatsapp and sms together")
+			return
+		}
 		digest := matching.NormalizeDigestCadence(body.EmailDigest)
-		res, err := d.DB.ExecContext(r.Context(), `
+		setChannels := body.WhatsApp != nil
+		var whatsapp, sms bool
+		if setChannels {
+			whatsapp, sms = *body.WhatsApp, *body.SMS
+		}
+		var (
+			outWA, outSMS, chosen bool
+		)
+		err := d.DB.QueryRowContext(r.Context(), `
 UPDATE candidate_profiles SET
   email_digest = $2,
   match_alerts = $3,
   weekly_summary = $4,
   marketing_emails = $5,
+  comm_whatsapp = CASE WHEN $6 THEN $7 ELSE comm_whatsapp END,
+  comm_sms = CASE WHEN $6 THEN $8 ELSE comm_sms END,
+  message_channels_chosen_at = CASE WHEN $6 THEN NOW() ELSE message_channels_chosen_at END,
   updated_at = NOW()
-WHERE `+domain.CandidateKeyWhere, cand, digest, body.MatchAlerts, body.WeeklySummary, body.MarketingEmails)
+WHERE `+domain.CandidateKeyWhere+`
+RETURNING comm_whatsapp, comm_sms, message_channels_chosen_at IS NOT NULL`,
+			cand, digest, body.MatchAlerts, body.WeeklySummary, body.MarketingEmails, setChannels, whatsapp, sms).
+			Scan(&outWA, &outSMS, &chosen)
+		if errors.Is(err, sql.ErrNoRows) {
+			httpmw.ProblemJSON(w, http.StatusNotFound, "not_found", "profile not found")
+			return
+		}
 		if err != nil {
 			ProblemFromError(w, err)
 			return
 		}
-		if n, _ := res.RowsAffected(); n == 0 {
-			httpmw.ProblemJSON(w, http.StatusNotFound, "not_found", "profile not found")
-			return
-		}
+		outWA, outSMS = messageChannels(chosen, outWA, outSMS)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"ok":               true,
@@ -1101,6 +1154,9 @@ WHERE `+domain.CandidateKeyWhere, cand, digest, body.MatchAlerts, body.WeeklySum
 			"match_alerts":     body.MatchAlerts,
 			"weekly_summary":   body.WeeklySummary,
 			"marketing_emails": body.MarketingEmails,
+			"whatsapp":         outWA,
+			"sms":              outSMS,
+			"channels_chosen":  chosen,
 		})
 	}
 }

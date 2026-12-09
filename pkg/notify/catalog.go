@@ -108,14 +108,19 @@ func whatsAppTemplateLanguages() map[string]any {
 }
 
 // matchesWhatsAppBody is the "whatsapp" body of the match alert templates: the
-// text of MetaTemplateMatches, which is what a WhatsApp recipient reads.
+// text of MetaTemplateMatches, which is what a WhatsApp recipient reads. It is
+// also their "sms" body, for a seeker who chose SMS over WhatsApp.
 const matchesWhatsAppBody = "Hi! You have {{printf \"%.0f\" .count}} new job matches on " + brand.Name + ". See them: {{.dashboard_url}}"
 
 // freeTeaserWhatsAppBody is the "whatsapp" body of the free teaser, read by a
 // recipient inside the 24-hour window; outside it the Meta template is sent.
-const freeTeaserWhatsAppBody = "A strong match for your CV on " + brand.Name + ": {{.title}}{{if .company}} at {{.company}}{{end}}. {{.job_url}}\n" +
+const freeTeaserWhatsAppBody = "A strong match for you on " + brand.Name + ": {{.title}}{{if .company}} at {{.company}}{{end}}. {{.job_url}}\n" +
 	"Subscribers got it {{.delay_text}} ago.{{if .more_count}} You have {{printf \"%.0f\" .more_count}} more strong {{if .more_plural}}matches{{else}}match{{end}} waiting.{{end}} " +
 	"Get your best matches the moment they appear, with the fit score and the apply link: {{.plan_name}}, {{.price}} a month. Subscribe: {{.subscribe_url}}"
+
+// freeTeaserSMSBody is the free teaser for a seeker who chose SMS: short,
+// with the job link and the subscribe link.
+const freeTeaserSMSBody = brand.Name + ": a strong match for you: {{.title}} {{.job_url}} Subscribers got it {{.delay_text}} ago. Your best matches at once, {{.price}}/month: {{.subscribe_url}}"
 
 func catalog(cfg Templates) []Definition {
 	return []Definition{
@@ -142,6 +147,7 @@ func catalog(cfg Templates) []Definition {
 </body></html>`,
 				"text":     "{{if .several}}Your best 2 new matches:{{else}}A strong new match:{{end}}\n{{range .matches}}- {{.title}}{{if .company}} at {{.company}}{{end}} ({{printf \"%.0f\" .fit_pct}}% fit)\n  {{if .apply_url}}Apply: {{.apply_url}}{{else}}See the job: {{.job_url}}{{end}}\n{{end}}All your matches: {{.dashboard_url}}\n",
 				"whatsapp": matchesWhatsAppBody,
+				"sms":      matchesWhatsAppBody,
 			},
 		},
 		{
@@ -150,10 +156,10 @@ func catalog(cfg Templates) []Definition {
 			Description:  "Free teaser (once per free-tier delay): one strong match subscribers got that long ago, how many more strong matches the seeker has, the local Starter price and a one-tap subscribe link (variables title, company, job_url, more_count, more_plural, delay_text, plan_name, price, subscribe_url).",
 			Extra:        freeTeaserWhatsApp(cfg),
 			Data: map[string]string{
-				"subject": "A strong match for your CV: {{.title}}",
+				"subject": "A strong match for you: {{.title}}",
 				"html": `<!DOCTYPE html>
 <html><body style="font-family:system-ui,sans-serif;line-height:1.5;color:#0f172a">
-  <p>Here is a strong match for your CV:</p>
+  <p>Here is a strong match for you:</p>
   <p style="font-size:18px;font-weight:600;margin-bottom:0">{{.title}}</p>
   {{if .company}}<p style="color:#64748b;margin-top:0">{{.company}}</p>{{end}}
   <p><a href="{{.job_url}}">See the job</a></p>
@@ -162,8 +168,9 @@ func catalog(cfg Templates) []Definition {
   <p><a href="{{.subscribe_url}}" style="display:inline-block;padding:10px 16px;background:#219c3f;color:#fff;text-decoration:none;border-radius:8px">Subscribe for {{.price}} a month</a></p>
   <p style="font-size:12px;color:#94a3b8">` + brand.Name + ` · On the free plan you get one match like this every {{.delay_text}} at most.</p>
 </body></html>`,
-				"text":     "A strong match for your CV: {{.title}}{{if .company}} at {{.company}}{{end}}\nSee the job: {{.job_url}}\n\nSubscribers got this match {{.delay_text}} ago.{{if .more_count}} You have {{printf \"%.0f\" .more_count}} more strong {{if .more_plural}}matches{{else}}match{{end}} waiting.{{end}}\nWith {{.plan_name}} you get your best 2 matches the moment they appear, each with its fit score and the link to apply, for {{.price}} a month.\nSubscribe: {{.subscribe_url}}\n",
+				"text":     "A strong match for you: {{.title}}{{if .company}} at {{.company}}{{end}}\nSee the job: {{.job_url}}\n\nSubscribers got this match {{.delay_text}} ago.{{if .more_count}} You have {{printf \"%.0f\" .more_count}} more strong {{if .more_plural}}matches{{else}}match{{end}} waiting.{{end}}\nWith {{.plan_name}} you get your best 2 matches the moment they appear, each with its fit score and the link to apply, for {{.price}} a month.\nSubscribe: {{.subscribe_url}}\n",
 				"whatsapp": freeTeaserWhatsAppBody,
+				"sms":      freeTeaserSMSBody,
 			},
 		},
 		{
@@ -172,7 +179,7 @@ func catalog(cfg Templates) []Definition {
 			Description:  "Paid match digest: at most 2 unalerted matches at or above MATCHING_ALERT_MIN_SCORE; not sent when none qualify.",
 			Extra:        matchesWhatsApp(),
 			Data: map[string]string{
-				"subject": "{{if .several}}Your 2 best new matches{{else}}A strong new match for your CV{{end}}",
+				"subject": "{{if .several}}Your 2 best new matches{{else}}A strong new match for you{{end}}",
 				"html": `<!DOCTYPE html>
 <html><body style="font-family:system-ui,sans-serif;line-height:1.5;color:#0f172a">
   <p>{{if .several}}Your best 2 new matches:{{else}}Your best new match:{{end}}</p>
@@ -189,6 +196,7 @@ func catalog(cfg Templates) []Definition {
 </body></html>`,
 				"text":     "{{if .several}}Your best 2 new matches:{{else}}Your best new match:{{end}}\n{{range .matches}}- {{.title}}{{if .company}} at {{.company}}{{end}} ({{printf \"%.0f\" .fit_pct}}% fit)\n  {{if .apply_url}}Apply: {{.apply_url}}{{else}}See the job: {{.job_url}}{{end}}\n{{end}}All your matches: {{.dashboard_url}}\n",
 				"whatsapp": matchesWhatsAppBody,
+				"sms":      matchesWhatsAppBody,
 			},
 		},
 		{
