@@ -212,6 +212,13 @@ func TestDispatcher_PaidAlertIsTheBestTwoStrongMatches(t *testing.T) {
 	require.NoError(t, d.Send(ctx, alerts.Alert{CandidateID: "paid-1", BatchID: "b5", Matches: paid.Matches}))
 	require.Empty(t, capture.take(), "every strong match was alerted")
 
+	// No receipts store: nothing is sent (nothing could stop a repeat).
+	claims := d.Claims
+	d.Claims = nil
+	require.NoError(t, d.Send(ctx, alerts.Alert{CandidateID: "paid-1", BatchID: "nil-claims", Matches: paid.Matches}))
+	require.Empty(t, capture.take())
+	d.Claims = claims
+
 	// Every-match alerts off: no alert (a first-match alert still goes out).
 	quiet := seed(t, ctx, db, "paid-2", "paid", false, 1)
 	require.NoError(t, d.Send(ctx, quiet))

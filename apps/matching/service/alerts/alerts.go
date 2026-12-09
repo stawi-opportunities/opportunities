@@ -206,6 +206,10 @@ func (d *Dispatcher) Send(ctx context.Context, a Alert) error {
 	if d == nil || d.Notify == nil {
 		return nil
 	}
+	if d.Claims == nil {
+		util.Log(ctx).WithField("candidate_id", a.CandidateID).Error("alerts: no alert receipts store; alert not sent")
+		return nil
+	}
 	a.Matches = d.strong(a.Matches)
 	if len(a.Matches) == 0 {
 		return d.restore(ctx, a)

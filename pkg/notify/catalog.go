@@ -114,7 +114,7 @@ const matchesWhatsAppBody = "Hi! You have {{printf \"%.0f\" .count}} new job mat
 // freeTeaserWhatsAppBody is the "whatsapp" body of the free teaser, read by a
 // recipient inside the 24-hour window; outside it the Meta template is sent.
 const freeTeaserWhatsAppBody = "A strong match for your CV on " + brand.Name + ": {{.title}}{{if .company}} at {{.company}}{{end}}. {{.job_url}}\n" +
-	"Subscribers got it {{.delay_text}} ago{{if .more_count}}, along with {{printf \"%.0f\" .more_count}} more strong {{if .more_plural}}matches{{else}}match{{end}}{{end}}. " +
+	"Subscribers got it {{.delay_text}} ago.{{if .more_count}} You have {{printf \"%.0f\" .more_count}} more strong {{if .more_plural}}matches{{else}}match{{end}} waiting.{{end}} " +
 	"Get your best matches the moment they appear, with the fit score and the apply link: {{.plan_name}}, {{.price}} a month. Subscribe: {{.subscribe_url}}"
 
 func catalog(cfg Templates) []Definition {
@@ -157,12 +157,12 @@ func catalog(cfg Templates) []Definition {
   <p style="font-size:18px;font-weight:600;margin-bottom:0">{{.title}}</p>
   {{if .company}}<p style="color:#64748b;margin-top:0">{{.company}}</p>{{end}}
   <p><a href="{{.job_url}}">See the job</a></p>
-  <p>Subscribers got this match {{.delay_text}} ago{{if .more_count}}, along with {{printf "%.0f" .more_count}} more strong {{if .more_plural}}matches{{else}}match{{end}} for you{{end}}.</p>
+  <p>Subscribers got this match {{.delay_text}} ago.{{if .more_count}} You have {{printf "%.0f" .more_count}} more strong {{if .more_plural}}matches{{else}}match{{end}} waiting.{{end}}</p>
   <p>With {{.plan_name}} you get your best 2 matches the moment they appear, each with its fit score and the link to apply. {{.plan_name}} is {{.price}} a month and renews monthly until you cancel.</p>
   <p><a href="{{.subscribe_url}}" style="display:inline-block;padding:10px 16px;background:#219c3f;color:#fff;text-decoration:none;border-radius:8px">Subscribe for {{.price}} a month</a></p>
   <p style="font-size:12px;color:#94a3b8">` + brand.Name + ` · On the free plan you get one match like this every {{.delay_text}} at most.</p>
 </body></html>`,
-				"text":     "A strong match for your CV: {{.title}}{{if .company}} at {{.company}}{{end}}\nSee the job: {{.job_url}}\n\nSubscribers got this match {{.delay_text}} ago{{if .more_count}}, along with {{printf \"%.0f\" .more_count}} more strong {{if .more_plural}}matches{{else}}match{{end}} for you{{end}}.\nWith {{.plan_name}} you get your best 2 matches the moment they appear, each with its fit score and the link to apply, for {{.price}} a month.\nSubscribe: {{.subscribe_url}}\n",
+				"text":     "A strong match for your CV: {{.title}}{{if .company}} at {{.company}}{{end}}\nSee the job: {{.job_url}}\n\nSubscribers got this match {{.delay_text}} ago.{{if .more_count}} You have {{printf \"%.0f\" .more_count}} more strong {{if .more_plural}}matches{{else}}match{{end}} waiting.{{end}}\nWith {{.plan_name}} you get your best 2 matches the moment they appear, each with its fit score and the link to apply, for {{.price}} a month.\nSubscribe: {{.subscribe_url}}\n",
 				"whatsapp": freeTeaserWhatsAppBody,
 			},
 		},

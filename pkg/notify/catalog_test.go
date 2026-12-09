@@ -100,7 +100,7 @@ func TestCatalog_FreeTeaserRenders(t *testing.T) {
 		require.NotContains(t, strings.ToLower(out), "only today", part)
 	}
 	one := renderPart(t, def, "text", teaserVars(1))
-	require.Contains(t, one, "1 more strong match for you")
+	require.Contains(t, one, "You have 1 more strong match waiting.")
 	none := renderPart(t, def, "text", teaserVars(0))
 	require.NotContains(t, none, "more strong", "no count when there are no others")
 	require.Contains(t, none, "Subscribers got this match 2 days ago.")

@@ -189,7 +189,7 @@ local Starter price as `{{1}}`..`{{3}}`.
 |---|---|
 | Category | Utility (accept Marketing if Meta re-categorises it) |
 | Header | none |
-| Body | `A strong match for your CV on Stawi CV: {{1}}. Subscribers got it 2 days ago, along with {{2}} more strong matches. Subscribe to get your best matches the moment they appear, with the fit score and the apply link, for {{3}} a month.` |
+| Body | `A strong match for your CV on Stawi CV: {{1}}. Subscribers got it 2 days ago. You have {{2}} more strong matches waiting. Subscribe to get your best matches the moment they appear, with the fit score and the apply link, for {{3}} a month.` |
 | Sample for {{1}} | `Registered Nurse` |
 | Sample for {{2}} | `4` |
 | Sample for {{3}} | `KES 1,300` |
