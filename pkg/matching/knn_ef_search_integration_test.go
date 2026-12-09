@@ -3,6 +3,7 @@
 package matching_test
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"testing"
@@ -11,13 +12,21 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
+	"github.com/stawi-opportunities/opportunities/tests/integration/testhelpers"
 )
 
-// An HNSW index scan yields at most hnsw.ef_search rows (default 40): a
-// semantic recall of 100 must still return 100 neighbours when the planner
-// uses the index, as it does on a large catalogue.
+// An HNSW index scan without an iterative scan yields at most
+// hnsw.ef_search rows (default 40): a semantic recall of 100 must still
+// return 100 neighbours when the planner uses the index, as it does on a
+// large catalogue. pgvector 1.0 turned iterative scans on by default
+// (strict_order) where 0.8 left them off, so the database pins
+// hnsw.iterative_scan = off: ReverseKNN must set ef_search and the
+// iterative scan itself rather than lean on the server's defaults.
 func TestReverseKNN_IndexScanReturnsTheFullRecall(t *testing.T) {
-	db, ctx := setupStoreDB(t)
+	ctx := context.Background()
+	dsn := testhelpers.PostgresDSN(t, ctx)
+	setup := testhelpers.OpenFramePool(t, ctx, dsn)
+	testhelpers.ApplyGreenfieldSchema(t, ctx, setup)
 	now := time.Now().UTC()
 	for i := 0; i < 150; i++ {
 		v := make([]float32, 1024)
@@ -30,17 +39,26 @@ func TestReverseKNN_IndexScanReturnsTheFullRecall(t *testing.T) {
 			v[d] = float32(x%2000)/1000 - 1
 		}
 		v[0] += 20
-		_, err := db.ExecContext(ctx, `
+		_, err := setup.ExecContext(ctx, `
 			INSERT INTO opportunities (canonical_id, slug, kind, title, apply_url, status, hidden, embedding, first_seen_at)
 			VALUES ($1::varchar(20), $1::text, 'job', $1::text, 'https://example.test/' || $1::text, 'active', false, $2::vector, $3)`,
 			fmt.Sprintf("ef%03d", i), vectorLiteralFor(v), now)
 		require.NoError(t, err)
 	}
-	// Make every new connection prefer the HNSW index, as a large table would.
-	_, err := db.ExecContext(ctx, `DO $$ BEGIN EXECUTE format('ALTER DATABASE %I SET enable_seqscan = off', current_database()); END $$`)
-	require.NoError(t, err)
-	db.SetMaxIdleConns(0) // drop pooled connections so the setting applies
-	db.SetMaxIdleConns(2)
+	// Sessions prefer the HNSW index, as on a large table, and stop an index
+	// scan at ef_search, as pgvector 0.8 does by default.
+	for _, set := range []string{"enable_seqscan = off", "hnsw.iterative_scan = off"} {
+		_, err := setup.ExecContext(ctx, `DO $$ BEGIN EXECUTE format('ALTER DATABASE %I SET `+set+`', current_database()); END $$`)
+		require.NoError(t, err, set)
+	}
+	// Database settings apply when a session starts, and the setup pool
+	// keeps its sessions: a second pool starts new ones.
+	db := testhelpers.OpenFramePool(t, ctx, dsn)
+	var seqscan, iterative string
+	require.NoError(t, db.QueryRowContext(ctx,
+		`SELECT current_setting('enable_seqscan'), current_setting('hnsw.iterative_scan')`).Scan(&seqscan, &iterative))
+	require.Equal(t, "off", seqscan, "the database setting must reach the session under test")
+	require.Equal(t, "off", iterative, "the database setting must reach the session under test")
 
 	const q = `SELECT canonical_id FROM opportunities
 		WHERE embedding IS NOT NULL AND hidden = false AND status = 'active'
@@ -56,7 +74,7 @@ func TestReverseKNN_IndexScanReturnsTheFullRecall(t *testing.T) {
 	require.NoError(t, rows.Close())
 	require.Contains(t, plan, "opportunities_embedding_hnsw", "the test must exercise the index scan")
 
-	// Control: a plain index scan stops at the default ef_search.
+	// Control: a plain, non-iterative index scan stops at the default ef_search.
 	rows, err = db.QueryContext(ctx, q, vectorLiteralFor(unitVec(1024, 0)))
 	require.NoError(t, err)
 	plain := 0

@@ -121,12 +121,15 @@ func ValkeyContainer(t *testing.T, ctx context.Context) string {
 // before running migrations). The container is torn down via t.Cleanup.
 func PostgresContainerNoMigrate(t *testing.T, ctx context.Context) *sql.DB {
 	t.Helper()
-	return openFramePool(t, ctx, PostgresDSN(t, ctx))
+	return OpenFramePool(t, ctx, PostgresDSN(t, ctx))
 }
 
-// openFramePool wraps dsn in a Frame pool and returns its *sql.DB, closed on
-// test cleanup. The vector extension is created if missing.
-func openFramePool(t *testing.T, ctx context.Context, dsn string) *sql.DB {
+// OpenFramePool wraps dsn in a Frame pool and returns its *sql.DB, closed on
+// test cleanup. The vector extension is created if missing. The pool keeps
+// its physical connections when database/sql drops them, so a test that
+// changes per-database settings (ALTER DATABASE ... SET) opens a second pool
+// on the same dsn to get sessions that start with them.
+func OpenFramePool(t *testing.T, ctx context.Context, dsn string) *sql.DB {
 	t.Helper()
 	// Every statement goes through a Frame pool, as in production: pgx simple
 	// protocol and Frame's per-transaction tenancy binding. A plain sql.Open
@@ -310,7 +313,7 @@ func repoRoot() string {
 func PostgresContainer(t *testing.T, ctx context.Context) *sql.DB {
 	t.Helper()
 	if shared.enabled.Load() {
-		return openFramePool(t, ctx, sharedDatabase(t, ctx, schemaTemplate))
+		return OpenFramePool(t, ctx, sharedDatabase(t, ctx, schemaTemplate))
 	}
 	db := PostgresContainerNoMigrate(t, ctx)
 	ApplyGreenfieldSchema(t, ctx, db)
