@@ -157,10 +157,10 @@ func TestEnrich_StopsWithoutMerging(t *testing.T) {
 				boardTo(d, "https://careers.acme-pay.example/jobs/42")
 				d.handle("careers.acme-pay.example", site{"/jobs/42": status(403, "go away")})
 			}},
-		{name: "destination on a board whose terms forbid crawling", outcome: OutcomeBlocked, reason: "terms",
+		{name: "destination on a site on the opt-out list", outcome: OutcomeBlocked, reason: "opted_out",
 			setup: func(t *testing.T, d *routedDoer) {
-				boardTo(d, "https://www.linkedin.com/jobs/view/42")
-				d.handle("www.linkedin.com", site{"/jobs/view/42": page(fixture(t, "dest_jsonld.html"))})
+				boardTo(d, "https://careers.optedout.example/jobs/42")
+				d.handle("careers.optedout.example", site{"/jobs/42": page(fixture(t, "dest_jsonld.html"))})
 			}},
 		{name: "destination redirects to a private address", outcome: OutcomeTrap, reason: TrapNonPublic,
 			setup: func(t *testing.T, d *routedDoer) {

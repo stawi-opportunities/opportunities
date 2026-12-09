@@ -126,7 +126,7 @@ func TestCrawlRequest_OracleORCPassAndCompleteness(t *testing.T) {
 			defer svc.Stop(cctx)
 
 			site := &orcSite{detail: rec.Items[0], failID: tc.failID}
-			client := httpx.NewClientFromDoer(site, "opportunities-bot/2.0 (+https://stawicv.com)").RespectRobots()
+			client := httpx.NewClientFromDoer(site, "opportunities-bot/2.0 (+https://stawicv.com)").HonourCrawlDelay()
 			reg := connectors.NewRegistry()
 			reg.Register(oracleorc.New(client))
 
@@ -222,7 +222,7 @@ func TestCrawlRequest_OracleORCPassAcrossSlices(t *testing.T) {
 
 			site := &orcSite{detail: rec.Items[0], failID: tc.failID, kenyan: 25}
 			reg := connectors.NewRegistry()
-			reg.Register(oracleorc.New(httpx.NewClientFromDoer(site, "opportunities-bot/2.0 (+https://stawicv.com)").RespectRobots()))
+			reg.Register(oracleorc.New(httpx.NewClientFromDoer(site, "opportunities-bot/2.0 (+https://stawicv.com)").HonourCrawlDelay()))
 			src := &domain.Source{Type: domain.SourceOracleORC, Status: domain.SourceActive, BaseURL: base,
 				Name: "Norwegian Refugee Council", Kinds: []string{"job"}}
 			src.ID = "src-orc-slices"

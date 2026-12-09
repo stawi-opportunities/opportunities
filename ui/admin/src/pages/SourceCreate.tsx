@@ -128,7 +128,7 @@ export function SourceCreate() {
         </Link>
         <h1 className="mt-1">Add source</h1>
         <p className="mb-4 text-sm text-secondary">
-          Dry-run the board first: robots.txt, up to five pages, sample listings and field completeness, with nothing stored. Create
+          Dry-run the board first: up to five pages, sample listings and field completeness, with nothing stored. Create
           saves it as <code>pending</code>; verify and approve it to start crawling.
         </p>
 
@@ -316,7 +316,7 @@ export function SourceCreate() {
           </>
         ) : (
           <div className="rounded-xl border border-dashed border-muted p-6 text-sm text-secondary">
-            The dry-run report shows here: robots.txt decisions, each page fetched, field completeness, reject reasons and sample
+            The dry-run report shows here: each page fetched, field completeness, reject reasons and sample
             listings.
           </div>
         )}

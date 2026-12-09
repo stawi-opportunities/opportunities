@@ -121,29 +121,43 @@ func publicRedirectPolicy(req *http.Request, via []*http.Request) error {
 	if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
 		return fmt.Errorf("httpx: refusing redirect to scheme %q", req.URL.Scheme)
 	}
-	// A redirect cannot carry the crawler onto a board whose terms forbid
-	// automated collection.
-	if crawlpolicy.TermsForbidden(req.URL.String()) {
-		return fmt.Errorf("httpx: redirect to %s: %w", req.URL.Host, crawlpolicy.ErrTermsForbidden)
+	// A redirect cannot carry the crawler onto a site on the opt-out list.
+	if err := crawlpolicy.CheckOptOut(req.Context(), optOutsFrom(req.Context()), req.URL.String()); err != nil {
+		return fmt.Errorf("httpx: redirect to %s: %w", req.URL.Host, err)
 	}
-	// The robots.txt exemptions cover the exempt URL itself: a redirect
-	// would carry the crawler past robots.txt onto another host or path
-	// (and, for USAJOBS, carry its API key there).
-	if len(via) > 0 && exemptURL(via[0].URL.String()) && !exemptURL(req.URL.String()) {
-		return fmt.Errorf("httpx: redirect of a robots-exempt request to %s refused: %w", req.URL.Redacted(), ErrExemptRedirect)
+	// A credentialed API request (ReliefWeb's appname, the USAJOBS key)
+	// stays on its endpoint: a redirect would carry the credential to
+	// another host or path.
+	if len(via) > 0 && apiEndpointURL(via[0].URL.String()) && !apiEndpointURL(req.URL.String()) {
+		return fmt.Errorf("httpx: redirect of a credentialed API request to %s refused: %w", req.URL.Redacted(), ErrCredentialRedirect)
 	}
 	// A request to a credential's host may carry the credential (Go
 	// forwards custom headers such as Authorization-Key on a redirect): it
 	// never leaves that host.
 	if len(via) > 0 && leavesCredentialHost(via[0].URL, req.URL) {
-		return fmt.Errorf("httpx: redirect of a robots-exempt request to %s refused: %w", req.URL.Redacted(), ErrExemptRedirect)
+		return fmt.Errorf("httpx: redirect of a credentialed request to %s refused: %w", req.URL.Redacted(), ErrCredentialRedirect)
 	}
 	return nil
 }
 
-// ErrExemptRedirect is a robots-exempt request (robotsExempt) that the
-// server redirected somewhere the exemption does not cover.
-var ErrExemptRedirect = errors.New("httpx: redirect out of a robots.txt exemption")
+// ErrCredentialRedirect is a credentialed API request (apiEndpointURL,
+// leavesCredentialHost) the server redirected off its endpoint.
+var ErrCredentialRedirect = errors.New("httpx: redirect of a credentialed API request off its endpoint")
+
+type optOutsKey struct{}
+
+// withOptOuts carries the client's opt-out list to the redirect policy.
+func withOptOuts(ctx context.Context, src crawlpolicy.OptOuts) context.Context {
+	if src == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, optOutsKey{}, src)
+}
+
+func optOutsFrom(ctx context.Context) crawlpolicy.OptOuts {
+	src, _ := ctx.Value(optOutsKey{}).(crawlpolicy.OptOuts)
+	return src
+}
 
 // defaultThirdPartyTransport is the one shared transport for every
 // thirdPartyClient built without its own: a clone of http.DefaultTransport,

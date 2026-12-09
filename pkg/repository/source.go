@@ -10,7 +10,6 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
-	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/freshness"
 )
@@ -80,15 +79,14 @@ func (r *SourceRepository) HardDelete(ctx context.Context, id string) error {
 // the verifier can compose the persisted state with auto-approve logic.
 //
 // A verification never changes a paused or disabled source's status (an
-// operator stop, or a board paused because its terms forbid crawling, is
-// not undone by a check), and a source on a terms-forbidden board is not
-// touched at all.
+// operator stop, a paused board awaiting review, or a source stopped
+// because its site opted out, is not undone by a check).
 func (r *SourceRepository) SaveVerificationReport(ctx context.Context, id string, report *domain.VerificationReport, status domain.SourceStatus, at time.Time) error {
 	src, err := r.GetByID(ctx, id)
 	if err != nil {
 		return err
 	}
-	if src == nil || crawlpolicy.TermsForbidden(src.BaseURL) {
+	if src == nil {
 		return nil
 	}
 	updates := map[string]any{

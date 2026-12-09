@@ -16,7 +16,7 @@ import (
 
 	"github.com/stawi-opportunities/opportunities/pkg/connectors"
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/httpx"
-	"github.com/stawi-opportunities/opportunities/pkg/robots"
+	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 )
 
 // probeBoard serves an index of named leaves, each with two job pages; the
@@ -69,15 +69,15 @@ func titlesOf(ctx context.Context, it connectors.CrawlIterator, pages int) []str
 	return out
 }
 
-// A leaf robots.txt disallows is skipped and truncates the pass; the board
-// is not closed and the allowed leaf's jobs are read.
-func TestDisallowedLeafIsSkippedNotTheBoard(t *testing.T) {
-	b := &probeBoard{robots: "User-agent: *\nDisallow: /leaf-archive", leaves: []string{"leaf-archive", "leaf-b"}}
+// A leaf on the opt-out list is skipped and truncates the pass; the board
+// is not closed and the other leaf's jobs are read.
+func TestOptedOutLeafIsSkippedNotTheBoard(t *testing.T) {
+	b := &probeBoard{robots: "User-agent: *\nAllow: /", leaves: []string{"leaf-archive", "leaf-b"}}
 	srv := b.serve(t)
-	c := New(httpx.NewClient(5*time.Second, "opportunities-bot/2.0").RespectRobots())
+	c := New(optOutClient(srv.URL, "/leaf-archive.xml"))
 	it := c.Crawl(context.Background(), plain(srv.URL))
 	got := titlesOf(context.Background(), it, 10)
-	require.NoError(t, it.Err(), "one disallowed leaf does not close the board")
+	require.NoError(t, it.Err(), "one opted-out leaf does not close the board")
 	assert.Equal(t, []string{"/job/leaf-b-1", "/job/leaf-b-2"}, got)
 	complete, reason := it.(*iterator).Completeness()
 	assert.False(t, complete)
@@ -136,9 +136,9 @@ func TestResumeWithTheCurrentLeafGoneIsTruncated(t *testing.T) {
 	assert.Equal(t, TruncatedSitemapChanged, reason)
 }
 
-// The reviewer's case: robots.txt "Disallow: /private/" and two roots,
-// /jobs.xml and /private/sitemap.xml. The closed root is skipped (pass
-// truncated), the open one is read; the host is not closed.
+// Two roots, /jobs.xml and /private/sitemap.xml, with /private on the
+// opt-out list. The closed root is skipped (pass truncated), the open one is
+// read; the host is not closed.
 func TestOneClosedRootAmongSeveralIsSkipped(t *testing.T) {
 	var srv *httptest.Server
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -155,7 +155,7 @@ func TestOneClosedRootAmongSeveralIsSkipped(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	c := New(httpx.NewClient(5*time.Second, "opportunities-bot/2.0").RespectRobots())
+	c := New(optOutClient(srv.URL, "/private"))
 	it := c.Crawl(context.Background(), plain(srv.URL))
 	got := titlesOf(context.Background(), it, 5)
 	require.NoError(t, it.Err())
@@ -169,9 +169,9 @@ func TestOneClosedRootAmongSeveralIsSkipped(t *testing.T) {
 		_, _ = fmt.Fprint(w, "User-agent: *\nDisallow: /private/\nSitemap: http://"+r.Host+"/private/a.xml\nSitemap: http://"+r.Host+"/private/b.xml\n")
 	}))
 	defer all.Close()
-	it = c.Crawl(context.Background(), plain(all.URL))
+	it = New(optOutClient(all.URL, "/private")).Crawl(context.Background(), plain(all.URL))
 	titlesOf(context.Background(), it, 5)
-	require.ErrorIs(t, it.Err(), robots.ErrDisallowed)
+	require.ErrorIs(t, it.Err(), crawlpolicy.ErrOptedOut)
 }
 
 // A three-level sitemap (index → sub-index (a, b) → z): a run cut after

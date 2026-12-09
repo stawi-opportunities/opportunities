@@ -30,7 +30,6 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/normalize"
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
 	"github.com/stawi-opportunities/opportunities/pkg/repository"
-	"github.com/stawi-opportunities/opportunities/pkg/robots"
 	"github.com/stawi-opportunities/opportunities/pkg/telemetry"
 )
 
@@ -196,7 +195,7 @@ const (
 	// deferNotCrawling is how long a URL of a paused or stopped source
 	// waits before it is looked at again.
 	deferNotCrawling = 6 * time.Hour
-	// deferClosed is how long a URL robots.txt or terms close waits.
+	// deferClosed is how long a URL on the opt-out list waits.
 	deferClosed = 24 * time.Hour
 	// deferRateLimited is how long a URL whose host answered 429 waits.
 	deferRateLimited = 15 * time.Minute
@@ -217,8 +216,8 @@ func (h *Handler) runOne(ctx context.Context, u frontier.URL) {
 		WithField("host", u.Host)
 
 	// Load the source first: a paused, stopped or otherwise non-crawling
-	// source's URLs are not fetched at all (an operator pause, or a board
-	// paused because its terms forbid crawling, also stops the frontier),
+	// source's URLs are not fetched at all (an operator pause, or a source
+	// stopped because its site opted out, also stops the frontier),
 	// and its fields (Country, Kinds) stamp the emitted variant.
 	src, err := h.deps.Sources.GetByID(ctx, u.SourceID)
 	if err != nil {
@@ -249,12 +248,10 @@ func (h *Handler) runOne(ctx context.Context, u frontier.URL) {
 	}
 
 	body, status, err := h.deps.Fetcher.Get(ctx, u.CanonicalURL, nil)
-	if errors.Is(err, robots.ErrDisallowed) || errors.Is(err, crawlpolicy.ErrTermsForbidden) ||
-		errors.Is(err, robots.ErrUnreachable) {
-		// Closed to the crawler for now (robots.txt, terms), or robots.txt
-		// cannot be read: deferred, no attempt spent, so neither a robots
-		// change nor a robots outage loses the URL.
-		log.WithError(err).Info("frontier-worker: URL closed or robots.txt unreachable; deferred")
+	if errors.Is(err, crawlpolicy.ErrOptedOut) {
+		// The site is on the opt-out list: deferred, no attempt spent, so
+		// lifting the opt-out does not lose the URL.
+		log.WithError(err).Info("frontier-worker: URL on the opt-out list; deferred")
 		h.deferURL(ctx, u, deferClosed, err.Error())
 		return
 	}

@@ -54,9 +54,8 @@ type ExpiryPolicy struct {
 	// drain: the source is retired (sourceRetiredBySeed); its expiry skips
 	// the fraction breaker and takes at most MaxRows per sweep.
 	drain bool
-	// ClosedGrace: a source robots.txt or its terms have closed to the
-	// crawler (sources.waiting_state robots_disallowed or terms_forbidden)
-	// for this long, and whose latest crawl run in the last ClosedRecentRun
+	// ClosedGrace: a source the crawl opt-out list has closed to the
+	// crawler (sources.waiting_state opted_out) for this long, and whose latest crawl run in the last ClosedRecentRun
 	// had that same outcome, is parked: recorded in closed_source_parks
 	// with what a takedown would hide. Nothing is hidden automatically; an
 	// operator releases it (ReleaseClosedSource). Only an active or
@@ -342,9 +341,13 @@ func (s *Store) recentRunFiltered(ctx context.Context, sourceID string, since ti
 	return len(n) == 1 && n[0] > 0, nil
 }
 
-// closedPastGrace: an active or degraded source that robots.txt or its
-// terms have closed to the crawler for at least grace (see
-// ExpiryPolicy.ClosedGrace).
+// waitingOptedOut is the waiting state of a source on the opt-out list
+// (the crawler's CodeOptedOut).
+const waitingOptedOut = "opted_out"
+
+// closedPastGrace: an active or degraded source that the opt-out list has
+// closed to the crawler for at least grace (see ExpiryPolicy.ClosedGrace).
+// robots.txt and site terms no longer close a source (2026-12-09).
 func closedPastGrace(status, state string, since *time.Time, grace time.Duration, now time.Time) bool {
 	if grace <= 0 || since == nil {
 		return false
@@ -352,7 +355,7 @@ func closedPastGrace(status, state string, since *time.Time, grace time.Duration
 	if status != string(domain.SourceActive) && status != string(domain.SourceDegraded) {
 		return false
 	}
-	if state != "robots_disallowed" && state != "terms_forbidden" {
+	if state != waitingOptedOut {
 		return false
 	}
 	return now.Sub(*since) >= grace

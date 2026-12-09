@@ -6,8 +6,9 @@ const REFUSALS: Record<string, string> = {
   bad_url: "The URL is not a valid http(s) address.",
   blocked_host: "The host is on the crawl blocklist.",
   non_public_address: "The host resolves to a private or internal address, so it is never contacted.",
-  robots_disallowed: "robots.txt disallows the listing page; nothing was fetched.",
-  robots_unavailable: "robots.txt could not be read, so the crawler did not fetch anything.",
+  opted_out: "The site asked us to stop crawling it (opt-out list); nothing was fetched.",
+  opt_out_unavailable: "The opt-out list could not be read, so the crawler did not fetch anything. Try again.",
+  port_not_allowed: "Only the web's ports (80 and 443) are crawled.",
 };
 
 const VERDICTS: Record<string, { variant: "success" | "warning" | "error"; label: string; text: string }> = {
@@ -98,20 +99,6 @@ export function DryRunReport({ report }: { report: Report }) {
         )}
       </Card>
 
-      {report.robots.length > 0 && (
-        <Card title="robots.txt">
-          <ul className="list-rows text-sm">
-            {report.robots.map((r, i) => (
-              <li key={i} className="flex flex-wrap items-center gap-2 py-1.5">
-                <StatusBadge variant={r.allowed ? "success" : "error"} label={r.allowed ? "allowed" : "disallowed"} size="sm" />
-                <span className="min-w-0 break-all font-mono text-xs">{r.url}</span>
-                {r.error && <span className="text-xs text-danger-ink">{r.error}</span>}
-              </li>
-            ))}
-          </ul>
-        </Card>
-      )}
-
       {report.pages.length > 0 && (
         <Card title="Pages" padding={false}>
           <ScrollTable label="Pages fetched">
@@ -194,7 +181,7 @@ export function DryRunProgress({ pages }: { pages: number }) {
     <div role="status" aria-live="polite" className="callout flex items-center gap-3">
       <span aria-hidden="true" className="inline-block h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" />
       <span>
-        Dry run in progress: checking robots.txt and fetching up to {pages} page{pages === 1 ? "" : "s"} with polite spacing. This can
+        Dry run in progress: fetching up to {pages} page{pages === 1 ? "" : "s"} with polite spacing. This can
         take up to two minutes.
       </span>
     </div>

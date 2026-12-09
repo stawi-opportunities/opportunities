@@ -15,14 +15,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/pitabwire/util"
-
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/httpx"
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/spec/schemaorgjsonld"
 	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/locale"
-	"github.com/stawi-opportunities/opportunities/pkg/robots"
 )
 
 // SiteSeed is a candidate employer host.
@@ -93,13 +90,29 @@ func isBoardHost(host string) bool {
 			return true
 		}
 	}
-	return crawlpolicy.TermsForbidden("https://" + host + "/")
+	for _, b := range boardBrands {
+		if crawlpolicy.BrandHost(host, b) {
+			return true
+		}
+	}
+	return false
+}
+
+// boardBrands are job boards on a domain per country (jobberman.com,
+// jobberman.com.gh): not employer career sites, whatever the country.
+var boardBrands = []string{
+	"jobberman", "brightermonday", "linkedin", "indeed", "fuzu", "zoomtanzania",
+	"greatugandajobs", "jobinrwanda", "ethiojobs", "geezjobs", "theugandanjobline",
 }
 
 // SiteConfig tunes employer career-site discovery.
 type SiteConfig struct {
-	// Fetcher must respect robots.txt (httpx.Client.RespectRobots).
-	Fetcher      Fetcher
+	// Fetcher is the crawler's client (honest User-Agent, the opt-out list,
+	// robots.txt Crawl-delay).
+	Fetcher Fetcher
+	// OptOuts is the owner-managed opt-out list (nil checks nothing): a
+	// site on it is not proposed.
+	OptOuts      crawlpolicy.OptOuts
 	Limiter      *httpx.HostLimiter
 	HostInterval time.Duration
 	Concurrency  int // sites at once (default 4)
@@ -153,7 +166,6 @@ type SiteReport struct {
 	NoSitemap int `json:"no_sitemap"`
 	NoJobs    int `json:"no_jobs"`
 	Blocked   int `json:"blocked"`
-	Terms     int `json:"terms_forbidden"`
 	Elsewhere int `json:"not_africa"`
 	Qualified int `json:"qualified"`
 }
@@ -218,8 +230,6 @@ func DiscoverSites(ctx context.Context, cfg SiteConfig, seeds []SiteSeed) ([]Can
 				rep.NoJobs++
 			case outcomeBlocked:
 				rep.Blocked++
-			case outcomeTerms:
-				rep.Terms++
 			case outcomeElsewhere:
 				rep.Elsewhere++
 			}
@@ -234,7 +244,6 @@ func DiscoverSites(ctx context.Context, cfg SiteConfig, seeds []SiteSeed) ([]Can
 const (
 	outcomeNoSitemap = "no_sitemap"
 	outcomeNoJobs    = "no_jobposting"
-	outcomeTerms     = "terms_forbidden"
 )
 
 var jobURLRe = regexp.MustCompile(`(?i)/(jobs?|careers?|vacanc(y|ies)|positions?|openings?|job-openings|opportunit(y|ies)|recruitment|adverts?)(/|-|_)[^/]`)
@@ -244,8 +253,7 @@ var jobSitemapRe = regexp.MustCompile(`(?i)(job|career|vacanc|position|opening|l
 
 func checkSite(ctx context.Context, cfg SiteConfig, seed SiteSeed) (Candidate, string) {
 	base := "https://" + seed.Host
-	log := util.Log(ctx).WithField("host", seed.Host)
-	if crawlpolicy.TermsForbidden(base + "/") {
+	if crawlpolicy.CheckOptOut(ctx, cfg.OptOuts, base+"/") != nil {
 		return Candidate{}, outcomeBlocked
 	}
 	if cfg.Limiter != nil {
@@ -261,14 +269,13 @@ func checkSite(ctx context.Context, cfg SiteConfig, seed SiteSeed) (Candidate, s
 		return cfg.Fetcher.Get(ctx, read, nil)
 	}
 
-	// The fetcher follows no redirects (robots.txt is checked on the
-	// requested URL only), so the www. form is tried in its own right
-	// when the bare host serves no sitemap.
+	// The fetcher follows no redirects, so the www. form is tried in its
+	// own right when the bare host serves no sitemap.
 	var jobURLs []string
 	disallowed := false
 	for _, b := range []string{base, "https://www." + seed.Host} {
 		urls, err := siteJobURLs(get, b, cfg.MaxSitemaps)
-		disallowed = disallowed || errors.Is(err, robots.ErrDisallowed)
+		disallowed = disallowed || errors.Is(err, crawlpolicy.ErrOptedOut)
 		if len(urls) > 0 {
 			jobURLs, base = urls, b
 			break
@@ -286,7 +293,7 @@ func checkSite(ctx context.Context, cfg SiteConfig, seed SiteSeed) (Candidate, s
 	pages, name := 0, ""
 	for _, u := range spread(jobURLs, cfg.SamplePages) {
 		body, status, err := get(u)
-		if errors.Is(err, robots.ErrDisallowed) {
+		if errors.Is(err, crawlpolicy.ErrOptedOut) {
 			return Candidate{}, outcomeBlocked
 		}
 		if err != nil || status != http.StatusOK {
@@ -323,21 +330,13 @@ func checkSite(ctx context.Context, cfg SiteConfig, seed SiteSeed) (Candidate, s
 	if s.African == 0 || s.Share() < cfg.MinShare {
 		return Candidate{}, outcomeElsewhere
 	}
-	termsURL, verdict := TermsChecker{Fetcher: cfg.Fetcher, Rewrite: cfg.Rewrite}.Check(ctx, base)
-	if verdict == TermsForbidden {
-		log.WithField("terms", termsURL).Info("employer discovery: terms forbid automated collection; not proposed")
-		return Candidate{}, outcomeTerms
-	}
 	if name == "" {
 		name = seed.Host
 	}
 	return Candidate{
 		Method: MethodSitemap, Tenant: seed.Host, FoundVia: seed.FoundVia,
-		Proposal:      Proposal{Type: domain.SourceSitemap, BaseURL: base, Name: name + " careers"},
-		Sample:        s,
-		RobotsAllowed: true,
-		TermsURL:      termsURL,
-		TermsVerdict:  verdict,
+		Proposal: Proposal{Type: domain.SourceSitemap, BaseURL: base, Name: name + " careers"},
+		Sample:   s,
 	}, outcomeQualified
 }
 
@@ -409,7 +408,7 @@ func siteJobURLs(get func(string) ([]byte, int, error), base string, maxSitemaps
 		}
 		seen[sm] = true
 		body, status, err := get(sm)
-		if errors.Is(err, robots.ErrDisallowed) && read == 0 && len(queue) == 0 {
+		if errors.Is(err, crawlpolicy.ErrOptedOut) && read == 0 && len(queue) == 0 {
 			return nil, err
 		}
 		if err != nil || status != http.StatusOK {

@@ -17,7 +17,6 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/oracleorc"
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/pdfadverts"
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/workday"
-	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
 	"github.com/stawi-opportunities/opportunities/pkg/recipe/stock"
@@ -378,19 +377,5 @@ func TestPDFAdvertSeedsHaveProfiles(t *testing.T) {
 	}
 	for base := range profiles {
 		require.Truef(t, seeded[base], "profile for %s has no seed", base)
-	}
-}
-
-// No seed names an Oracle career site on the crawl policy's deny list (the
-// same list the shared HTTP client refuses at fetch time).
-func TestNoSeedForAnORCSiteWhoseTermsForbidIt(t *testing.T) {
-	sites := crawlpolicy.ForbiddenOracleSites()
-	require.NotEmpty(t, sites)
-	for _, s := range loadRepoSeeds(t) {
-		for _, site := range sites {
-			if site.Matches(s.BaseURL) {
-				t.Errorf("%s entry %d seeds %s: %s (%s)", s.file, s.index, s.BaseURL, site.Employer, site.Terms)
-			}
-		}
 	}
 }

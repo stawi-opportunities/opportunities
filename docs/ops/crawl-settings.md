@@ -68,7 +68,7 @@ Registered: 41 knobs, 23 live and 18 restart.
 | `INFERENCE_CONTEXT_TOKENS` | 0 | Model context length | 16384 | Deploy-only: a property of the model |
 | `HOW_TO_APPLY_INLINE` | false | Synchronous peel for every accepted listing during crawl | - | Deploy-only: under crawl volume it floods the shared GPU and starves user-facing chat and matching (v8.1.7, #222) |
 | `RECIPE_ENABLED` | true | Prefer active recipes over connectors | - | Deploy-only: switches the whole crawl path. Not an operational tuning knob |
-| `USER_AGENT` | `opportunities-bot/2.0 (+https://stawicv.com)` | Identity on every crawl fetch | `opportunities-bot/2.0 (+https://${OPPORTUNITIES_HOST})` | Deploy-only: robots.txt rules match on it. Changing it changes which rules apply and how site owners identify the bot |
+| `USER_AGENT` | `opportunities-bot/2.0 (+https://stawicv.com)` | Identity on every crawl fetch | `opportunities-bot/2.0 (+https://${OPPORTUNITIES_HOST})` | Deploy-only: how site owners identify the bot (with a contact URL); robots.txt Crawl-delay groups match on it |
 | `USAJOBS_API_KEY`, `USAJOBS_CONTACT_EMAIL` | empty | USAJOBS Search API key and the email registered with it (developer.usajobs.gov). Recipes name the key by reference (`{{secret:usajobs_api_key}}`); the client sends it to `https://data.usajobs.gov` only, with the email as User-Agent on those requests (USAJOBS requires it) | - (owner registers) | Deploy-only secret (cluster secret, never seeds or recipes). Unset: a USAJOBS source sends nothing and waits in `authorization_pending` |
 | `SEEDS_DIR` | /seeds | Seed directory read by the setup Job | - | Deploy-only: a path in the image |
 | `OPPORTUNITY_KINDS_DIR` | /etc/opportunity-kinds | Kinds registry mount | - | Deploy-only: a mount path |
@@ -140,7 +140,7 @@ Note on `RECONCILE_MODE`: the worker manifest leaves it unset, and its comment s
 | `IDLE_TICK_SECONDS` | 5 | Idle poll (`frontier.idle_tick_seconds`) | 5 | Admin (restart) |
 | `INGEST_MAX_PENDING`, `INGEST_MAX_OLDEST_AGE` | 100000 / 30m | Backpressure (shared keys with the crawler) | - | Admin (restart) |
 | `INFERENCE_MAX_CONCURRENCY` | 2 | Chat semaphore (shared key with the crawler) | 2 | Admin (restart) |
-| `USER_AGENT` | `StawiBot/1.0 (+https://stawi.org)` | Fetch identity | `opportunities-bot/2.0 (+https://${OPPORTUNITIES_HOST})` | Deploy-only: robots.txt identity. The code default differs from the crawler's; production sets both to the same value |
+| `USER_AGENT` | `StawiBot/1.0 (+https://stawi.org)` | Fetch identity | `opportunities-bot/2.0 (+https://${OPPORTUNITIES_HOST})` | Deploy-only: the bot's identity. The code default differs from the crawler's; production sets both to the same value |
 | `HTTP_TIMEOUT_SEC` | 20 | Per-URL fetch timeout | - | Deploy-only |
 | `HOW_TO_APPLY_INLINE` | false | Inline peel | - | Deploy-only: GPU flooding, as for the crawler |
 | `INFERENCE_PROVIDER`, `INFERENCE_BASE_URL`, `INFERENCE_MODEL`, `INFERENCE_MAX_OUTPUT_TOKENS`, `INFERENCE_CONTEXT_TOKENS`, `INFERENCE_TIMEOUT_SEC`, `INFERENCE_PRIORITY`, `INFERENCE_PRIORITY_ENABLED` | as crawler | Chat back-end | custom, ai-gateway, stawi-chat, -, 16384, 120, -, - | Deploy-only: network target, model and cost |
@@ -154,8 +154,8 @@ Note on `RECONCILE_MODE`: the worker manifest leaves it unset, and its comment s
 | Env | Default | Consumer / effect | Prod | Status |
 |---|---|---|---|---|
 | `SOURCE_ADMIN_ENABLED` | false | Registers `/admin/sources/*`, the recipe editor routes and flag triage | false | Deploy-only: it gates a whole API surface and needs the crawl database. Production sets false, so the production api does not serve the source and recipe routes in sections 4 and 6 today |
-| `HTTP_TIMEOUT_SEC` | 15 | Source verifier probes (reachability, robots.txt) | - | Deploy-only |
-| `USER_AGENT` | `stawi-source-verifier/1.0` | Verifier identity on robots.txt probes | - | Deploy-only: robots.txt identity |
+| `HTTP_TIMEOUT_SEC` | 15 | Source verifier probes (reachability, dry runs) | - | Deploy-only |
+| `USER_AGENT` | `opportunities-bot/2.0 (+https://stawicv.com)` | Verifier identity on probes and dry runs (the crawler's honest identity) | - | Deploy-only: the honest identity site owners see |
 | `DATABASE_URL` | empty | Datastore | secret | Deploy-only: credentials |
 | `CRAWL_DATABASE_URL` | empty | The admin surface's crawl database (sources, recipes, runs, settings, audit, catalog commands); `DATABASE_URL` is then the catalog. Empty: one database | unset | Deploy-only: credentials |
 | `MATCHING_ADMIN_URL` | empty | In-cluster matching root for the re-fan/retire tool (operator JWT forwarded) | unset | Deploy-only: network target |
@@ -181,11 +181,11 @@ These are not in the registry: `pkg/crawlsettings` consumers are the crawler, wo
 
 | Area | Where | Why it is never admin-editable |
 |---|---|---|
-| robots.txt handling | `CRAWL_RESPECT_ROBOTS` (default true; crawler and frontier-worker, since #275 robots.txt is asked on every fetch, `pkg/robots`) | Editing it would let an operator crawl sites that forbid crawling. It is never added to the registry. Since #275 an unreachable robots.txt (network error, 5xx, 429) disallows, per RFC 9309 2.3.1.4, in the crawler and in source verification and dry runs (`pkg/sourceverify/robots.go`). The ReliefWeb exemption is pending with the owner; if granted, it should be a reviewed code or manifest change scoped to that host, not a switch |
+| robots.txt Crawl-delay | `CRAWL_HONOUR_CRAWL_DELAY` (default true; crawler and frontier-worker, `pkg/robots`) | robots.txt does not gate crawling (owner's decision, 2026-12-09); it is read only for its Crawl-delay, a politeness hint that spaces requests to the host. Turning it off would crawl faster than a site asks, so it is never added to the registry. Off only for tests against local fixtures |
+| Opt-out list | `crawl_opt_outs` (`pkg/optout`), admin page Opt-outs, `/admin/opt-outs` | Not a setting: an owner-managed list of sites that asked us to stop. Every entry is audited and records who asked and when. See crawl-framework.md, "Opt-out requests" |
 | SSRF guard | `pkg/connectors/httpx/publicclient.go` (`NewPublicClient`, `isPublicAddr`, `publicOnlyControl`) | A dialer that only connects to public addresses, checked after DNS resolution on the exact address dialled, so DNS rebinding and redirects to internal hosts are refused. It has no knob, and none should be added |
 | Host blocklist | `pkg/sourceverify/blocklist.go` (`BlockedHosts`, `IsBlockedHost`, `IsBlockedURL`) | Stops the platform crawling its own domains and large social, search and developer hosts. Code-reviewed list |
-| Terms-forbidden boards | `pkg/seeds/loader.go` (`termsForbiddenHosts`) | Owner decision (2026-11-30): these seeds always insert paused |
-| Crawl identity | `USER_AGENT` (crawler, frontier worker, api verifier) | robots.txt rules match on it |
+| Crawl identity | `USER_AGENT` (crawler, frontier worker, api verifier) | The honest identity site owners see (with a contact URL); robots.txt Crawl-delay groups match on it |
 | Secrets | `ADMIN_TOKEN`, `INFERENCE_API_KEY`, `EMBEDDING_API_KEY`, `RERANK_API_KEY`, `CLOUDFLARE_API_TOKEN`, `ANALYTICS_PASSWORD`, `SCRAPEDO_*`, `UNBLOCKER_*`, `CHECKOUT_INTERNAL_TOKEN`, `ADMIN_SHARED_SECRET`, every `*_TOKEN`, `*_PASSWORD` and `*_API_KEY` | Credentials stay in Kubernetes secrets. The settings table is readable by every crawl-plane process and is audited in plain JSON |
 | Datastores and queues | `DATABASE_URL`, `PRODUCT_DATABASE_URL`, `NATS_URL`, `EVENTS_QUEUE_URL`, `WORKER_EMBED_*`, `MATCHING_FANOUT_QUEUE_URL`, `EMPLOYER_LISTING_QUEUE_URL`, `MATCHING_REFANOUT_PUBLISH_URI` | Network targets and credentials. Consumer `ack_wait` values in the queue URLs are also coupled to the run lease |
 | Trustage wiring | `TRUSTAGE_*`, `WORKFLOW_NAMESPACE`, `CRAWL_BASE_URL`, `ADMIN_SERVICE_CALLERS`, `SOURCE_SCHEDULES_ENABLED` | Must match Trustage's deployment, token hook and workflow definitions |
@@ -223,8 +223,8 @@ The env vars are in `apps/crawler/config/config.go` on that branch. All of them 
 
 | Env | Default | Status |
 |---|---|---|
-| `CRAWL_RESPECT_ROBOTS` | true | Deploy-only. Never registered and never editable. Off only for tests against local fixtures |
-| `RETENTION_EXPIRE_CLOSED_GRACE` | 336h | Admin (live) as `expiry.closed_grace`: how long a source robots.txt or its terms closed waits before its listings are parked; confirm below the default, 0 disables. Parked closed sources are listed at `GET /admin/ops/expiry/closed` and released with `POST /admin/ops/expiry/closed/{source_id}/release` |
+| `CRAWL_HONOUR_CRAWL_DELAY` (was `CRAWL_RESPECT_ROBOTS` until 2026-12-09) | true | Deploy-only. Never registered and never editable. Off only for tests against local fixtures |
+| `RETENTION_EXPIRE_CLOSED_GRACE` | 336h | Admin (live) as `expiry.closed_grace`: how long a source the opt-out list closed (without stopping it) waits before its listings are parked; confirm below the default, 0 disables. Parked closed sources are listed at `GET /admin/ops/expiry/closed` and released with `POST /admin/ops/expiry/closed/{source_id}/release` |
 
 #275 also removed `UNBLOCKER_PROXY_URL`, `UNBLOCKER_CA_CERT`, `UNBLOCKER_TIMEOUT_SEC` and `SCRAPEDO_*` (the rows above describe the pre-#275 config).
 
@@ -270,7 +270,7 @@ The crawler's setup Job loads every `.json` file under `SEEDS_DIR`: `seeds/afric
 | `region` | none | Read but not stored |
 | `crawl_interval_sec` | `crawl_interval_sec` | Values between 1 and 43199 are raised to 43200 (12h) |
 | `priority` | `priority` | `low`, `normal`, `hot` or `high`, `urgent` |
-| `status` | `status` | `active` (the default), `paused`, `pending` or `degraded`. Terms-forbidden hosts always insert paused |
+| `status` | `status` | `active` (the default), `paused`, `pending` or `degraded`. A board that was excluded before 2026-12-09 is seeded `paused`, for review |
 | `kinds` | `kinds` | Blank means `["job"]`; validated against the registry |
 | `required_attributes_by_kind` | `required_attributes_by_kind` | Blank means `{}` |
 | `recipe` | `extraction_recipe` (via the recipe repository) | Stock recipe under `definitions/stock-recipes/`, or matched by host |
@@ -378,11 +378,12 @@ usable; not granted: refused), so a store call that reaches a table without a gr
 | Operation | Route | Notes |
 |---|---|---|
 | Runtime settings | `GET /admin/settings`, `PUT /admin/settings/{key}` (`value`, `expected_version`, `confirm`, `reason`), `DELETE /admin/settings/{key}?expected_version=` | Values are validated against the Def's bounds. `Confirm` switches answer 428 without `confirm=true`. A stale `expected_version` answers 409. The setting and its audit row commit in one transaction |
-| Source health | `GET /admin/sources/health?ids=` | The latest run's status and error code (`authorization_pending` and `robots_disallowed` included), the 7-day runs, failures and yield, and active listings from the catalog |
-| Dry-run verify | `POST /admin/sources/{id}/dry-run` (saved source), `POST /admin/sources/dry-run` (type and base URL, before create) | Up to 5 pages, server side (`pkg/sourcedryrun`). It refuses non-http(s), blocklisted, non-public (including NAT64, 6to4, Teredo, TEST-NETs, 240/4) and non-80/443 targets before contacting them, and every request and redirect hop is held to the same ports, and asks robots.txt before the listing and every request; a disallowed URL is never fetched. Returns sample listings, field completeness and reject reasons |
+| Source health | `GET /admin/sources/health?ids=` | The latest run's status and error code (`authorization_pending` and `opted_out` included), the 7-day runs, failures and yield, and active listings from the catalog |
+| Dry-run verify | `POST /admin/sources/{id}/dry-run` (saved source), `POST /admin/sources/dry-run` (type and base URL, before create) | Up to 5 pages, server side (`pkg/sourcedryrun`). It refuses non-http(s), blocklisted, non-public (including NAT64, 6to4, Teredo, TEST-NETs, 240/4) and non-80/443 targets before contacting them, and every request and redirect hop is held to the same ports and checked against the opt-out list (a site that asked us to stop is never fetched; robots.txt is read for Crawl-delay only). Returns sample listings, field completeness and reject reasons |
 | Crawl limits | `PUT /admin/sources/{id}/crawl-limits` (`delay_ms`, `max_pages`) | Writes a new recipe version, so it can be rolled back |
 | Catalogue re-fan and retire | `POST /admin/ops/refanout?…` | Forwarded to matching `POST /_admin/matches/refanout` (`MATCHING_ADMIN_URL`) with the operator's own JWT. Run with `dry_run=true` first to see `would_retire`; applying needs `confirm=true` |
 | How-to-apply backlog | `GET /admin/ops/how-to-apply`, `POST /admin/ops/how-to-apply/retry-given-up` | Pending, stale, legacy and given-up counts. The retry returns up to 1000 of the newest given-up rows to the backlog. The rate is controlled by the `how_to_apply.*` settings |
 | Reconcile breaker | `GET /admin/ops/catalog-commands?status=dead&kind=reconcile_source`, `POST /admin/ops/catalog-commands/{id}/release` | A release calls `Store.ForceReconcile`, which re-queues the command with the breaker bypassed. The grace period and the missed-passes rule still apply |
 | Expiry breaker | `GET /admin/ops/expiry/preview`, `POST /admin/ops/expiry/{source_id}/release` | The preview measures read-only, without the sweep locks (it never makes the worker skip a source), with the policy the worker reported it is running (refused, 409 `worker_policy_unknown`, without a report from the last 5 minutes). A release expires one source now with the breaker bypassed. The staleness rules still apply, `jobqueue.ReleaseCeiling` (10000) caps it, and expiry mode must be `enforce` |
+| Opt-out list | `GET /admin/opt-outs`, `POST /admin/opt-outs` (`kind` domain, brand or url_prefix; `value`; `requested_at` YYYY-MM-DD; `reason`, required: who asked and how), `DELETE /admin/opt-outs/{id}?reason=` | Adding stops every source on the site in the same audited transaction; every crawl-plane fetch refuses the site within 30 s. Removing does not restart its sources |
 | Audit log | `GET /admin/audit?resource_type=&resource_id=&actor=&action=&before=` | Newest first; `next_before` pages back |

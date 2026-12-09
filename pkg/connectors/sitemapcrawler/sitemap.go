@@ -28,7 +28,6 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/content"
 	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
-	"github.com/stawi-opportunities/opportunities/pkg/robots"
 )
 
 // batchSize is how many sitemap URLs we attempt per Next() call. Each URL
@@ -231,7 +230,7 @@ type iterator struct {
 	leafFailed bool   // a leaf sitemap could not be read
 
 	// detailFetches / detailDisallowed count this slice's job-page fetches
-	// and how many robots.txt refused.
+	// and how many the opt-out list refused.
 	detailFetches, detailDisallowed int
 
 	raw    []byte
@@ -279,13 +278,12 @@ func (it *iterator) Next(ctx context.Context) bool {
 		}
 		urls, err := it.readLeaf(ctx, it.leaves[it.leaf])
 		if err != nil {
-			// robots.txt that cannot be read closes the whole host. A leaf
-			// that robots.txt or terms close is one part of the board:
+			// A leaf the opt-out list closes is one part of the board:
 			// skipped, and the pass is truncated (not the board closed).
 			// A host rate-limiting the crawler (HTTP 429, robots.txt
 			// included) ends the slice for a back-off: the leaf is read
 			// when the run resumes, not skipped.
-			if errors.Is(err, robots.ErrUnreachable) || errors.Is(err, crawlpolicy.ErrRateLimited) {
+			if errors.Is(err, crawlpolicy.ErrRateLimited) {
 				it.err = fmt.Errorf("sitemapcrawler: %s: %w", it.leaves[it.leaf], err)
 				return false
 			}
@@ -323,7 +321,7 @@ func (it *iterator) Next(ctx context.Context) bool {
 			return false
 		}
 		switch {
-		case errors.Is(ferr, robots.ErrDisallowed):
+		case errors.Is(ferr, crawlpolicy.ErrOptedOut):
 			disallowed++
 			it.detailDisallowed++
 			it.markTruncated(TruncatedDetailFetch)
@@ -341,7 +339,7 @@ func (it *iterator) Next(ctx context.Context) bool {
 	}
 	if disallowed > 0 {
 		util.Log(ctx).WithField("url", it.baseURL).WithField("disallowed", disallowed).
-			Warn("sitemapcrawler: robots.txt disallows job pages; skipped")
+			Warn("sitemapcrawler: job pages on the opt-out list; skipped")
 	}
 	it.jobs = jobs
 	if it.leaf >= len(it.leaves)-1 && it.pos >= len(it.urls) {
@@ -365,8 +363,8 @@ func (it *iterator) end() {
 	it.done = true
 	switch {
 	case it.detailFetches > 0 && it.detailDisallowed == it.detailFetches:
-		// Every job page tried was closed by robots.txt: a waiting source.
-		it.err = fmt.Errorf("sitemapcrawler: %s: every job page: %w", it.baseURL, robots.ErrDisallowed)
+		// Every job page tried is on the opt-out list: a waiting source.
+		it.err = fmt.Errorf("sitemapcrawler: %s: every job page: %w", it.baseURL, crawlpolicy.ErrOptedOut)
 	case it.seen == 0 && it.leafFailed:
 		it.err = fmt.Errorf("sitemapcrawler: %s: no job URLs read: a sitemap could not be fetched", it.baseURL)
 	}
@@ -436,10 +434,10 @@ func (it *iterator) resumePos(urls []string) int {
 // listLeaves reads robots.txt and the root sitemaps to list the leaf
 // sitemaps, in order. Only the roots are fetched here: the children of a
 // root index are taken as leaves (a child that turns out to be an index
-// itself is expanded when it is read, see readLeaf). Only robots.txt (when
-// it cannot be read) and the roots can close the host: the crawl ends when
-// every root is disallowed or forbidden; a closed root among others, or
-// anything below a root, is skipped and truncates the pass.
+// itself is expanded when it is read, see readLeaf). Only the roots can
+// close the host: the crawl ends when every root is on the opt-out list; a
+// closed root among others, or anything below a root, is skipped and
+// truncates the pass.
 func (it *iterator) listLeaves(ctx context.Context) error {
 	roots, err := it.findSitemapURLs(ctx)
 	if err != nil {
@@ -455,7 +453,7 @@ func (it *iterator) listLeaves(ctx context.Context) error {
 		seen[r] = true
 		raw, err := it.fetchSitemap(ctx, r)
 		if err != nil {
-			if errors.Is(err, robots.ErrUnreachable) || errors.Is(err, crawlpolicy.ErrRateLimited) {
+			if errors.Is(err, crawlpolicy.ErrRateLimited) {
 				return fmt.Errorf("sitemapcrawler: %w", err)
 			}
 			if blocking(err) {
@@ -832,11 +830,10 @@ func (it *iterator) findSitemapURLs(ctx context.Context) ([]string, error) {
 	return []string{it.baseURL + "/sitemap.xml"}, nil
 }
 
-// blocking reports whether err closes the whole host (robots.txt, terms):
+// blocking reports whether err closes the whole host (the opt-out list):
 // the crawl reports it instead of an empty pass.
 func blocking(err error) bool {
-	return errors.Is(err, robots.ErrDisallowed) || errors.Is(err, robots.ErrUnreachable) ||
-		errors.Is(err, crawlpolicy.ErrTermsForbidden)
+	return errors.Is(err, crawlpolicy.ErrOptedOut)
 }
 
 // parseSitemapDirectives extracts Sitemap: URLs from a robots.txt body.

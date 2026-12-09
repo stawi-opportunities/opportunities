@@ -53,8 +53,8 @@ export function Settings() {
         <h1>Crawl settings</h1>
         <p className="text-sm text-secondary">
           Runtime knobs for the crawler, worker and frontier. A value set here overrides the deploy value; Reset goes back
-          to it. {overrides} of {q.data?.settings.length ?? 0} overridden. Safety boundaries (robots.txt, the SSRF guard,
-          the host blocklist) and secrets are deploy-only and not listed.
+          to it. {overrides} of {q.data?.settings.length ?? 0} overridden. Safety boundaries (the SSRF guard, the host
+          blocklist) and secrets are deploy-only and not listed; sites that asked us to stop are on the Opt-outs page.
         </p>
         <label htmlFor="settings-filter" className="sr-only">
           Filter settings

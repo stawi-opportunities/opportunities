@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/httpx"
+	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 )
 
@@ -134,7 +135,7 @@ func TestDiscoverSitesProposesAfricanCareerSites(t *testing.T) {
 		"nositemap.co.ke": {pages: map[string]string{"/": "<html>home</html>"}},
 		"known.co.ke":     employerSite("known.co.ke", map[string]string{"/jobs/a": jobPage("Cook", "KE", "")}, ""),
 	}
-	rewrite, asked := siteServer(t, "User-agent: *\nDisallow: /blocked.co.ke/\n", sites)
+	rewrite, asked := siteServer(t, "User-agent: *\nDisallow: /\n", sites) // robots.txt does not gate discovery
 	var seeds []SiteSeed
 	for h := range sites {
 		seeds = append(seeds, SiteSeed{Host: h, FoundVia: "commoncrawl:CC-MAIN-2026-47"})
@@ -145,14 +146,23 @@ func TestDiscoverSitesProposesAfricanCareerSites(t *testing.T) {
 		HostInterval: time.Millisecond,
 		Known:        func(_, _, base string) bool { return base == "https://known.co.ke" },
 		Rewrite:      rewrite,
+		OptOuts: crawlpolicy.StaticOptOuts(crawlpolicy.NewOptOutList([]crawlpolicy.OptOutRule{
+			{Kind: crawlpolicy.OptOutDomain, Value: "blocked.co.ke"},
+		})),
 	}
 
 	cands, rep, err := DiscoverSites(context.Background(), cfg, seeds)
 	require.NoError(t, err)
-	require.Equal(t, SiteReport{Hosts: 7, Known: 1, Checked: 6, NoSitemap: 1, NoJobs: 1, Blocked: 1, Terms: 1, Elsewhere: 1, Qualified: 1}, rep)
-	require.Len(t, cands, 1)
-
-	c := cands[0]
+	// forbid.co.ke's terms forbid automated access: terms do not gate
+	// crawling, so it qualifies like acme.co.ke.
+	require.Equal(t, SiteReport{Hosts: 7, Known: 1, Checked: 6, NoSitemap: 1, NoJobs: 1, Blocked: 1, Elsewhere: 1, Qualified: 2}, rep)
+	require.Len(t, cands, 2)
+	byHost := map[string]Candidate{}
+	for _, c := range cands {
+		byHost[c.Tenant] = c
+	}
+	require.Contains(t, byHost, "forbid.co.ke")
+	c := byHost["acme.co.ke"]
 	require.Equal(t, "sitemap_jsonld", c.DiscoveredBy())
 	require.Equal(t, "acme.co.ke", c.Tenant)
 	require.Equal(t, domain.SourceSitemap, c.Proposal.Type)
@@ -160,54 +170,11 @@ func TestDiscoverSitesProposesAfricanCareerSites(t *testing.T) {
 	require.Equal(t, "Acme Kenya Ltd careers", c.Proposal.Name)
 	require.Equal(t, 4, c.Sample.Jobs)
 	require.Equal(t, map[string]int{"KE": 3, "UG": 1}, c.Sample.Countries, "postings with no country take the .ke domain's")
-	require.Equal(t, TermsNoRestriction, c.TermsVerdict)
-	require.Equal(t, "https://acme.co.ke/terms-and-conditions", c.TermsURL)
 
 	for _, p := range *asked {
-		require.False(t, strings.HasPrefix(p, "/blocked.co.ke/jobs"), "a disallowed site's pages are never read: %s", p)
+		require.False(t, strings.HasPrefix(p, "/blocked.co.ke/"), "an opted-out site is never read: %s", p)
 		require.False(t, strings.HasPrefix(p, "/known.co.ke/"), "a known site is not checked again")
 	}
-}
-
-func TestTermsForbidAutomation(t *testing.T) {
-	cases := []struct {
-		text string
-		want bool
-	}{
-		{"You agree not to use any robot, spider, scraper or other automated means to access the Site.", true},
-		{"Scraping of job listings is strictly prohibited.", true},
-		{"You may not crawl this website without our prior written consent.", true},
-		{"Data mining and harvesting of content is not permitted.", true},
-		{"Use of automated systems to access the site is forbidden.", true},
-		{"We use cookies. Content is provided as is. We may update these terms at any time.", false},
-		{"Our robots welcome you. You may not post unlawful content.", false},
-		{"You may not post unlawful content. We crawl the web to improve search.", false},
-		{"Copying our logo is prohibited.", false},
-	}
-	for _, tc := range cases {
-		t.Run(tc.text, func(t *testing.T) {
-			require.Equal(t, tc.want, TermsForbidAutomation(tc.text))
-		})
-	}
-}
-
-func TestTermsCheckerSkipsSoft404sAndMissingPages(t *testing.T) {
-	rewrite, _ := siteServer(t, "User-agent: *\nDisallow: /locked.co.ke/terms\n", map[string]site{
-		"soft.co.ke":   {pages: map[string]string{"/terms": "<html>Welcome home</html>", "/tos": benignTerms}},
-		"none.co.ke":   {},
-		"locked.co.ke": {pages: map[string]string{"/terms": forbiddingTerms}},
-	})
-	tc := TermsChecker{Fetcher: testFetcher(), Rewrite: rewrite}
-	page, verdict := tc.Check(context.Background(), "https://soft.co.ke")
-	require.Equal(t, "https://soft.co.ke/tos", page)
-	require.Equal(t, TermsNoRestriction, verdict)
-
-	page, verdict = tc.Check(context.Background(), "https://none.co.ke/")
-	require.Empty(t, page)
-	require.Equal(t, TermsNotFound, verdict)
-
-	_, verdict = tc.Check(context.Background(), "https://locked.co.ke")
-	require.Equal(t, TermsNotFound, verdict, "a terms page robots.txt disallows is not read")
 }
 
 // fakeQuerier answers employer queries by pattern.

@@ -92,20 +92,22 @@ func IsKnownSourceStatus(s SourceStatus) bool {
 // "the check was not performed"; ErrorList captures unexpected failures
 // (network errors, etc.) that do not map to any one boolean.
 type VerificationReport struct {
-	StartedAt        time.Time  `json:"started_at"`
-	CompletedAt      *time.Time `json:"completed_at,omitempty"`
-	URLValid         bool       `json:"url_valid"`
-	BlocklistClean   bool       `json:"blocklist_clean"`
-	KindsKnown       bool       `json:"kinds_known"`
-	Reachable        bool       `json:"reachable"`
-	ReachableStatus  int        `json:"reachable_status,omitempty"`
-	RobotsAllowed    bool       `json:"robots_allowed"`
-	SampleExtracted  bool       `json:"sample_extracted"`
-	SampleVerifyPass bool       `json:"sample_verify_pass"`
-	SampleReasons    []string   `json:"sample_reasons,omitempty"`
-	SampleTitle      string     `json:"sample_title,omitempty"`
-	OverallPass      bool       `json:"overall_pass"`
-	Errors           []string   `json:"errors,omitempty"`
+	StartedAt       time.Time  `json:"started_at"`
+	CompletedAt     *time.Time `json:"completed_at,omitempty"`
+	URLValid        bool       `json:"url_valid"`
+	BlocklistClean  bool       `json:"blocklist_clean"`
+	KindsKnown      bool       `json:"kinds_known"`
+	Reachable       bool       `json:"reachable"`
+	ReachableStatus int        `json:"reachable_status,omitempty"`
+	// OptOutClear: the site is not on the owner-managed opt-out list.
+	// robots.txt and site terms are not checked: they do not gate crawling.
+	OptOutClear      bool     `json:"opt_out_clear"`
+	SampleExtracted  bool     `json:"sample_extracted"`
+	SampleVerifyPass bool     `json:"sample_verify_pass"`
+	SampleReasons    []string `json:"sample_reasons,omitempty"`
+	SampleTitle      string   `json:"sample_title,omitempty"`
+	OverallPass      bool     `json:"overall_pass"`
+	Errors           []string `json:"errors,omitempty"`
 }
 
 // CrawlJobStatus tracks the lifecycle of a crawl job.
@@ -246,8 +248,9 @@ type Source struct {
 	FrontierEnabled bool `gorm:"not null;default:false" json:"frontier_enabled"`
 
 	// WaitingSince is when the source entered its current waiting state
-	// (WaitingState: authorization_pending, robots_disallowed or
-	// terms_forbidden); nil and "" when the latest crawl was not a wait.
+	// (WaitingState: authorization_pending or opted_out; rows from before
+	// 2026-12-09 may hold robots_disallowed or terms_forbidden until their
+	// next crawl); nil and "" when the latest crawl was not a wait.
 	// Any other crawl outcome (failure, tuning, success) and any operator
 	// status change (pause, resume, stop, start) clear them; entering a
 	// different waiting state restarts the clock.
@@ -315,13 +318,7 @@ type DiscoveryEvidence struct {
 	Countries    map[string]int `json:"countries,omitempty"`
 	SampleTitles []string       `json:"sample_titles,omitempty"`
 	SampleURLs   []string       `json:"sample_urls,omitempty"`
-	// RobotsAllowed: robots.txt lets our user agent read the job pages.
-	RobotsAllowed bool `json:"robots_allowed"`
-	// TermsURL is the terms page read, if one was found; TermsVerdict is
-	// "not_found", "no_restriction" or "forbidden" (never proposed).
-	TermsURL     string    `json:"terms_url,omitempty"`
-	TermsVerdict string    `json:"terms_verdict,omitempty"`
-	DiscoveredAt time.Time `json:"discovered_at"`
+	DiscoveredAt time.Time      `json:"discovered_at"`
 }
 
 func (Source) TableName() string { return "sources" }

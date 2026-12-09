@@ -100,7 +100,7 @@ func main() {
 		// No redirects: robots.txt is checked on the requested URL only, so
 		// a redirect hop would be fetched unchecked (a feed that redirects
 		// is no board). The public client refuses private addresses.
-		Fetcher:      httpx.NewClientFromDoer(httpx.NewPublicNoRedirectClient(30*time.Second), userAgent).RespectRobots(),
+		Fetcher:      httpx.NewClientFromDoer(httpx.NewPublicNoRedirectClient(30*time.Second), userAgent).HonourCrawlDelay(),
 		Limiter:      httpx.NewHostLimiter(*hostInterval),
 		HostInterval: *hostInterval,
 		Concurrency:  *conc,

@@ -16,7 +16,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
 
-	"github.com/stawi-opportunities/opportunities/pkg/robots"
+	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 )
 
 // stubHTTP returns a fixed response for every request.
@@ -40,15 +40,10 @@ func (s *stubHTTP) Do(req *http.Request) (*http.Response, error) {
 	}, nil
 }
 
-// fakeRobots implements RobotsChecker.
-type fakeRobots struct {
-	allowed bool
-	err     error
-}
-
-func (f *fakeRobots) Allowed(_ context.Context, _, _ string) (bool, error) {
-	return f.allowed, f.err
-}
+// optedOut is an opt-out list holding example.org and its subdomains.
+var optedOut = crawlpolicy.StaticOptOuts(crawlpolicy.NewOptOutList([]crawlpolicy.OptOutRule{
+	{Kind: crawlpolicy.OptOutDomain, Value: "example.org"},
+}))
 
 // stubConnector + stubIterator implement connectors.Connector for tests.
 type stubConnector struct {
@@ -102,7 +97,7 @@ func TestVerifier_Run(t *testing.T) {
 		name         string
 		src          domain.Source
 		http         *stubHTTP
-		robots       RobotsChecker
+		optOuts      crawlpolicy.OptOuts
 		connectors   *connectors.Registry
 		registry     *opportunity.Registry
 		wantPass     bool
@@ -118,7 +113,7 @@ func TestVerifier_Run(t *testing.T) {
 				Kinds:     pq.StringArray{"job"},
 			},
 			http:         &stubHTTP{status: 200, body: "ok"},
-			robots:       &fakeRobots{allowed: true},
+			optOuts:      optedOut,
 			connectors:   connReg,
 			registry:     reg,
 			wantPass:     true,
@@ -130,11 +125,11 @@ func TestVerifier_Run(t *testing.T) {
 			src: domain.Source{
 				BaseModel: domain.BaseModel{ID: "s2"},
 				Type:      domain.SourceGenericHTML,
-				BaseURL:   "https://linkedin.com/jobs",
+				BaseURL:   "https://www.google.com/jobs",
 				Kinds:     pq.StringArray{"job"},
 			},
 			http:         &stubHTTP{status: 200, body: "ok"},
-			robots:       &fakeRobots{allowed: true},
+			optOuts:      optedOut,
 			connectors:   connReg,
 			registry:     reg,
 			wantPass:     false,
@@ -150,7 +145,7 @@ func TestVerifier_Run(t *testing.T) {
 				Kinds:     pq.StringArray{"funding"}, // not in our minimal registry
 			},
 			http:         &stubHTTP{status: 200, body: "ok"},
-			robots:       &fakeRobots{allowed: true},
+			optOuts:      optedOut,
 			connectors:   connReg,
 			registry:     reg,
 			wantPass:     false,
@@ -166,7 +161,7 @@ func TestVerifier_Run(t *testing.T) {
 				Kinds:     pq.StringArray{"job"},
 			},
 			http:         &stubHTTP{err: errors.New("dial tcp: connection refused")},
-			robots:       &fakeRobots{allowed: true},
+			optOuts:      optedOut,
 			connectors:   connReg,
 			registry:     reg,
 			wantPass:     false,
@@ -174,15 +169,15 @@ func TestVerifier_Run(t *testing.T) {
 			wantBlock:    true,
 		},
 		{
-			name: "robots disallows",
+			name: "site on the opt-out list",
 			src: domain.Source{
 				BaseModel: domain.BaseModel{ID: "s5"},
 				Type:      domain.SourceGenericHTML,
-				BaseURL:   "https://example.com/jobs",
+				BaseURL:   "https://careers.example.org/jobs",
 				Kinds:     pq.StringArray{"job"},
 			},
 			http:         &stubHTTP{status: 200, body: "ok"},
-			robots:       &fakeRobots{allowed: false},
+			optOuts:      optedOut,
 			connectors:   connReg,
 			registry:     reg,
 			wantPass:     false,
@@ -198,7 +193,7 @@ func TestVerifier_Run(t *testing.T) {
 				Kinds:     pq.StringArray{"job"},
 			},
 			http:         &stubHTTP{status: 200, body: "ok"},
-			robots:       &fakeRobots{allowed: true},
+			optOuts:      optedOut,
 			connectors:   connReg,
 			registry:     reg,
 			wantPass:     false,
@@ -213,7 +208,7 @@ func TestVerifier_Run(t *testing.T) {
 				HTTP:       tc.http,
 				Connectors: tc.connectors,
 				Registry:   tc.registry,
-				Robots:     tc.robots,
+				OptOuts:    tc.optOuts,
 			})
 			rep := v.Run(context.Background(), &tc.src)
 			if rep == nil {
@@ -250,7 +245,7 @@ func TestVerifier_SampleExtraction(t *testing.T) {
 		HTTP:       &stubHTTP{status: 200, body: "ok"},
 		Connectors: connReg,
 		Registry:   reg,
-		Robots:     &fakeRobots{allowed: true},
+		OptOuts:    optedOut,
 	})
 	src := &domain.Source{
 		BaseModel: domain.BaseModel{ID: "s"},
@@ -272,9 +267,10 @@ func TestIsBlockedHost(t *testing.T) {
 		host string
 		want bool
 	}{
-		{"linkedin.com", true},
-		{"www.linkedin.com", true},
-		{"jobs.linkedin.com", true},
+		{"google.com", true},
+		{"www.facebook.com", true},
+		{"linkedin.com", false},
+		{"www.linkedin.com", false},
 		{"example.com", false},
 		{"jobs.stawi.org", true},
 		{"opportunities.stawi.org", true},
@@ -290,64 +286,30 @@ func TestIsBlockedHost(t *testing.T) {
 	}
 }
 
-func TestParseRobots(t *testing.T) {
-	body := `User-agent: *
-Disallow: /private
-Allow: /private/public
-
-User-agent: badbot
-Disallow: /
-`
-	allowed := robots.Parse(body, "stawi-bot/1.0").Allowed
-	if !allowed("/jobs") {
-		t.Errorf("expected /jobs allowed under * group")
-	}
-	if allowed("/private/secret") {
-		t.Errorf("/private/secret should be disallowed")
-	}
-	if !allowed("/private/public/x") {
-		t.Errorf("/private/public/x should be allowed (longer match)")
-	}
-
-	bad := robots.Parse(body, "badbot").Allowed
-	if bad("/anything") {
-		t.Errorf("badbot should be disallowed everywhere")
-	}
-}
-
-// Boards whose terms forbid crawling are blocked hosts: they can be neither
-// registered nor verified (so a verification cannot reach or un-pause
-// them).
-func TestIsBlockedHostCoversTermsForbiddenBoards(t *testing.T) {
-	for host, want := range map[string]bool{
-		"www.jobberman.com": true, "jobberman.com.gh": true, "www.brightermonday.co.ke": true,
-		"brightermonday.co.ug": true, "www.myjobmag.co.ke": false,
-	} {
-		if got := IsBlockedHost(host); got != want {
-			t.Errorf("IsBlockedHost(%q) = %v, want %v", host, got, want)
+// Boards whose terms once kept them out are not blocked hosts any more:
+// terms do not gate crawling (owner's decision, 2026-12-09); a site that
+// asks us to stop goes on the opt-out list instead.
+func TestIsBlockedHostDoesNotCoverFormerTermsBoards(t *testing.T) {
+	for _, host := range []string{"www.jobberman.com", "jobberman.com.gh", "www.brightermonday.co.ke",
+		"www.linkedin.com", "www.indeed.com", "careers.un.org", "www.myjobmag.co.ke"} {
+		if IsBlockedHost(host) {
+			t.Errorf("IsBlockedHost(%q) = true, want false", host)
 		}
 	}
 }
 
-// An Oracle career site whose employer's terms forbid crawling cannot be
-// registered or verified, even on a host other employers share; the other
-// sites on that host and NRC's own host can.
-func TestIsBlockedURLCoversForbiddenOracleSites(t *testing.T) {
-	const site = "/hcmUI/CandidateExperience/en/sites/"
-	for u, want := range map[string]bool{
-		"https://estm.fa.em2.oraclecloud.com" + site + "CX_1":                   true,
-		"https://estm.fa.em2.oraclecloud.com" + site + "CX_2003":                true,
-		"https://fa-evlj-saasfaprod1.fa.ocs.oraclecloud.com" + site + "CX_1001": true,
-		"https://estm.fa.em2.oraclecloud.com" + site + "CX_5001":                false,
-		"https://ekum.fa.em2.oraclecloud.com" + site + "CX_2019":                false,
-	} {
-		if got := IsBlockedURL(u); got != want {
-			t.Errorf("IsBlockedURL(%q) = %v, want %v", u, got, want)
-		}
+// A robots.txt that disallows everything does not fail verification; a
+// site on the opt-out list does, before any request.
+func TestVerifier_RobotsDoNotGateOptOutDoes(t *testing.T) {
+	reg := minimalRegistry(t)
+	h := &stubHTTP{status: 200, body: "User-agent: *\nDisallow: /"}
+	v := NewVerifier(Config{HTTP: h, Registry: reg, OptOuts: optedOut})
+	rep := v.Run(context.Background(), &domain.Source{Type: domain.SourceGenericHTML, BaseURL: "https://example.com/jobs", Kinds: pq.StringArray{"job"}})
+	if !rep.OptOutClear || !rep.Reachable {
+		t.Fatalf("opt_out_clear=%v reachable=%v errors=%v", rep.OptOutClear, rep.Reachable, rep.Errors)
 	}
-	v := &Verifier{}
-	rep := v.Run(context.Background(), &domain.Source{BaseURL: "https://estm.fa.em2.oraclecloud.com" + site + "CX_1001", Kinds: pq.StringArray{"job"}})
-	if rep.BlocklistClean || rep.OverallPass {
-		t.Errorf("UN Women's site passed the blocklist check: %+v", rep)
+	rep = v.Run(context.Background(), &domain.Source{Type: domain.SourceGenericHTML, BaseURL: "https://example.org/jobs", Kinds: pq.StringArray{"job"}})
+	if rep.OptOutClear || rep.Reachable || rep.OverallPass {
+		t.Fatalf("an opted-out site must fail before any probe: %+v", rep)
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/httpx"
+	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 )
 
 const testUA = "opportunities-bot/2.0 (+https://stawicv.com)"
@@ -105,8 +106,15 @@ func fixture(t *testing.T, name string) string {
 	return string(b)
 }
 
+// testOptOuts is the opt-out list the test fetcher carries: optedout.example
+// asked us to stop.
+var testOptOuts = crawlpolicy.StaticOptOuts(crawlpolicy.NewOptOutList([]crawlpolicy.OptOutRule{
+	{Kind: crawlpolicy.OptOutDomain, Value: "optedout.example"},
+}))
+
 func testFetcher(d HTTPDoer) *Fetcher {
-	return NewFetcher(d, httpx.NewHostLimiter(time.Millisecond), FetchConfig{UserAgent: testUA, HostInterval: time.Millisecond})
+	return NewFetcher(d, httpx.NewHostLimiter(time.Millisecond),
+		FetchConfig{UserAgent: testUA, HostInterval: time.Millisecond, OptOuts: testOptOuts})
 }
 
 func longText(words int) string {

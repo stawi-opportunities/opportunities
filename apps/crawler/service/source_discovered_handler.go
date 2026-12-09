@@ -11,6 +11,7 @@ import (
 	"github.com/lib/pq"
 	"github.com/pitabwire/util"
 
+	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
@@ -34,6 +35,8 @@ type SourceInserter interface {
 type SourceDiscoveredHandler struct {
 	repo SourceInserter
 	reg  *opportunity.Registry
+	// optOuts: a site on the owner-managed opt-out list is not registered.
+	optOuts crawlpolicy.OptOuts
 }
 
 // NewSourceDiscoveredHandler wires the handler. reg is required so the
@@ -43,6 +46,13 @@ type SourceDiscoveredHandler struct {
 // kind).
 func NewSourceDiscoveredHandler(repo SourceInserter, reg *opportunity.Registry) *SourceDiscoveredHandler {
 	return &SourceDiscoveredHandler{repo: repo, reg: reg}
+}
+
+// WithOptOuts makes the handler skip discoveries on a site on the opt-out
+// list. Returns the receiver for chaining.
+func (h *SourceDiscoveredHandler) WithOptOuts(src crawlpolicy.OptOuts) *SourceDiscoveredHandler {
+	h.optOuts = src
+	return h
 }
 
 // Name implements frame.EventI.
@@ -121,9 +131,11 @@ func (h *SourceDiscoveredHandler) Execute(ctx context.Context, payload any) erro
 		return nil
 	}
 
-	// The full URL too: some terms-forbidden boards share a host with others
-	// (an Oracle pod serving several employers' career sites).
-	if isBlockedHost(host) || sourceverify.IsBlockedURL(p.DiscoveredURL) {
+	// The opt-out list is checked on the full URL: an entry may name one
+	// employer's site on a host shared with others (a URL prefix). An
+	// unreadable list skips the discovery too (the event can come again).
+	if isBlockedHost(host) || sourceverify.IsBlockedURL(p.DiscoveredURL) ||
+		crawlpolicy.CheckOptOut(ctx, h.optOuts, p.DiscoveredURL) != nil {
 		return nil
 	}
 

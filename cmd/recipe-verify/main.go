@@ -15,17 +15,18 @@
 //	    [-kinds job] [-country KE] [-samples 3] [-kinds-dir definitions/opportunity-kinds]
 //	    [-pages 4 -sample-out out.jsonl -print 10]
 //
-// Before anything is fetched past robots.txt, the base URL, the listing
-// endpoint and every sampled detail page are checked against the site's
-// robots.txt for the crawler's own User-Agent; a disallowed URL fails the
-// run. With -pages, the recipe then crawls that many pages exactly as a
-// crawl slice does (host-paced), every item goes through the production
-// accept path (crawlaccept.Accept: Verify, normalise, pack) and the
-// accepted listings are written to -sample-out as JSON lines: the dry
-// crawl and the quality sample for onboarding a source.
+// Requests identify as the crawler and honour the host's robots.txt
+// Crawl-delay; robots.txt does not gate crawling (owner's decision,
+// 2026-12-09). This tool has no database, so it does not read the crawl
+// opt-out list: check it in the admin before onboarding a site. With
+// -pages, the recipe then crawls that many pages exactly as a crawl slice
+// does (host-paced), every item goes through the production accept path
+// (crawlaccept.Accept: Verify, normalise, pack) and the accepted listings
+// are written to -sample-out as JSON lines: the dry crawl and the quality
+// sample for onboarding a source.
 //
-// Exit code 0 = recipe verified (robots allow it, gate pass rate met AND
-// page 1 yields items).
+// Exit code 0 = recipe verified (gate pass rate met AND page 1 yields
+// items).
 package main
 
 import (
@@ -40,14 +41,12 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/httpx"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
-	"github.com/stawi-opportunities/opportunities/pkg/outbound"
 	"github.com/stawi-opportunities/opportunities/pkg/recipe"
-	"github.com/stawi-opportunities/opportunities/pkg/sourceverify"
 )
 
 // crawlerUserAgent is the production crawler's User-Agent
-// (apps/crawler/config USER_AGENT default): robots.txt is evaluated for it
-// and every request carries it, so a dry run sees what production sees.
+// (apps/crawler/config USER_AGENT default): every request carries it, so a
+// dry run sees what production sees.
 const crawlerUserAgent = "opportunities-bot/2.0 (+https://stawicv.com)"
 
 func main() {
@@ -58,7 +57,7 @@ func main() {
 	kindsDir := flag.String("kinds-dir", "definitions/opportunity-kinds", "opportunity kind definitions dir")
 	passThreshold := flag.Float64("threshold", 0.8, "required validation pass rate")
 	country := flag.String("country", "", "source country (ISO 3166-1 alpha-2), the fallback for listings without one")
-	userAgent := flag.String("ua", crawlerUserAgent, "User-Agent for requests and robots.txt")
+	userAgent := flag.String("ua", crawlerUserAgent, "User-Agent for requests")
 	pages := flag.Int("pages", 0, "dry-crawl this many pages through the accept path (0 = skip)")
 	sampleOut := flag.String("sample-out", "", "write accepted listings of the dry crawl as JSON lines")
 	printN := flag.Int("print", 10, "accepted listings of the dry crawl to print")
@@ -113,22 +112,13 @@ func main() {
 	src.ID = "recipe-verify"
 
 	// Production's fetch path: the public-only client, no unblocker.
-	httpDoer := outbound.NewClient(30 * time.Second)
 	// A recipe naming the USAJOBS key ({{secret:usajobs_api_key}}) reads
 	// it, as the crawler does, from USAJOBS_API_KEY / USAJOBS_CONTACT_EMAIL;
 	// ReliefWeb's jobs API gets the appname in RELIEFWEB_APPNAME.
 	client := httpx.NewClientFromDoer(httpx.NewPublicClient(30*time.Second), *userAgent).
 		WithUSAJobs(os.Getenv("USAJOBS_API_KEY"), os.Getenv("USAJOBS_CONTACT_EMAIL")).
-		WithReliefWebAppName(os.Getenv("RELIEFWEB_APPNAME"))
+		WithReliefWebAppName(os.Getenv("RELIEFWEB_APPNAME")).HonourCrawlDelay()
 	fetcher := recipe.NewHTTPFetcher(client)
-	robots := sourceverify.NewRobotsHTTPChecker(httpDoer)
-
-	fmt.Printf("\n── robots.txt (%s) ──\n", *userAgent)
-	robotsURLs := []string{*baseURL}
-	if listURL := listEndpoint(&rec, *baseURL); listURL != "" && listURL != *baseURL {
-		robotsURLs = append(robotsURLs, listURL)
-	}
-	checkRobots(ctx, robots, *userAgent, robotsURLs)
 	dry := dryCrawl{
 		pages: *pages, out: *sampleOut, print: *printN,
 		fetcher: fetcher, reg: reg, src: &src,
@@ -191,7 +181,6 @@ func main() {
 	if len(sampleURLs) > *sampleN {
 		sampleURLs = sampleURLs[:*sampleN]
 	}
-	checkRobots(ctx, robots, *userAgent, sampleURLs)
 	var samples []recipe.SamplePage
 	for _, u := range sampleURLs {
 		body, status, ferr := fetcher.Get(ctx, u)

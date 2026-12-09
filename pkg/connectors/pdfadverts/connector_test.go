@@ -24,7 +24,6 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
 	"github.com/stawi-opportunities/opportunities/pkg/pdftext"
-	"github.com/stawi-opportunities/opportunities/pkg/robots"
 )
 
 const (
@@ -257,9 +256,8 @@ func (s *ConnectorSuite) TestCrawl_KNHAfterTheClosingDateEmitsNothing() {
 // the crawl handler turns into a waiting source or a back-off.
 func (s *ConnectorSuite) TestCrawl_IndexRefusalsStopThePass() {
 	cases := map[string]error{
-		"robots.txt disallows": fmt.Errorf("x: %w", robots.ErrDisallowed),
-		"terms forbid":         fmt.Errorf("x: %w", crawlpolicy.ErrTermsForbidden),
-		"rate limited":         fmt.Errorf("x: %w", crawlpolicy.ErrRateLimited),
+		"opted out":    fmt.Errorf("x: %w", crawlpolicy.ErrOptedOut),
+		"rate limited": fmt.Errorf("x: %w", crawlpolicy.ErrRateLimited),
 	}
 	for name, err := range cases {
 		s.Run(name, func() {
@@ -295,7 +293,7 @@ func (s *ConnectorSuite) TestCrawl_SkipsUnusableDocuments() {
 		outcome string
 	}{
 		{name: "server error", resp: response{status: http.StatusInternalServerError}, outcome: DocFetchFailed},
-		{name: "robots.txt disallows", resp: response{err: fmt.Errorf("x: %w", robots.ErrDisallowed)}, outcome: DocClosed},
+		{name: "opted out", resp: response{err: fmt.Errorf("x: %w", crawlpolicy.ErrOptedOut)}, outcome: DocClosed},
 		{name: "over the client's body cap", resp: response{err: fmt.Errorf("x: %w", httpx.ErrBodyTooLarge)}, outcome: DocTooLarge},
 		{name: "html, not a pdf", resp: response{body: []byte("<html>moved</html>"), status: http.StatusOK}, outcome: DocNotPDF},
 		{name: "over the size cap", resp: response{body: append([]byte("%PDF-1.4\n"), make([]byte, maxDocumentBytes)...), status: http.StatusOK}, outcome: DocTooLarge},

@@ -5,10 +5,13 @@ description: "{brand} lists jobs from employers' own career sites, public job bo
 ---
 
 {{< brand >}} does not write job adverts. Every listing comes from somewhere
-else: an employer's own career site, a public-service recruitment portal, a
-job board whose terms allow it, or an open data service. Each listing names
-the organisation that is hiring and links to the original advert, where you
-apply.
+else on the open internet: an employer's own career site, a public-service
+recruitment portal, a public job board, or an open data service. We search
+these opportunities for our users and bring them together; we never sell or
+resell the listings. Each listing links to the original advert, where you
+apply, and names the organisation that is hiring when the advert does.
+Recruiters' personal phone numbers and email addresses in an advert are not
+republished.
 
 ## ReliefWeb
 
@@ -37,9 +40,18 @@ listings show "Source: <board>" with a link back to the original:
 [RemoteOK](https://remoteok.com) and [Jobicy](https://jobicy.com) for remote
 work.
 
-Boards whose terms do not allow their listings to be copied are never
-crawled. Where our own list is thin, search results may link to them so you
-can carry your search over.
+Our crawler identifies itself honestly as `opportunities-bot` with a link to
+this site, spaces its requests to each site (and follows a site's
+`Crawl-delay`), backs off when a site asks it to slow down, and never gets
+round a site's protections: a site that answers it with a challenge, a
+captcha or a login is not crawled. Where our own list is thin, search results
+may link to other boards so you can carry your search over.
+
+## Asking us to stop
+
+If you run a site and want us to stop listing its jobs,
+[contact us](/about/#contact): we add the site to our opt-out list, which
+stops every crawl of it, and take its listings down on request.
 
 ## Something wrong?
 

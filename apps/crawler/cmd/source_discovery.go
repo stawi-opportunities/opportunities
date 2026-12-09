@@ -10,6 +10,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/apps/crawler/config"
 	"github.com/stawi-opportunities/opportunities/apps/crawler/service"
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/httpx"
+	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/outbound"
 	"github.com/stawi-opportunities/opportunities/pkg/recipe"
 	"github.com/stawi-opportunities/opportunities/pkg/recipe/stock"
@@ -23,7 +24,7 @@ const ccIndexTimeout = 3 * time.Minute
 
 // newSourceDiscovery builds the scheduled source-discovery runner.
 func newSourceDiscovery(ctx context.Context, svc *frame.Service, cfg config.CrawlerConfig,
-	sources *repository.SourceRepository, recipes *repository.RecipeRepository,
+	sources *repository.SourceRepository, recipes *repository.RecipeRepository, optOuts crawlpolicy.OptOuts,
 ) *service.SourceDiscovery {
 	// The index paces and retries itself, so its client does neither.
 	index := &sourcediscovery.CCIndex{
@@ -32,12 +33,13 @@ func newSourceDiscovery(ctx context.Context, svc *frame.Service, cfg config.Craw
 		MinInterval: cfg.SourceDiscoveryCCInterval,
 	}
 	// Board feeds and career sites are third-party hosts from the index:
-	// the public-only client (no private addresses), robots.txt for our
-	// user agent before every request, and the terms deny list. No
-	// redirects are followed: robots.txt is checked on the requested URL
-	// only, so a redirect hop would be fetched unchecked.
+	// the public-only client (no private addresses), the opt-out list and
+	// robots.txt Crawl-delay before every request. No redirects are
+	// followed: the opt-out list is checked on the requested URL, so a
+	// redirect hop would be fetched unchecked.
 	fetcher := httpx.NewClientFromDoer(
-		httpx.NewPublicNoRedirectClient(time.Duration(cfg.HTTPTimeoutSec)*time.Second), cfg.UserAgent).RespectRobots()
+		httpx.NewPublicNoRedirectClient(time.Duration(cfg.HTTPTimeoutSec)*time.Second), cfg.UserAgent).
+		HonourCrawlDelay().WithOptOuts(optOuts)
 	limiter := httpx.NewHostLimiter(cfg.SourceDiscoveryHostInterval)
 
 	employers, err := sourcediscovery.LoadEmployers(cfg.SourceDiscoveryEmployers)
@@ -62,11 +64,11 @@ func newSourceDiscovery(ctx context.Context, svc *frame.Service, cfg config.Craw
 			},
 			ATS: sourcediscovery.ATSConfig{
 				Fetcher: fetcher, Limiter: limiter, HostInterval: cfg.SourceDiscoveryHostInterval,
-				MaxTenants: cfg.SourceDiscoveryMaxTenants,
+				MaxTenants: cfg.SourceDiscoveryMaxTenants, OptOuts: optOuts,
 			},
 			Sites: sourcediscovery.SiteConfig{
 				Fetcher: fetcher, Limiter: limiter, HostInterval: cfg.SourceDiscoveryHostInterval,
-				MaxSites: cfg.SourceDiscoveryMaxSites,
+				MaxSites: cfg.SourceDiscoveryMaxSites, OptOuts: optOuts,
 			},
 			PlatformsPerRun:      cfg.SourceDiscoveryPlatformsPerRun,
 			EastAfricaTLDsPerRun: cfg.SourceDiscoveryEATLDsPerRun,

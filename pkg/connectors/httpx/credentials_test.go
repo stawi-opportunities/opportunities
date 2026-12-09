@@ -9,8 +9,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/stawi-opportunities/opportunities/pkg/robots"
 )
 
 const (
@@ -48,7 +46,7 @@ func TestSecretRef(t *testing.T) {
 // nothing either (not even robots.txt).
 func TestCredentialIsHostScopedAndNeverSentElsewhere(t *testing.T) {
 	d := &closedEverywhere{}
-	c := NewClientFromDoer(d, botUA).RespectRobots().WithUSAJobs(testUSAJobsKey, testUSAJobsEmail)
+	c := NewClientFromDoer(d, botUA).HonourCrawlDelay().WithUSAJobs(testUSAJobsKey, testUSAJobsEmail)
 	hdr := map[string]string{"Authorization-Key": keyRef}
 	for _, u := range []string{
 		"https://example.org/api/search",
@@ -65,7 +63,7 @@ func TestCredentialIsHostScopedAndNeverSentElsewhere(t *testing.T) {
 	require.ErrorIs(t, err, ErrCredentialRefused)
 	assert.Empty(t, d.seen)
 
-	unconfigured := NewClientFromDoer(d, botUA).RespectRobots()
+	unconfigured := NewClientFromDoer(d, botUA).HonourCrawlDelay()
 	_, _, err = unconfigured.Get(context.Background(), usajobsSearch, hdr)
 	require.ErrorIs(t, err, ErrCredentialMissing)
 	assert.NotContains(t, err.Error(), testUSAJobsKey)
@@ -81,36 +79,35 @@ func TestCredentialIsHostScopedAndNeverSentElsewhere(t *testing.T) {
 	assert.Equal(t, keyRef, hdr["Authorization-Key"], "the caller's headers are not changed")
 }
 
-// With the key configured, the Search API is read although data.usajobs.gov's
-// robots.txt says "Disallow: /", with the key and the registered email as
-// User-Agent. The exemption and the identity exception hold for that
-// endpoint with that key only: other data.usajobs.gov paths, the Search
-// API without the key, and every other host keep robots.txt and the bot
-// User-Agent.
-func TestUSAJobsExemptionNeedsTheKeyAndTheSearchEndpoint(t *testing.T) {
+// With the key configured, the Search API request carries the key and the
+// registered email as User-Agent. The identity exception holds for that
+// endpoint with that key only: other data.usajobs.gov paths, the Search API
+// without the key, and every other host send the bot User-Agent (and are
+// fetched: robots.txt's "Disallow: /" does not gate crawling).
+func TestUSAJobsIdentityNeedsTheKeyAndTheSearchEndpoint(t *testing.T) {
 	d := &closedEverywhere{}
-	c := NewClientFromDoer(d, botUA).RespectRobots().WithUSAJobs(testUSAJobsKey, testUSAJobsEmail)
+	c := NewClientFromDoer(d, botUA).HonourCrawlDelay().WithUSAJobs(testUSAJobsKey, testUSAJobsEmail)
 
 	_, _, err := c.Get(context.Background(), usajobsSearch, map[string]string{"Authorization-Key": keyRef, "User-Agent": "spoof"})
 	require.NoError(t, err)
 	_, _, err = c.Get(context.Background(), "https://data.usajobs.gov/api/Search/?Page=2", map[string]string{"Authorization-Key": keyRef})
 	require.NoError(t, err, "the documented /api/Search spelling")
 
-	for _, tc := range []struct {
+	others := []struct {
 		url string
 		hdr map[string]string
 	}{
 		{usajobsSearch, nil},
 		{usajobsSearch, map[string]string{"Authorization-Key": "another-key"}},
 		{"https://data.usajobs.gov/api/codelist/agencysubelements", map[string]string{"Authorization-Key": keyRef}},
-		{"https://data.usajobs.gov/api/historicjoa", map[string]string{"Authorization-Key": keyRef}},
 		{"https://www.usajobs.gov/api/search", nil},
-	} {
-		_, _, err := c.Get(context.Background(), tc.url, tc.hdr)
-		require.ErrorIs(t, err, robots.ErrDisallowed, tc.url)
 	}
-	require.Equal(t, []string{usajobsSearch, "https://data.usajobs.gov/api/Search/?Page=2"}, d.seen)
-	assert.Equal(t, []string{testUSAJobsEmail, testUSAJobsEmail}, d.ua)
+	for _, tc := range others {
+		_, _, err := c.Get(context.Background(), tc.url, tc.hdr)
+		require.NoError(t, err, tc.url)
+	}
+	require.Len(t, d.seen, 2+len(others))
+	assert.Equal(t, []string{testUSAJobsEmail, testUSAJobsEmail, botUA, botUA, botUA, botUA}, d.ua)
 
 	// Other hosts: unaffected, the bot's own User-Agent.
 	open := &recordingDoer{}
@@ -122,30 +119,30 @@ func TestUSAJobsExemptionNeedsTheKeyAndTheSearchEndpoint(t *testing.T) {
 }
 
 // A redirect out of the Search API (to another host or path) is refused,
-// so the key and the exemption go nowhere else.
+// so the key goes nowhere else.
 func TestUSAJobsRefusesRedirectsOut(t *testing.T) {
 	mk := func(u string) *http.Request {
 		r, err := http.NewRequest(http.MethodGet, u, nil)
 		require.NoError(t, err)
 		return r
 	}
-	require.ErrorIs(t, publicRedirectPolicy(mk("https://evil.example/collect"), []*http.Request{mk(usajobsSearch)}), ErrExemptRedirect)
-	require.ErrorIs(t, publicRedirectPolicy(mk("https://data.usajobs.gov/api/historicjoa"), []*http.Request{mk(usajobsSearch)}), ErrExemptRedirect)
+	require.ErrorIs(t, publicRedirectPolicy(mk("https://evil.example/collect"), []*http.Request{mk(usajobsSearch)}), ErrCredentialRedirect)
+	require.ErrorIs(t, publicRedirectPolicy(mk("https://data.usajobs.gov/api/historicjoa"), []*http.Request{mk(usajobsSearch)}), ErrCredentialRedirect)
 	require.NoError(t, publicRedirectPolicy(mk("https://data.usajobs.gov/api/Search?Page=1"), []*http.Request{mk(usajobsSearch)}))
 
 	// Any request to the credential's host: a redirect elsewhere is
 	// refused (Go forwards custom headers such as Authorization-Key).
-	require.ErrorIs(t, publicRedirectPolicy(mk("https://evil.example/collect"), []*http.Request{mk("https://data.usajobs.gov/api/other")}), ErrExemptRedirect)
-	require.ErrorIs(t, publicRedirectPolicy(mk("http://data.usajobs.gov/api/search"), []*http.Request{mk("https://data.usajobs.gov/api/other")}), ErrExemptRedirect)
-	assert.True(t, RobotsExemptEndpoint("https://data.usajobs.gov/api/search?JobCategoryCode=0083"), "verification does not report the Search API as closed")
-	assert.False(t, RobotsExemptEndpoint("https://data.usajobs.gov/api/historicjoa"))
-	assert.False(t, RobotsExemptEndpoint("https://data.usajobs.gov/api%2fsearch"), "an encoded path is not the endpoint")
-	assert.False(t, RobotsExemptEndpoint("https://u@data.usajobs.gov/api/search"), "userinfo is refused")
+	require.ErrorIs(t, publicRedirectPolicy(mk("https://evil.example/collect"), []*http.Request{mk("https://data.usajobs.gov/api/other")}), ErrCredentialRedirect)
+	require.ErrorIs(t, publicRedirectPolicy(mk("http://data.usajobs.gov/api/search"), []*http.Request{mk("https://data.usajobs.gov/api/other")}), ErrCredentialRedirect)
+	assert.True(t, apiEndpointURL("https://data.usajobs.gov/api/search?JobCategoryCode=0083"))
+	assert.False(t, apiEndpointURL("https://data.usajobs.gov/api/historicjoa"))
+	assert.False(t, apiEndpointURL("https://data.usajobs.gov/api%2fsearch"), "an encoded path is not the endpoint")
+	assert.False(t, apiEndpointURL("https://u@data.usajobs.gov/api/search"), "userinfo is refused")
 
 	d := redirectedDoer{to: "https://elsewhere.example/jobs"}
-	_, _, err := NewClientFromDoer(d, botUA).RespectRobots().WithUSAJobs(testUSAJobsKey, testUSAJobsEmail).
+	_, _, err := NewClientFromDoer(d, botUA).HonourCrawlDelay().WithUSAJobs(testUSAJobsKey, testUSAJobsEmail).
 		Get(context.Background(), usajobsSearch, map[string]string{"Authorization-Key": keyRef})
-	require.ErrorIs(t, err, ErrExemptRedirect)
+	require.ErrorIs(t, err, ErrCredentialRedirect)
 }
 
 // recordingDoer answers 200 to everything (robots.txt allows all) and

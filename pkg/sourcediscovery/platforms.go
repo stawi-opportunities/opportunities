@@ -21,12 +21,12 @@ import (
 // Platform is a multi-tenant ATS whose boards discovery can find in the
 // Common Crawl index and sample through the board's public job feed.
 //
-// Every platform here was checked on 2026-12-02: its robots.txt lets our
-// user agent read the public job pages and the feed below (each tenant's
-// robots.txt is still read before sampling), and the feed is the public,
+// Every platform here was checked on 2026-12-02: the feed is the public,
 // unauthenticated careers-site feed the platform serves its widgets and job
-// pages from. SmartRecruiters is left out on purpose: api.smartrecruiters.com
-// robots.txt disallows every agent but LinkedInBot.
+// pages from. SmartRecruiters is not here yet: it was left out while
+// robots.txt gated crawling (api.smartrecruiters.com disallows every agent
+// but LinkedInBot), which it no longer does (2026-12-09); adding it is a
+// separate change.
 type Platform struct {
 	// Name is the platform key ("workable"); sources it proposes are
 	// discovered_by "ats:<Name>".

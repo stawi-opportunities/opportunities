@@ -76,7 +76,7 @@ type Config struct {
 	RetentionExpireMaxFraction float64       `env:"RETENTION_EXPIRE_MAX_FRACTION" envDefault:"0.3"`
 	RetentionExpireMaxRows     int           `env:"RETENTION_EXPIRE_MAX_ROWS" envDefault:"500"`
 	RetentionExpireMinRows     int           `env:"RETENTION_EXPIRE_MIN_ROWS" envDefault:"5"`
-	// RetentionExpireClosedGrace: a source robots.txt or its terms closed
+	// RetentionExpireClosedGrace: a source the crawl opt-out list closed
 	// to the crawler (and still active), whose latest crawl in the last 48h
 	// was that closed outcome, is parked for an operator after this long
 	// (closed_source_parks); nothing is taken down automatically (0

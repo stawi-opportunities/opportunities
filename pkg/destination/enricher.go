@@ -32,7 +32,7 @@ const (
 	OutcomeDirect = "direct"
 	// OutcomeTrap: a challenge, login wall, JS shell or crawler trap.
 	OutcomeTrap = "trap"
-	// OutcomeBlocked: the host refused us (403/429) or robots.txt forbids.
+	// OutcomeBlocked: the host refused us (403/429) or is on the opt-out list.
 	OutcomeBlocked = "blocked"
 	// OutcomeUnreachable: network failure or a 5xx.
 	OutcomeUnreachable = "unreachable"
@@ -158,10 +158,8 @@ func (e *Enricher) stop(err error, res *Result) Result {
 	switch se.Kind {
 	case StopTrap:
 		res.Outcome, res.Reason = OutcomeTrap, se.Reason
-	case StopRobots:
-		res.Outcome, res.Reason, res.BlockedDomain = OutcomeBlocked, "robots", RegistrableDomain(se.URL)
-	case StopTerms:
-		res.Outcome, res.Reason, res.BlockedDomain = OutcomeBlocked, "terms", RegistrableDomain(se.URL)
+	case StopOptedOut:
+		res.Outcome, res.Reason, res.BlockedDomain = OutcomeBlocked, "opted_out", RegistrableDomain(se.URL)
 	case StopRateLimited:
 		res.Outcome, res.Reason, res.RetryAfter = OutcomeRateLimited, se.Reason, se.RetryAfter
 		res.BlockedDomain = RegistrableDomain(se.URL)

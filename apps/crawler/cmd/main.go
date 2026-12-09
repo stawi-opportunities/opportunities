@@ -39,6 +39,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/normalize"
 	"github.com/stawi-opportunities/opportunities/pkg/oidcboot"
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
+	"github.com/stawi-opportunities/opportunities/pkg/optout"
 	"github.com/stawi-opportunities/opportunities/pkg/outbound"
 	"github.com/stawi-opportunities/opportunities/pkg/recipe"
 	"github.com/stawi-opportunities/opportunities/pkg/recipe/stock"
@@ -254,13 +255,17 @@ func main() {
 	// Public-only: crawl URLs come from scraped/third-party data, so the
 	// client refuses loopback, private and metadata addresses (SSRF).
 	httpDoer := httpx.NewPublicClient(time.Duration(cfg.HTTPTimeoutSec) * time.Second)
+	// The owner-managed opt-out list: every fetch (and redirect hop) of a
+	// site that asked us to stop is refused.
+	optOuts := optout.NewProvider(optout.NewRepository(dbFn), 0)
 	httpClient := httpx.NewClientFromDoer(httpDoer, cfg.UserAgent).
 		WithUSAJobs(cfg.USAJobsAPIKey, cfg.USAJobsContactEmail).
-		WithReliefWebAppName(cfg.ReliefWebAppName)
-	if cfg.RespectRobots {
-		// Every fetch checks the host's robots.txt (cached per host) for
-		// the crawler's User-Agent; a disallowed URL is never requested.
-		httpClient.RespectRobots()
+		WithReliefWebAppName(cfg.ReliefWebAppName).
+		WithOptOuts(optOuts)
+	if cfg.HonourCrawlDelay {
+		// Every host's robots.txt (cached per host) is read for its
+		// Crawl-delay, which spaces the crawler's requests to it.
+		httpClient.HonourCrawlDelay()
 	}
 
 	// AI extractor — OpenAI-compatible back-end.
@@ -448,7 +453,7 @@ func main() {
 			}
 		}
 	}
-	srcDiscH := service.NewSourceDiscoveredHandler(sourceRepo, reg)
+	srcDiscH := service.NewSourceDiscoveredHandler(sourceRepo, reg).WithOptOuts(optOuts)
 
 	// The crawler subscribes to svc.opportunities.events.> (catch-all)
 	// but only handles three topics. Frame v1.97.3 loose-mode acks-and-
@@ -816,7 +821,7 @@ func main() {
 	// definitions/trustage/sources-discovery.json); the endpoint only wakes
 	// the source-discovery background loop, which runs one bounded run at a
 	// time and inserts what it finds PAUSED, pending operator review.
-	sourceDiscovery := newSourceDiscovery(ctx, svc, cfg, sourceRepo, recipeRepo)
+	sourceDiscovery := newSourceDiscovery(ctx, svc, cfg, sourceRepo, recipeRepo, optOuts)
 	adminMux.HandleFunc("POST /admin/sources/discovery/run", sourceDiscovery.Handler())
 
 	// Admin: peel how_to_apply via NVIDIA Build (same INFERENCE_* as recipes).
@@ -869,7 +874,7 @@ func main() {
 			HopTimeout: time.Duration(cfg.DestinationHTTPTimeoutSec) * time.Second,
 			MaxHops:    cfg.DestinationMaxHops, MaxShorteners: cfg.DestinationMaxShorteners,
 			HostInterval: cfg.DestinationHostInterval, LLMMaxPerTick: cfg.DestinationLLMMaxPerTick,
-			Policy: policy,
+			Policy: policy, OptOuts: optOuts,
 			Runner: destination.RunnerConfig{
 				Interval: cfg.DestinationEnrichInterval, Batch: cfg.DestinationEnrichBatch,
 				Concurrency: cfg.DestinationEnrichConcurrency, SeedPerTick: cfg.DestinationBackfillPerTick,

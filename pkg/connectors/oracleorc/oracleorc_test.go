@@ -23,7 +23,6 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/httpx"
 	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
-	"github.com/stawi-opportunities/opportunities/pkg/robots"
 )
 
 const (
@@ -149,6 +148,9 @@ type fakeORC struct {
 	detailAs     map[string]string // id → id the detail answers with
 	rawList      map[int]string    // offset → raw list body
 	robots       string
+	// closedQuery: a request whose decoded URL contains it answers as the
+	// opt-out list would (crawlpolicy.ErrOptedOut), unrecorded.
+	closedQuery string
 	// afterList runs after the n-th list request is served (1-based).
 	afterList func(f *fakeORC, n int)
 
@@ -204,6 +206,9 @@ func (f *fakeORC) Do(req *http.Request) (*http.Response, error) {
 	f.uas[req.Header.Get("User-Agent")] = true
 	// The finder holds ';', which url.ParseQuery rejects: read it raw.
 	finder, _ := url.QueryUnescape(req.URL.RawQuery)
+	if f.closedQuery != "" && strings.Contains(req.URL.Path+"?"+finder, f.closedQuery) {
+		return nil, fmt.Errorf("%s: %w", req.URL, crawlpolicy.ErrOptedOut)
+	}
 	switch {
 	case req.URL.Path == "/robots.txt":
 		if f.robots == "" {
@@ -277,8 +282,9 @@ func (f *fakeORC) counts() (lists, details int) {
 	return len(f.lists), len(f.details)
 }
 
-func newConnector(f *fakeORC) *Connector {
-	return New(httpx.NewClientFromDoer(f, botUA).RespectRobots())
+func newConnector(f *fakeORC, optOuts ...crawlpolicy.OptOutRule) *Connector {
+	return New(httpx.NewClientFromDoer(f, botUA).HonourCrawlDelay().
+		WithOptOuts(crawlpolicy.StaticOptOuts(crawlpolicy.NewOptOutList(optOuts))))
 }
 
 func drain(ctx context.Context, it connectors.CrawlIterator, pages int) []domain.ExternalOpportunity {
@@ -486,10 +492,8 @@ func TestCompletenessTruncations(t *testing.T) {
 		{name: "an empty board", rows: 0, reason: TruncatedEmptyBoard},
 		{name: "a later list page is rate-limited", rows: 150, reason: TruncatedRateLimited, noDetails: true,
 			setup: func(f *fakeORC) { f.listStatus = map[int]int{99: 429} }},
-		{name: "a later list page is closed by robots.txt", rows: 150, reason: TruncatedPageClosed,
-			setup: func(f *fakeORC) {
-				f.robots = "User-agent: *\nDisallow: /hcmRestApi/resources/latest/recruitingCEJobRequisitions?*offset=99,"
-			}},
+		{name: "a later list page is on the opt-out list", rows: 150, reason: TruncatedPageClosed,
+			setup: func(f *fakeORC) { f.closedQuery = "offset=99," }},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -591,43 +595,52 @@ func TestCrawlRejectsANonORCBaseURL(t *testing.T) {
 	require.Error(t, it.Err())
 }
 
-// robots.txt is checked on every fetch through the shared client. Closing
-// the list closes the board (the robots_disallowed wait, no request made);
+// The opt-out list is checked on every fetch through the shared client.
+// Closing the API closes the board (the opted_out wait, no request made);
 // closing every detail is the same wait; closing one detail skips it and
-// truncates the pass.
-func TestRobotsDenied(t *testing.T) {
-	const api = "/hcmRestApi/resources/latest/"
+// truncates the pass. robots.txt closing everything changes nothing.
+func TestOptedOut(t *testing.T) {
+	const api = "https://ekum.fa.em2.oraclecloud.com/hcmRestApi/resources/latest/"
 	cases := []struct {
 		name     string
-		robots   string
+		optOut   string
+		closed   string
 		wantWait bool
 		kept     int
 		lists    int
 		details  int
 	}{
-		{name: "the whole API", robots: "User-agent: *\nDisallow: " + api, wantWait: true},
-		{name: "our bot by name", robots: "User-agent: opportunities-bot\nDisallow: /\n\nUser-agent: *\nAllow: /", wantWait: true},
-		{name: "every detail", robots: "User-agent: *\nDisallow: " + api + "recruitingCEJobRequisitionDetails", wantWait: true, lists: 1},
-		{name: "one detail", robots: "User-agent: *\nDisallow: " + api + "recruitingCEJobRequisitionDetails?*%2210002%22", kept: 4, lists: 1, details: 4},
+		{name: "the whole API", optOut: api, wantWait: true},
+		{name: "every detail", optOut: api + "recruitingCEJobRequisitionDetails", wantWait: true, lists: 1},
+		{name: "one detail", closed: `Id="10002"`, kept: 4, lists: 1, details: 4},
+		{name: "robots.txt disallowing everything does not block", kept: 5, lists: 1, details: 5},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFake(t, 10, everyOther)
-			f.robots = tc.robots
-			it := newConnector(f).Crawl(context.Background(), nrc)
+			f.robots = "User-agent: *\nDisallow: /"
+			f.closedQuery = tc.closed
+			var rules []crawlpolicy.OptOutRule
+			if tc.optOut != "" {
+				rules = append(rules, crawlpolicy.OptOutRule{Kind: crawlpolicy.OptOutURLPrefix, Value: tc.optOut})
+			}
+			it := newConnector(f, rules...).Crawl(context.Background(), nrc)
 			got := drain(context.Background(), it, 5)
 			assert.Len(t, got, tc.kept)
 			lists, details := f.counts()
-			assert.Equal(t, tc.lists, lists, "no list request past robots.txt")
-			assert.Equal(t, tc.details, details, "no detail request past robots.txt")
-			complete, _ := connectors.Completeness(it)
-			assert.False(t, complete)
+			assert.Equal(t, tc.lists, lists, "no opted-out list request")
+			assert.Equal(t, tc.details, details, "no opted-out detail request")
 			if tc.wantWait {
-				require.ErrorIs(t, it.Err(), robots.ErrDisallowed)
+				require.ErrorIs(t, it.Err(), crawlpolicy.ErrOptedOut)
 				return
 			}
 			require.NoError(t, it.Err())
-			_, reason := connectors.Completeness(it)
+			complete, reason := connectors.Completeness(it)
+			if tc.closed == "" {
+				assert.True(t, complete, reason)
+				return
+			}
+			assert.False(t, complete)
 			assert.Equal(t, TruncatedDetailClosed, reason)
 		})
 	}
@@ -691,7 +704,7 @@ func TestCancelMidBatchKeepsTheRequisition(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	cd := &cancelOnDetail{fakeORC: f, n: 3, cancel: cancel}
-	resumed := New(httpx.NewClientFromDoer(cd, botUA).RespectRobots()).CrawlResume(ctx, nrc, cp)
+	resumed := New(httpx.NewClientFromDoer(cd, botUA).HonourCrawlDelay()).CrawlResume(ctx, nrc, cp)
 	assert.False(t, resumed.Next(ctx))
 	require.Error(t, resumed.Err())
 	complete, _ := connectors.Completeness(resumed)
@@ -730,19 +743,19 @@ func TestRateLimitStopSurvivesResume(t *testing.T) {
 	assert.Equal(t, TruncatedRateLimited, reason)
 }
 
-// robots.txt refusing every detail is the robots wait even when the pass
-// spans slices.
-func TestEveryDetailDisallowedAcrossSlices(t *testing.T) {
+// The opt-out list refusing every detail is the opted_out wait even when
+// the pass spans slices.
+func TestEveryDetailOptedOutAcrossSlices(t *testing.T) {
 	f := newFake(t, 40, everyOther)
-	f.robots = "User-agent: *\nDisallow: /hcmRestApi/resources/latest/recruitingCEJobRequisitionDetails"
-	c := newConnector(f)
+	c := newConnector(f, crawlpolicy.OptOutRule{Kind: crawlpolicy.OptOutURLPrefix,
+		Value: "https://ekum.fa.em2.oraclecloud.com/hcmRestApi/resources/latest/recruitingCEJobRequisitionDetails"})
 	first := c.Crawl(context.Background(), nrc)
 	require.True(t, first.Next(context.Background()))
 	require.NoError(t, first.Err())
 	cp := first.(connectors.CheckpointableIterator).Checkpoint()
 	second := c.CrawlResume(context.Background(), nrc, cp)
 	drain(context.Background(), second, 5)
-	require.ErrorIs(t, second.Err(), robots.ErrDisallowed)
+	require.ErrorIs(t, second.Err(), crawlpolicy.ErrOptedOut)
 }
 
 // A full last page is followed by one more request; rows found there that
@@ -828,14 +841,21 @@ func TestMissingSecondaryLocationsTruncates(t *testing.T) {
 	assert.Equal(t, TruncatedLocationsMissing, reason)
 }
 
-// A site whose employer's terms forbid crawling is refused by the shared
-// client before any request: the run ends in the terms wait.
-func TestTermsForbiddenSiteIsNeverFetched(t *testing.T) {
+// A pod on the opt-out list is refused by the shared client before any
+// request: the run ends in the opted_out wait. A site whose employer's terms
+// once excluded it (UNDP) is crawled like any other.
+func TestOptedOutSiteIsNeverFetched(t *testing.T) {
 	f := newFake(t, 3, func(int) bool { return true })
 	undp := domain.Source{BaseURL: "https://estm.fa.em2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1"}
 	it := newConnector(f).Crawl(context.Background(), undp)
+	require.True(t, it.Next(context.Background()), "terms no longer gate crawling")
+	require.NoError(t, it.Err())
+
+	f = newFake(t, 3, func(int) bool { return true })
+	it = newConnector(f, crawlpolicy.OptOutRule{Kind: crawlpolicy.OptOutDomain, Value: "estm.fa.em2.oraclecloud.com"}).
+		Crawl(context.Background(), undp)
 	assert.False(t, it.Next(context.Background()))
-	require.ErrorIs(t, it.Err(), crawlpolicy.ErrTermsForbidden)
+	require.ErrorIs(t, it.Err(), crawlpolicy.ErrOptedOut)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	assert.Empty(t, f.lists)
@@ -928,24 +948,6 @@ func TestOldOrBadCursorsAreTruncated(t *testing.T) {
 		complete, reason := connectors.Completeness(it)
 		assert.False(t, complete, raw)
 		assert.Equal(t, TruncatedBadCursor, reason, raw)
-	}
-}
-
-// The URLs the engine builds are read by the deny list the way it means
-// them: every URL of a denied site is refused, every URL of another site on
-// the same pod is not.
-func TestEngineURLsAgainstTheDenyList(t *testing.T) {
-	for base, denied := range map[string]bool{
-		"https://estm.fa.em2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1":    true,
-		"https://estm.fa.em2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_2003": true,
-		"https://estm.fa.em2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_5001": false,
-		siteURL: false,
-	} {
-		b, err := ParseBoard(base)
-		require.NoError(t, err)
-		for _, u := range []string{b.ListURL(0, listPageSize), b.ListURL(99, listPageSize+1), b.DetailURL("38332"), b.JobURL("38332")} {
-			assert.Equal(t, denied, crawlpolicy.TermsForbidden(u), u)
-		}
 	}
 }
 

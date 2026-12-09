@@ -191,7 +191,7 @@ func (h *PageCompletedHandler) Execute(ctx context.Context, payload any) error {
 
 	switch {
 	case isWaitingCode(p.ErrorCode):
-		// Waiting on the provider or closed by robots.txt or terms: not a
+		// Waiting on the provider or on the opt-out list: not a
 		// fault of the source or its recipe. Health, failure count and
 		// needs_tuning stay as they are, last_seen_at does not move (the
 		// run observed nothing), and the source is looked at again in
@@ -200,8 +200,8 @@ func (h *PageCompletedHandler) Execute(ctx context.Context, payload any) error {
 		telemetry.RecordSourceHealthEvent(p.ErrorCode)
 		// Entering a state (from any other, waiting or not) starts its
 		// clock, so a takedown-capable state always gets its full grace
-		// period (an appname pending that turns into a robots.txt closure
-		// starts afresh).
+		// period (an appname pending that turns into an opt-out starts
+		// afresh).
 		if src.WaitingSince == nil || src.WaitingState != p.ErrorCode {
 			if err := h.repo.SetWaiting(ctx, src.ID, &now, p.ErrorCode); err != nil {
 				return fmt.Errorf("page-completed: record waiting state: %w", err)

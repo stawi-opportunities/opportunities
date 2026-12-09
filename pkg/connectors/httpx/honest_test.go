@@ -3,7 +3,6 @@ package httpx
 import (
 	"compress/gzip"
 	"context"
-	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -16,7 +15,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
-	"github.com/stawi-opportunities/opportunities/pkg/robots"
 )
 
 const botUA = "opportunities-bot/2.0 (+https://stawicv.com)"
@@ -100,43 +98,40 @@ func (s *robotsServer) handler(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte(`{"ok":true}`))
 }
 
-// With RespectRobots a disallowed URL is never requested, robots.txt is
-// fetched once per host with the bot's own identity, and allowed URLs go
-// through, for GET and POST alike.
-func TestRespectRobotsGatesEveryRequest(t *testing.T) {
-	rs := &robotsServer{robots: "User-agent: *\nDisallow: /private\nDisallow: /*page=*\n"}
+// robots.txt does not gate crawling (owner's decision, 2026-12-09): a URL
+// it disallows is fetched, for GET, POST and the reachability probe alike.
+// robots.txt is still read, once per host, with the bot's own identity, for
+// its Crawl-delay.
+func TestRobotsDisallowDoesNotBlock(t *testing.T) {
+	rs := &robotsServer{robots: "User-agent: *\nDisallow: /\n\nUser-agent: opportunities-bot\nDisallow: /private\n"}
 	srv := httptest.NewServer(http.HandlerFunc(rs.handler))
 	defer srv.Close()
-	c := NewClient(5*time.Second, botUA).RespectRobots()
+	c := NewClient(5*time.Second, botUA).HonourCrawlDelay()
 	ctx := context.Background()
 
-	_, status, err := c.Get(ctx, srv.URL+"/private/x", nil)
-	require.ErrorIs(t, err, robots.ErrDisallowed)
-	assert.Zero(t, status)
-
-	_, _, err = c.Get(ctx, srv.URL+"/jobs?page=3", nil)
-	require.ErrorIs(t, err, robots.ErrDisallowed)
-
-	body, status, err := c.Get(ctx, srv.URL+"/jobs", nil)
-	require.NoError(t, err)
+	body, status, err := c.Get(ctx, srv.URL+"/private/x", nil)
+	require.NoError(t, err, "a disallowed URL is fetched")
 	assert.Equal(t, http.StatusOK, status)
 	assert.JSONEq(t, `{"ok":true}`, string(body))
 
-	_, status, err = c.Post(ctx, srv.URL+"/api/search", []byte(`{"limit":20}`), map[string]string{"Content-Type": "application/json"})
+	status, err = c.Verify(ctx, srv.URL+"/private/y")
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusOK, status)
+
+	_, status, err = c.Post(ctx, srv.URL+"/private/search", []byte(`{"limit":20}`), map[string]string{"Content-Type": "application/json"})
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusOK, status)
 
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
 	assert.Equal(t, 1, rs.hits["/robots.txt"], "robots.txt is cached per host")
-	assert.Zero(t, rs.hits["/private/x"], "a disallowed URL is never requested")
+	assert.Equal(t, 1, rs.hits["/private/x"])
 	assert.Equal(t, botUA, rs.lastUA, "robots.txt is read with the bot's identity")
 	assert.JSONEq(t, `{"limit":20}`, rs.lastBody)
 }
 
-// A host whose robots.txt answers 5xx is unreachable: nothing is fetched,
-// and the error says unreachable (a failure), not disallowed.
-func TestRespectRobotsUnreachableHostIsSkipped(t *testing.T) {
+// A host whose robots.txt answers 5xx is crawled all the same (no hints).
+func TestUnreachableRobotsDoesNotBlock(t *testing.T) {
 	var jobHits int
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/robots.txt" {
@@ -146,24 +141,10 @@ func TestRespectRobotsUnreachableHostIsSkipped(t *testing.T) {
 		jobHits++
 	}))
 	defer srv.Close()
-	c := NewClient(5*time.Second, botUA).RespectRobots()
+	c := NewClient(5*time.Second, botUA).HonourCrawlDelay()
 	_, _, err := c.Get(context.Background(), srv.URL+"/jobs", nil)
-	require.True(t, errors.Is(err, robots.ErrUnreachable), "got %v", err)
-	require.False(t, errors.Is(err, robots.ErrDisallowed), "unreachable is not the site's disallow")
-	assert.Zero(t, jobHits)
-}
-
-// The reachability probe obeys robots.txt too.
-func TestVerifyObeysRobots(t *testing.T) {
-	rs := &robotsServer{robots: "User-agent: *\nDisallow: /private\n"}
-	srv := httptest.NewServer(http.HandlerFunc(rs.handler))
-	defer srv.Close()
-	c := NewClient(5*time.Second, botUA).RespectRobots()
-	_, err := c.Verify(context.Background(), srv.URL+"/private/x")
-	require.ErrorIs(t, err, robots.ErrDisallowed)
-	rs.mu.Lock()
-	defer rs.mu.Unlock()
-	assert.Zero(t, rs.hits["/private/x"])
+	require.NoError(t, err)
+	assert.Equal(t, 1, jobHits)
 }
 
 type countingDoer struct{ calls int }
@@ -173,23 +154,57 @@ func (d *countingDoer) Do(*http.Request) (*http.Response, error) {
 	return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("ok"))}, nil
 }
 
-// Boards whose terms forbid automated collection are refused by every
-// client, before any request (robots.txt included) is sent.
-func TestTermsForbiddenHostsAreNeverFetched(t *testing.T) {
+// A site on the opt-out list is refused by the client, for every method and
+// the reachability probe, before any request (robots.txt included) is sent;
+// sites whose terms once excluded them are fetched like any other.
+func TestOptedOutSitesAreNeverFetched(t *testing.T) {
 	d := &countingDoer{}
-	c := NewClientFromDoer(d, botUA).RespectRobots()
+	optOuts := crawlpolicy.StaticOptOuts(crawlpolicy.NewOptOutList([]crawlpolicy.OptOutRule{
+		{Kind: crawlpolicy.OptOutBrand, Value: "jobberman"},
+		{Kind: crawlpolicy.OptOutURLPrefix, Value: "boards.greenhouse.io/acme"},
+	}))
+	c := NewClientFromDoer(d, botUA).HonourCrawlDelay().WithOptOuts(optOuts)
+	ctx := context.Background()
 	for _, u := range []string{
 		"https://www.jobberman.com/jobs", "https://www.jobberman.com.gh/listings/x",
-		"https://www.brightermonday.co.ke/listings/y", "https://www.brightermonday.co.tz/",
+		"https://boards.greenhouse.io/acme/jobs/1",
 	} {
-		_, _, err := c.Get(context.Background(), u, nil)
-		require.ErrorIs(t, err, crawlpolicy.ErrTermsForbidden, u)
-		_, _, err = c.Post(context.Background(), u, []byte("{}"), nil)
-		require.ErrorIs(t, err, crawlpolicy.ErrTermsForbidden, u)
-		_, err = c.Verify(context.Background(), u)
-		require.ErrorIs(t, err, crawlpolicy.ErrTermsForbidden, u)
+		_, _, err := c.Get(ctx, u, nil)
+		require.ErrorIs(t, err, crawlpolicy.ErrOptedOut, u)
+		_, _, err = c.Post(ctx, u, []byte("{}"), nil)
+		require.ErrorIs(t, err, crawlpolicy.ErrOptedOut, u)
+		_, err = c.Verify(ctx, u)
+		require.ErrorIs(t, err, crawlpolicy.ErrOptedOut, u)
+		require.ErrorIs(t, c.CheckPolicy(ctx, u), crawlpolicy.ErrOptedOut, u)
 	}
-	assert.Zero(t, d.calls)
+	assert.Zero(t, d.calls, "nothing was requested, robots.txt included")
+
+	for _, u := range []string{"https://www.brightermonday.co.ke/jobs", "https://www.linkedin.com/jobs", "https://boards.greenhouse.io/other"} {
+		_, _, err := c.Get(ctx, u, nil)
+		require.NoError(t, err, "%s: terms no longer gate crawling", u)
+	}
+}
+
+// A redirect cannot carry the crawler onto an opted-out site: the public
+// client's redirect policy refuses the hop, and whatever the doer, an
+// answer from an opted-out site is not used.
+func TestOptOutRefusesRedirects(t *testing.T) {
+	optOuts := crawlpolicy.StaticOptOuts(crawlpolicy.NewOptOutList([]crawlpolicy.OptOutRule{
+		{Kind: crawlpolicy.OptOutDomain, Value: "optedout.example"},
+	}))
+	mk := func(ctx context.Context, u string) *http.Request {
+		r, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+		require.NoError(t, err)
+		return r
+	}
+	ctx := withOptOuts(context.Background(), optOuts)
+	err := publicRedirectPolicy(mk(ctx, "https://jobs.optedout.example/1"), []*http.Request{mk(ctx, "https://example.org/a")})
+	require.ErrorIs(t, err, crawlpolicy.ErrOptedOut)
+	require.NoError(t, publicRedirectPolicy(mk(ctx, "https://example.net/1"), []*http.Request{mk(ctx, "https://example.org/a")}))
+
+	d := redirectedDoer{to: "https://optedout.example/jobs"}
+	_, _, err = NewClientFromDoer(d, botUA).WithOptOuts(optOuts).Get(context.Background(), "https://example.org/a", nil)
+	require.ErrorIs(t, err, crawlpolicy.ErrOptedOut)
 }
 
 // A caller cannot change the crawler's identity: User-Agent and Sec-*

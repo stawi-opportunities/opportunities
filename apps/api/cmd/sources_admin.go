@@ -47,6 +47,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/smartrecruiters"
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/structured"
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/workday"
+	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/crawlsettings"
 	"github.com/stawi-opportunities/opportunities/pkg/definitions"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
@@ -54,6 +55,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/frontier"
 	"github.com/stawi-opportunities/opportunities/pkg/oidcboot"
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
+	"github.com/stawi-opportunities/opportunities/pkg/optout"
 	"github.com/stawi-opportunities/opportunities/pkg/recipe/stock"
 	"github.com/stawi-opportunities/opportunities/pkg/repository"
 	"github.com/stawi-opportunities/opportunities/pkg/sourcedryrun"
@@ -120,6 +122,9 @@ type sourcesAdmin struct {
 	// dispatchCrawl lets operators kick a crawl from the SPA without talking
 	// to the crawler service directly. nil → POST …/crawl returns 503.
 	dispatchCrawl crawlDispatchFn
+	// optOuts refuses creating a source on a site on the opt-out list (nil:
+	// not checked).
+	optOuts crawlpolicy.OptOuts
 }
 
 // notifyScheduling fires the scheduling-changed event for a source, if wired.
@@ -186,23 +191,27 @@ func registerSourcesAdmin(ctx context.Context, mux *http.ServeMux, cfg *apiConfi
 	recipeRepo := repository.NewRecipeRepository(crawlDB).WithProductDB(pool.DB)
 	auditRepo := adminaudit.NewRepository(crawlDB)
 	adminAudit = auditRepo
+	// The owner-managed crawl opt-out list: every probe, dry run and test
+	// crawl below refuses a site on it.
+	optOutRepo := optout.NewRepository(crawlDB)
+	optOuts := optout.NewProvider(optOutRepo, 0)
 
 	// Source URLs are operator- or discovery-supplied, so every probe
-	// (reachability, robots.txt, sample extraction, recipe test crawls) goes
+	// (reachability, sample extraction, recipe test crawls) goes
 	// through the crawler's public-address-only client: after DNS resolution
 	// it refuses loopback, private, link-local (cloud metadata) and CGNAT
 	// addresses, which also covers redirects and DNS rebinding.
 	verifyClient := newSourceVerifyClient(cfg.HTTPTimeoutSec)
-	// Admin dry runs fetch real boards: obey robots.txt and pace each host
-	// as the crawler does.
+	// Admin dry runs fetch real boards: refuse opted-out sites and pace each
+	// host (robots.txt Crawl-delay included) as the crawler does.
 	connClient := httpx.NewClientFromDoer(verifyClient, cfg.UserAgent).
-		WithReliefWebAppName(cfg.ReliefWebAppName).RespectRobots()
+		WithReliefWebAppName(cfg.ReliefWebAppName).WithOptOuts(optOuts).HonourCrawlDelay()
 	connReg := buildAdminConnectorRegistry(connClient, httpx.NewHostLimiter(adminHostInterval))
 	verifier := sourceverify.NewVerifier(sourceverify.Config{
 		HTTP:       verifyClient,
 		Connectors: connReg,
 		Registry:   reg,
-		Robots:     sourceverify.NewRobotsHTTPChecker(verifyClient),
+		OptOuts:    optOuts,
 		UserAgent:  cfg.UserAgent,
 	})
 	// Wire the dispatcher onto Frame's workerpool. svc.WorkManager() is
@@ -222,6 +231,7 @@ func registerSourcesAdmin(ctx context.Context, mux *http.ServeMux, cfg *apiConfi
 		recipes:        recipeRepo,
 		emitScheduling: emitScheduling,
 		dispatchCrawl:  dispatchCrawl,
+		optOuts:        optOuts,
 	}
 
 	// Order matters: more specific patterns first.
@@ -254,6 +264,16 @@ func registerSourcesAdmin(ctx context.Context, mux *http.ServeMux, cfg *apiConfi
 	mux.HandleFunc("DELETE /admin/sources/{id}", requireAdminTx(a.handleDelete))
 	mux.HandleFunc("GET /admin/sources", requireAdmin(a.handleList))
 	mux.HandleFunc("POST /admin/sources", requireAdminTx(a.handleCreate))
+
+	// /admin/opt-outs — the owner-managed crawl opt-out list.
+	registerOptOutAdmin(mux, &optOutAdmin{
+		store: optOutRepo, sources: repo, emitScheduling: emitScheduling,
+		refreshed: func(c context.Context) {
+			if err := optOuts.Refresh(c); err != nil {
+				util.Log(c).WithError(err).Warn("crawl opt-out list: refresh after change failed")
+			}
+		},
+	})
 
 	// /admin/trace/* reads the crawl chain from the crawl pool and the
 	// canonicals (opportunities, identities) from the product pool.
@@ -288,7 +308,7 @@ func registerSourcesAdmin(ctx context.Context, mux *http.ServeMux, cfg *apiConfi
 		Recipes:    recipeRepo,
 		DryRun: sourcedryrun.New(sourcedryrun.Config{
 			HTTP:             verifyClient,
-			Robots:           sourceverify.NewRobotsHTTPChecker(verifyClient),
+			OptOuts:          optOuts,
 			UserAgent:        cfg.UserAgent,
 			ReliefWebAppName: cfg.ReliefWebAppName,
 			Kinds:            reg,
@@ -475,6 +495,15 @@ func (a *sourcesAdmin) handleCreate(w http.ResponseWriter, r *http.Request) {
 	if sourceverify.IsBlockedURL(req.BaseURL) {
 		writeError(w, http.StatusBadRequest, "blocked_url",
 			"base_url host is on the platform blocklist")
+		return
+	}
+	switch err := crawlpolicy.CheckOptOut(r.Context(), a.optOuts, req.BaseURL); {
+	case errors.Is(err, crawlpolicy.ErrOptedOut):
+		writeError(w, http.StatusBadRequest, "opted_out",
+			"the site asked us to stop crawling it (crawl opt-out list): "+err.Error())
+		return
+	case err != nil:
+		writeError(w, http.StatusServiceUnavailable, "opt_out_unavailable", err.Error())
 		return
 	}
 

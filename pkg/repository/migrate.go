@@ -14,6 +14,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/frontier"
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
+	"github.com/stawi-opportunities/opportunities/pkg/optout"
 )
 
 // Migrate builds the crawl-plane schema from Models() with AutoMigrate, then
@@ -55,6 +56,8 @@ func Models() []any {
 		&crawlsettings.Setting{},
 		&crawlsettings.EffectiveReport{},
 		&adminaudit.Entry{},
+		// The owner-managed crawl opt-out list.
+		&optout.Entry{},
 	}
 	return append(models, frontier.Schema()...)
 }

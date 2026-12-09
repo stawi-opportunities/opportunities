@@ -73,7 +73,7 @@ var worldwideSites = map[string]bool{
 
 // Worldwide reports whether the site is crawled worldwide (worldwideSites)
 // rather than for the launch market only. Host and site are matched case
-// insensitively (keys are lower case), as the deny list matches sites.
+// insensitively (keys are lower case).
 func (b Board) Worldwide() bool {
 	return worldwideSites[strings.ToLower(strings.TrimPrefix(b.Origin, "https://")+"/"+b.Site)]
 }

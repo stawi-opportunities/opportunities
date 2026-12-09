@@ -15,7 +15,6 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/httpx"
 	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
-	"github.com/stawi-opportunities/opportunities/pkg/robots"
 )
 
 // Candidate is a source discovery proposes for review.
@@ -26,18 +25,7 @@ type Candidate struct {
 	FoundVia string
 	Proposal Proposal
 	Sample   Sample
-	// RobotsAllowed: robots.txt lets our user agent read the feed sampled.
-	RobotsAllowed bool
-	TermsURL      string
-	TermsVerdict  string
 }
-
-// Terms verdicts recorded on a candidate.
-const (
-	TermsNotFound      = "not_found"
-	TermsNoRestriction = "no_restriction"
-	TermsForbidden     = "forbidden"
-)
 
 // DiscoveredBy is the sources.discovered_by value of the candidate.
 func (c Candidate) DiscoveredBy() string {
@@ -77,19 +65,16 @@ func (c Candidate) Source(now time.Time) *domain.Source {
 		DiscoveredBy:             c.DiscoveredBy(),
 		DiscoveryReview:          domain.DiscoveryReviewPending,
 		DiscoveryEvidence: &domain.DiscoveryEvidence{
-			Method:        c.Method,
-			Platform:      c.Platform,
-			Tenant:        c.Tenant,
-			FoundVia:      c.FoundVia,
-			SampledJobs:   c.Sample.Jobs,
-			AfricanJobs:   c.Sample.African,
-			Countries:     c.Sample.Countries,
-			SampleTitles:  c.Sample.Titles,
-			SampleURLs:    c.Sample.URLs,
-			RobotsAllowed: c.RobotsAllowed,
-			TermsURL:      c.TermsURL,
-			TermsVerdict:  c.TermsVerdict,
-			DiscoveredAt:  now.UTC(),
+			Method:       c.Method,
+			Platform:     c.Platform,
+			Tenant:       c.Tenant,
+			FoundVia:     c.FoundVia,
+			SampledJobs:  c.Sample.Jobs,
+			AfricanJobs:  c.Sample.African,
+			Countries:    c.Sample.Countries,
+			SampleTitles: c.Sample.Titles,
+			SampleURLs:   c.Sample.URLs,
+			DiscoveredAt: now.UTC(),
 		},
 	}
 }
@@ -98,9 +83,12 @@ func (c Candidate) Source(now time.Time) *domain.Source {
 type ATSConfig struct {
 	// Index lists board URLs.
 	Index URLSource
-	// Fetcher samples boards. It must check robots.txt for our user agent
-	// (httpx.Client.RespectRobots): a disallowed feed is never read.
+	// Fetcher samples boards: the crawler's client (honest User-Agent, the
+	// opt-out list, robots.txt Crawl-delay).
 	Fetcher Fetcher
+	// OptOuts is the owner-managed opt-out list (nil checks nothing): a
+	// board on it is not sampled or proposed.
+	OptOuts crawlpolicy.OptOuts
 	// Limiter spaces requests to one host (HostInterval apart); boards of a
 	// path-tenant platform share a host, so this is the platform's pace.
 	Limiter      *httpx.HostLimiter
@@ -271,7 +259,7 @@ const (
 func sampleTenant(ctx context.Context, cfg ATSConfig, p Platform, tenant, foundVia string) (Candidate, string) {
 	log := util.Log(ctx).WithField("platform", p.Name).WithField("tenant", tenant)
 	sampleURL := p.SampleURL(tenant)
-	if crawlpolicy.TermsForbidden(sampleURL) {
+	if crawlpolicy.CheckOptOut(ctx, cfg.OptOuts, sampleURL) != nil {
 		return Candidate{}, outcomeBlocked
 	}
 	read := cfg.Rewrite(sampleURL)
@@ -283,8 +271,8 @@ func sampleTenant(ctx context.Context, cfg ATSConfig, p Platform, tenant, foundV
 	}
 	jobs, err := p.Sample(ctx, cfg.Fetcher, cfg.Rewrite, tenant)
 	switch {
-	case errors.Is(err, robots.ErrDisallowed), errors.Is(err, crawlpolicy.ErrTermsForbidden):
-		log.Debug("ats discovery: robots.txt or terms refuse the board")
+	case errors.Is(err, crawlpolicy.ErrOptedOut):
+		log.Debug("ats discovery: the board is on the opt-out list")
 		return Candidate{}, outcomeBlocked
 	case errors.Is(err, ErrNoBoard):
 		return Candidate{}, outcomeNoBoard
@@ -301,11 +289,11 @@ func sampleTenant(ctx context.Context, cfg ATSConfig, p Platform, tenant, foundV
 		log.WithError(err).Warn("ats discovery: cannot build the source")
 		return Candidate{}, outcomeFailed
 	}
-	if crawlpolicy.TermsForbidden(prop.BaseURL) {
+	if crawlpolicy.CheckOptOut(ctx, cfg.OptOuts, prop.BaseURL) != nil {
 		return Candidate{}, outcomeBlocked
 	}
 	return Candidate{
 		Method: MethodATS, Platform: p.Name, Tenant: tenant, FoundVia: foundVia,
-		Proposal: prop, Sample: s, RobotsAllowed: true, TermsVerdict: TermsNotFound,
+		Proposal: prop, Sample: s,
 	}, outcomeQualified
 }

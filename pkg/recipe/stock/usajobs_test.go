@@ -25,9 +25,10 @@ const (
 	usajobsBase = "https://data.usajobs.gov/api/search?JobCategoryCode=0080%3B0083%3B1802%3B1811%3B2152"
 )
 
-// usajobsDoer stands in for data.usajobs.gov: robots.txt closes the host
-// to every agent (as the real one does), and /api/search answers the
-// recorded pages by their Page parameter.
+// usajobsDoer stands in for data.usajobs.gov: robots.txt disallows every
+// agent (as the real one does; it does not gate crawling, only its
+// Crawl-delay would be read), and /api/search answers the recorded pages by
+// their Page parameter.
 type usajobsDoer struct {
 	mu   sync.Mutex
 	reqs []*http.Request
@@ -85,23 +86,32 @@ func crawlAll(t *testing.T, e *recipe.Executor, src domain.Source) ([]domain.Ext
 // The USAJOBS Search API (developer.usajobs.gov/api-reference/get-api-search),
 // on pages built from its documented schema: three records on page 1, two
 // on page 2, then an empty page. Requests carry the configured key and the
-// registered contact email (USAJOBS' required User-Agent), are exempt from
-// data.usajobs.gov's "Disallow: /" only because they carry that key, and
-// map pay (USD, per year or hour), closing dates and overseas posts.
+// registered contact email (USAJOBS' required User-Agent), and map pay (USD, per year or hour), closing dates and overseas posts.
 func TestUSAJobsRecipeOnDocumentedSchema(t *testing.T) {
 	rec := usajobsRecipe(t)
 	require.Equal(t, "{{secret:usajobs_api_key}}", rec.List.Headers["Authorization-Key"], "the recipe names the key, never holds it")
 	d := &usajobsDoer{}
 	client := httpx.NewClientFromDoer(d, "opportunities-bot/2.0 (+https://stawicv.com)").
-		RespectRobots().WithUSAJobs(usajobsKey, usajobsContact)
+		HonourCrawlDelay().WithUSAJobs(usajobsKey, usajobsContact)
 	e := recipe.NewExecutor(rec, recipe.NewHTTPFetcher(client))
 	items, err := crawlAll(t, e, domain.Source{BaseURL: usajobsBase, Kinds: []string{"job"}})
 	require.NoError(t, err)
 	require.Len(t, items, 5)
 	assert.Equal(t, recipe.TruncatedAmbiguousEnd, e.Truncation(), "a paginated API ending on an empty page is never vouched for")
 
-	require.Len(t, d.reqs, 3, "three Search pages and no robots.txt read")
-	for i, r := range d.reqs {
+	var search []*http.Request
+	robotsReads := 0
+	for _, r := range d.reqs {
+		if r.URL.Path == "/robots.txt" {
+			robotsReads++
+			assert.Equal(t, "opportunities-bot/2.0 (+https://stawicv.com)", r.Header.Get("User-Agent"), "robots.txt is read as the bot")
+			continue
+		}
+		search = append(search, r)
+	}
+	assert.Equal(t, 1, robotsReads, "robots.txt is read once, for its Crawl-delay")
+	require.Len(t, search, 3, "three Search pages")
+	for i, r := range search {
 		q := r.URL.Query()
 		assert.Equal(t, []string{string(rune('1' + i))}, q["Page"])
 		assert.Equal(t, "500", q.Get("ResultsPerPage"))
@@ -162,21 +172,22 @@ func TestUSAJobsRecipeWithoutAKeyWaits(t *testing.T) {
 	rec := usajobsRecipe(t)
 
 	d := &usajobsDoer{}
-	client := httpx.NewClientFromDoer(d, "opportunities-bot/2.0 (+https://stawicv.com)").RespectRobots()
+	client := httpx.NewClientFromDoer(d, "opportunities-bot/2.0 (+https://stawicv.com)").HonourCrawlDelay()
 	_, err := crawlAll(t, recipe.NewExecutor(rec, recipe.NewHTTPFetcher(client)), domain.Source{BaseURL: usajobsBase, Kinds: []string{"job"}})
 	require.ErrorIs(t, err, recipe.ErrAuthorizationPending)
 	require.ErrorIs(t, err, httpx.ErrCredentialMissing)
 	assert.Empty(t, d.reqs, "no request without the key")
 
 	// Only the email: still unconfigured.
-	client = httpx.NewClientFromDoer(d, "opportunities-bot/2.0 (+https://stawicv.com)").RespectRobots().WithUSAJobs("", usajobsContact)
+	client = httpx.NewClientFromDoer(d, "opportunities-bot/2.0 (+https://stawicv.com)").HonourCrawlDelay().WithUSAJobs("", usajobsContact)
 	_, err = crawlAll(t, recipe.NewExecutor(rec, recipe.NewHTTPFetcher(client)), domain.Source{BaseURL: usajobsBase, Kinds: []string{"job"}})
 	require.ErrorIs(t, err, recipe.ErrAuthorizationPending)
 	assert.Empty(t, d.reqs)
 
 	// A key USAJOBS does not accept: a 401, authorization_pending.
-	client = httpx.NewClientFromDoer(d, "opportunities-bot/2.0 (+https://stawicv.com)").RespectRobots().WithUSAJobs("revoked", usajobsContact)
+	client = httpx.NewClientFromDoer(d, "opportunities-bot/2.0 (+https://stawicv.com)").HonourCrawlDelay().WithUSAJobs("revoked", usajobsContact)
 	_, err = crawlAll(t, recipe.NewExecutor(rec, recipe.NewHTTPFetcher(client)), domain.Source{BaseURL: usajobsBase, Kinds: []string{"job"}})
 	require.ErrorIs(t, err, recipe.ErrAuthorizationPending)
-	require.Len(t, d.reqs, 1)
+	require.Len(t, d.reqs, 2, "robots.txt (its Crawl-delay) and the one refused Search request")
+	assert.Equal(t, "/robots.txt", d.reqs[0].URL.Path)
 }

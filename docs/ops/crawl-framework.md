@@ -45,50 +45,59 @@ The crawler takes no shortcuts round a site's signals:
   credential that is not configured sends nothing at all (not even
   robots.txt) and the source waits in `authorization_pending`.
   `Recipe.Validate` refuses a malformed or unknown reference.
-- **robots.txt.** Every crawler, frontier-worker and admin fetch checks the
-  host's robots.txt first (`pkg/robots`: RFC 9309 groups, `*` and `$`,
-  path plus query), cached per host for 24h (`CRAWL_RESPECT_ROBOTS`,
-  default on). robots.txt itself is fetched paced on the host limiter.
-- **Which sources are crawled** (owner's rule, 2026-11-30, superseding
-  the earlier "seed only when the terms are read and permit it"). A source
-  is crawled unless its terms **clearly forbid** crawling, scraping,
-  automated collection, or reusing or redistributing its content. A missing
-  terms page, one that cannot be read (403, reset, timeout, challenge) and
-  terms with no clause on crawling or reuse all mean crawl, provided
-  robots.txt allows `opportunities-bot` for the URLs used. Technical
-  signals are never bypassed: a Cloudflare, Incapsula or other challenge, a
-  robots.txt disallow, a robots.txt that does not answer (treated as
-  disallowed), a rate limit (429) and Crawl-delay are all obeyed. A general
-  copyright or database-rights notice that does not forbid extraction or
-  reuse is not a prohibition. Sources whose terms clearly forbid stay
-  excluded (Jobberman, BrighterMonday, LinkedIn, Indeed, Fuzu, ZoomTanzania,
-  Great Uganda Jobs, Job in Rwanda, Ethiojobs, GeezJobs, The Ugandan
-  Jobline, One Acre Fund and
-  the employers listed under the boards below). Each seed's commit records
-  the robots.txt and terms check it was added on.
-- **Terms.** Boards whose terms forbid automated collection are refused at
-  the HTTP client for every caller (`pkg/crawlpolicy`: Jobberman,
-  BrighterMonday, LinkedIn and Indeed, every domain, the United Nations
-  domains (un.org, un.int), and the sector employers and boards listed
-  under the boards below (Emirates Group, Qatar Airways, Royal Caribbean,
-  DSV, FedEx, All Cruise Jobs, Nord Anglia, Inspired Education, Mediclinic,
-  Teach Away, Schrole); and the Oracle
-  Recruiting Cloud career sites of IOM, Save the Children, Mr Price,
-  Ecobank, Hilton, Marriott, DP World, Barrick and Orascom by host, UNDP, UN Women, UNFPA and SEHA by host and site), and their
-  seeds insert paused. The admin create, verify and dry-run paths and source
-  discovery refuse them too (`sourceverify.IsBlockedURL`). On a host denied
-  by site, the path is decoded and cleaned (`//`, `.` and `..`) before the
-  site is read; a Candidate Experience REST resource takes its site only
-  from its `finder` parameter, and a job-content resource
-  (`recruitingCEJobRequisitions`, `recruitingCEJobPostings`, …, every
-  `recruitingCE*` resource except the `recruitingCESites` collection itself,
-  with no child path) is refused unless every `finder` it carries names an
-  allowed site; a site token with anything but letters, digits and
-  `_` (after trimming spaces and quotes) is refused rather than read.
+- **What is crawled** (owner's decision, 2026-12-09, superseding the rules
+  of 2026-11-30): "as long as we can access a site we should be able to
+  get its contents as it's on the open internet; the only thing we do is
+  to make sure we are clear we don't sell that information: we are
+  searching these opportunities for our users and uncovering for them."
+  A site on the open internet that answers the crawler's honest
+  User-Agent is a crawl candidate. **robots.txt does not gate crawling**
+  (its `Crawl-delay` is honoured as a politeness hint, below) and **a
+  site's terms of use do not gate crawling**: the former terms deny list
+  (`crawlpolicy.TermsForbidden`: the brand, United Nations domain, Oracle
+  site and Greenhouse board lists) and the robots.txt gate are gone. New
+  sources still start paused for an operator's review (seeds of boards
+  that were excluded, discovery proposals, admin-created sources).
+- **Never bypassed.** A site's technical protections are its answer: no
+  solving or evading Cloudflare, Incapsula, Akamai, DataDome, PerimeterX or
+  Radware challenges, no captcha solving, no headless-browser stealth or
+  fingerprint spoofing, no login or credential use on a site, no residential
+  proxies or IP rotation. A source answering with a challenge, a captcha, a
+  login wall, a 403 or a 429 ban stays blocked (the destination fetcher's
+  traps `challenge`, `captcha`, `login`, `js_required`, `interstitial`; a
+  403 is a failure, a 429 a back-off); seekers reach it through a link-out.
+- **Opt-out list** (`pkg/optout`, table `crawl_opt_outs`, admin page
+  **Opt-outs**, `GET/POST /admin/opt-outs`, `DELETE /admin/opt-outs/{id}`).
+  The one list that keeps a reachable site out: sites that asked us to stop.
+  An entry is a `domain` (and its subdomains), a `brand` (every country
+  domain: `jobberman` covers jobberman.com and jobberman.com.gh) or a
+  `url_prefix` (one employer's board on a shared host, matched on a path
+  boundary), with who asked and how (`reason`, required) and when
+  (`requested_at`). Every crawl-plane HTTP client (crawler, frontier
+  worker, source discovery, destination enrichment, admin verify, dry runs
+  and recipe tests) refuses a URL on the list, and every redirect hop onto
+  it, before any request (`crawlpolicy.ErrOptedOut`); the list is re-read
+  lazily at most every 30 seconds per process (`optout.Provider`), and the
+  api re-reads it at once after a change. Adding an entry also stops every
+  source whose base or listing URL it covers (status `disabled`, schedule
+  archived), in the same audited transaction. A crawl that still meets the
+  list ends in the `opted_out` wait. Removing an entry does not restart
+  anything. **If a site asks us to stop, add it here** (see "Opt-out
+  requests" below).
+- **What we never do with the data.** Listings are searched and surfaced
+  for our users; we never sell or resell them. Personal contact details in
+  adverts (recruiters' phone numbers and email addresses) are redacted
+  before anything is published (`pkg/redact`); seekers apply in-app or on
+  the original posting. Every listing keeps the link to the original
+  posting (`apply_url`, or the source's own posting URL), its source and
+  its employer (`issuing_entity`), whatever engine read it. The scam and
+  quality gates (`pkg/crawlaccept`, `pkg/opportunity.Verify`) apply to
+  every source.
 - **Pacing.** One request per host per `CRAWL_HOST_INTERVAL` (1s), raised
   per recipe with `delay_ms` (ReliefWeb 2s), and to the host's robots.txt
   `Crawl-delay` (applied up to 120s, `robots.MaxCrawlDelay`) from the
-  request after the robots.txt read. A seed whose host asks for a
+  request after the robots.txt read (`CRAWL_HONOUR_CRAWL_DELAY`, default
+  on; robots.txt is read only for this hint). A seed whose host asks for a
   Crawl-delay sets `delay_ms` to it, so even the first request is paced
   (Jobweb Kenya 60s, Opportunities for Young Kenyans 120s). A host asking
   for more than 120s is not seeded: `delay_ms` above 120s fails recipe
@@ -107,32 +116,14 @@ The crawler takes no shortcuts round a site's signals:
   backing off). Sitemap and recipe crawls treat a robots.txt or
   sitemap 429 the same way (never a failed leaf). The frontier worker
   defers such a URL for 15 minutes.
-- **robots.txt exemptions.** Two. The first, by the owner's explicit
-  decision ("Allow ReliefWeb's API by exception", 2026-11-30, confirmed
-  2026-12-01):
-  ReliefWeb's official jobs API, its documented interface for programmatic
-  access with an appname ReliefWeb approved for us (2026-12-09). The
-  appname is crawler configuration (`RELIEFWEB_APPNAME`, never a recipe or
-  seed): the HTTP client sets it on every request to the jobs API,
-  replacing any a recipe carries, and with none configured sends nothing
-  (`authorization_pending`). The exemption is limited to
-  `https://api.reliefweb.int/v2/jobs` with the configured appname
-  (`pkg/connectors/httpx/robots_exempt.go`); the honest User-Agent and
-  pacing still apply, and ReliefWeb's HTML site, other API paths and every
-  other host stay under robots.txt. The second is the USAJOBS Search API
-  (`https://data.usajobs.gov/api/search`), whose host answers
-  `User-agent: * / Disallow: /` while OPM documents the key-gated API as
-  its interface for "Commercial Job Boards, Mobile Applications and Social
-  Media sites" and licenses the data for redistribution (API terms §2,
-  "Public Data may be copied, stored, reformatted, adapted, analyzed,
-  published, redistributed, and used for lawful commercial or noncommercial
-  purposes"). It applies only to a request carrying the configured USAJOBS
-  key (`Client.usajobsAuthorized`): with no key nothing is sent; other
-  data.usajobs.gov paths, the Search API without the key and every other
-  host stay under robots.txt. It is pending the owner's decision ("Allow
-  USAJOBS' API by exception"): the USAJOBS seeds insert paused, and
-  setting the key and resuming a seed is that decision. A redirect out of
-  either exempt URL is refused (the USAJOBS key never leaves its host).
+- **Credentialed APIs.** ReliefWeb's jobs API is read with the appname
+  ReliefWeb approved for us (`RELIEFWEB_APPNAME`, crawler configuration,
+  never a recipe or seed; with none configured nothing is sent and the
+  source waits in `authorization_pending`), and the USAJOBS Search API with
+  the configured key and its registered contact email. Neither credential
+  leaves its endpoint: a redirect out of `https://api.reliefweb.int/v2/jobs`
+  or `https://data.usajobs.gov/api/search` is refused
+  (`httpx.ErrCredentialRedirect`, `pkg/connectors/httpx/apiendpoints.go`).
 - **Redistribution.** Listings of sources whose terms forbid passing them
   on through feeds or JobPosting structured data (Himalayas) are shown and
   link back, but stay out of the public sitemaps (`functions/_lib/sitemap.ts`
@@ -199,14 +190,75 @@ The crawler takes no shortcuts round a site's signals:
   whose tenant list changes between slices is truncated
   (`tenants_changed`).
 
+### Opt-out requests (runbook)
+
+**If a site asks us to stop, add it to the opt-out list.** In the admin,
+open **Opt-outs**, choose how to match the site and fill in who asked and
+how:
+
+| Match | Use for | Example |
+|---|---|---|
+| Domain | one site and its subdomains | `example.co.ke` (covers `careers.example.co.ke`) |
+| Brand | a board with a domain per country | `jobberman` (covers jobberman.com, jobberman.com.gh) |
+| URL prefix | one employer's site on a host other employers share (an ATS) | `https://boards.greenhouse.io/acme` |
+
+1. Add the entry with the date the site asked and who asked, and how (the
+   email, the notice). Both are kept on the entry and in the audit log.
+2. Every source on the site is stopped at once; the toast says how many.
+   Every crawl process refuses the site within 30 seconds, redirects onto
+   it included.
+3. If the site also asks for its listings to come down, hide them from the
+   Jobs page. Listings of a stopped source otherwise age out within the
+   30-day MaxAge.
+4. Answer the site: we have stopped, and we never sold or resold its data.
+
+A site on a shared ATS host whose REST API names the site only in a query
+parameter (Oracle Recruiting Cloud) is kept out by stopping its source:
+add a URL prefix for its career page (the source's base URL).
+
+Remove an entry only when the site allows crawling again; its sources stay
+stopped until an operator starts them. API: `GET/POST /admin/opt-outs`,
+`DELETE /admin/opt-outs/{id}?reason=` (crawl-settings.md lists the fields).
+
+### Formerly excluded boards
+
+Probed on 2026-12-09 from the crawler's network with the honest
+User-Agent, one request per page, redirects followed, nothing evaded.
+Seeds start paused for review (`seeds/policy/formerly-excluded-2026-12.json`,
+and the earlier paused seeds of Jobberman, BrighterMonday, Ethiojobs,
+LinkedIn, Indeed and ICRC); an operator dry-runs each, builds its recipe
+and resumes it. A board that answers with a challenge stays a link-out.
+
+| Board | Answer to the honest bot | Status |
+|---|---|---|
+| Jobberman (NG, GH), BrighterMonday (KE, UG) | 200 | reachable; seeds paused for review |
+| BrighterMonday Tanzania | redirects to tatcafrica.com | gone; not seeded |
+| Fuzu, ZoomTanzania, Great Uganda Jobs, Job in Rwanda, Ethiojobs, GeezJobs, The Ugandan Jobline | 200 | reachable; seeds paused for review |
+| LinkedIn (public guest job pages and `jobs-guest` listing) | 200 | reachable; seed paused, needs a recipe |
+| Indeed (ng, za, www) | 403 Cloudflare challenge (ke.indeed.com does not resolve) | technically blocked: link-out |
+| One Acre Fund (Greenhouse `oneacrefund`, `oafkenya`) | 200 | reachable; retired 2026-11 (`oneacrefund-terms-2026-11`), re-add to the `greenhouse-africa` tenants on review |
+| Oracle sites: IOM, Save the Children, Mr Price, Ecobank, Hilton, Marriott, DP World, Barrick, Orascom, UNDP, UN Women, UNFPA, SEHA | 200 (REST API) | reachable; `oracle_orc` seeds paused |
+| UN Careers (careers.un.org), UNjobs (unjobs.org) | 200 | reachable; seeds paused |
+| ICRC (careers.icrc.org) | 200 | reachable; seed paused (already) |
+| Emirates Group, Qatar Airways, Royal Caribbean, DSV, FedEx (careers.fedex.com), All Cruise Jobs | 200 | reachable; seeds paused |
+| Nord Anglia, Inspired Education, Mediclinic, Teach Away, Schrole | 200 | reachable; seeds paused |
+| Rigzone, Energy Jobline, NHS Jobs, Tes | 200 | reachable; seeds paused |
+| Citi, GE HealthCare, ExxonMobil, Halliburton, SLB, Kempinski, Netcare, AGL | 200 | reachable; seeds paused |
+| CIA careers | 200 | reachable, but no job data on the public site; not seeded |
+| FBI (fbijobs.gov) | 200 listing | details on a PeopleSoft gateway that loops on redirects: technically unusable, link-out |
+| MI5, SIS | 403 Cloudflare challenge | technically blocked: link-out |
+| Mossad | Radware challenge page | technically blocked: link-out |
+| Civil Service Jobs UK | connection timed out (captcha before) | technically blocked: link-out |
+| Workday boards of Equinor, Rio Tinto, bp, Room to Read, Baker Hughes | 429 challenge page on the day (Baker Hughes answered 200 first) | rate-limited: retry later; a Workday seed must also join `africaFilteredBoards` |
+| SmartRecruiters API (Etihad, IHG, Hyatt, Amref, PSI, EGPAF) | 200 | reachable; the `smartrecruiters_api` engine was retired for robots.txt (`smartrecruiters-robots-2026-11`): un-retiring it is a follow-up |
+| SYSTRA, flydubai (iCIMS) | a script redirect to the employer site | no engine; not seeded |
+
 ### Waiting and failing sources
 
 | State (error code) | Cause | Effect |
 |---|---|---|
 | `authorization_pending` | API answers 401/403 (key or appname not approved) | no health decay or needs_tuning; rechecked every 6h |
-| `robots_disallowed` | robots.txt closes the URLs | same as above |
-| `terms_forbidden` | the board's terms forbid crawling | same as above |
-| `robots_unreachable` | robots.txt answers 5xx or does not answer | a failure: health decays, degrade after 5 |
+| `opted_out` | the site is on the opt-out list (it asked us to stop) | same as above |
 | `rate_limited` | the host answered 429 (robots.txt or a page) after retries | not a failure or a wait: nothing changes; the run backs off 5 to 10 minutes and resumes |
 
 Every crawl that is not a success (a wait or a failure) adds to the
@@ -223,7 +275,7 @@ sooner than 6h later, and Trustage schedules every source at least every
 12h; after 28 unproductive runs (one to two weeks at those cadences) it is
 demoted to `degraded` so it shows in health reporting. The demotion is
 logged at Info and no alert rule fires on it (ReliefWeb, waiting on its
-appname and robots.txt, sits in this state without paging anyone).
+appname, sits in this state without paging anyone).
 
 `authorization_pending` is only a 401, or a 403 whose body names the
 credential (an appname, an API key or token: ReliefWeb's "You are not
@@ -235,7 +287,7 @@ untruncated pass that saw listings (`pass_ended` on the page-completed
 event), never mid-run, after a failure or after an empty pass.
 
 **Closed sources are parked, never taken down automatically.** An active or
-degraded source in `robots_disallowed` or `terms_forbidden` for longer than
+degraded source in `opted_out` for longer than
 `RETENTION_EXPIRE_CLOSED_GRACE` (default 14 days), whose latest crawl run in
 the last 48h ended in that same state, is parked by the worker's expiry
 sweep: a row in `closed_source_parks` records the waiting state and how many
@@ -247,7 +299,11 @@ because another replica holds the source's sweep lock (`ErrReleaseBusy`), or
 because more than 10,000 listings would go (`ErrReleaseTooLarge`), fails and
 leaves the park open; two concurrent releases record only one. A stale wait (no recent closed
 run, e.g. after a pause or an outage) neither parks nor ages out a source.
-Paused and disabled sources are never considered.
+Paused and disabled sources are never considered (adding an opt-out stops
+the site's sources, so a park is for a source the list closes without
+naming its base URL). The `robots_disallowed` and `terms_forbidden` states
+of the rules before 2026-12-09 no longer park a source; a source still
+holding one clears it on its next crawl.
 
 **What a complete pass means.** Reconcile is enforced: a pass reported
 complete takes down every listing it did not see, so a connector reports
@@ -315,8 +371,9 @@ added beforehand under a 5s lock timeout. For one release the worker
 checks at start whether the column exists and, if the setup Job has not
 added it yet, ingests without writing it rather than failing.
 
-**Sitemaps.** robots.txt that cannot be read closes the host; otherwise a
-host is closed only when every root sitemap is disallowed or forbidden. A
+**Sitemaps.** robots.txt is read for its `Sitemap:` lines and Crawl-delay;
+one that cannot be read closes nothing. A host is closed only when every
+root sitemap is on the opt-out list. A
 closed root among others, a closed leaf or sub-sitemap, or a closed later
 page of an API, HTML or Workday listing is skipped and truncates the pass.
 The sitemap connector reads one leaf per page and names it by URL in its
@@ -330,13 +387,13 @@ so it truncates the pass (`sitemap_changed`); a leaf already read dropping
 out does not. A resumed slice re-expands only the chain to its leaf, so when
 a nested index ahead of the leaf was expanded by an earlier slice, a change
 inside it cannot be seen: the pass is truncated. A cursor saved without that record truncates on resume.
-When robots.txt refuses every job page a slice tried, the sitemap and
-Workday connectors end the run in the `robots_disallowed` wait. A pass
+When the opt-out list refuses every job page a slice tried, the sitemap,
+Workday and Oracle connectors end the run in the `opted_out` wait. A pass
 that skipped entries by lastmod is recorded on its crawl run
 (`crawl_runs.filtered`), whatever its truncation.
 
-**Frontier.** A URL whose source is paused or stopped, that robots.txt or
-terms close, or whose host's robots.txt cannot be read, is deferred (back
+**Frontier.** A URL whose source is paused or stopped, or that the opt-out
+list closes, is deferred (back
 to pending later, no attempt spent). Complete, Fail and Defer act only
 under the exact claim Dequeue returned (worker and claim time), so a
 worker whose lease was reaped cannot finish a newer claim, even its own.
@@ -351,14 +408,20 @@ Nor does MaxAge apply while a source has any `waiting_state` (a closed
 source in its grace period, or `authorization_pending`): its crawls observe
 nothing, so every listing would age out.
 
-**robots.txt groups** match the crawler's product token
-(`opportunities-bot`), not any substring of the User-Agent.
+**robots.txt groups** (read for Crawl-delay only) match the crawler's
+product token (`opportunities-bot`), not any substring of the User-Agent.
 
-**Redirects and identity.** Every redirect hop is checked against the terms
-deny list, and callers (recipes, connectors) cannot set `User-Agent` or
+**Redirects and identity.** Every redirect hop is checked against the
+opt-out list, and callers (recipes, connectors) cannot set `User-Agent` or
 `Sec-*` headers: the client drops them and `Recipe.Validate` rejects them.
 
 ### Board-specific notes
+
+Verdicts dated before 2026-12-09 that read "not added" or "not crawled"
+because of a site's terms, the terms deny list or robots.txt record the
+rules of that time. Those sites are crawl candidates now; their status is
+in "Formerly excluded boards" below. Verdicts that rest on a technical
+refusal (a challenge, captcha, login, 403 or 429) stand.
 
 - **Government, security and international organisations** (owner
   request, 2026-12-04: "security/military/police/fbi/CIA/Mossad
@@ -386,10 +449,11 @@ deny list, and callers (recipes, connectors) cannot set `User-Agent` or
     duty station from the "Location:" line, else the URL slug. No closing
     date on the page; the sitemap lists every posting, so passes
     reconcile.
-  - **Not crawled.** UN Careers / Inspira and every un.org host (terms:
-    personal, non-commercial use only; `crawlpolicy` domains `un.org` and `un.int`, with their subdomains);
-    unjobs.org (robots `Disallow: /`); Civil Service Jobs UK (captcha);
-    MI5, SIS, Met Police, gov.il (Cloudflare); Mossad (Radware); GCHQ's
+  - **Not crawled yet** (2026-12-04; see "Formerly excluded boards" for
+    the 2026-12-09 status). UN Careers / Inspira and the un.org hosts and
+    unjobs.org were left out under the terms and robots.txt rules that no
+    longer apply; Civil Service Jobs UK (captcha); MI5, SIS, Met Police,
+    gov.il (Cloudflare); Mossad (Radware), all technical refusals that stay; GCHQ's
     ApplicationTrack (unreachable); CIA (no public job data, own
     system); FBI (fbijobs.gov lists 33 postings, but each detail is on a
     PeopleSoft Candidate Gateway that loops on redirects, and the list
@@ -820,26 +884,25 @@ lists only that location, server side). The host must be on
   ends the pass at once, with no further request), `bad_cursor`. Some boards
   report a `TotalJobsCount` one above the rows they serve (Save the
   Children's did); those passes are always truncated, never reconciled.
-- **Politeness.** robots.txt is checked on every fetch by the shared client
-  (404 on every ORC host seen, so there is no Crawl-delay to honour; the
-  client does not read Crawl-delay). Requests are spaced at least 2s per
+- **Politeness.** The shared client checks the opt-out list on every fetch
+  and reads robots.txt for Crawl-delay (404 on every ORC host seen, so
+  there is none to honour). Requests are spaced at least 2s per
   Oracle pod. The pod is the whole host (`estm` in
   `estm.fa.em2.oraclecloud.com`, where `fa.em2` is the region), and one pod
   can serve several employers' sites (estm serves six), which therefore
-  share one rate. A first list page refused by robots.txt, or robots.txt refusing
-  every detail, ends the run in the `robots_disallowed` wait.
+  share one rate. A first list page on the opt-out list, or the list refusing
+  every detail, ends the run in the `opted_out` wait.
 - **Frontier.** Leave `frontier_enabled` off: the frontier would fetch the
   career-site page, a script-only page with no structured data.
-- **Terms.** Seed every employer whose terms do not clearly forbid it
-  (the rule under Politeness and honesty). IOM, Save the
-  Children, UNDP, UN Women, UNFPA, Mr Price and Ecobank (and Hilton and Marriott, 2026-12-02; DP World, Barrick and Orascom, and SEHA by site, 2026-12-04) forbid commercial
-  reuse or robots (read 2026-11-30): they are on the `crawlpolicy` deny list
-  (`ForbiddenOracleSites`), so the shared client refuses them at fetch time
-  and the admin refuses to create or verify them; the seed guard test
-  (`TestNoSeedForAnORCSiteWhoseTermsForbidIt`) reads the same list. A host
-  that also serves other employers is denied by host and site
-  (`estm.fa.em2` also serves WMO, IARC and ICAO, whose terms were not
-  reviewed; its `recruitingCESites` resource lists the sites).
+- **Terms.** Under the 2026-12-09 rule a site's terms do not gate crawling.
+  The career sites once on the Oracle deny list (IOM, Save the Children,
+  UNDP, UN Women, UNFPA, Mr Price, Ecobank, Hilton, Marriott, DP World,
+  Barrick, Orascom, SEHA) are crawl candidates; their reachability on
+  2026-12-09 is in "Formerly excluded boards" below. To stop one site on a
+  pod other employers share (`estm.fa.em2` serves six), add an opt-out for
+  its career page URL prefix: that stops its source; the REST API names the
+  site only in its `finder` parameter, so stopping the source is what keeps
+  it out.
 
 ### PDF adverts (`pdf_adverts`)
 
@@ -897,10 +960,10 @@ a seed.
 - **Completeness.** An index lists only the newest documents, so every
   pass reports `feed_window` and is never reconciled: listings end at
   their closing date (deadline), with MaxAge as the backstop.
-- **Politeness.** The shared client (honest User-Agent, robots.txt, terms
-  deny list) on every fetch; at least 5 s between requests to a publisher
-  (`delay_ms` may raise it; robots.txt Crawl-delay raises it further). A
-  robots.txt or terms refusal of the index ends the run in the waiting
+- **Politeness.** The shared client (honest User-Agent, the opt-out list,
+  robots.txt Crawl-delay) on every fetch; at least 5 s between requests to a
+  publisher (`delay_ms` may raise it; robots.txt Crawl-delay raises it
+  further). An opt-out refusal of the index ends the run in the waiting
   state; a 429 backs off and resumes with the document still pending; a
   refused or failed document is skipped and counted (one over the HTTP
   client's 32 MB body cap counts `too_large`).
@@ -973,7 +1036,7 @@ Because an unchanged listing is never re-fanned, a change to the matching rules 
 
 `pkg/sourcediscovery` proposes new sources; it never activates them. Every proposal is inserted **paused** with `discovered_by` set and `discovery_review=pending`, together with its evidence: the jobs it sampled, how many of them are in Africa and in which countries, and the robots.txt and terms checks. It is reviewed in the admin **Sources → Discovered · pending review** tab. Approve makes the source active (`POST /admin/sources/{id}/approve`), and reject or stop keeps it out for good, because discovery never re-proposes a base URL that is already in `sources`.
 
-**ATS boards** (`discovered_by=ats:<platform>`). Board tokens come from the Common Crawl URL index (`CCIndex`). The index is read one request at a time, at least 3s apart, with backoff (10s, doubling, 5 attempts) on the 5xx and 429 it serves under load. Each new board's public job feed is then sampled through the crawler's HTTP client, so robots.txt is read for our user agent and a disallowed board is never read. The client also applies the terms deny list and a per-host limiter. A board qualifies when its sampled jobs are located in an African country; remote-only roles do not count. When the source it would become crawls every listing (sitemap, workday, generic_html), a majority of the sampled jobs must be in Africa. Boards that already exist as sources, or that an aggregate recipe already lists (`greenhouse-africa`, `ashby-africa`), are skipped. Each run samples at most `max-tenants` boards per platform, chosen at random. Candidates are ordered East Africa first, and boards with East African jobs get priority high.
+**ATS boards** (`discovered_by=ats:<platform>`). Board tokens come from the Common Crawl URL index (`CCIndex`). The index is read one request at a time, at least 3s apart, with backoff (10s, doubling, 5 attempts) on the 5xx and 429 it serves under load. Each new board's public job feed is then sampled through the crawler's HTTP client, so the opt-out list applies and a board on it is never read (robots.txt is read for Crawl-delay only). The client also applies a per-host limiter. A board qualifies when its sampled jobs are located in an African country; remote-only roles do not count. When the source it would become crawls every listing (sitemap, workday, generic_html), a majority of the sampled jobs must be in Africa. Boards that already exist as sources, or that an aggregate recipe already lists (`greenhouse-africa`, `ashby-africa`), are skipped. Each run samples at most `max-tenants` boards per platform, chosen at random. Candidates are ordered East Africa first, and boards with East African jobs get priority high.
 
 | Platform | Index pattern | Sampled feed | Proposed source |
 |---|---|---|---|
@@ -989,9 +1052,9 @@ Because an unchanged listing is never re-fanned, a change to the matching rules 
 | zoho_recruit | `*.zohorecruit.com` | `/jobs/Careers` (embedded jobs JSON) | `generic_html`, listing `/jobs/Careers`; recipe generated after approval |
 | workday | `*.myworkdayjobs.com` | CXS `POST …/jobs`, 3 pages | `workday` |
 
-Board recipes are templates in `pkg/sourcediscovery/recipes/`. The source gets its own copy, recorded as model `discovery:<platform>`, so a seed reload never replaces it. SmartRecruiters is deliberately absent, because the robots.txt of `api.smartrecruiters.com` disallows every agent except LinkedInBot.
+Board recipes are templates in `pkg/sourcediscovery/recipes/`. The source gets its own copy, recorded as model `discovery:<platform>`, so a seed reload never replaces it. SmartRecruiters is absent: it was left out while robots.txt gated crawling (`api.smartrecruiters.com` disallows every agent except LinkedInBot); adding it is a follow-up now that robots.txt does not gate.
 
-**Employer career sites** (`discovered_by=sitemap_jsonld`). Candidate hosts come from two places. The first is Common Crawl queries on African country domains (`*.ke`, `*.ug`, `*.tz`, ... East Africa first) filtered to career-page URLs (`/careers`, `/jobs`, `/vacancies`, ...), reading a few random index pages per domain per run. The second is a curated list in `definitions/discovery/employers.json`, which since 2026-12-04 also names East African sector employers (airlines, ports and railways, pipelines, geothermal and power transmission, hotels, the Teachers Service Commission, a referral hospital, the police and defence ministries) whose career pages discovery re-checks on every run (there is no backoff) until one qualifies and is proposed; a test keeps every host distinct, bare, off the job-board hosts and off the terms deny list. The list's `country` is documentation only: a posting with no country takes its domain's, so a `.com` employer qualifies only on postings that name an African country. Hosts of job boards and ATSs are left out. For each host, discovery reads the `Sitemap:` lines of its robots.txt (or `/sitemap.xml`, `/sitemap_index.xml` or `/wp-sitemap.xml`), job sitemaps first, collects job-page URLs and reads a few of them spread across the list. A host qualifies when at least two pages carry schema.org JobPosting JSON-LD and most of the postings are in Africa; a posting with no country takes the country of its domain. It also has to pass a terms check. The checker reads `/terms`, `/terms-of-use`, `/terms-and-conditions` and similar pages (each subject to robots.txt), and a sentence that names scraping, crawling, spiders, robots, data mining or automated access together with a prohibition counts as "terms forbid". Such a site is not proposed, and the run's `terms_forbidden` count records it. Otherwise the verdict (`no_restriction`, or `not_found` when no terms page was found) is stored as evidence. Qualifying hosts are proposed as `sitemap` sources.
+**Employer career sites** (`discovered_by=sitemap_jsonld`). Candidate hosts come from two places. The first is Common Crawl queries on African country domains (`*.ke`, `*.ug`, `*.tz`, ... East Africa first) filtered to career-page URLs (`/careers`, `/jobs`, `/vacancies`, ...), reading a few random index pages per domain per run. The second is a curated list in `definitions/discovery/employers.json`, which since 2026-12-04 also names East African sector employers (airlines, ports and railways, pipelines, geothermal and power transmission, hotels, the Teachers Service Commission, a referral hospital, the police and defence ministries) whose career pages discovery re-checks on every run (there is no backoff) until one qualifies and is proposed; a test keeps every host distinct, bare and off the job-board hosts. The list's `country` is documentation only: a posting with no country takes its domain's, so a `.com` employer qualifies only on postings that name an African country. Hosts of job boards and ATSs are left out. For each host, discovery reads the `Sitemap:` lines of its robots.txt (or `/sitemap.xml`, `/sitemap_index.xml` or `/wp-sitemap.xml`), job sitemaps first, collects job-page URLs and reads a few of them spread across the list. A host qualifies when at least two pages carry schema.org JobPosting JSON-LD and most of the postings are in Africa; a posting with no country takes the country of its domain. A site on the opt-out list is not checked or proposed; a site's terms are not read (they do not gate crawling since 2026-12-09). Qualifying hosts are proposed as `sitemap` sources.
 
 **Scheduled job.** Trustage `definitions/trustage/sources-discovery.json` POSTs `/admin/sources/discovery/run` on the crawler daily at 01:37 UTC. The endpoint answers 202 at once and wakes the crawler's `source-discovery` background loop, which does one run at a time; a request that arrives while a run is waiting is coalesced. Each run does a bounded, randomly picked slice of the work so that successive runs cover everything: `SOURCE_DISCOVERY_PLATFORMS_PER_RUN` (3) ATS platforms with up to `SOURCE_DISCOVERY_MAX_TENANTS` (100) boards each, `SOURCE_DISCOVERY_EA_TLDS_PER_RUN` (2) East African and `SOURCE_DISCOVERY_OTHER_TLDS_PER_RUN` (1) other country domains, and up to `SOURCE_DISCOVERY_MAX_SITES` (150) employer sites. Politeness: Common Crawl requests are spaced `SOURCE_DISCOVERY_CC_INTERVAL` (3s) apart, and every other host `SOURCE_DISCOVERY_HOST_INTERVAL` (2s) apart; the run also honours each host's Crawl-delay. `SOURCE_DISCOVERY_ENABLED=false` turns the endpoint into a no-op. The run summary (candidates and proposals by country and `discovered_by`) is logged, and the endpoint's answer shows the previous run's report. Metrics are `source_discovery.runs.total{outcome}`, `cc_requests.total{status}`, `sampled.total{platform,outcome}` and `proposed.total{discovered_by}`.
 

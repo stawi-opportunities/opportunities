@@ -325,7 +325,7 @@ func TestRateLimitedRobotsBacksOffASitemapRecipe(t *testing.T) {
 		w.WriteHeader(http.StatusTooManyRequests)
 	}))
 	t.Cleanup(srv.Close)
-	client := httpx.NewClient(5*time.Second, "opportunities-bot/2.0").RespectRobots()
+	client := httpx.NewClient(5*time.Second, "opportunities-bot/2.0").HonourCrawlDelay()
 	e := NewExecutor(sitemapRecipe(0), NewHTTPFetcher(client))
 	_, _, _, _, _, err := e.Page(context.Background(), domain.Source{BaseURL: srv.URL, Kinds: []string{"job"}}, PageState{})
 	require.ErrorIs(t, err, crawlpolicy.ErrRateLimited)

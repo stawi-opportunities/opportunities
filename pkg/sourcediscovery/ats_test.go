@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/httpx"
+	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/recipe"
 )
@@ -74,7 +75,7 @@ const (
 
 func TestDiscoverATSProposesAfricanBoards(t *testing.T) {
 	bs := &boardServer{
-		robots: "User-agent: *\nDisallow: /blocked.breezy.hr/\n",
+		robots: "User-agent: *\nDisallow: /\n", // does not gate discovery
 		boards: map[string]string{
 			"kenya": kenyaBoard, "nigeria": nigeriaBoard, "usonly": usBoard, "mixed": mixedBoard,
 			"blocked": kenyaBoard, "known": kenyaBoard, "gone": "",
@@ -93,6 +94,9 @@ func TestDiscoverATSProposesAfricanBoards(t *testing.T) {
 		Concurrency:  3,
 		Known:        func(_, tenant, _ string) bool { return tenant == "known" },
 		Rewrite:      rewrite,
+		OptOuts: crawlpolicy.StaticOptOuts(crawlpolicy.NewOptOutList([]crawlpolicy.OptOutRule{
+			{Kind: crawlpolicy.OptOutDomain, Value: "blocked.breezy.hr"},
+		})),
 	}
 
 	cands, rep, err := DiscoverATS(context.Background(), cfg, platform(t, "breezy"))
@@ -102,7 +106,6 @@ func TestDiscoverATSProposesAfricanBoards(t *testing.T) {
 	for _, c := range cands {
 		got = append(got, c.Tenant)
 		require.Equal(t, "ats:breezy", c.DiscoveredBy())
-		require.True(t, c.RobotsAllowed)
 		require.Equal(t, "commoncrawl:CC-MAIN-2026-47", c.FoundVia)
 	}
 	// East Africa first; "mixed" (1 of 3 in Africa) fails the share rule of
@@ -113,7 +116,7 @@ func TestDiscoverATSProposesAfricanBoards(t *testing.T) {
 		Sampled: 4, NoBoard: 1, Blocked: 1, Qualified: 2,
 	}, rep)
 	for _, p := range bs.asked {
-		require.NotContains(t, p, "blocked.breezy.hr", "a board robots.txt disallows is never read")
+		require.NotContains(t, p, "blocked.breezy.hr", "a board on the opt-out list is never read")
 		require.NotContains(t, p, "known.breezy.hr", "a known board is not sampled again")
 	}
 }
@@ -203,8 +206,7 @@ func TestCandidateSourceIsPausedPendingReview(t *testing.T) {
 	require.NoError(t, err)
 	c := Candidate{
 		Method: MethodATS, Platform: "workable", Tenant: "acme", FoundVia: "commoncrawl:X", Proposal: prop,
-		Sample:        Summarize([]Job{{Country: "KE", URL: "https://apply.workable.com/j/1"}, {Country: "KE"}}),
-		RobotsAllowed: true, TermsVerdict: TermsNotFound,
+		Sample: Summarize([]Job{{Country: "KE", URL: "https://apply.workable.com/j/1"}, {Country: "KE"}}),
 	}
 	now := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
 	src := c.Source(now)
@@ -345,7 +347,6 @@ func TestPlatformsAreUniqueAndComplete(t *testing.T) {
 		require.NotNil(t, p.Tenant, p.Name)
 		require.NotNil(t, p.Sample, p.Name)
 		require.NotNil(t, p.Propose, p.Name)
-		require.NotContains(t, strings.Join(p.CCPatterns, " "), "smartrecruiters", "SmartRecruiters' API robots.txt disallows us")
 	}
 	_, err := os.Stat("recipes")
 	require.NoError(t, err)

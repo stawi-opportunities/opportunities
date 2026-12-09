@@ -33,7 +33,7 @@ func TestCrawlDelayIsHonoured(t *testing.T) {
 		grants = append(grants, at)
 		mu.Unlock()
 	})
-	c := NewClient(5*time.Second, botUA).RespectRobots()
+	c := NewClient(5*time.Second, botUA).HonourCrawlDelay()
 	ctx := context.Background()
 	for i := range 3 {
 		u := fmt.Sprintf("%s/job/%d", srv.URL, i)

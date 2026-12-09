@@ -116,13 +116,13 @@ type apiConfig struct {
 	RelatedMinSimilarity float64 `env:"RELATED_MIN_SIMILARITY" envDefault:"0.55"`
 
 	// HTTPTimeoutSec controls outbound HTTP timeout for the
-	// source-verifier (reachability + robots probes). Sane default of
+	// source-verifier (reachability probes, dry runs). Sane default of
 	// 15s keeps verification responsive even when the target is slow.
 	HTTPTimeoutSec int `env:"HTTP_TIMEOUT_SEC" envDefault:"15"`
 
-	// UserAgent is the User-Agent header the verifier sends on
-	// reachability and robots.txt probes.
-	UserAgent string `env:"USER_AGENT" envDefault:"stawi-source-verifier/1.0"`
+	// UserAgent is the User-Agent header the verifier, dry runs and recipe
+	// tests send: the crawler's own honest identity with its contact URL.
+	UserAgent string `env:"USER_AGENT" envDefault:"opportunities-bot/2.0 (+https://stawicv.com)"`
 
 	// ReliefWebAppName is the appname ReliefWeb approved (the crawler's
 	// RELIEFWEB_APPNAME): admin dry runs of ReliefWeb sources send it as

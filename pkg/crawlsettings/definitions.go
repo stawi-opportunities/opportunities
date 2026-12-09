@@ -225,7 +225,7 @@ var defs = []Def{
 		Consumers: []string{consumerWorker}, Apply: ApplyLive, ConfirmWhen: ConfirmAboveDefault},
 
 	{Key: KeyExpiryClosedGrace, Group: "expiry", Label: "Closed-source grace",
-		Description: "How long a source robots.txt or its terms closed to the crawler waits before its listings are parked for an operator to release (nothing is taken down automatically). 0 disables the rule.",
+		Description: "How long a source on the crawl opt-out list (crawling, not stopped) waits before its listings are parked for an operator to release (nothing is taken down automatically). 0 disables the rule.",
 		Type:        TypeDuration, Default: "336h", Min: "72h", Max: "2160h", Env: "RETENTION_EXPIRE_CLOSED_GRACE",
 		Consumers: []string{consumerWorker}, Apply: ApplyLive, ConfirmWhen: ConfirmBelowDefault, AllowZero: true},
 

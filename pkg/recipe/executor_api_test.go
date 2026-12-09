@@ -12,8 +12,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
-	"github.com/stawi-opportunities/opportunities/pkg/robots"
 )
 
 type httptestFetcher struct{ client *http.Client }
@@ -120,17 +120,17 @@ func (f statusFetcher) Get(context.Context, string) ([]byte, int, error) {
 	return []byte(f.body), f.status, nil
 }
 
-// pageFetcher answers page 1 with records and closes page 2 by robots.txt.
+// pageFetcher answers page 1 with records and closes page 2 (opt-out list).
 type pageFetcher struct{}
 
 func (pageFetcher) Get(_ context.Context, u string) ([]byte, int, error) {
 	if strings.Contains(u, "page=2") {
-		return nil, 0, fmt.Errorf("get: %w", robots.ErrDisallowed)
+		return nil, 0, fmt.Errorf("get: %w", crawlpolicy.ErrOptedOut)
 	}
 	return []byte(`{"data":[{"t":"Engineer","d":"A long enough description for the role to pass.","e":"Acme","u":"https://x/1"}]}`), 200, nil
 }
 
-// A later page closed by robots.txt ends the pass there (truncated); the
+// A later page on the opt-out list ends the pass there (truncated); the
 // source is not closed. A closed first page is still the source's closure.
 func TestAPIPaging_LaterClosedPageTruncates(t *testing.T) {
 	rec := &Recipe{Acquisition: "api", Kind: KindRule{Mode: "fixed", Fixed: "job"},
@@ -158,14 +158,14 @@ type htmlPageFetcher struct{}
 func (htmlPageFetcher) Get(_ context.Context, u string) ([]byte, int, error) {
 	switch {
 	case strings.Contains(u, "page=2"):
-		return nil, 0, fmt.Errorf("get: %w", robots.ErrDisallowed)
+		return nil, 0, fmt.Errorf("get: %w", crawlpolicy.ErrOptedOut)
 	case strings.Contains(u, "/job/"):
 		return []byte(`<html><head><script type="application/ld+json">{"@type":"JobPosting","title":"Engineer","description":"A long enough description for the role to pass.","hiringOrganization":{"name":"Acme"}}</script></head></html>`), 200, nil
 	}
 	return []byte(`<html><body><a href="/job/1">one</a></body></html>`), 200, nil
 }
 
-// HTML paging: a later listing page closed by robots.txt truncates the pass.
+// HTML paging: a later listing page on the opt-out list truncates the pass.
 func TestHTMLPaging_LaterClosedPageTruncates(t *testing.T) {
 	rec := &Recipe{Acquisition: "structured_data", Kind: KindRule{Mode: "fixed", Fixed: "job"},
 		List: ListRule{Mode: "selector", Endpoint: "/jobs", LinkPattern: "/job/",

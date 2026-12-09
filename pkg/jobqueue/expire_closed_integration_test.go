@@ -25,11 +25,12 @@ func (d *dualDB) closedRun(t *testing.T, source, outcome string, startedAt time.
 		VALUES (?, ?, 'completed', ?, 0, ?, ?)`, xid.New().String(), source, startedAt, startedAt.Add(time.Minute), outcome).Error)
 }
 
-// A source closed by robots.txt or its terms past the grace period, whose
-// latest crawl in the last 48h was that same closed outcome, is parked with
-// what a takedown would hide; nothing is hidden. In grace, paused, only
-// awaiting authorisation, or with a stale wait (no recent closed run):
-// neither parked nor hidden. An operator release takes the listings down.
+// A source the opt-out list closed past the grace period, whose latest crawl
+// in the last 48h was that same closed outcome, is parked with what a
+// takedown would hide; nothing is hidden. In grace, paused, with a stale
+// wait (no recent closed run), or waiting under the robots.txt rule that no
+// longer applies (robots_disallowed, from before 2026-12-09): neither parked
+// nor hidden. An operator release takes the listings down.
 func TestExpireStale_ClosedSourcesAreParkedNotTakenDown(t *testing.T) {
 	d := newDualDB(t)
 	now := time.Now().UTC()
@@ -37,37 +38,43 @@ func TestExpireStale_ClosedSourcesAreParkedNotTakenDown(t *testing.T) {
 	d.addSource(t, "closed", domain.SourceActive)
 	d.observe(t, "closed", "a", "c-a", now.Add(-40*day))
 	d.observe(t, "closed", "b", "c-b", now.Add(-30*day))
-	d.setWaiting(t, "closed", "robots_disallowed", now.Add(-20*day))
-	d.closedRun(t, "closed", "robots_disallowed", now.Add(-6*time.Hour))
+	d.setWaiting(t, "closed", "opted_out", now.Add(-20*day))
+	d.closedRun(t, "closed", "opted_out", now.Add(-6*time.Hour))
 
 	d.addSource(t, "stale-wait", domain.SourceActive)
 	d.observe(t, "stale-wait", "s", "c-s", now.Add(-40*day))
-	d.setWaiting(t, "stale-wait", "robots_disallowed", now.Add(-20*day))
-	d.closedRun(t, "stale-wait", "robots_disallowed", now.Add(-5*day)) // nothing recent
+	d.setWaiting(t, "stale-wait", "opted_out", now.Add(-20*day))
+	d.closedRun(t, "stale-wait", "opted_out", now.Add(-5*day)) // nothing recent
 
 	d.addSource(t, "reopened", domain.SourceActive)
 	d.observe(t, "reopened", "r", "c-r", now.Add(-40*day))
-	d.setWaiting(t, "reopened", "robots_disallowed", now.Add(-20*day))
-	d.closedRun(t, "reopened", "robots_disallowed", now.Add(-20*time.Hour))
+	d.setWaiting(t, "reopened", "opted_out", now.Add(-20*day))
+	d.closedRun(t, "reopened", "opted_out", now.Add(-20*time.Hour))
 	d.closedRun(t, "reopened", "detail_fetch", now.Add(-2*time.Hour)) // latest is another outcome
 
 	d.addSource(t, "in-grace", domain.SourceActive)
 	d.observe(t, "in-grace", "g", "c-g", now.Add(-20*day))
-	d.setWaiting(t, "in-grace", "terms_forbidden", now.Add(-10*day))
-	d.closedRun(t, "in-grace", "terms_forbidden", now.Add(-time.Hour))
+	d.setWaiting(t, "in-grace", "opted_out", now.Add(-10*day))
+	d.closedRun(t, "in-grace", "opted_out", now.Add(-time.Hour))
 
 	d.addSource(t, "paused-board", domain.SourcePaused)
 	d.observe(t, "paused-board", "e", "c-e", now.Add(-40*day))
-	d.setWaiting(t, "paused-board", "terms_forbidden", now.Add(-30*day))
-	d.closedRun(t, "paused-board", "terms_forbidden", now.Add(-time.Hour))
+	d.setWaiting(t, "paused-board", "opted_out", now.Add(-30*day))
+	d.closedRun(t, "paused-board", "opted_out", now.Add(-time.Hour))
+
+	d.addSource(t, "legacy-robots", domain.SourceActive)
+	d.observe(t, "legacy-robots", "l", "c-l", now.Add(-40*day))
+	d.setWaiting(t, "legacy-robots", "robots_disallowed", now.Add(-20*day))
+	d.closedRun(t, "legacy-robots", "robots_disallowed", now.Add(-6*time.Hour))
 
 	p := jobqueue.ExpiryPolicy{ClosedGrace: 14 * day}
 	got := d.expire(t, p)
+	require.False(t, got["legacy-robots"].Parked, "robots.txt no longer closes a source")
 	require.True(t, got["closed"].Parked)
 	require.True(t, got["closed"].Closed)
 	require.EqualValues(t, 2, got["closed"].WouldExpire)
 	require.Zero(t, got["closed"].Expired)
-	for _, c := range []string{"c-a", "c-b", "c-s", "c-r", "c-g", "c-e"} {
+	for _, c := range []string{"c-a", "c-b", "c-s", "c-r", "c-g", "c-e", "c-l"} {
 		h, _ := d.hidden(t, c)
 		require.False(t, h, "%s: nothing is hidden automatically", c)
 	}
@@ -126,8 +133,8 @@ func (d *dualDB) parkClosed(t *testing.T, id string, p jobqueue.ExpiryPolicy) {
 	d.addSource(t, id, domain.SourceActive)
 	d.observe(t, id, id+"-a", "c-"+id+"-a", now.Add(-40*day))
 	d.observe(t, id, id+"-b", "c-"+id+"-b", now.Add(-30*day))
-	d.setWaiting(t, id, "robots_disallowed", now.Add(-20*day))
-	d.closedRun(t, id, "robots_disallowed", now.Add(-6*time.Hour))
+	d.setWaiting(t, id, "opted_out", now.Add(-20*day))
+	d.closedRun(t, id, "opted_out", now.Add(-6*time.Hour))
 	got := d.expire(t, p)
 	require.True(t, got[id].Parked)
 }
@@ -219,8 +226,8 @@ func TestExpireStale_MaxAgeSkipsWaitingSources(t *testing.T) {
 		d.observe(t, id, "old-"+id, "c-old-"+id, now.Add(-40*day))
 		d.crawlRun(t, id, domain.CrawlRunCompleted, now.Add(-time.Hour), 3)
 	}
-	d.setWaiting(t, "in-grace", "robots_disallowed", now.Add(-3*day))
-	d.closedRun(t, "in-grace", "robots_disallowed", now.Add(-time.Hour))
+	d.setWaiting(t, "in-grace", "opted_out", now.Add(-3*day))
+	d.closedRun(t, "in-grace", "opted_out", now.Add(-time.Hour))
 	d.setWaiting(t, "auth-pending", "authorization_pending", now.Add(-60*day))
 
 	d.expire(t, jobqueue.ExpiryPolicy{MaxAge: 30 * day, MissedRuns: 5, ClosedGrace: 14 * day})

@@ -17,7 +17,7 @@ type SourceRunHealth struct {
 	LastRunAt       *time.Time `json:"last_run_at"`
 	LastCompletedAt *time.Time `json:"last_completed_at"`
 	// LastErrorCode is the latest run's error code, e.g.
-	// authorization_pending or robots_disallowed.
+	// authorization_pending or opted_out.
 	LastErrorCode    string `json:"last_error_code"`
 	LastErrorMessage string `json:"last_error_message"`
 	LastTruncated    string `json:"last_truncated"`

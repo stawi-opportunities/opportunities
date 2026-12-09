@@ -1,6 +1,7 @@
 package httpx
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -146,19 +147,22 @@ func TestPublicRedirectPolicy_CapsRedirectChain(t *testing.T) {
 	}
 }
 
-// Every redirect hop is checked against the terms deny list.
-func TestPublicRedirectPolicyRefusesTermsForbiddenHops(t *testing.T) {
+// A redirect hop is refused only for a site on the opt-out list carried by
+// the request; boards whose terms once excluded them are followed.
+func TestPublicRedirectPolicyRefusesOptedOutHops(t *testing.T) {
+	ctx := withOptOuts(context.Background(), crawlpolicy.StaticOptOuts(crawlpolicy.NewOptOutList(
+		[]crawlpolicy.OptOutRule{{Kind: crawlpolicy.OptOutBrand, Value: "jobberman"}})))
 	for target, wantErr := range map[string]bool{
 		"https://www.jobberman.com/jobs":           true,
-		"https://www.brightermonday.co.ug/listing": true,
+		"https://www.brightermonday.co.ug/listing": false,
 		"https://www.myjobmag.co.ke/job/x":         false,
 	} {
-		req, err := http.NewRequest(http.MethodGet, target, nil)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
 		err = publicRedirectPolicy(req, nil)
-		if wantErr != errors.Is(err, crawlpolicy.ErrTermsForbidden) {
+		if wantErr != errors.Is(err, crawlpolicy.ErrOptedOut) {
 			t.Errorf("%s: err = %v", target, err)
 		}
 	}

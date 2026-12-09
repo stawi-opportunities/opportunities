@@ -13,7 +13,6 @@ import (
 	"github.com/lib/pq"
 	"github.com/pitabwire/util"
 
-	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
 	"github.com/stawi-opportunities/opportunities/pkg/recipe"
@@ -54,8 +53,9 @@ type SeedEntry struct {
 	CrawlIntervalSec int           `json:"crawl_interval_sec"`
 	Priority         priorityLabel `json:"priority"`
 	// Status when set ("active", "paused", …) overrides the default
-	// active seed status. Use "paused" for hostile boards that must not
-	// crawl until a recipe + compliance review exist.
+	// active seed status. Use "paused" for a board an operator should
+	// review (recipe, reachability) before it crawls. A site on the opt-out
+	// list is refused by the crawler whatever its status.
 	Status string `json:"status,omitempty"`
 	// Kinds declares which opportunity kinds this seeded source emits.
 	// Blank entries default to ["job"].
@@ -72,15 +72,6 @@ type SeedEntry struct {
 	// Informal marks a board of informal classifieds (domain.Source.Informal).
 	Informal bool `json:"informal,omitempty"`
 }
-
-// termsForbiddenHosts are boards whose terms of use forbid automated
-// collection (owner decision, 2026-11-30). Their seeds always insert paused,
-// whatever the seed file says, so a fresh setup never crawls them. Existing
-// rows are not touched (seeds are insert-only): pause those through the
-// crawler admin API (POST /admin/sources/pause?id=...).
-// TermsForbidCrawling reports whether baseURL belongs to a board whose terms
-// forbid scraping (crawlpolicy.TermsForbidden: every domain of the brand).
-func TermsForbidCrawling(baseURL string) bool { return crawlpolicy.TermsForbidden(baseURL) }
 
 // Report counts what a seed load did.
 type Report struct {
@@ -166,9 +157,6 @@ func LoadAndInsertWithRecipes(ctx context.Context, seedsDir string, repo *reposi
 				status = domain.SourceDegraded
 			case "active", "":
 				status = domain.SourceActive
-			}
-			if TermsForbidCrawling(e.BaseURL) {
-				status = domain.SourcePaused
 			}
 			// Cap seed intervals to the production min crawl floor (12h)
 			// so overdue sweeps and Trustage schedules stay aligned.

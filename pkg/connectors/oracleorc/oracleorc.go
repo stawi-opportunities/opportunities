@@ -34,7 +34,6 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/market"
-	"github.com/stawi-opportunities/opportunities/pkg/robots"
 )
 
 const (
@@ -76,11 +75,11 @@ const (
 	TruncatedCountMismatch = "count_mismatch" // distinct requisitions read != TotalJobsCount
 	TruncatedEmptyBoard    = "empty_board"    // the board listed nothing at all
 	TruncatedListFailed    = "list_page_failed"
-	TruncatedPageClosed    = "page_closed" // a later list page closed by robots.txt or terms
+	TruncatedPageClosed    = "page_closed" // a later list page on the opt-out list
 	TruncatedMaxItems      = "max_requisitions"
 	TruncatedDetailFetch   = "detail_fetch_failed"
 	TruncatedDetailMissing = "detail_missing" // the detail answered without the requisition
-	TruncatedDetailClosed  = "detail_closed"  // robots.txt or terms refused a detail
+	TruncatedDetailClosed  = "detail_closed"  // the opt-out list refused a detail
 	TruncatedRateLimited   = "rate_limited"   // the host answered 429
 	TruncatedBadCursor     = "bad_cursor"
 	// TruncatedLocationUnknown: a requisition gave no country and is not
@@ -109,7 +108,8 @@ func WithHostLimiter(l *httpx.HostLimiter) Option {
 }
 
 // New returns an Oracle Recruiting Cloud connector. client must be the
-// crawler's shared client (honest User-Agent, robots.txt on every fetch).
+// crawler's shared client (honest User-Agent, the opt-out list and
+// robots.txt Crawl-delay on every fetch).
 func New(client *httpx.Client, opts ...Option) *Connector {
 	c := &Connector{client: client}
 	for _, o := range opts {
@@ -145,8 +145,8 @@ type cursor struct {
 	InScope     int   `json:"in_scope"`
 	// Truncated names the first reason the pass is not a full view.
 	Truncated string `json:"truncated,omitempty"`
-	// Tried / Disallowed count detail fetches attempted and refused by
-	// robots.txt over the pass.
+	// Tried / Disallowed count detail fetches attempted and refused by the
+	// opt-out list over the pass.
 	Tried      int `json:"tried"`
 	Disallowed int `json:"disallowed"`
 }
@@ -280,7 +280,7 @@ func (it *iter) get(ctx context.Context, u string) ([]byte, int, error) {
 
 // closed reports whether err is the crawler's own refusal of a URL.
 func closed(err error) bool {
-	return errors.Is(err, robots.ErrDisallowed) || errors.Is(err, crawlpolicy.ErrTermsForbidden)
+	return errors.Is(err, crawlpolicy.ErrOptedOut)
 }
 
 // Next reads the requisition list first (a bounded step of list pages per
@@ -519,9 +519,7 @@ func (it *iter) fetchDetail(ctx context.Context, id string) (*domain.ExternalOpp
 	log := util.Log(ctx).WithField("site", it.board.Site).WithField("id", id)
 	switch {
 	case err != nil && closed(err):
-		if errors.Is(err, robots.ErrDisallowed) {
-			it.cur.Disallowed++
-		}
+		it.cur.Disallowed++
 		it.truncate(TruncatedDetailClosed)
 		log.WithError(err).Warn("oracle_orc: requisition detail closed to the crawler; skipped")
 		return nil, false
@@ -544,13 +542,13 @@ func (it *iter) fetchDetail(ctx context.Context, id string) (*domain.ExternalOpp
 	return &opp, false
 }
 
-// end finishes the pass. When robots.txt refused every detail the pass
-// tried, the board is closed to the crawler: the run ends in the
-// robots_disallowed wait rather than as an empty, apparently healthy pass.
+// end finishes the pass. When the opt-out list refused every detail the
+// pass tried, the board is closed to the crawler: the run ends in the
+// opted_out wait rather than as an empty, apparently healthy pass.
 func (it *iter) end() {
 	it.done = true
 	if it.err == nil && it.cur.Tried > 0 && it.cur.Disallowed == it.cur.Tried {
-		it.err = fmt.Errorf("oracle_orc %s %s: every requisition: %w", it.board.Origin, it.board.Site, robots.ErrDisallowed)
+		it.err = fmt.Errorf("oracle_orc %s %s: every requisition: %w", it.board.Origin, it.board.Site, crawlpolicy.ErrOptedOut)
 	}
 }
 

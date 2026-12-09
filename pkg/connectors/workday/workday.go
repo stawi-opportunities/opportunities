@@ -23,7 +23,6 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/locale"
-	"github.com/stawi-opportunities/opportunities/pkg/robots"
 )
 
 // pageSize is how many postings one list request asks for (the career
@@ -193,7 +192,7 @@ type iter struct {
 	// closed to the crawler).
 	truncated bool
 	// detailFetches / detailDisallowed count this slice's posting detail
-	// fetches and how many robots.txt refused.
+	// fetches and how many the opt-out list refused.
 	detailFetches, detailDisallowed int
 
 	jobs       []domain.ExternalOpportunity
@@ -229,7 +228,7 @@ func (it *iter) Next(ctx context.Context) bool {
 	})
 	body, status, err := it.get(ctx, it.board.ListURL(), req)
 	it.raw, it.httpStatus = body, status
-	if err != nil && it.offset > 0 && (errors.Is(err, robots.ErrDisallowed) || errors.Is(err, crawlpolicy.ErrTermsForbidden)) {
+	if err != nil && it.offset > 0 && errors.Is(err, crawlpolicy.ErrOptedOut) {
 		// A later page closed to the crawler ends the pass there; the
 		// board is not closed.
 		it.truncated = true
@@ -292,9 +291,9 @@ func (it *iter) Next(ctx context.Context) bool {
 				it.jobs = it.jobs[:0]
 				return false
 			}
-			if errors.Is(derr, robots.ErrDisallowed) {
+			if errors.Is(derr, crawlpolicy.ErrOptedOut) {
 				it.detailDisallowed++
-				util.Log(ctx).WithField("path", p.ExternalPath).Warn("workday: robots.txt disallows the posting; skipped")
+				util.Log(ctx).WithField("path", p.ExternalPath).Warn("workday: the posting is on the opt-out list; skipped")
 				continue
 			}
 			util.Log(ctx).WithError(derr).WithField("path", p.ExternalPath).Warn("workday: posting skipped")
@@ -314,13 +313,13 @@ func (it *iter) Next(ctx context.Context) bool {
 	return true
 }
 
-// end finishes the pass. When robots.txt refused every posting detail the
-// slice tried, the board is closed to the crawler: the run ends in the
-// robots_disallowed wait rather than as an empty, apparently healthy pass.
+// end finishes the pass. When the opt-out list refused every posting
+// detail the slice tried, the board is closed to the crawler: the run ends
+// in the opted_out wait rather than as an empty, apparently healthy pass.
 func (it *iter) end() {
 	it.done = true
 	if it.err == nil && it.detailFetches > 0 && it.detailDisallowed == it.detailFetches {
-		it.err = fmt.Errorf("workday %s: every posting: %w", it.board.ListURL(), robots.ErrDisallowed)
+		it.err = fmt.Errorf("workday %s: every posting: %w", it.board.ListURL(), crawlpolicy.ErrOptedOut)
 	}
 }
 

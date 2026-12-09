@@ -10,17 +10,17 @@
 //     the HTTP client the caller supplies must also refuse non-public
 //     addresses at dial time (httpx.NewPublicClient), which covers
 //     redirects and DNS rebinding.
-//   - robots.txt: the listing URL is checked before anything else, and every
-//     page or API request the crawl makes is checked again; a disallowed URL
-//     is never fetched. The robots checker is the crawler's own
-//     (sourceverify.RobotsHTTPChecker); this package never bypasses it.
+//   - The opt-out list: the listing URL is checked before anything else,
+//     and every request and redirect hop the crawl makes is checked again
+//     by the crawler's own client (httpx.Client.WithOptOuts); a site that
+//     asked us to stop is never fetched. robots.txt is read for its
+//     Crawl-delay only, as in the crawl; it does not gate a dry run.
 package sourcedryrun
 
 import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"net/netip"
@@ -33,6 +33,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/connectors"
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/httpx"
 	"github.com/stawi-opportunities/opportunities/pkg/crawlaccept"
+	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
 	"github.com/stawi-opportunities/opportunities/pkg/recipe"
@@ -44,8 +45,8 @@ const (
 	RefusedBadURL          = "bad_url"
 	RefusedBlockedHost     = "blocked_host"
 	RefusedNonPublic       = "non_public_address"
-	RefusedRobots          = "robots_disallowed"
-	RefusedRobotsUnchecked = "robots_unavailable"
+	RefusedOptedOut        = "opted_out"
+	RefusedOptOutUnchecked = "opt_out_unavailable"
 	RefusedPort            = "port_not_allowed"
 )
 
@@ -59,14 +60,6 @@ const (
 	hostSpacing = time.Second
 )
 
-// ErrRobotsDisallowed is returned for a request robots.txt forbids.
-var ErrRobotsDisallowed = errors.New("sourcedryrun: robots.txt disallows this URL")
-
-// RobotsChecker answers whether the crawler may fetch a URL.
-type RobotsChecker interface {
-	Allowed(ctx context.Context, rawURL, userAgent string) (bool, error)
-}
-
 // Resolver resolves a host to its addresses (net.DefaultResolver in
 // production; a stub in tests).
 type Resolver interface {
@@ -77,15 +70,16 @@ type Resolver interface {
 type Config struct {
 	// HTTP must refuse non-public addresses at dial time in production
 	// (httpx.NewPublicClient).
-	HTTP      httpx.HTTPDoer
-	Robots    RobotsChecker
+	HTTP httpx.HTTPDoer
+	// OptOuts is the owner-managed opt-out list (nil checks nothing).
+	OptOuts   crawlpolicy.OptOuts
 	UserAgent string
 	// ReliefWebAppName is set on requests to ReliefWeb's jobs API
 	// (httpx.Client.WithReliefWebAppName); unset, they are not sent.
 	ReliefWebAppName string
 	Kinds            *opportunity.Registry
 	// Connectors builds the connector registry over the given client (the
-	// robots-gated one), for sources without a recipe.
+	// policy-checked one), for sources without a recipe.
 	Connectors func(*httpx.Client) *connectors.Registry
 	// Resolver and IsPublic are the pre-flight address check (defaults:
 	// net.DefaultResolver and httpx.IsPublicAddr).
@@ -121,13 +115,6 @@ type Request struct {
 	Pages  int
 }
 
-// RobotsDecision is one robots.txt answer.
-type RobotsDecision struct {
-	URL     string `json:"url"`
-	Allowed bool   `json:"allowed"`
-	Error   string `json:"error,omitempty"`
-}
-
 // Page is what one crawled page produced.
 type Page struct {
 	Index  int    `json:"index"`
@@ -156,13 +143,12 @@ type Report struct {
 	Refused string `json:"refused,omitempty"`
 	Detail  string `json:"detail,omitempty"`
 	// Verdict: ok (accepted listings found), no_listings, refused, failed.
-	Verdict       string           `json:"verdict"`
-	Robots        []RobotsDecision `json:"robots"`
-	Pages         []Page           `json:"pages"`
-	Found         int              `json:"found"`
-	Accepted      int              `json:"accepted"`
-	Rejected      int              `json:"rejected"`
-	RejectReasons map[string]int   `json:"reject_reasons"`
+	Verdict       string         `json:"verdict"`
+	Pages         []Page         `json:"pages"`
+	Found         int            `json:"found"`
+	Accepted      int            `json:"accepted"`
+	Rejected      int            `json:"rejected"`
+	RejectReasons map[string]int `json:"reject_reasons"`
 	// Completeness is, per field, the share of accepted listings carrying it.
 	Completeness map[string]float64 `json:"completeness"`
 	Truncated    string             `json:"truncated,omitempty"`
@@ -170,7 +156,7 @@ type Report struct {
 }
 
 func newReport() *Report {
-	return &Report{RejectReasons: map[string]int{}, Completeness: map[string]float64{}, Robots: []RobotsDecision{}, Pages: []Page{}, Samples: []Sample{}}
+	return &Report{RejectReasons: map[string]int{}, Completeness: map[string]float64{}, Pages: []Page{}, Samples: []Sample{}}
 }
 
 // ListingURL is the URL a source's crawl starts from.
@@ -184,8 +170,8 @@ func ListingURL(src domain.Source) string {
 // Run dry-crawls req. It returns an error only for a caller mistake; every
 // crawl outcome (refusals included) is in the report.
 func (r *Runner) Run(ctx context.Context, req Request) (*Report, error) {
-	if r.cfg.HTTP == nil || r.cfg.Robots == nil {
-		return nil, errors.New("sourcedryrun: HTTP client and robots checker are required")
+	if r.cfg.HTTP == nil {
+		return nil, errors.New("sourcedryrun: HTTP client is required")
 	}
 	pages := req.Pages
 	if pages <= 0 {
@@ -200,18 +186,18 @@ func (r *Runner) Run(ctx context.Context, req Request) (*Report, error) {
 		rep.Refused, rep.Detail, rep.Verdict = code, detail, "refused"
 		return rep, nil
 	}
-	gate := &robotsGate{robots: r.cfg.Robots, ua: r.cfg.UserAgent, decisions: &rep.Robots, ports: r.cfg.Ports}
-	gate.next = gate.followingRedirects(r.cfg.HTTP)
-	allowed, err := gate.check(ctx, listing)
-	switch {
-	case err != nil:
-		rep.Refused, rep.Detail, rep.Verdict = RefusedRobotsUnchecked, err.Error(), "refused"
+	switch err := crawlpolicy.CheckOptOut(ctx, r.cfg.OptOuts, listing); {
+	case errors.Is(err, crawlpolicy.ErrOptedOut):
+		rep.Refused, rep.Detail, rep.Verdict = RefusedOptedOut, err.Error(), "refused"
 		return rep, nil
-	case !allowed:
-		rep.Refused, rep.Detail, rep.Verdict = RefusedRobots, "robots.txt disallows "+listing, "refused"
+	case err != nil:
+		rep.Refused, rep.Detail, rep.Verdict = RefusedOptOutUnchecked, err.Error(), "refused"
 		return rep, nil
 	}
-	client := httpx.NewClientFromDoer(gate, r.cfg.UserAgent).WithReliefWebAppName(r.cfg.ReliefWebAppName)
+	gate := &policyGate{ports: r.cfg.Ports, optOuts: r.cfg.OptOuts}
+	gate.next = gate.followingRedirects(r.cfg.HTTP)
+	client := httpx.NewClientFromDoer(gate, r.cfg.UserAgent).WithReliefWebAppName(r.cfg.ReliefWebAppName).
+		WithOptOuts(r.cfg.OptOuts).HonourCrawlDelay()
 
 	var accepted []domain.ExternalOpportunity
 	collect := func(items []domain.ExternalOpportunity) {
@@ -412,18 +398,13 @@ func (rep *Report) SortedReasons() []string {
 	return keys
 }
 
-// robotsGate is an httpx.HTTPDoer that asks robots.txt before every request
-// and refuses a disallowed one without sending it. It records each answer.
-type robotsGate struct {
-	next      httpx.HTTPDoer
-	robots    RobotsChecker
-	ua        string
-	decisions *[]RobotsDecision
-	// seen caches each URL's answer (the HTTP client retries; a crawl
-	// revisits pages). The gate serves one dry run, sequentially.
-	seen map[string]bool
-	// ports every request and redirect hop must use.
-	ports []string
+// policyGate is an httpx.HTTPDoer that refuses a request, or a redirect
+// hop, to a port outside the allowed ones, and a redirect hop onto a site on
+// the opt-out list (whatever HTTP client the caller supplied).
+type policyGate struct {
+	next    httpx.HTTPDoer
+	ports   []string
+	optOuts crawlpolicy.OptOuts
 }
 
 // portAllowed reports whether u connects to one of ports (its scheme's
@@ -444,38 +425,11 @@ func portAllowed(u *url.URL, ports []string) bool {
 // errPortNotAllowed refuses a request to a port outside the allowed ones.
 var errPortNotAllowed = errors.New("sourcedryrun: port not allowed")
 
-// check asks robots.txt once per URL; repeats (retries) reuse the answer.
-func (g *robotsGate) check(ctx context.Context, rawURL string) (bool, error) {
-	if g.seen == nil {
-		g.seen = map[string]bool{}
-	}
-	if allowed, ok := g.seen[rawURL]; ok {
-		return allowed, nil
-	}
-	ok, err := g.robots.Allowed(ctx, rawURL, g.ua)
-	d := RobotsDecision{URL: rawURL, Allowed: ok && err == nil}
-	if err != nil {
-		d.Error = err.Error()
-	}
-	if len(*g.decisions) < 50 {
-		*g.decisions = append(*g.decisions, d)
-	}
-	if err == nil {
-		g.seen[rawURL] = ok
-	}
-	return ok, err
-}
-
-// StatusRobotsDisallowed is the status of the synthetic response a
-// disallowed request gets (451, never retried by httpx.Client). The request
-// itself is not sent.
-const StatusRobotsDisallowed = http.StatusUnavailableForLegalReasons
-
-// followingRedirects returns doer with robots.txt also asked before every
-// redirect hop: a page that redirects to a disallowed URL must not get it
-// fetched. The client's own redirect policy (scheme checks, hop limit) still
-// runs first. A doer that is not an *http.Client is used as is.
-func (g *robotsGate) followingRedirects(doer httpx.HTTPDoer) httpx.HTTPDoer {
+// followingRedirects returns doer with the port and the opt-out list also
+// checked on every redirect hop. The client's own redirect policy (scheme
+// checks, hop limit) still runs first. A doer that is not an *http.Client is
+// used as is.
+func (g *policyGate) followingRedirects(doer httpx.HTTPDoer) httpx.HTTPDoer {
 	c, ok := doer.(*http.Client)
 	if !ok {
 		return doer
@@ -493,12 +447,8 @@ func (g *robotsGate) followingRedirects(doer httpx.HTTPDoer) httpx.HTTPDoer {
 		if !portAllowed(req.URL, g.ports) {
 			return fmt.Errorf("%w: redirect to %s", errPortNotAllowed, req.URL.Redacted())
 		}
-		allowed, err := g.check(req.Context(), req.URL.String())
-		if err != nil {
-			return fmt.Errorf("robots.txt check for %s: %w", req.URL.Redacted(), err)
-		}
-		if !allowed {
-			return fmt.Errorf("%w: redirect to %s", ErrRobotsDisallowed, req.URL.Redacted())
+		if err := crawlpolicy.CheckOptOut(req.Context(), g.optOuts, req.URL.String()); err != nil {
+			return fmt.Errorf("redirect to %s: %w", req.URL.Redacted(), err)
 		}
 		return nil
 	}
@@ -506,22 +456,9 @@ func (g *robotsGate) followingRedirects(doer httpx.HTTPDoer) httpx.HTTPDoer {
 }
 
 // Do implements httpx.HTTPDoer.
-func (g *robotsGate) Do(req *http.Request) (*http.Response, error) {
+func (g *policyGate) Do(req *http.Request) (*http.Response, error) {
 	if !portAllowed(req.URL, g.ports) {
 		return nil, fmt.Errorf("%w: %s", errPortNotAllowed, req.URL.Redacted())
 	}
-	ok, err := g.check(req.Context(), req.URL.String())
-	if err != nil {
-		return nil, fmt.Errorf("robots.txt check for %s: %w", req.URL.Redacted(), err)
-	}
-	if !ok {
-		return &http.Response{
-			StatusCode: StatusRobotsDisallowed,
-			Status:     fmt.Sprintf("%d robots.txt disallows this URL", StatusRobotsDisallowed),
-			Header:     http.Header{"Content-Type": []string{"text/plain"}},
-			Body:       io.NopCloser(strings.NewReader(ErrRobotsDisallowed.Error())),
-			Request:    req,
-		}, nil
-	}
-	return g.next.Do(req)
+	return g.next.Do(req) //nolint:wrapcheck // a transparent doer
 }

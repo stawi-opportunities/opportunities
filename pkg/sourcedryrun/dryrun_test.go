@@ -14,10 +14,10 @@ import (
 	"time"
 
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/httpx"
+	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
 	"github.com/stawi-opportunities/opportunities/pkg/recipe"
-	"github.com/stawi-opportunities/opportunities/pkg/sourceverify"
 )
 
 type stubResolver map[string][]netip.Addr
@@ -106,11 +106,16 @@ func kinds(t *testing.T) *opportunity.Registry {
 }
 
 // loopbackRunner reaches the httptest board: the pre-flight treats every
-// address as public and the client is a plain one. Only for robots tests.
-func loopbackRunner(t *testing.T, serverURL string) *Runner {
+// address as public and the client is a plain one. The given paths of the
+// board are on the opt-out list.
+func loopbackRunner(t *testing.T, serverURL string, optedOut ...string) *Runner {
 	client := &http.Client{Timeout: 5 * time.Second}
+	rules := make([]crawlpolicy.OptOutRule, 0, len(optedOut))
+	for _, p := range optedOut {
+		rules = append(rules, crawlpolicy.OptOutRule{Kind: crawlpolicy.OptOutURLPrefix, Value: serverURL + p})
+	}
 	return New(Config{
-		HTTP: client, Robots: sourceverify.NewRobotsHTTPChecker(client),
+		HTTP: client, OptOuts: crawlpolicy.StaticOptOuts(crawlpolicy.NewOptOutList(rules)),
 		UserAgent: "opportunities-bot/2.0", Kinds: kinds(t),
 		IsPublic: func(netip.Addr) bool { return true },
 		Ports:    []string{port(t, serverURL)},
@@ -122,8 +127,9 @@ func source(base string) domain.Source {
 		RequiredAttributesByKind: map[string][]string{}}
 }
 
+// robots.txt disallowing everything does not gate a dry run.
 func TestDryRunReportsSamplesAndCompleteness(t *testing.T) {
-	b := &board{robots: "User-agent: *\nDisallow: /private\n"}
+	b := &board{robots: "User-agent: *\nDisallow: /\n"}
 	srv := httptest.NewServer(b.handler())
 	defer srv.Close()
 	rep, err := loopbackRunner(t, srv.URL).Run(context.Background(), Request{Source: source(srv.URL), Recipe: apiRecipe(t, srv.URL), Pages: 3})
@@ -144,51 +150,44 @@ func TestDryRunReportsSamplesAndCompleteness(t *testing.T) {
 	}
 }
 
-func TestDryRunRefusesWhenRobotsDisallowsTheListing(t *testing.T) {
-	b := &board{robots: "User-agent: *\nDisallow: /\n"}
+func TestDryRunRefusesAnOptedOutListing(t *testing.T) {
+	b := &board{}
 	srv := httptest.NewServer(b.handler())
 	defer srv.Close()
-	rep, err := loopbackRunner(t, srv.URL).Run(context.Background(), Request{Source: source(srv.URL + "/careers"), Recipe: apiRecipe(t, srv.URL)})
+	rep, err := loopbackRunner(t, srv.URL, "/careers").Run(context.Background(), Request{Source: source(srv.URL + "/careers"), Recipe: apiRecipe(t, srv.URL)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rep.Refused != RefusedRobots || rep.Verdict != "refused" {
-		t.Fatalf("want robots refusal, got %q %q", rep.Refused, rep.Verdict)
+	if rep.Refused != RefusedOptedOut || rep.Verdict != "refused" {
+		t.Fatalf("want an opt-out refusal, got %q %q", rep.Refused, rep.Verdict)
 	}
-	if b.served("/careers") || b.served("/api") {
-		t.Fatalf("a disallowed URL was fetched: %v", b.hits)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(b.hits) != 0 {
+		t.Fatalf("an opted-out site was contacted: %v", b.hits)
 	}
 }
 
-func TestDryRunNeverFetchesADisallowedPage(t *testing.T) {
-	// The listing is allowed; the API the recipe calls is not.
-	b := &board{robots: "User-agent: *\nDisallow: /api/\n"}
+func TestDryRunNeverFetchesAnOptedOutPage(t *testing.T) {
+	// The listing is not on the list; the API the recipe calls is.
+	b := &board{}
 	srv := httptest.NewServer(b.handler())
 	defer srv.Close()
-	rep, err := loopbackRunner(t, srv.URL).Run(context.Background(), Request{Source: source(srv.URL + "/"), Recipe: apiRecipe(t, srv.URL), Pages: 2})
+	rep, err := loopbackRunner(t, srv.URL, "/api").Run(context.Background(), Request{Source: source(srv.URL + "/"), Recipe: apiRecipe(t, srv.URL), Pages: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if b.served("/api") {
-		t.Fatalf("robots-disallowed API was requested: %v", b.hits)
+		t.Fatalf("an opted-out API was requested: %v", b.hits)
 	}
 	if rep.Accepted != 0 || rep.Verdict != "failed" {
 		t.Fatalf("verdict %q accepted %d pages %+v", rep.Verdict, rep.Accepted, rep.Pages)
-	}
-	denied := false
-	for _, d := range rep.Robots {
-		if strings.Contains(d.URL, "/api/jobs") && !d.Allowed {
-			denied = true
-		}
-	}
-	if !denied {
-		t.Fatalf("robots decisions %+v", rep.Robots)
 	}
 }
 
 func TestDryRunRefusesNonPublicTargets(t *testing.T) {
 	r := New(Config{
-		HTTP: httpx.NewPublicClient(2 * time.Second), Robots: sourceverify.NewRobotsHTTPChecker(httpx.NewPublicClient(time.Second)),
+		HTTP: httpx.NewPublicClient(2 * time.Second),
 		Resolver: stubResolver{
 			"intranet.example": {netip.MustParseAddr("10.1.2.3")},
 			"mixed.example":    {netip.MustParseAddr("93.184.216.34"), netip.MustParseAddr("192.168.1.1")},
@@ -214,26 +213,9 @@ func TestDryRunRefusesNonPublicTargets(t *testing.T) {
 		if rep.Refused != want {
 			t.Errorf("%s: refused %q, want %q", u, rep.Refused, want)
 		}
-		if len(rep.Robots) != 0 || len(rep.Pages) != 0 {
-			t.Errorf("%s: a refused target must not be contacted (robots %v pages %v)", u, rep.Robots, rep.Pages)
+		if len(rep.Pages) != 0 {
+			t.Errorf("%s: a refused target must not be contacted (pages %v)", u, rep.Pages)
 		}
-	}
-}
-
-// A career site whose employer's terms forbid crawling is refused before
-// any request, even on a host other employers share.
-func TestDryRunRefusesATermsForbiddenOracleSite(t *testing.T) {
-	r := New(Config{HTTP: httpx.NewPublicClient(2 * time.Second), Robots: sourceverify.NewRobotsHTTPChecker(httpx.NewPublicClient(time.Second)),
-		Resolver: stubResolver{}})
-	rep, err := r.Run(context.Background(), Request{Source: source("https://estm.fa.em2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if rep.Refused != RefusedBlockedHost {
-		t.Errorf("refused %q, want %q", rep.Refused, RefusedBlockedHost)
-	}
-	if len(rep.Robots) != 0 || len(rep.Pages) != 0 {
-		t.Errorf("a refused target must not be contacted (robots %v pages %v)", rep.Robots, rep.Pages)
 	}
 }
 
@@ -244,7 +226,7 @@ func TestDryRunDialGuardCatchesRebinding(t *testing.T) {
 	srv := httptest.NewServer(b.handler())
 	defer srv.Close()
 	client := httpx.NewPublicClient(2 * time.Second)
-	r := New(Config{HTTP: client, Robots: sourceverify.NewRobotsHTTPChecker(client),
+	r := New(Config{HTTP: client,
 		IsPublic: func(netip.Addr) bool { return true }, Kinds: kinds(t), Ports: []string{port(t, srv.URL)}})
 	rep, err := r.Run(context.Background(), Request{Source: source(srv.URL), Recipe: apiRecipe(t, srv.URL)})
 	if err != nil {
@@ -267,10 +249,10 @@ func TestDryRunCapsPages(t *testing.T) {
 	}
 }
 
-// A redirect to a disallowed URL is not followed: robots.txt is asked before
-// every hop, not only the first request.
-func TestDryRunNeverFollowsARedirectIntoADisallowedPath(t *testing.T) {
-	b := &board{robots: "User-agent: *\nDisallow: /private/\n"}
+// A redirect onto an opted-out URL is not followed: the opt-out list is
+// checked on every hop, not only the first request.
+func TestDryRunNeverFollowsARedirectIntoAnOptedOutPath(t *testing.T) {
+	b := &board{}
 	mux := http.NewServeMux()
 	mux.Handle("/", b.handler())
 	mux.HandleFunc("/api/jobs", func(w http.ResponseWriter, r *http.Request) {
@@ -281,12 +263,12 @@ func TestDryRunNeverFollowsARedirectIntoADisallowedPath(t *testing.T) {
 	})
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
-	rep, err := loopbackRunner(t, srv.URL).Run(context.Background(), Request{Source: source(srv.URL + "/"), Recipe: apiRecipe(t, srv.URL)})
+	rep, err := loopbackRunner(t, srv.URL, "/private").Run(context.Background(), Request{Source: source(srv.URL + "/"), Recipe: apiRecipe(t, srv.URL)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if b.served("/private") {
-		t.Fatalf("redirect into a disallowed path was followed: %v", b.hits)
+		t.Fatalf("redirect into an opted-out path was followed: %v", b.hits)
 	}
 	if !b.served("/api/jobs") || rep.Accepted != 0 {
 		t.Fatalf("hits %v report %+v", b.hits, rep)
@@ -304,15 +286,15 @@ func port(t *testing.T, raw string) string {
 
 // Only the web's ports: a source on another port is refused before contact.
 func TestDryRunRefusesOtherPorts(t *testing.T) {
-	r := New(Config{HTTP: &http.Client{}, Robots: sourceverify.NewRobotsHTTPChecker(&http.Client{}),
+	r := New(Config{HTTP: &http.Client{},
 		Resolver: stubResolver{"jobs.example": {netip.MustParseAddr("93.184.216.34")}}})
 	for _, u := range []string{"http://jobs.example:8080/careers", "https://jobs.example:22/", "http://93.184.216.34:6379/"} {
 		rep, err := r.Run(context.Background(), Request{Source: source(u)})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if rep.Refused != RefusedPort || len(rep.Robots) != 0 {
-			t.Errorf("%s: refused %q robots %v", u, rep.Refused, rep.Robots)
+		if rep.Refused != RefusedPort || len(rep.Pages) != 0 {
+			t.Errorf("%s: refused %q pages %v", u, rep.Refused, rep.Pages)
 		}
 	}
 }

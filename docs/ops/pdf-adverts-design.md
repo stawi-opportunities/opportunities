@@ -57,8 +57,8 @@ recipe-like block:
 }
 ```
 
-1. **Discover documents.** Fetch the index page (robots.txt and the terms
-   deny list apply as for every fetch) and collect the newest
+1. **Discover documents.** Fetch the index page (the opt-out list and
+   robots.txt Crawl-delay apply as for every fetch) and collect the newest
    `max_documents` PDF links matching `link_pattern`. A document is
    identified by URL plus SHA-256 of its bytes.
 2. **Extract text.** Text-layer PDFs only, in-process (a pure-Go reader
@@ -92,14 +92,14 @@ recipe-like block:
 
 ## Politeness and terms
 
-- Same honest client: `opportunities-bot` UA, robots.txt, Crawl-delay,
-  host pacing. PDFs are large, so a source's pass reads at most
+- Same honest client: `opportunities-bot` UA, the opt-out list,
+  Crawl-delay, host pacing. PDFs are large, so a source's pass reads at most
   `max_documents` per run and paces at least 5 s per document.
-- Terms are read per publisher before a seed is added, under the crawl
-  rule in [crawl-framework.md](./crawl-framework.md#politeness-and-honesty):
-  a publisher is seeded unless its terms clearly forbid crawling or reuse
-  (missing or unreadable terms do not block it), and only where robots.txt
-  allows the bot.
+- Under the crawl rule in
+  [crawl-framework.md](./crawl-framework.md#politeness-and-honesty)
+  (2026-12-09) a reachable publisher is seeded whatever its terms or
+  robots.txt say, unless it is on the opt-out list; a technical refusal
+  (challenge, captcha, login, ban) is never bypassed.
 
 ## Risks
 

@@ -51,7 +51,7 @@ func TestRateLimitedHostBacksOff(t *testing.T) {
 				}
 			}))
 			defer srv.Close()
-			c := New(httpx.NewClient(5*time.Second, "opportunities-bot/2.0").RespectRobots())
+			c := New(httpx.NewClient(5*time.Second, "opportunities-bot/2.0").HonourCrawlDelay())
 			it := c.Crawl(context.Background(), plain(srv.URL)).(*iterator)
 			for it.Next(context.Background()) {
 			}

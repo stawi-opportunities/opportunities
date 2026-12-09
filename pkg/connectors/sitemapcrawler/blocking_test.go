@@ -14,8 +14,8 @@ import (
 
 	"github.com/stawi-opportunities/opportunities/pkg/connectors"
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/httpx"
+	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
-	"github.com/stawi-opportunities/opportunities/pkg/robots"
 )
 
 // site serves robots.txt, one or more urlsets and JSON-LD job pages.
@@ -26,6 +26,8 @@ type site struct {
 	perSitemap   int
 	lastmod      string
 	sitemapFail  bool
+	// optOut lists paths on the crawl opt-out list (URL prefixes).
+	optOut []string
 }
 
 func (s site) serve(t *testing.T) *httptest.Server {
@@ -71,7 +73,7 @@ func (s site) serve(t *testing.T) *httptest.Server {
 func crawlAll(t *testing.T, s site, src func(string) domain.Source, prep func(*iterator)) ([]string, error) {
 	t.Helper()
 	srv := s.serve(t)
-	c := New(httpx.NewClient(5*time.Second, "opportunities-bot/2.0").RespectRobots())
+	c := New(optOutClient(srv.URL, s.optOut...))
 	it := c.Crawl(context.Background(), src(srv.URL)).(*iterator)
 	if prep != nil {
 		prep(it)
@@ -90,17 +92,36 @@ func crawlAll(t *testing.T, s site, src func(string) domain.Source, prep func(*i
 
 func plain(u string) domain.Source { return domain.Source{BaseURL: u} }
 
-// An unreadable robots.txt is an error from the crawl (robots_unreachable),
-// not an empty, apparently complete pass.
-func TestDiscoveryReportsUnreachableRobots(t *testing.T) {
-	_, err := crawlAll(t, site{robotsStatus: 503, perSitemap: 3}, plain, nil)
-	require.ErrorIs(t, err, robots.ErrUnreachable)
+// optOutClient is the crawler's client with the given paths of base on the
+// opt-out list.
+func optOutClient(base string, paths ...string) *httpx.Client {
+	rules := make([]crawlpolicy.OptOutRule, 0, len(paths))
+	for _, p := range paths {
+		rules = append(rules, crawlpolicy.OptOutRule{Kind: crawlpolicy.OptOutURLPrefix, Value: base + p})
+	}
+	return httpx.NewClient(5*time.Second, "opportunities-bot/2.0").HonourCrawlDelay().
+		WithOptOuts(crawlpolicy.StaticOptOuts(crawlpolicy.NewOptOutList(rules)))
 }
 
-// robots.txt closing every job page makes the run a robots_disallowed wait.
-func TestEveryJobPageDisallowedIsReported(t *testing.T) {
-	titles, err := crawlAll(t, site{robotsBody: "User-agent: *\nDisallow: /job/", perSitemap: 3}, plain, nil)
-	require.ErrorIs(t, err, robots.ErrDisallowed)
+// An unreadable robots.txt does not close the host: the crawl goes on to
+// the conventional /sitemap.xml (not served here, so nothing is found).
+func TestUnreachableRobotsDoesNotCloseTheHost(t *testing.T) {
+	_, err := crawlAll(t, site{robotsStatus: 503, perSitemap: 3}, plain, nil)
+	require.NotErrorIs(t, err, crawlpolicy.ErrOptedOut)
+	require.NotErrorIs(t, err, crawlpolicy.ErrRateLimited)
+}
+
+// robots.txt disallowing every job page does not gate crawling.
+func TestRobotsDisallowedJobPagesAreCrawled(t *testing.T) {
+	titles, err := crawlAll(t, site{robotsBody: "User-agent: *\nDisallow: /", perSitemap: 3}, plain, nil)
+	require.NoError(t, err)
+	assert.Len(t, titles, 3)
+}
+
+// The opt-out list closing every job page makes the run an opted_out wait.
+func TestEveryJobPageOptedOutIsReported(t *testing.T) {
+	titles, err := crawlAll(t, site{perSitemap: 3, optOut: []string{"/job"}}, plain, nil)
+	require.ErrorIs(t, err, crawlpolicy.ErrOptedOut)
 	assert.Empty(t, titles)
 }
 
@@ -129,7 +150,7 @@ func TestDateOnlyLastmodComparesWithTheDay(t *testing.T) {
 // index is reached over successive slices.
 func TestLargeIndexIsReadLeafByLeafAcrossSlices(t *testing.T) {
 	srv := site{robotsBody: "User-agent: *\nAllow: /", sitemaps: 5, perSitemap: 2}.serve(t)
-	c := New(httpx.NewClient(5*time.Second, "opportunities-bot/2.0").RespectRobots())
+	c := New(httpx.NewClient(5*time.Second, "opportunities-bot/2.0").HonourCrawlDelay())
 	ctx := context.Background()
 
 	first := c.Crawl(ctx, plain(srv.URL))
@@ -168,9 +189,10 @@ func TestIncrementalPassIsNotComplete(t *testing.T) {
 	assert.Equal(t, connectors.Incremental, reason)
 }
 
-// A job page that could not be fetched makes the pass truncated.
+// A job page that could not be fetched (here: on the opt-out list) makes
+// the pass truncated.
 func TestDetailFetchFailureTruncatesThePass(t *testing.T) {
-	titles, err := crawlAll(t, site{robotsBody: "User-agent: *\nDisallow: /job/s0-1", perSitemap: 2}, plain, nil)
+	titles, err := crawlAll(t, site{perSitemap: 2, optOut: []string{"/job/s0-1"}}, plain, nil)
 	require.NoError(t, err)
 	assert.Len(t, titles, 1)
 }

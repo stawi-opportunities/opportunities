@@ -45,8 +45,7 @@ func TestEncodeSourceColumns(t *testing.T) {
 // caller's value alone.
 func TestEncodeSourceColumns_DiscoveryEvidenceKeepsOnlyHTTPURLs(t *testing.T) {
 	ev := &domain.DiscoveryEvidence{
-		TermsURL:   "JavaScript:alert(1)",
-		SampleURLs: []string{"data:text/html,x", "https://acme.co.ke/jobs/1", "//evil.com/x"},
+		SampleURLs: []string{"JavaScript:alert(1)", "data:text/html,x", "https://acme.co.ke/jobs/1", "//evil.com/x"},
 	}
 	got, err := encodeSourceColumns(map[string]any{"discovery_evidence": ev})
 	require.NoError(t, err)
@@ -56,7 +55,7 @@ func TestEncodeSourceColumns_DiscoveryEvidenceKeepsOnlyHTTPURLs(t *testing.T) {
 	require.NotContains(t, text, "data:")
 	require.NotContains(t, text, "evil.com")
 	require.Contains(t, text, `"sample_urls":["https://acme.co.ke/jobs/1"]`)
-	require.Equal(t, "JavaScript:alert(1)", ev.TermsURL, "the caller's evidence is not mutated")
+	require.Len(t, ev.SampleURLs, 4, "the caller's evidence is not mutated")
 
 	got, err = encodeSourceColumns(map[string]any{"discovery_evidence": (*domain.DiscoveryEvidence)(nil)})
 	require.NoError(t, err)

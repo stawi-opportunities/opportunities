@@ -492,8 +492,7 @@ export function SourceTrace() {
                 <h3 style={{ fontSize: "0.9rem" }}>Discovery</h3>
                 <p className="text-xs text-secondary" style={{ margin: "0 0 0.25rem" }}>
                   {discoveryLabel(s)} · {s.discovery_evidence.african_jobs} of {s.discovery_evidence.sampled_jobs} sampled jobs in
-                  Africa ({countrySummary(s.discovery_evidence, 8)}) · robots {s.discovery_evidence.robots_allowed ? "allow" : "block"} ·
-                  terms {(s.discovery_evidence.terms_verdict || "unchecked").replace("_", " ")}
+                  Africa ({countrySummary(s.discovery_evidence, 8)})
                   {s.discovery_review ? ` · review ${s.discovery_review}` : ""}
                 </p>
                 <pre

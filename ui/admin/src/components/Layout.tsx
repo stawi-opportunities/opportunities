@@ -37,6 +37,7 @@ function useBreadcrumbs(): Breadcrumb[] {
     operations: "Operations",
     audit: "Audit log",
     "payer-reviews": "Payer names",
+    "opt-outs": "Opt-outs",
   };
 
   const crumbs: Breadcrumb[] = [{ label: "Ops", path: "/" }];
@@ -128,6 +129,7 @@ const NAV: { to: string; label: string; match: (p: string) => boolean }[] = [
   { to: "/rejections", label: "Rejections", match: (p) => p.startsWith("/rejections") },
   { to: "/definitions", label: "Definitions", match: (p) => p.startsWith("/definitions") },
   { to: "/settings", label: "Crawl settings", match: (p) => p.startsWith("/settings") },
+  { to: "/opt-outs", label: "Opt-outs", match: (p) => p.startsWith("/opt-outs") },
   { to: "/operations", label: "Operations", match: (p) => p.startsWith("/operations") },
   { to: "/audit", label: "Audit log", match: (p) => p.startsWith("/audit") },
   { to: "/payer-reviews", label: "Payer names", match: (p) => p.startsWith("/payer-reviews") },

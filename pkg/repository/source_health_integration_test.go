@@ -16,7 +16,7 @@ import (
 )
 
 // The latest run carries its error code (authorization_pending,
-// robots_disallowed) and the 7-day yield sums every recent run.
+// opted_out) and the 7-day yield sums every recent run.
 func TestSourceRunHealthByID(t *testing.T) {
 	ctx := context.Background()
 	g, err := gorm.Open(postgres.New(postgres.Config{Conn: testhelpers.PostgresContainer(t, ctx)}), &gorm.Config{})
@@ -24,14 +24,14 @@ func TestSourceRunHealthByID(t *testing.T) {
 	db := func(context.Context, bool) *gorm.DB { return g }
 	now := time.Now().UTC()
 	require.NoError(t, g.Exec(`INSERT INTO crawl_runs (id, source_id, status, scheduled_at, started_at, jobs_found, jobs_emitted, error_code)
-		VALUES ('r1','s1','completed',?,?,10,8,''), ('r2','s1','failed',?,?,0,0,'robots_disallowed'),
+		VALUES ('r1','s1','completed',?,?,10,8,''), ('r2','s1','failed',?,?,0,0,'opted_out'),
 		       ('r3','s2','failed',?,?,0,0,'authorization_pending'), ('r0','s1','completed',?,?,99,99,'')`,
 		now.Add(-2*time.Hour), now.Add(-2*time.Hour), now.Add(-time.Hour), now.Add(-time.Hour),
 		now.Add(-time.Hour), now.Add(-time.Hour), now.Add(-30*24*time.Hour), now.Add(-30*24*time.Hour)).Error)
 
 	h, err := repository.SourceRunHealthByID(ctx, db, nil)
 	require.NoError(t, err)
-	require.Equal(t, "robots_disallowed", h["s1"].LastErrorCode)
+	require.Equal(t, "opted_out", h["s1"].LastErrorCode)
 	require.Equal(t, "r2", h["s1"].LastRunID)
 	require.EqualValues(t, 2, h["s1"].Runs7d, "the 30-day-old run is outside the window")
 	require.EqualValues(t, 1, h["s1"].Failed7d)

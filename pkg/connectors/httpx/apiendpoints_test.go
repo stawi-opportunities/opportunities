@@ -11,12 +11,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/stawi-opportunities/opportunities/pkg/robots"
 )
 
-// closedEverywhere answers every robots.txt with Disallow: / and records the
-// other URLs requested.
+// closedEverywhere answers every robots.txt with Disallow: / (which no
+// longer gates anything) and records the other URLs requested.
 type closedEverywhere struct {
 	mu   sync.Mutex
 	seen []string
@@ -38,43 +36,36 @@ func (d *closedEverywhere) Do(r *http.Request) (*http.Response, error) {
 
 const testAppName = "stawicv_test"
 
-// The ReliefWeb robots.txt exemption (owner's decision): ReliefWeb's
-// official jobs API with the configured appname. ReliefWeb's HTML site,
-// other API paths, other appnames and every other host stay closed.
-func TestRobotsExemptionIsReliefWebsJobsAPIOnly(t *testing.T) {
+// ReliefWeb's jobs API is the credentialed endpoint (the configured
+// appname): every URL is fetched (robots.txt does not gate crawling), with
+// the honest User-Agent.
+func TestReliefWebJobsAPIEndpoint(t *testing.T) {
 	const api = "https://api.reliefweb.int/v2/jobs?appname=" + testAppName + "&profile=full&preset=latest&filter[field]=country.iso3&filter[value]=KEN"
-	c := NewClientFromDoer(&closedEverywhere{}, botUA).WithReliefWebAppName(testAppName)
 	cases := []struct {
-		url    string
-		exempt bool
+		url      string
+		endpoint bool
 	}{
 		{api, true},
 		{"https://API.reliefweb.int/v2/jobs/?appname=" + testAppName, true},
-		{"https://api.reliefweb.int/v2/jobs?appname=other", false},
-		{"https://api.reliefweb.int/v2/jobs", false},
+		{"https://api.reliefweb.int/v2/jobs", true},
 		{"http://api.reliefweb.int/v2/jobs?appname=" + testAppName, false},
 		{"https://api.reliefweb.int/v2/reports?appname=" + testAppName, false},
 		{"https://api.reliefweb.int/v2/jobs/12345?appname=" + testAppName, false},
 		{"https://reliefweb.int/jobs?appname=" + testAppName, false},
 		{"https://api.reliefweb.int.evil.test/v2/jobs?appname=" + testAppName, false},
-		{"https://remoteok.com/api?appname=" + testAppName, false},
 	}
 	for _, tc := range cases {
-		assert.Equal(t, tc.exempt, c.robotsExempt(tc.url), tc.url)
+		assert.Equal(t, tc.endpoint, apiEndpointURL(tc.url), tc.url)
 	}
-	unconfigured := NewClientFromDoer(&closedEverywhere{}, botUA)
-	assert.False(t, unconfigured.robotsExempt(api), "no appname configured: no exemption")
 
 	d := &closedEverywhere{}
-	c = NewClientFromDoer(d, botUA).WithReliefWebAppName(testAppName).RespectRobots()
-	_, _, err := c.Get(context.Background(), api, nil)
-	require.NoError(t, err, "the API is fetched although robots.txt closes the host")
-	for _, u := range []string{"https://reliefweb.int/jobs", "https://api.reliefweb.int/v2/reports?appname=" + testAppName, "https://example.org/jobs"} {
+	c := NewClientFromDoer(d, botUA).WithReliefWebAppName(testAppName).HonourCrawlDelay()
+	for _, u := range []string{api, "https://reliefweb.int/jobs", "https://example.org/jobs"} {
 		_, _, err := c.Get(context.Background(), u, nil)
-		require.ErrorIs(t, err, robots.ErrDisallowed, u)
+		require.NoError(t, err, "%s: robots.txt Disallow: / does not gate crawling", u)
 	}
-	require.Equal(t, []string{api}, d.seen)
-	assert.Equal(t, []string{botUA}, d.ua, "the API request keeps the honest User-Agent")
+	require.Len(t, d.seen, 3)
+	assert.Equal(t, []string{botUA, botUA, botUA}, d.ua, "every request keeps the honest User-Agent")
 }
 
 // The appname is configuration: the client sets the configured one on every
@@ -83,7 +74,7 @@ func TestRobotsExemptionIsReliefWebsJobsAPIOnly(t *testing.T) {
 // the API when none is configured. Other URLs are left as they are.
 func TestReliefWebAppNameComesFromConfiguration(t *testing.T) {
 	d := &closedEverywhere{}
-	c := NewClientFromDoer(d, botUA).WithReliefWebAppName(" " + testAppName + " ").RespectRobots()
+	c := NewClientFromDoer(d, botUA).WithReliefWebAppName(" " + testAppName + " ").HonourCrawlDelay()
 	for _, u := range []string{
 		"https://api.reliefweb.int/v2/jobs?appname=stawicv&preset=latest&limit=1000",
 		"https://api.reliefweb.int/v2/jobs?preset=latest&limit=1000",
@@ -107,28 +98,30 @@ func TestReliefWebAppNameComesFromConfiguration(t *testing.T) {
 	require.ErrorIs(t, err, ErrCredentialMissing)
 	assert.Len(t, d.seen, before, "nothing requested without an appname")
 
+	before = len(d.seen)
 	_, _, err = c.Get(context.Background(), "https://api.reliefweb.int/v2/reports?appname=x", nil)
-	require.ErrorIs(t, err, robots.ErrDisallowed, "another path keeps its query and robots.txt")
+	require.NoError(t, err)
+	assert.Equal(t, "https://api.reliefweb.int/v2/reports?appname=x", d.seen[before], "another path keeps its query")
 }
 
-// The exemption covers the exempt URL only: a redirect out of it (another
-// host, or another path) is refused, by the public client's redirect policy
-// and, whatever the doer, before the answer is used.
-func TestRobotsExemptionRefusesRedirectsOut(t *testing.T) {
+// The appname stays on the jobs API: a redirect out of it (another host, or
+// another path) is refused, by the public client's redirect policy and,
+// whatever the doer, before the answer is used.
+func TestReliefWebAPIRefusesRedirectsOut(t *testing.T) {
 	const api = "https://api.reliefweb.int/v2/jobs?appname=" + testAppName
 	mk := func(u string) *http.Request {
 		r, err := http.NewRequest(http.MethodGet, u, nil)
 		require.NoError(t, err)
 		return r
 	}
-	require.ErrorIs(t, publicRedirectPolicy(mk("https://reliefweb.int/jobs"), []*http.Request{mk(api)}), ErrExemptRedirect)
-	require.ErrorIs(t, publicRedirectPolicy(mk("https://api.reliefweb.int/v2/reports?appname="+testAppName), []*http.Request{mk(api)}), ErrExemptRedirect)
+	require.ErrorIs(t, publicRedirectPolicy(mk("https://reliefweb.int/jobs"), []*http.Request{mk(api)}), ErrCredentialRedirect)
+	require.ErrorIs(t, publicRedirectPolicy(mk("https://api.reliefweb.int/v2/reports?appname="+testAppName), []*http.Request{mk(api)}), ErrCredentialRedirect)
 	require.NoError(t, publicRedirectPolicy(mk("https://api.reliefweb.int/v2/jobs/?appname="+testAppName), []*http.Request{mk(api)}))
-	require.NoError(t, publicRedirectPolicy(mk("https://example.org/b"), []*http.Request{mk("https://example.org/a")}), "not exempt: not affected")
+	require.NoError(t, publicRedirectPolicy(mk("https://example.org/b"), []*http.Request{mk("https://example.org/a")}), "not an API endpoint: not affected")
 
 	d := redirectedDoer{to: "https://elsewhere.example/jobs"}
-	_, _, err := NewClientFromDoer(d, botUA).WithReliefWebAppName(testAppName).RespectRobots().Get(context.Background(), api, nil)
-	require.ErrorIs(t, err, ErrExemptRedirect)
+	_, _, err := NewClientFromDoer(d, botUA).WithReliefWebAppName(testAppName).HonourCrawlDelay().Get(context.Background(), api, nil)
+	require.ErrorIs(t, err, ErrCredentialRedirect)
 }
 
 // redirectedDoer answers as if the request had been redirected to `to`.

@@ -6,14 +6,11 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/recipe/stock"
 )
 
 // The aviation, maritime and logistics sector seeds (owner, 2026-12-04):
-// every one names its status, crawls jobs, and is not a host whose terms
-// forbid crawling (Emirates Group, Qatar Airways, Royal Caribbean, DSV,
-// FedEx, All Cruise Jobs, DP World's Oracle pod). Worldwide boards carry
+// every one names its status and crawls jobs. Worldwide boards carry
 // no market filter; Amazon, a national hourly board of tens of thousands
 // of jobs, is read for its African countries only.
 func TestTransportSectorSeeds(t *testing.T) {
@@ -27,7 +24,6 @@ func TestTransportSectorSeeds(t *testing.T) {
 		seen[s.BaseURL] = true
 		require.NotEmptyf(t, s.Status, "%s: status", s.BaseURL)
 		require.Equalf(t, []string{"job"}, s.Kinds, "%s: kinds", s.BaseURL)
-		require.Falsef(t, crawlpolicy.TermsForbidden(s.BaseURL), "%s: terms forbid it", s.BaseURL)
 		require.Falsef(t, s.Informal, "%s: an employer or professional board, not informal", s.BaseURL)
 		if s.Recipe != "" {
 			require.NotNilf(t, stock.Get(s.Recipe), "%s: stock recipe %q", s.BaseURL, s.Recipe)

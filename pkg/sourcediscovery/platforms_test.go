@@ -109,7 +109,7 @@ func fixtureServer(t *testing.T, robots string, files map[string]string) (*httpt
 }
 
 func testFetcher() *httpx.Client {
-	return httpx.NewClient(5*time.Second, "opportunities-bot/2.0").RespectRobots()
+	return httpx.NewClient(5*time.Second, "opportunities-bot/2.0").HonourCrawlDelay()
 }
 
 func TestPlatformSamplesReadTheBoardFeed(t *testing.T) {

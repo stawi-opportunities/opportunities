@@ -11,7 +11,6 @@ import (
 
 	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
-	"github.com/stawi-opportunities/opportunities/pkg/robots"
 )
 
 // TestSitemapMode_EnumeratesAndExtracts: a sitemap-index → job-sitemap →
@@ -144,15 +143,14 @@ type errFetcher struct{ err error }
 
 func (f errFetcher) Get(context.Context, string) ([]byte, int, error) { return nil, 0, f.err }
 
-// A sitemap the host closes (robots.txt, terms) or whose robots.txt cannot
-// be read is reported with that cause, so the crawl waits or fails with
+// A sitemap on the opt-out list is reported with that cause, so the crawl waits or fails with
 // the right code instead of reading as an empty board.
 func TestSitemapMode_ClosedHostIsReportedWithItsCause(t *testing.T) {
 	rec := &Recipe{
 		Acquisition: "structured_data", Kind: KindRule{Mode: "fixed", Fixed: "job"},
 		List: ListRule{Mode: "sitemap", Endpoint: "https://board.example/sitemap.xml", LinkPattern: "/job/"},
 	}
-	for _, cause := range []error{robots.ErrDisallowed, robots.ErrUnreachable, crawlpolicy.ErrTermsForbidden} {
+	for _, cause := range []error{crawlpolicy.ErrOptedOut} {
 		ex := NewExecutor(rec, errFetcher{err: fmt.Errorf("get: %w", cause)})
 		_, _, _, _, _, err := ex.Page(context.Background(), domain.Source{BaseURL: "https://board.example"}, PageState{})
 		if !errors.Is(err, cause) {
@@ -187,13 +185,13 @@ func (f routeFetcher) Get(_ context.Context, u string) ([]byte, int, error) {
 	return nil, 404, nil
 }
 
-// A sub-sitemap robots.txt disallows is skipped: the board is not closed,
+// A sub-sitemap on the opt-out list is skipped: the board is not closed,
 // the allowed sub-sitemap's jobs are read and the pass is truncated.
 func TestSitemapMode_DisallowedSubSitemapIsSkipped(t *testing.T) {
 	b := "https://board.example"
 	jobPage := `<html><head><script type="application/ld+json">{"@type":"JobPosting","title":"Role","description":"A long enough description for this role to pass.","hiringOrganization":{"name":"Acme"}}</script></head></html>`
 	f := routeFetcher{
-		errs: map[string]error{"/leaf-archive.xml": fmt.Errorf("get: %w", robots.ErrDisallowed)},
+		errs: map[string]error{"/leaf-archive.xml": fmt.Errorf("get: %w", crawlpolicy.ErrOptedOut)},
 		bodies: map[string]string{
 			"/index.xml":  `<sitemapindex><sitemap><loc>` + b + `/leaf-archive.xml</loc></sitemap><sitemap><loc>` + b + `/leaf-b.xml</loc></sitemap></sitemapindex>`,
 			"/leaf-b.xml": `<urlset><url><loc>` + b + `/job/b1</loc></url></urlset>`,
@@ -220,7 +218,7 @@ func TestSitemapMode_DisallowedSubSitemapIsSkipped(t *testing.T) {
 	}
 }
 
-// Two roots, one closed by robots.txt: the open root is read and the pass
+// Two roots, one on the opt-out list: the open root is read and the pass
 // truncated; with every root closed the host is closed.
 func TestSitemapMode_OneClosedRootAmongSeveral(t *testing.T) {
 	b := "https://board.example"
@@ -235,9 +233,9 @@ func TestSitemapMode_OneClosedRootAmongSeveral(t *testing.T) {
 			ApplyURL:      FieldExtractor{From: []string{"page_url"}},
 		},
 	}
-	robotsTxt := "User-agent: *\nDisallow: /private/\nSitemap: " + b + "/jobs.xml\nSitemap: " + b + "/private/sitemap.xml\n"
+	robotsTxt := "User-agent: *\nSitemap: " + b + "/jobs.xml\nSitemap: " + b + "/private/sitemap.xml\n"
 	f := routeFetcher{
-		errs: map[string]error{"/private/sitemap.xml": fmt.Errorf("get: %w", robots.ErrDisallowed)},
+		errs: map[string]error{"/private/sitemap.xml": fmt.Errorf("get: %w", crawlpolicy.ErrOptedOut)},
 		bodies: map[string]string{
 			"/robots.txt": robotsTxt,
 			"/jobs.xml":   `<urlset><url><loc>` + b + `/job/open-1</loc></url></urlset>`,
@@ -250,9 +248,9 @@ func TestSitemapMode_OneClosedRootAmongSeveral(t *testing.T) {
 		t.Fatalf("items=%d err=%v truncation=%q", len(items), err, ex.Truncation())
 	}
 
-	f.errs["/jobs.xml"] = fmt.Errorf("get: %w", robots.ErrDisallowed)
+	f.errs["/jobs.xml"] = fmt.Errorf("get: %w", crawlpolicy.ErrOptedOut)
 	_, _, _, _, _, err = NewExecutor(rec, f).Page(context.Background(), domain.Source{BaseURL: b}, PageState{})
-	if !errors.Is(err, robots.ErrDisallowed) {
+	if !errors.Is(err, crawlpolicy.ErrOptedOut) {
 		t.Fatalf("every root closed: err = %v", err)
 	}
 }

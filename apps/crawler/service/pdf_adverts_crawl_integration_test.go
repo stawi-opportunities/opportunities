@@ -89,7 +89,7 @@ func TestCrawlRequest_PDFAdvertsPass(t *testing.T) {
 		wantAdvert    bool
 	}{
 		{name: "open advert", wantQueued: 8, wantTruncated: pdfadverts.TruncatedFeedWindow, wantAdvert: true},
-		{name: "robots.txt closes the site", robots: "User-agent: *\nDisallow: /\n", wantTruncated: "robots_disallowed"},
+		{name: "robots.txt disallowing the site does not gate it", robots: "User-agent: *\nDisallow: /\n", wantQueued: 8, wantTruncated: pdfadverts.TruncatedFeedWindow, wantAdvert: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -100,7 +100,7 @@ func TestCrawlRequest_PDFAdvertsPass(t *testing.T) {
 			defer svc.Stop(cctx)
 
 			site := &knhSite{robots: tc.robots, index: index, advert: advert}
-			client := httpx.NewClientFromDoer(site, "opportunities-bot/2.0 (+https://stawicv.com)").RespectRobots()
+			client := httpx.NewClientFromDoer(site, "opportunities-bot/2.0 (+https://stawicv.com)").HonourCrawlDelay()
 			// Before the advert's closing date (7 September 2026).
 			conn, err := pdfadverts.New(client, pdfadverts.WithClock(func() time.Time { return time.Date(2026, 8, 20, 6, 0, 0, 0, time.UTC) }))
 			require.NoError(t, err)

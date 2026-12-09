@@ -37,9 +37,11 @@ type CrawlerConfig struct {
 
 	UserAgent      string `env:"USER_AGENT" envDefault:"opportunities-bot/2.0 (+https://stawicv.com)"`
 	HTTPTimeoutSec int    `env:"HTTP_TIMEOUT_SEC" envDefault:"20"`
-	// RespectRobots makes every outbound crawl fetch obey the host's
-	// robots.txt for UserAgent. Off only for tests against local fixtures.
-	RespectRobots bool `env:"CRAWL_RESPECT_ROBOTS" envDefault:"true"`
+	// HonourCrawlDelay makes every outbound crawl fetch read the host's
+	// robots.txt for its Crawl-delay, a politeness hint that spaces requests
+	// to the host. robots.txt does not gate crawling (owner's decision,
+	// 2026-12-09). Off only for tests against local fixtures.
+	HonourCrawlDelay bool `env:"CRAWL_HONOUR_CRAWL_DELAY" envDefault:"true"`
 
 	// USAJOBS Search API credentials (owner-registered, free, at
 	// developer.usajobs.gov): the key and the contact email registered with

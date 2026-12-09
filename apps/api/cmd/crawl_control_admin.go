@@ -158,7 +158,7 @@ func writeSettingsError(w http.ResponseWriter, r *http.Request, err error) {
 
 // handleSourcesHealth is GET /admin/sources/health?ids=a,b — each source's
 // latest run (status, error code such as authorization_pending or
-// robots_disallowed), 7-day yield and active listing count. Without ids it
+// opted_out), 7-day yield and active listing count. Without ids it
 // covers every source that has run.
 func (a *crawlControlAdmin) handleSourcesHealth(w http.ResponseWriter, r *http.Request) {
 	var ids []string
@@ -602,7 +602,7 @@ func (a *crawlControlAdmin) handleExpiryRelease(w http.ResponseWriter, r *http.R
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "result": res})
 }
 
-// handleClosedParks lists sources that robots.txt or their terms closed to
+// handleClosedParks lists sources that the crawl opt-out list closed to
 // the crawler for longer than the closed-source grace: their listings wait
 // for an operator to release them (jobqueue.ListClosedSourceParks).
 func (a *crawlControlAdmin) handleClosedParks(w http.ResponseWriter, r *http.Request) {
@@ -614,7 +614,7 @@ func (a *crawlControlAdmin) handleClosedParks(w http.ResponseWriter, r *http.Req
 	}
 	type parkView struct {
 		SourceID     string    `json:"source_id"`
-		WaitingState string    `json:"waiting_state"` // why it is closed, e.g. robots_disallowed
+		WaitingState string    `json:"waiting_state"` // why it is closed, e.g. opted_out
 		WaitingSince time.Time `json:"waiting_since"`
 		Active       int64     `json:"active"`
 		WouldHide    int64     `json:"would_hide"`

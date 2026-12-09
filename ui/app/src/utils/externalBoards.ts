@@ -1,9 +1,12 @@
 // Link-out registry: other job boards that serve a country, so seekers can
 // carry their search over when our own list is thin.
 //
-// These sites' terms do not allow copying their listings, so Stawi CV never
-// fetches them. The only thing built here is an outbound URL the seeker's own
-// browser opens. Keep this list small and reviewed: add a board only after
+// A link-out is the fallback for a board whose listings we do not crawl:
+// one that answers the crawler with a challenge, captcha, login or ban
+// (never bypassed), one that asked us to stop (the crawl opt-out list), or
+// one not yet reviewed for crawling (robots.txt and site terms no longer
+// decide, owner's rule of 2026-12-09). The only thing built here is an
+// outbound URL the seeker's own browser opens. Keep this list small and reviewed: add a board only after
 // opening its URL pattern once by hand and confirming it lands on that
 // board's search (or jobs page). Never add these links to sitemaps or
 // JobPosting structured data.
@@ -64,9 +67,11 @@ const FREIGHT =
   /\b(logistics|freight|warehouse|forwarding|supply chain|clearing (and|&) forwarding|clearing agents?)\b/i;
 
 /**
- * Sector boards whose terms forbid copying their listings (read
+ * Sector boards left out of the crawl while site terms gated it (read
  * 2026-12-04 while onboarding sector sources): employers' own career sites
- * and specialist boards, linked so a seeker can carry the search over.
+ * and specialist boards, linked so a seeker can carry the search over until
+ * their paused seeds are reviewed, and kept after for those that refuse
+ * the crawler.
  * Patterns opened once by hand 2026-12-04.
  */
 const SECTOR_BOARDS: readonly ExternalBoard[] = [

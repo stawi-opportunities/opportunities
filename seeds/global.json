@@ -8,7 +8,7 @@
     "region": "global",
     "source_type": "generic_html",
     "status": "paused",
-    "note": "Paused: ToS/WAF hostile without dedicated recipe + unblocker. Re-enable only after compliance review."
+    "note": "Paused for review (2026-12-09 rule: terms and robots.txt do not gate). Indeed answers the honest bot with a Cloudflare challenge (403), which is never bypassed; LinkedIn serves its public guest job pages (200) and needs a recipe."
   },
   {
     "base_url": "https://www.linkedin.com/jobs",
@@ -19,6 +19,6 @@
     "region": "global",
     "source_type": "generic_html",
     "status": "paused",
-    "note": "Paused: ToS/WAF hostile without dedicated recipe + unblocker. Re-enable only after compliance review."
+    "note": "Paused for review (2026-12-09 rule: terms and robots.txt do not gate). Indeed answers the honest bot with a Cloudflare challenge (403), which is never bypassed; LinkedIn serves its public guest job pages (200) and needs a recipe."
   }
 ]

@@ -116,8 +116,8 @@ type Frontier interface {
 
 	// Defer puts a claimed URL back to pending until until, without
 	// spending an attempt or recording an error: the URL is fine, the
-	// crawler may just not fetch it now (its source is paused, or
-	// robots.txt closes it for the moment). It is never lost.
+	// crawler may just not fetch it now (its source is paused, or its
+	// site is on the opt-out list). It is never lost.
 	//
 	// Complete, Fail and Defer act only while the claim (the worker that
 	// dequeued the URL, and the claim's time) still holds (ErrNotClaimed

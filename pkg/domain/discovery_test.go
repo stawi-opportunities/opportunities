@@ -34,16 +34,13 @@ func TestSafeHTTPURL(t *testing.T) {
 
 func TestDiscoveryEvidenceSanitize(t *testing.T) {
 	e := &DiscoveryEvidence{
-		TermsURL:   "javascript:alert(1)",
 		SampleURLs: []string{"https://acme.co.ke/jobs/1", "data:text/html,x", "//evil.com/a", "HTTP://ACME.co.ke/jobs/2"},
 	}
 	e.Sanitize()
-	require.Empty(t, e.TermsURL)
 	require.Equal(t, []string{"https://acme.co.ke/jobs/1", "http://acme.co.ke/jobs/2"}, e.SampleURLs)
 
-	only := &DiscoveryEvidence{TermsURL: "https://acme.co.ke/terms", SampleURLs: []string{"javascript:x"}}
+	only := &DiscoveryEvidence{SampleURLs: []string{"javascript:x"}}
 	only.Sanitize()
-	require.Equal(t, "https://acme.co.ke/terms", only.TermsURL)
 	require.Nil(t, only.SampleURLs)
 
 	var none *DiscoveryEvidence

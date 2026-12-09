@@ -51,9 +51,12 @@ type HTTPDoer interface {
 type Client struct {
 	http      HTTPDoer
 	userAgent string
-	// robots, when set, refuses URLs the host's robots.txt disallows for
-	// userAgent (RespectRobots).
+	// robots, when set, reads each host's robots.txt for its Crawl-delay
+	// (HonourCrawlDelay). robots.txt never refuses a URL.
 	robots *robots.Cache
+	// optOuts, when set, is the owner-managed opt-out list: a URL on it is
+	// never requested (WithOptOuts).
+	optOuts crawlpolicy.OptOuts
 	// secrets holds the API credentials recipes may name by reference
 	// (credentials.go); usajobsContact is the email registered with the
 	// USAJOBS key (WithUSAJobs).
@@ -64,18 +67,29 @@ type Client struct {
 	reliefWebAppName string
 }
 
-// RespectRobots makes every request check the host's robots.txt for the
-// client's User-Agent first (fetched once per host and cached, see
-// robots.Cache). A disallowed URL fails with robots.ErrDisallowed and is
-// never requested. Only the requested URL is checked, not redirect hops.
-// Returns the receiver for chaining.
-func (c *Client) RespectRobots(opts ...robots.Option) *Client {
+// HonourCrawlDelay makes the client read each host's robots.txt (once per
+// host, cached, see robots.Cache) and honour its Crawl-delay as a politeness
+// hint: the limiter the caller paces with (WithHostLimit) slows to it. A
+// host answering its robots.txt with 429 is backed off
+// (crawlpolicy.ErrRateLimited). robots.txt Allow and Disallow lines do not
+// gate crawling (owner's decision, 2026-12-09). Returns the receiver for
+// chaining.
+func (c *Client) HonourCrawlDelay(opts ...robots.Option) *Client {
 	c.robots = robots.NewCache(c.fetchRobots, c.userAgent, opts...)
 	return c
 }
 
+// WithOptOuts makes every request, and every redirect hop of a client built
+// with NewPublicClient, check the owner-managed opt-out list first: a URL on
+// it fails with crawlpolicy.ErrOptedOut and is never requested. Configure
+// before the client is shared. Returns the receiver for chaining.
+func (c *Client) WithOptOuts(src crawlpolicy.OptOuts) *Client {
+	c.optOuts = src
+	return c
+}
+
 // fetchRobots reads a robots.txt once, identifying honestly, without the
-// robots gate or retries (the cache decides what a failure means).
+// crawl-delay pacing or retries (the cache decides what a failure means).
 func (c *Client) fetchRobots(ctx context.Context, robotsURL string) ([]byte, int, error) {
 	// Paced like any other request to the host when the caller supplied a
 	// limiter (WithHostLimit).
@@ -122,54 +136,43 @@ const (
 	robotsMaxRetryAfter = 30 * time.Second
 )
 
-// checkRobots returns robots.ErrDisallowed (wrapped) for a URL the host
-// forbids; nil when robots are not enforced or the URL is allowed.
-func (c *Client) checkRobots(ctx context.Context, url string) error {
-	if c.robots == nil || c.robotsExempt(url) {
+// paceCrawlDelay slows the limiter ctx carries to the host's robots.txt
+// Crawl-delay (capped at robots.MaxCrawlDelay) from the next request on. It
+// fails only while the host answers its robots.txt with 429
+// (robots.ErrRateLimited) or when ctx ends; nil without HonourCrawlDelay.
+func (c *Client) paceCrawlDelay(ctx context.Context, url string) error {
+	if c.robots == nil {
 		return nil
 	}
-	ok, err := c.robots.Allowed(ctx, url)
+	d, err := c.robots.CrawlDelay(ctx, url)
 	if err != nil {
-		return err
+		if errors.Is(err, crawlpolicy.ErrRateLimited) || ctx.Err() != nil {
+			return err
+		}
+		return nil // an unparsable URL fails at the request itself
 	}
-	if !ok {
-		return fmt.Errorf("%s: %w", url, robots.ErrDisallowed)
-	}
-	// Honour the host's Crawl-delay (capped at robots.MaxCrawlDelay) from
-	// the next request on: the limiter the caller paces with slows down.
-	if d := c.robots.CrawlDelay(ctx, url); d > 0 {
+	if d > 0 {
 		slowHost(ctx, url, d)
 	}
 	return nil
 }
 
 // CheckPolicy applies the crawl policy to url without requesting it: the
-// terms deny list (crawlpolicy.ErrTermsForbidden), then, with
-// RespectRobots, the host's robots.txt (robots.ErrDisallowed,
-// robots.ErrUnreachable, robots.ErrRateLimited) and its Crawl-delay, which
-// slows the limiter ctx carries (WithHostLimit). Callers that issue their
-// own requests, such as a redirect walker checking every hop, use it
+// opt-out list (crawlpolicy.ErrOptedOut), then, with HonourCrawlDelay, the
+// host's robots.txt Crawl-delay, which slows the limiter ctx carries
+// (WithHostLimit), or its 429 (robots.ErrRateLimited). Callers that issue
+// their own requests, such as a redirect walker checking every hop, use it
 // before each request.
 func (c *Client) CheckPolicy(ctx context.Context, url string) error {
-	if err := checkTerms(url); err != nil {
+	if err := crawlpolicy.CheckOptOut(ctx, c.optOuts, url); err != nil {
 		return err
 	}
-	return c.checkRobots(ctx, url)
+	return c.paceCrawlDelay(ctx, url)
 }
 
 // ParseRetryAfter reads a Retry-After header value (delay-seconds or an
 // HTTP-date) relative to now; missing, malformed or past values are 0.
 func ParseRetryAfter(v string, now time.Time) time.Duration { return parseRetryAfter(v, now) }
-
-// checkTerms refuses, for every client and every caller (crawler, frontier,
-// admin tests, dry runs), a URL on a board whose terms forbid automated
-// collection.
-func checkTerms(url string) error {
-	if crawlpolicy.TermsForbidden(url) {
-		return fmt.Errorf("%s: %w", url, crawlpolicy.ErrTermsForbidden)
-	}
-	return nil
-}
 
 // NewClient creates a Client with the given request timeout and User-Agent
 // over a Frame client with no address guard — for CLIs and tests that do not
@@ -221,7 +224,7 @@ func (c *Client) Get(ctx context.Context, url string, headers map[string]string)
 }
 
 // Post performs a POST of body to url with the same retries, pacing and
-// robots gate as Get. For read-only query endpoints (an ATS job search),
+// policy checks as Get. For read-only query endpoints (an ATS job search),
 // where a repeated request is harmless.
 func (c *Client) Post(ctx context.Context, url string, body []byte, headers map[string]string) ([]byte, int, error) {
 	return c.send(ctx, http.MethodPost, url, body, headers)
@@ -237,13 +240,8 @@ func (c *Client) send(ctx context.Context, method, url string, reqBody []byte, h
 	if url, err = c.withReliefWebAppName(url); err != nil {
 		return nil, 0, err
 	}
-	if err := checkTerms(url); err != nil {
+	if err := c.CheckPolicy(ctx, url); err != nil {
 		return nil, 0, err
-	}
-	if !c.usajobsAuthorized(url, headers) {
-		if err := c.checkRobots(ctx, url); err != nil {
-			return nil, 0, err
-		}
 	}
 	// Bound the whole retry sequence. If the caller already set a
 	// deadline we respect it; otherwise impose overallBudget so the
@@ -286,7 +284,7 @@ func (c *Client) send(ctx context.Context, method, url string, reqBody []byte, h
 		if hdr != nil {
 			ra = parseRetryAfter(hdr.Get("Retry-After"), time.Now())
 		}
-		if errors.Is(err, ErrExemptRedirect) || errors.Is(err, crawlpolicy.ErrTermsForbidden) {
+		if errors.Is(err, ErrCredentialRedirect) || errors.Is(err, crawlpolicy.ErrOptedOut) {
 			// A refused redirect is the site's answer, not a network fault.
 			return nil, status, err
 		}
@@ -346,13 +344,15 @@ func parseRetryAfter(v string, now time.Time) time.Duration {
 	return 0
 }
 
-// doRequest performs one request without retries or the robots gate.
+// doRequest performs one request without retries or the policy checks.
 func (c *Client) doRequest(ctx context.Context, method, url string, reqBody []byte, headers map[string]string) ([]byte, int, http.Header, error) {
 	var rd io.Reader
 	if reqBody != nil {
 		rd = bytes.NewReader(reqBody)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, url, rd)
+	// The redirect policy (NewPublicClient) checks every hop against the
+	// opt-out list carried here.
+	req, err := http.NewRequestWithContext(withOptOuts(ctx, c.optOuts), method, url, rd)
 	if err != nil {
 		return nil, 0, nil, fmt.Errorf("build request: %w", err)
 	}
@@ -369,11 +369,20 @@ func (c *Client) doRequest(ctx context.Context, method, url string, reqBody []by
 		return nil, 0, nil, fmt.Errorf("do request: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	// Whatever doer is used: a robots-exempt request answered from
-	// somewhere the exemption does not cover is not used.
-	if resp.Request != nil && resp.Request.URL != nil && (exemptURL(url) && !exemptURL(resp.Request.URL.String()) ||
-		req.URL != nil && leavesCredentialHost(req.URL, resp.Request.URL)) {
-		return nil, resp.StatusCode, resp.Header, fmt.Errorf("%s: %w", url, ErrExemptRedirect)
+	// Whatever doer is used: a credentialed API request answered from
+	// somewhere else is not used, nor is an answer from an opted-out site
+	// a redirect led to.
+	if resp.Request != nil && resp.Request.URL != nil {
+		final := resp.Request.URL
+		if apiEndpointURL(url) && !apiEndpointURL(final.String()) ||
+			req.URL != nil && leavesCredentialHost(req.URL, final) {
+			return nil, resp.StatusCode, resp.Header, fmt.Errorf("%s: %w", url, ErrCredentialRedirect)
+		}
+		if final.String() != url {
+			if err := crawlpolicy.CheckOptOut(ctx, c.optOuts, final.String()); err != nil {
+				return nil, resp.StatusCode, resp.Header, err
+			}
+		}
 	}
 
 	// 32MB cap. Single-page ATS APIs return the whole board in one JSON
@@ -410,10 +419,7 @@ var ErrBodyTooLarge = errors.New("httpx: response body too large")
 // the scheduler calls it before every crawl dispatch, and we don't want a
 // slow probe to hold up the queue.
 func (c *Client) Verify(ctx context.Context, url string) (int, error) {
-	if err := checkTerms(url); err != nil {
-		return 0, err
-	}
-	if err := c.checkRobots(ctx, url); err != nil {
+	if err := c.CheckPolicy(ctx, url); err != nil {
 		return 0, err
 	}
 	vctx, cancel := context.WithTimeout(ctx, 10*time.Second)

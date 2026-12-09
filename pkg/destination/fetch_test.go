@@ -79,10 +79,8 @@ func TestFetch_StopsAtTraps(t *testing.T) {
 			routes: map[string]site{}, kind: StopTrap, reason: TrapParameterSpace},
 		{name: "non-http scheme", start: "https://a.example/x",
 			routes: map[string]site{"a.example": {"/x": redirect(302, "file:///etc/passwd")}}, kind: StopTrap, reason: TrapBadURL},
-		{name: "robots disallow", start: "https://shy.example/jobs/1",
-			routes: map[string]site{"shy.example": {"/robots.txt": page("User-agent: *\nDisallow: /jobs/\n")}}, kind: StopRobots, reason: "disallowed"},
-		{name: "robots unreachable means crawl nothing", start: "https://down.example/jobs/1",
-			routes: map[string]site{"down.example": {"/robots.txt": status(503, "down")}}, kind: StopUnreachable, reason: "robots_unreachable"},
+		{name: "site on the opt-out list", start: "https://jobs.optedout.example/1",
+			routes: map[string]site{"jobs.optedout.example": {"/1": page("job")}}, kind: StopOptedOut, reason: "opted_out"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -162,30 +160,39 @@ func TestFetch_HonoursCancellation(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 }
 
-// A host's terms of use forbid crawling: the hop is refused before any
-// request reaches it, robots.txt included, even when a board redirects there.
-func TestFetch_RefusesTermsForbiddenHostsBeforeRequesting(t *testing.T) {
+// A site on the opt-out list: the hop is refused before any request reaches
+// it, robots.txt included, even when a board redirects there. A board whose
+// terms once excluded it (Jobberman) is fetched like any other.
+func TestFetch_RefusesOptedOutHostsBeforeRequesting(t *testing.T) {
 	d := newRoutedDoer()
-	d.handle("go.example", site{"/r": redirect(http.StatusFound, "https://www.jobberman.com/listings/42")})
-	d.handle("www.jobberman.com", site{"/listings/42": page("job")})
+	d.handle("go.example", site{"/r": redirect(http.StatusFound, "https://www.optedout.example/listings/42")})
+	d.handle("www.optedout.example", site{"/listings/42": page("job")})
 	_, err := testFetcher(d).Fetch(context.Background(), "https://go.example/r", "")
 	var se *StopError
 	require.ErrorAs(t, err, &se)
-	require.Equal(t, StopTerms, se.Kind)
-	require.ErrorIs(t, err, crawlpolicy.ErrTermsForbidden)
+	require.Equal(t, StopOptedOut, se.Kind)
+	require.ErrorIs(t, err, crawlpolicy.ErrOptedOut)
 	for _, p := range d.paths() {
-		require.NotContains(t, p, "jobberman", "nothing is requested from a terms-forbidden host")
+		require.NotContains(t, p, "optedout", "nothing is requested from an opted-out host")
 	}
+
+	d.handle("www.jobberman.com", site{"/listings/42": page("job")})
+	p, err := testFetcher(d).Fetch(context.Background(), "https://www.jobberman.com/listings/42", "")
+	require.NoError(t, err, "terms no longer gate crawling")
+	require.Equal(t, http.StatusOK, p.Status)
 }
 
-func TestFetch_RobotsDisallowStopsBeforeThePage(t *testing.T) {
+// robots.txt does not gate the fetch: a page it disallows, or on a host
+// whose robots.txt does not answer, is fetched.
+func TestFetch_RobotsDoNotStopThePage(t *testing.T) {
 	d := newRoutedDoer()
-	d.handle("no.example", site{"/robots.txt": page("User-agent: *\nDisallow: /jobs/\n"), "/jobs/1": page("job")})
-	_, err := testFetcher(d).Fetch(context.Background(), "https://no.example/jobs/1", "")
-	var se *StopError
-	require.ErrorAs(t, err, &se)
-	require.Equal(t, StopRobots, se.Kind)
-	require.Equal(t, []string{"no.example/robots.txt"}, d.paths())
+	d.handle("no.example", site{"/robots.txt": page("User-agent: *\nDisallow: /\n"), "/jobs/1": page("job")})
+	d.handle("down.example", site{"/robots.txt": status(503, "down"), "/jobs/1": page("job")})
+	for _, u := range []string{"https://no.example/jobs/1", "https://down.example/jobs/1"} {
+		p, err := testFetcher(d).Fetch(context.Background(), u, "")
+		require.NoError(t, err, u)
+		require.Equal(t, http.StatusOK, p.Status, u)
+	}
 }
 
 // A 429 leaves the host alone for at least its Retry-After: the next fetch

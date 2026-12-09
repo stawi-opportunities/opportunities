@@ -212,8 +212,8 @@ type CatalogCommandRecord struct {
 
 func (CatalogCommandRecord) TableName() string { return "catalog_commands" }
 
-// ClosedSourceParkRecord is a source the expiry sweep parked because
-// robots.txt or its terms have closed it to the crawler past the grace
+// ClosedSourceParkRecord is a source the expiry sweep parked because the
+// crawl opt-out list has closed it to the crawler past the grace
 // period (see ExpiryPolicy.ClosedGrace). Nothing of the source is hidden
 // automatically: an operator reviews it and releases it (ReleaseClosedSource)
 // or lets it be. One row per source; the sweep refreshes the counts.

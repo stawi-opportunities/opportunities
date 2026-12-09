@@ -1,0 +1,633 @@
+[
+  {
+    "source_type": "generic_html",
+    "base_url": "https://www.fuzu.com",
+    "name": "Fuzu (Kenya)",
+    "country": "KE",
+    "language": "en",
+    "region": "east_africa",
+    "crawl_interval_sec": 43200,
+    "priority": "hot",
+    "kinds": [
+      "job"
+    ],
+    "status": "paused",
+    "listing_path": "/kenya/jobs"
+  },
+  {
+    "source_type": "generic_html",
+    "base_url": "https://www.zoomtanzania.net",
+    "name": "ZoomTanzania",
+    "country": "TZ",
+    "language": "en",
+    "region": "east_africa",
+    "crawl_interval_sec": 43200,
+    "priority": "hot",
+    "kinds": [
+      "job"
+    ],
+    "status": "paused",
+    "listing_path": "/jobs"
+  },
+  {
+    "source_type": "generic_html",
+    "base_url": "https://www.greatugandajobs.com",
+    "name": "Great Uganda Jobs",
+    "country": "UG",
+    "language": "en",
+    "region": "east_africa",
+    "crawl_interval_sec": 43200,
+    "priority": "hot",
+    "kinds": [
+      "job"
+    ],
+    "status": "paused"
+  },
+  {
+    "source_type": "generic_html",
+    "base_url": "https://www.jobinrwanda.com",
+    "name": "Job in Rwanda",
+    "country": "RW",
+    "language": "en",
+    "region": "east_africa",
+    "crawl_interval_sec": 43200,
+    "priority": "hot",
+    "kinds": [
+      "job"
+    ],
+    "status": "paused",
+    "listing_path": "/jobs/all"
+  },
+  {
+    "source_type": "generic_html",
+    "base_url": "https://geezjobs.com",
+    "name": "GeezJobs",
+    "country": "ET",
+    "language": "en",
+    "region": "east_africa",
+    "crawl_interval_sec": 43200,
+    "priority": "hot",
+    "kinds": [
+      "job"
+    ],
+    "status": "paused"
+  },
+  {
+    "source_type": "generic_html",
+    "base_url": "https://theugandanjobline.com",
+    "name": "The Ugandan Jobline",
+    "country": "UG",
+    "language": "en",
+    "region": "east_africa",
+    "crawl_interval_sec": 43200,
+    "priority": "hot",
+    "kinds": [
+      "job"
+    ],
+    "status": "paused"
+  },
+  {
+    "source_type": "oracle_orc",
+    "base_url": "https://fa-evlj-saasfaprod1.fa.ocs.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1001",
+    "name": "IOM",
+    "country": "",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "status": "paused"
+  },
+  {
+    "source_type": "oracle_orc",
+    "base_url": "https://hcri.fa.em2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1",
+    "name": "Save the Children International",
+    "country": "",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "status": "paused"
+  },
+  {
+    "source_type": "oracle_orc",
+    "base_url": "https://fa-etyi-saasfaprod1.fa.ocs.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1001",
+    "name": "Mr Price Group",
+    "country": "ZA",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "status": "paused"
+  },
+  {
+    "source_type": "oracle_orc",
+    "base_url": "https://fa-emqf-saasfaprod1.fa.ocs.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1010",
+    "name": "Ecobank",
+    "country": "",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "status": "paused"
+  },
+  {
+    "source_type": "oracle_orc",
+    "base_url": "https://efet.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1",
+    "name": "Hilton",
+    "country": "",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "status": "paused"
+  },
+  {
+    "source_type": "oracle_orc",
+    "base_url": "https://ejwl.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX",
+    "name": "Marriott International",
+    "country": "",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "status": "paused"
+  },
+  {
+    "source_type": "oracle_orc",
+    "base_url": "https://ehpv.fa.em2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1",
+    "name": "DP World",
+    "country": "",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "status": "paused"
+  },
+  {
+    "source_type": "oracle_orc",
+    "base_url": "https://ehkn.fa.ca2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_5",
+    "name": "Barrick Mining Corporation",
+    "country": "",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "status": "paused"
+  },
+  {
+    "source_type": "oracle_orc",
+    "base_url": "https://fa-esco-saasfaprod1.fa.ocs.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1",
+    "name": "Orascom Construction",
+    "country": "EG",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "status": "paused"
+  },
+  {
+    "source_type": "oracle_orc",
+    "base_url": "https://estm.fa.em2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1",
+    "name": "UNDP",
+    "country": "",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "status": "paused"
+  },
+  {
+    "source_type": "oracle_orc",
+    "base_url": "https://estm.fa.em2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1001",
+    "name": "UN Women",
+    "country": "",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "status": "paused"
+  },
+  {
+    "source_type": "oracle_orc",
+    "base_url": "https://estm.fa.em2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_2003",
+    "name": "UNFPA",
+    "country": "",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "status": "paused"
+  },
+  {
+    "source_type": "oracle_orc",
+    "base_url": "https://fa-eutv-saasfaprod1.fa.ocs.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1",
+    "name": "SEHA (Abu Dhabi Health Services)",
+    "country": "AE",
+    "language": "en",
+    "region": "mena",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "status": "paused"
+  },
+  {
+    "source_type": "generic_html",
+    "base_url": "https://careers.un.org",
+    "name": "UN Careers",
+    "country": "",
+    "language": "en",
+    "region": "global",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "status": "paused",
+    "listing_path": "/jobopening?language=en"
+  },
+  {
+    "source_type": "generic_html",
+    "base_url": "https://unjobs.org",
+    "name": "UNjobs",
+    "country": "",
+    "language": "en",
+    "region": "global",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "status": "paused"
+  },
+  {
+    "source_type": "generic_html",
+    "base_url": "https://www.emiratesgroupcareers.com",
+    "name": "Emirates Group",
+    "country": "AE",
+    "language": "en",
+    "region": "mena",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "status": "paused"
+  },
+  {
+    "source_type": "generic_html",
+    "base_url": "https://careers.qatarairways.com",
+    "name": "Qatar Airways",
+    "country": "QA",
+    "language": "en",
+    "region": "mena",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "status": "paused",
+    "listing_path": "/global/SearchJobs"
+  },
+  {
+    "source_type": "generic_html",
+    "base_url": "https://jobs.royalcaribbeangroup.com",
+    "name": "Royal Caribbean Group",
+    "country": "",
+    "language": "en",
+    "region": "global",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "status": "paused"
+  },
+  {
+    "source_type": "generic_html",
+    "base_url": "https://jobs.dsv.com",
+    "name": "DSV",
+    "country": "",
+    "language": "en",
+    "region": "global",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "status": "paused"
+  },
+  {
+    "source_type": "generic_html",
+    "base_url": "https://careers.fedex.com",
+    "name": "FedEx",
+    "country": "",
+    "language": "en",
+    "region": "global",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "status": "paused"
+  },
+  {
+    "source_type": "generic_html",
+    "base_url": "https://www.allcruisejobs.com",
+    "name": "All Cruise Jobs",
+    "country": "",
+    "language": "en",
+    "region": "global",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "status": "paused"
+  },
+  {
+    "source_type": "generic_html",
+    "base_url": "https://www.nordangliaeducation.com",
+    "name": "Nord Anglia Education",
+    "country": "",
+    "language": "en",
+    "region": "global",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "status": "paused",
+    "listing_path": "/careers"
+  },
+  {
+    "source_type": "generic_html",
+    "base_url": "https://careers.inspirededu.com",
+    "name": "Inspired Education",
+    "country": "",
+    "language": "en",
+    "region": "global",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "status": "paused"
+  },
+  {
+    "source_type": "generic_html",
+    "base_url": "https://careers.mediclinic.com",
+    "name": "Mediclinic (Southern Africa)",
+    "country": "ZA",
+    "language": "en",
+    "region": "southern_africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "status": "paused",
+    "listing_path": "/SouthernAfrica/"
+  },
+  {
+    "source_type": "generic_html",
+    "base_url": "https://www.teachaway.com",
+    "name": "Teach Away",
+    "country": "",
+    "language": "en",
+    "region": "global",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "status": "paused",
+    "listing_path": "/teaching-jobs-abroad"
+  },
+  {
+    "source_type": "generic_html",
+    "base_url": "https://www.schrole.com",
+    "name": "Schrole",
+    "country": "",
+    "language": "en",
+    "region": "global",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "status": "paused"
+  },
+  {
+    "source_type": "generic_html",
+    "base_url": "https://www.rigzone.com",
+    "name": "Rigzone",
+    "country": "",
+    "language": "en",
+    "region": "global",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "status": "paused",
+    "listing_path": "/oil/jobs/search/"
+  },
+  {
+    "source_type": "generic_html",
+    "base_url": "https://www.energyjobline.com",
+    "name": "Energy Jobline",
+    "country": "",
+    "language": "en",
+    "region": "global",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "status": "paused",
+    "listing_path": "/jobs"
+  },
+  {
+    "source_type": "generic_html",
+    "base_url": "https://www.jobs.nhs.uk",
+    "name": "NHS Jobs",
+    "country": "GB",
+    "language": "en",
+    "region": "europe",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "status": "paused",
+    "listing_path": "/candidate/search"
+  },
+  {
+    "source_type": "generic_html",
+    "base_url": "https://www.tes.com",
+    "name": "Tes",
+    "country": "",
+    "language": "en",
+    "region": "global",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "status": "paused",
+    "listing_path": "/jobs/"
+  },
+  {
+    "source_type": "generic_html",
+    "base_url": "https://jobs.citi.com",
+    "name": "Citi",
+    "country": "",
+    "language": "en",
+    "region": "global",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "status": "paused"
+  },
+  {
+    "source_type": "generic_html",
+    "base_url": "https://careers.gehealthcare.com",
+    "name": "GE HealthCare",
+    "country": "",
+    "language": "en",
+    "region": "global",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "status": "paused",
+    "listing_path": "/global/en"
+  },
+  {
+    "source_type": "generic_html",
+    "base_url": "https://jobs.exxonmobil.com",
+    "name": "ExxonMobil",
+    "country": "",
+    "language": "en",
+    "region": "global",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "status": "paused"
+  },
+  {
+    "source_type": "generic_html",
+    "base_url": "https://careers.halliburton.com",
+    "name": "Halliburton",
+    "country": "",
+    "language": "en",
+    "region": "global",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "status": "paused"
+  },
+  {
+    "source_type": "generic_html",
+    "base_url": "https://careers.slb.com",
+    "name": "SLB",
+    "country": "",
+    "language": "en",
+    "region": "global",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "status": "paused"
+  },
+  {
+    "source_type": "generic_html",
+    "base_url": "https://careers.kempinski.com",
+    "name": "Kempinski",
+    "country": "",
+    "language": "en",
+    "region": "global",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "status": "paused"
+  },
+  {
+    "source_type": "generic_html",
+    "base_url": "https://www.netcare.co.za",
+    "name": "Netcare",
+    "country": "ZA",
+    "language": "en",
+    "region": "southern_africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "status": "paused",
+    "listing_path": "/Careers"
+  },
+  {
+    "source_type": "generic_html",
+    "base_url": "https://acareerbyagl.talent-soft.com",
+    "name": "AGL Africa Global Logistics",
+    "country": "",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "status": "paused",
+    "listing_path": "/job/list-of-jobs.aspx"
+  }
+]

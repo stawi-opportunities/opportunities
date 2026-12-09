@@ -26,7 +26,6 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/httpx"
 	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
-	"github.com/stawi-opportunities/opportunities/pkg/robots"
 	"github.com/stawi-opportunities/opportunities/pkg/telemetry"
 )
 
@@ -52,7 +51,7 @@ const (
 	TruncatedUnpaginated    = "unpaginated_listing"
 	TruncatedSitemapFetch   = "sitemap_fetch_failed"
 	// TruncatedPageClosed: a page after the first is closed to the crawler
-	// by robots.txt or the site's terms; the pass stops there.
+	// by the opt-out list; the pass stops there.
 	TruncatedPageClosed = "page_closed"
 	// TruncatedSitemapChanged: a resumed sitemap pass could not find the
 	// last URL it finished and fell back to a position.
@@ -931,10 +930,9 @@ func (e *Executor) loadSitemapURLs(ctx context.Context, src domain.Source) ([]st
 	// sitemap (.xml/.xml.gz, or contains "sitemap") is fetched and its
 	// <loc>s collected; everything else is a candidate job URL.
 	var firstErr error
-	// failed records a sitemap fetch failure. An unreadable robots.txt ends
-	// the crawl; the host is closed only when every root sitemap is
-	// disallowed or forbidden; a closed root among others, or a closed
-	// sub-sitemap, is skipped and only truncates the pass.
+	// failed records a sitemap fetch failure. The host is closed only when
+	// every root sitemap is on the opt-out list; a closed root among others,
+	// or a closed sub-sitemap, is skipped and only truncates the pass.
 	closedRoots := 0
 	var closedErr error
 	failed := func(err error, root bool) error {
@@ -947,9 +945,6 @@ func (e *Executor) loadSitemapURLs(ctx context.Context, src domain.Source) ([]st
 		e.markTruncated(TruncatedSitemapFetch)
 		if firstErr == nil {
 			firstErr = err
-		}
-		if errors.Is(err, robots.ErrUnreachable) {
-			return err
 		}
 		if root && hostClosed(err) {
 			closedRoots++
@@ -1005,17 +1000,16 @@ func (e *Executor) loadSitemapURLs(ctx context.Context, src domain.Source) ([]st
 	return out, nil
 }
 
-// pageClosed reports whether err is one page closed to the crawler by
-// robots.txt or the site's terms (not an unreadable robots.txt).
+// pageClosed reports whether err is one page closed to the crawler by the
+// opt-out list (a URL prefix can close part of a host).
 func pageClosed(err error) bool {
-	return errors.Is(err, robots.ErrDisallowed) || errors.Is(err, crawlpolicy.ErrTermsForbidden)
+	return errors.Is(err, crawlpolicy.ErrOptedOut)
 }
 
-// hostClosed reports whether err closes the whole host to the crawler:
-// robots.txt disallows or cannot be read, or the site's terms forbid it.
+// hostClosed reports whether err closes the source to the crawler: the
+// site is on the opt-out list.
 func hostClosed(err error) bool {
-	return errors.Is(err, robots.ErrDisallowed) || errors.Is(err, robots.ErrUnreachable) ||
-		errors.Is(err, crawlpolicy.ErrTermsForbidden)
+	return errors.Is(err, crawlpolicy.ErrOptedOut)
 }
 
 func (e *Executor) sitemapRoots(ctx context.Context, src domain.Source) []string {
@@ -1100,32 +1094,29 @@ func (e *Executor) ListProbe(ctx context.Context, src domain.Source) (int, error
 	if e.recipe.Acquisition == "api" {
 		// Probe the first tenant the crawl may read for a multi-tenant
 		// source, else the single endpoint.
-		pageURL, tenant := "", ""
 		if t := e.recipe.List.Tenants; len(t) > 0 {
+			// The first tenant not on the opt-out list.
 			for _, cand := range t {
 				u := strings.ReplaceAll(e.recipe.List.Endpoint, "{tenant}", cand)
 				if r, uerr := resolveURL(src.BaseURL, u); uerr == nil {
 					u = r.String()
 				}
-				if !crawlpolicy.TermsForbidden(u) {
-					pageURL, tenant = u, cand
-					break
+				items, _, _, _, err := e.apiPage(ctx, src, u, cand, nil)
+				if errors.Is(err, crawlpolicy.ErrOptedOut) {
+					continue
 				}
+				if err != nil {
+					return 0, err
+				}
+				return len(items), nil
 			}
-			if pageURL == "" {
-				return 0, fmt.Errorf("recipe: every tenant: %w", crawlpolicy.ErrTermsForbidden)
-			}
-		} else {
-			var err error
-			if pageURL, err = e.apiURL(src, 1, ""); err != nil {
-				return 0, err
-			}
+			return 0, fmt.Errorf("recipe: every tenant: %w", crawlpolicy.ErrOptedOut)
 		}
-		var body []byte
-		if tenant == "" {
-			body = e.apiBody(paginationFirstPage(e.recipe.List.Pagination))
+		pageURL, err := e.apiURL(src, 1, "")
+		if err != nil {
+			return 0, err
 		}
-		items, _, _, _, err := e.apiPage(ctx, src, pageURL, tenant, body)
+		items, _, _, _, err := e.apiPage(ctx, src, pageURL, "", e.apiBody(paginationFirstPage(e.recipe.List.Pagination)))
 		if err != nil {
 			return 0, err
 		}
@@ -1212,16 +1203,16 @@ func (e *Executor) apiPaged(ctx context.Context, src domain.Source, st PageState
 			pageURL = u.String()
 		}
 		done := pg >= len(tenants)
-		if crawlpolicy.TermsForbidden(pageURL) {
-			// A board whose employer's terms forbid collection is left
-			// out by policy, not failed: the pass still covers every
-			// board it may crawl, so it is not truncated, and listings
-			// earlier crawls took from that board age out.
+		items, raw, status, _, perr := e.apiPage(ctx, src, pageURL, tenant, nil)
+		if errors.Is(perr, crawlpolicy.ErrOptedOut) {
+			// A board on the opt-out list is left out by policy, not
+			// failed: the pass still covers every board it may crawl, so
+			// it is not truncated, and listings earlier crawls took from
+			// that board age out.
 			util.Log(ctx).WithField("tenant", tenant).
-				Info("recipe.api: tenant terms forbid collection; skipping")
+				Info("recipe.api: tenant is on the opt-out list; skipping")
 			return nil, nil, 0, PageState{page: pg + 1, fp: tfp}, done, nil
 		}
-		items, raw, status, _, perr := e.apiPage(ctx, src, pageURL, tenant, nil)
 		if perr != nil {
 			util.Log(ctx).WithError(perr).WithField("tenant", tenant).
 				Warn("recipe.api: tenant failed; skipping")
@@ -1241,7 +1232,7 @@ func (e *Executor) apiPaged(ctx context.Context, src domain.Source, st PageState
 	}
 	items, raw, status, root, err := e.apiPage(ctx, src, pageURL, "", e.apiBody(pg))
 	if err != nil && pg > first && pageClosed(err) {
-		// A later page robots.txt or terms close ends the pass there: the
+		// A later page the opt-out list closes ends the pass there: the
 		// pass is truncated, the source is not closed.
 		e.markTruncated(TruncatedPageClosed)
 		return nil, raw, status, PageState{}, true, nil

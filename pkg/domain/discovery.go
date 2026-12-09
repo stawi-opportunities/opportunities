@@ -27,13 +27,12 @@ func SafeHTTPURL(raw string) string {
 	return u.String()
 }
 
-// Sanitize keeps only the http(s) URLs of the evidence (SafeHTTPURL): an
-// unsafe terms URL is cleared, unsafe sample URLs are dropped.
+// Sanitize keeps only the http(s) URLs of the evidence (SafeHTTPURL):
+// unsafe sample URLs are dropped.
 func (e *DiscoveryEvidence) Sanitize() {
 	if e == nil {
 		return
 	}
-	e.TermsURL = SafeHTTPURL(e.TermsURL)
 	kept := e.SampleURLs[:0]
 	for _, u := range e.SampleURLs {
 		if s := SafeHTTPURL(u); s != "" {

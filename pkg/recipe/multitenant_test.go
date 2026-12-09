@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
@@ -128,28 +129,39 @@ func TestMultiTenantListChangedMidRunIsTruncated(t *testing.T) {
 }
 
 // recordingFetcher answers every URL with one Greenhouse job naming the
-// requested path, and records what was asked for.
-type recordingFetcher struct{ urls []string }
+// requested path, and records what was asked for. A board in optedOut is
+// refused as the crawler's client refuses an opted-out site, unrecorded.
+type recordingFetcher struct {
+	urls     []string
+	optedOut []string
+}
 
 func (f *recordingFetcher) Get(_ context.Context, url string) ([]byte, int, error) {
+	for _, b := range f.optedOut {
+		if strings.Contains(strings.ToLower(url), "/boards/"+b+"/") {
+			return nil, 0, fmt.Errorf("%s: %w", url, crawlpolicy.ErrOptedOut)
+		}
+	}
 	f.urls = append(f.urls, url)
 	return fmt.Appendf(nil, `{"jobs":[{"title":"Engineer","content":"We build great distributed systems here for the whole team daily.","company_name":%q,"absolute_url":%q}]}`, url, url+"/1"), 200, nil
 }
 
-// A tenant whose employer's terms forbid collection (One Acre Fund on
-// Greenhouse) is never fetched, wherever it sits in the list, and leaving it
-// out does not truncate the pass: the other boards are still vouched for, so
-// listings taken from the denied board earlier age out.
-func TestMultiTenantSkipsTermsForbiddenTenant(t *testing.T) {
+// A tenant on the opt-out list is skipped, wherever it sits in the list, and
+// leaving it out does not truncate the pass: the other boards are still
+// vouched for, so listings taken from the opted-out board earlier age out.
+// A board whose terms once excluded it (One Acre Fund) is read like any
+// other.
+func TestMultiTenantSkipsOptedOutTenant(t *testing.T) {
 	cases := []struct {
 		name    string
 		tenants []string
 		want    []string
 	}{
-		{"first", []string{"oafkenya", "jumia", "branch"}, []string{"jumia", "branch"}},
-		{"middle", []string{"jumia", "oneacrefund", "branch"}, []string{"jumia", "branch"}},
-		{"last", []string{"jumia", "branch", "OneAcreFund"}, []string{"jumia", "branch"}},
-		{"only", []string{"oneacrefund", "oafkenya"}, nil},
+		{"first", []string{"acme", "jumia", "branch"}, []string{"jumia", "branch"}},
+		{"middle", []string{"jumia", "optedout", "branch"}, []string{"jumia", "branch"}},
+		{"last", []string{"jumia", "branch", "Acme"}, []string{"jumia", "branch"}},
+		{"only", []string{"optedout", "acme"}, nil},
+		{"terms no longer gate", []string{"oneacrefund", "oafkenya"}, []string{"oneacrefund", "oafkenya"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -165,7 +177,7 @@ func TestMultiTenantSkipsTermsForbiddenTenant(t *testing.T) {
 					ApplyURL:      FieldExtractor{From: []string{"record"}, JSONPath: "$.absolute_url"},
 				},
 			}
-			f := &recordingFetcher{}
+			f := &recordingFetcher{optedOut: []string{"acme", "optedout"}}
 			ex := NewExecutor(rec, f)
 			src := domain.Source{BaseURL: "https://boards-api.greenhouse.io", Kinds: []string{"job"}}
 			var items int
@@ -203,9 +215,9 @@ func TestMultiTenantSkipsTermsForbiddenTenant(t *testing.T) {
 	}
 }
 
-// The activation probe reads the first tenant the crawl may read, never a
-// terms-forbidden one, and refuses a list with none.
-func TestListProbeSkipsTermsForbiddenTenant(t *testing.T) {
+// The activation probe reads the first tenant the crawl may read, never an
+// opted-out one, and refuses a list with none.
+func TestListProbeSkipsOptedOutTenant(t *testing.T) {
 	mk := func(tenants ...string) *Recipe {
 		return &Recipe{
 			Acquisition: "api",
@@ -216,8 +228,8 @@ func TestListProbeSkipsTermsForbiddenTenant(t *testing.T) {
 	}
 	src := domain.Source{BaseURL: "https://boards-api.greenhouse.io", Kinds: []string{"job"}}
 
-	f := &recordingFetcher{}
-	n, err := NewExecutor(mk("oafkenya", "oneacrefund", "jumia"), f).ListProbe(context.Background(), src)
+	f := &recordingFetcher{optedOut: []string{"acme", "optedout"}}
+	n, err := NewExecutor(mk("acme", "optedout", "jumia"), f).ListProbe(context.Background(), src)
 	if err != nil || n != 1 {
 		t.Fatalf("probe = %d, %v; want 1, nil", n, err)
 	}
@@ -225,10 +237,10 @@ func TestListProbeSkipsTermsForbiddenTenant(t *testing.T) {
 		t.Fatalf("probed %v, want %s", f.urls, want)
 	}
 
-	f = &recordingFetcher{}
-	_, err = NewExecutor(mk("oafkenya", "oneacrefund"), f).ListProbe(context.Background(), src)
-	if !errors.Is(err, crawlpolicy.ErrTermsForbidden) {
-		t.Fatalf("probe err = %v, want ErrTermsForbidden", err)
+	f = &recordingFetcher{optedOut: []string{"acme", "optedout"}}
+	_, err = NewExecutor(mk("acme", "optedout"), f).ListProbe(context.Background(), src)
+	if !errors.Is(err, crawlpolicy.ErrOptedOut) {
+		t.Fatalf("probe err = %v, want ErrOptedOut", err)
 	}
 	if len(f.urls) != 0 {
 		t.Fatalf("probed %v, want nothing fetched", f.urls)

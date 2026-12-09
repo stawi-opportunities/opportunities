@@ -8,9 +8,8 @@ import {
   type DiscoveryEvidence,
   type SourceListItem,
 } from "@/api/admin-client";
-import { Button, Card, ErrorBlock, LoadingSkeleton, ScrollTable, StatusBadge, useToast } from "@/components/ui";
+import { Button, Card, ErrorBlock, LoadingSkeleton, ScrollTable, useToast } from "@/components/ui";
 import { ReasonDialog } from "@/components/ReasonDialog";
-import { safeExternalUrl } from "@/utils/safeUrl";
 
 const PAGE_SIZE = 50;
 
@@ -30,15 +29,6 @@ export function countrySummary(ev?: DiscoveryEvidence, max = 4): string {
   return entries.length > max ? `${shown.join(" · ")} +${entries.length - max}` : shown.join(" · ");
 }
 
-/**
- * The evidence's terms page as an href: absolute http(s) only. Discovery
- * reads it off third-party pages, so a javascript:, data: or relative URL
- * is never rendered as a link ("" then).
- */
-export function termsHref(ev?: DiscoveryEvidence): string {
-  return safeExternalUrl(ev?.terms_url);
-}
-
 /** A short label for where a discovered source came from. */
 export function discoveryLabel(s: Pick<SourceListItem, "discovered_by" | "discovery_evidence">): string {
   const ev = s.discovery_evidence;
@@ -55,8 +45,7 @@ export function discoveryLabel(s: Pick<SourceListItem, "discovered_by" | "discov
 
 /**
  * Discovered sources waiting for an operator: automatic discovery inserts
- * them paused, with what it saw (sampled jobs, countries, robots and terms
- * checks). Approve starts crawling; Reject keeps them out for good.
+ * them paused, with what it saw (sampled jobs and countries). Approve starts crawling; Reject keeps them out for good.
  */
 export function DiscoveryReviewQueue({ search }: { search: string }) {
   const qc = useQueryClient();
@@ -143,7 +132,6 @@ export function DiscoveryReviewQueue({ search }: { search: string }) {
                 <th>Found by</th>
                 <th>African jobs</th>
                 <th>Countries</th>
-                <th>Checks</th>
                 <th></th>
               </tr>
             </thead>
@@ -170,25 +158,6 @@ export function DiscoveryReviewQueue({ search }: { search: string }) {
                     </td>
                     <td>{ev ? `${ev.african_jobs} of ${ev.sampled_jobs}` : "—"}</td>
                     <td>{countrySummary(ev)}</td>
-                    <td style={{ whiteSpace: "nowrap" }}>
-                      {ev ? (
-                        <>
-                          <StatusBadge variant={ev.robots_allowed ? "success" : "error"} label={ev.robots_allowed ? "robots ok" : "robots block"} size="sm" />{" "}
-                          <StatusBadge
-                            variant={ev.terms_verdict === "no_restriction" ? "success" : "neutral"}
-                            label={`terms: ${(ev.terms_verdict || "unchecked").replace("_", " ")}`}
-                            size="sm"
-                          />
-                          {termsHref(ev) ? (
-                            <a href={termsHref(ev)} target="_blank" rel="noreferrer noopener" className="text-xs" style={{ marginLeft: 4 }}>
-                              read
-                            </a>
-                          ) : null}
-                        </>
-                      ) : (
-                        "—"
-                      )}
-                    </td>
                     <td style={{ whiteSpace: "nowrap" }}>
                       {s.status === "paused" ? (
                         <Button size="sm" disabled={approve.isPending} onClick={() => approve.mutate(s.id)}>

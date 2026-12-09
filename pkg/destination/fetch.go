@@ -41,12 +41,16 @@ type FetchConfig struct {
 	// HostInterval is the minimum spacing between two requests to one host;
 	// a robots.txt Crawl-delay can only lengthen it.
 	HostInterval time.Duration
-	// RobotsTTL is how long a host's robots.txt is cached.
+	// RobotsTTL is how long a host's robots.txt (read for its Crawl-delay)
+	// is cached.
 	RobotsTTL time.Duration
 	// RobotsDoer reads robots.txt. It follows redirects (RFC 9309 asks for
 	// at least five), so production passes httpx.NewPublicClient. Nil uses
 	// the page doer.
 	RobotsDoer HTTPDoer
+	// OptOuts is the owner-managed opt-out list: a hop onto a site on it
+	// ends the fetch (StopOptedOut). Nil checks nothing.
+	OptOuts crawlpolicy.OptOuts
 	// RateLimitCooldown is the shortest time a host that answered 429 is
 	// left alone (a longer Retry-After wins, up to MaxRateLimitCooldown).
 	RateLimitCooldown time.Duration
@@ -95,11 +99,9 @@ type Page struct {
 
 // Stop kinds a fetch can end with before a usable page.
 const (
-	StopTrap   = "trap"
-	StopRobots = "robots"
-	// StopTerms: the host's terms of use forbid automated collection
-	// (crawlpolicy.TermsForbidden).
-	StopTerms       = "terms"
+	StopTrap = "trap"
+	// StopOptedOut: the site is on the opt-out list (crawlpolicy.ErrOptedOut).
+	StopOptedOut    = "opted_out"
 	StopUnreachable = "unreachable"
 	// StopRateLimited: the host answered 429 (the page or its robots.txt),
 	// or is still cooling down from one. Nothing is requested from it until
@@ -124,7 +126,7 @@ const (
 
 // StopError ends a fetch without a usable page.
 type StopError struct {
-	Kind   string // StopTrap, StopRobots, StopTerms, StopUnreachable or StopRateLimited
+	Kind   string // StopTrap, StopOptedOut, StopUnreachable or StopRateLimited
 	Reason string
 	URL    string
 	// RetryAfter is how long the host asked to be left alone (StopRateLimited).
@@ -144,9 +146,8 @@ func (e *StopError) Unwrap() error { return e.Err }
 
 // Fetcher fetches pages hop by hop under the crawler's politeness rules:
 // the same crawl policy as every crawl request (httpx.Client.CheckPolicy:
-// terms deny list, robots.txt through pkg/robots, Crawl-delay), the shared
-// per-host limiter, the crawler's own User-Agent and a per-host cooldown
-// after a 429.
+// the opt-out list and robots.txt Crawl-delay), the shared per-host limiter,
+// the crawler's own User-Agent and a per-host cooldown after a 429.
 type Fetcher struct {
 	doer    HTTPDoer
 	cfg     FetchConfig
@@ -156,35 +157,6 @@ type Fetcher struct {
 
 	mu       sync.Mutex
 	cooldown map[string]time.Time // host -> end of its 429 cooldown
-	// nonPublic: hosts whose robots.txt dial hit the public-address guard.
-	nonPublic map[string]bool
-}
-
-// guardDoer reads robots.txt and remembers the hosts that resolve to a
-// non-public address, so they end as a trap rather than an unreachable
-// robots.txt retried for days.
-type guardDoer struct {
-	next HTTPDoer
-	f    *Fetcher
-}
-
-func (g guardDoer) Do(req *http.Request) (*http.Response, error) {
-	resp, err := g.next.Do(req)
-	if err != nil && errors.Is(err, httpx.ErrNonPublicAddress) {
-		g.f.mu.Lock()
-		if len(g.f.nonPublic) >= maxCooldownHosts {
-			clear(g.f.nonPublic)
-		}
-		g.f.nonPublic[strings.ToLower(req.URL.Host)] = true
-		g.f.mu.Unlock()
-	}
-	return resp, err //nolint:wrapcheck // a transparent doer
-}
-
-func (f *Fetcher) isNonPublic(host string) bool {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.nonPublic[host]
 }
 
 // maxCooldownHosts bounds the cooldown map; expired entries are swept past it.
@@ -204,10 +176,9 @@ func NewFetcher(doer HTTPDoer, limiter *httpx.HostLimiter, cfg FetchConfig) *Fet
 	if robotsDoer == nil {
 		robotsDoer = doer
 	}
-	f := &Fetcher{doer: doer, cfg: cfg, limiter: limiter, now: time.Now,
-		cooldown: map[string]time.Time{}, nonPublic: map[string]bool{}}
-	f.policy = httpx.NewClientFromDoer(guardDoer{next: robotsDoer, f: f}, cfg.UserAgent).
-		RespectRobots(robots.WithTTL(cfg.RobotsTTL))
+	f := &Fetcher{doer: doer, cfg: cfg, limiter: limiter, now: time.Now, cooldown: map[string]time.Time{}}
+	f.policy = httpx.NewClientFromDoer(robotsDoer, cfg.UserAgent).
+		HonourCrawlDelay(robots.WithTTL(cfg.RobotsTTL)).WithOptOuts(cfg.OptOuts)
 	return f
 }
 
@@ -264,19 +235,15 @@ func (f *Fetcher) checkPolicy(ctx context.Context, u *url.URL) error {
 		return nil
 	case ctx.Err() != nil:
 		return ctx.Err()
-	case errors.Is(err, crawlpolicy.ErrTermsForbidden):
-		return &StopError{Kind: StopTerms, Reason: "terms_forbidden", URL: target, Err: err}
-	case errors.Is(err, robots.ErrDisallowed):
-		return &StopError{Kind: StopRobots, Reason: "disallowed", URL: target, Err: err}
+	case errors.Is(err, crawlpolicy.ErrOptedOut):
+		return &StopError{Kind: StopOptedOut, Reason: "opted_out", URL: target, Err: err}
 	case errors.Is(err, crawlpolicy.ErrRateLimited):
 		wait := f.rateLimited(target, host, 0)
 		return &StopError{Kind: StopRateLimited, Reason: "robots_429", URL: target, RetryAfter: wait, Err: err}
-	case f.isNonPublic(host):
-		return &StopError{Kind: StopTrap, Reason: TrapNonPublic, URL: target, Err: httpx.ErrNonPublicAddress}
 	default:
-		// robots.txt could not be read: crawl nothing from the host for now
-		// (RFC 9309 2.3.1.4), retried with backoff.
-		return &StopError{Kind: StopUnreachable, Reason: "robots_unreachable", URL: target, Err: err}
+		// The opt-out list could not be read: fetch nothing for now,
+		// retried with backoff.
+		return &StopError{Kind: StopUnreachable, Reason: "opt_out_list_unavailable", URL: target, Err: err}
 	}
 }
 
@@ -305,7 +272,7 @@ func metaRefreshTarget(body []byte) string {
 }
 
 // Fetch GETs rawURL and follows its redirects (Location and immediate meta
-// refresh) one hop at a time. Each hop is checked against robots.txt,
+// refresh) one hop at a time. Each hop is checked against the opt-out list,
 // waits its turn on the host limiter and is refused if it loops, exceeds
 // the hop cap, chains too many shorteners, wanders into a parameter space
 // or leaves http(s). A response that is not a redirect ends the fetch,

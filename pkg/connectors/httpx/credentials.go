@@ -149,10 +149,8 @@ func usajobsSearchEndpoint(rawURL string) bool {
 
 // usajobsAuthorized reports whether a request is an authorised USAJOBS
 // Search API call: the Search endpoint, with the configured key in its
-// (resolved) Authorization-Key header. Only such a request is exempt from
-// robots.txt (data.usajobs.gov answers "Disallow: /" to every agent; the
-// key-gated API is OPM's documented interface for job boards, by the
-// owner's decision) and identifies with the registered contact email.
+// (resolved) Authorization-Key header. Only such a request identifies with
+// the registered contact email, as USAJOBS requires.
 func (c *Client) usajobsAuthorized(rawURL string, headers map[string]string) bool {
 	key := c.secrets[SecretUSAJobsAPIKey]
 	if key == "" || c.usajobsContact == "" || !usajobsSearchEndpoint(rawURL) {

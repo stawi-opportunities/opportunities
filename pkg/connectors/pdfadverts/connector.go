@@ -36,7 +36,6 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/pdftext"
-	"github.com/stawi-opportunities/opportunities/pkg/robots"
 	"github.com/stawi-opportunities/opportunities/pkg/telemetry"
 )
 
@@ -52,7 +51,7 @@ const (
 	DocMalformed   = "malformed"
 	DocNotPDF      = "not_pdf"
 	DocFetchFailed = "fetch_failed"
-	DocClosed      = "closed" // robots.txt or terms refused it
+	DocClosed      = "closed" // the opt-out list refused it
 	DocNoPosts     = "no_posts"
 	// DocIndexEmpty counts a pass whose index yielded no document: the
 	// publisher has nothing up, or a hop (a link pattern, a scope tied to
@@ -94,7 +93,8 @@ func WithProfiles(p Profiles) Option { return func(c *Connector) { c.profiles = 
 func WithClock(now func() time.Time) Option { return func(c *Connector) { c.now = now } }
 
 // New returns the connector. client must be the crawler's shared client
-// (honest User-Agent, robots.txt and the terms deny list on every fetch).
+// (honest User-Agent, the opt-out list and robots.txt Crawl-delay on every
+// fetch).
 // The bundled profiles are validated here: a broken profile fails startup.
 func New(client Fetcher, opts ...Option) (*Connector, error) {
 	c := &Connector{client: client, extract: pdftext.Extract, now: time.Now}
@@ -252,8 +252,8 @@ func (it *iter) discover(ctx context.Context) ([]string, error) {
 				}
 				// The index itself, or any page when the host is closed to
 				// us or rate-limiting: the pass cannot go on. (The crawl
-				// handler turns a robots.txt or terms refusal into a
-				// waiting source and a 429 into a back-off.)
+				// handler turns an opt-out refusal into a waiting
+				// source and a 429 into a back-off.)
 				if i == 0 || closed(err) || errors.Is(err, crawlpolicy.ErrRateLimited) {
 					return nil, fmt.Errorf("pdf_adverts %s: %w", pg, err)
 				}
@@ -342,7 +342,7 @@ func matchForm(u string) string {
 }
 
 func closed(err error) bool {
-	return errors.Is(err, robots.ErrDisallowed) || errors.Is(err, robots.ErrUnreachable) || errors.Is(err, crawlpolicy.ErrTermsForbidden)
+	return errors.Is(err, crawlpolicy.ErrOptedOut)
 }
 
 // readDocument fetches, extracts and parses one document into it.jobs. It

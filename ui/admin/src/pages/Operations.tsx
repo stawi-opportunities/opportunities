@@ -522,10 +522,14 @@ function ExpiryBreaker() {
 // ── Closed sources ─────────────────────────────────────────────────────
 
 const CLOSED_REASONS: Record<string, { label: string; help: string }> = {
-  robots_disallowed: { label: "robots.txt disallows", help: "The site's robots.txt now forbids crawling its listing pages." },
-  authorization_pending: {
-    label: "authorization pending",
-    help: "The site's terms require permission to reuse its listings, and that permission has not been granted.",
+  opted_out: { label: "opted out", help: "The site asked us to stop crawling it; it is on the opt-out list." },
+  robots_disallowed: {
+    label: "robots.txt (old rule)",
+    help: "Closed under the robots.txt rule that no longer applies (2026-12-09). Its next crawl clears this; release only if the site also asked us to stop.",
+  },
+  terms_forbidden: {
+    label: "site terms (old rule)",
+    help: "Closed under the site-terms rule that no longer applies (2026-12-09). Its next crawl clears this; release only if the site also asked us to stop.",
   },
 };
 
@@ -566,8 +570,8 @@ function ClosedSources() {
   return (
     <Card title="Closed sources" padding={false}>
       <p className="px-4 pt-1 text-sm text-secondary">
-        Sources that robots.txt or their terms closed to the crawler for longer than the closed-source grace. Their listings can no longer
-        be checked, so they stay public until you release them here; release takes them down.
+        Sources the opt-out list closed to the crawler for longer than the closed-source grace. Their listings can no longer be
+        checked, so they stay public until you release them here; release takes them down.
       </p>
       {refusal && (
         <p className="callout-warn mx-4 mt-2" role="alert" data-testid="closed-refusal">

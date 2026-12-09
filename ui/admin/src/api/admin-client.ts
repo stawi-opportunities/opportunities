@@ -190,9 +190,6 @@ export type DiscoveryEvidence = {
   countries?: Record<string, number>;
   sample_titles?: string[];
   sample_urls?: string[];
-  robots_allowed: boolean;
-  terms_url?: string;
-  terms_verdict?: string;
   discovered_at: string;
 };
 
@@ -236,7 +233,8 @@ export type VerificationReport = {
   kinds_known?: boolean;
   reachable?: boolean;
   reachable_status?: number;
-  robots_allowed?: boolean;
+  /** The site is not on the crawl opt-out list. */
+  opt_out_clear?: boolean;
   sample_extracted?: boolean;
   sample_verify_pass?: boolean;
   sample_reasons?: string[];
@@ -1094,7 +1092,6 @@ export type DryRunReport = {
   verdict: DryRunVerdict;
   refused?: string;
   detail?: string;
-  robots: Array<{ url: string; allowed: boolean; error?: string }>;
   pages: Array<{ index: number; status?: number; items: number; error?: string }>;
   found: number;
   accepted: number;
@@ -1265,13 +1262,13 @@ export const releaseExpiry = (sourceID: string, reason: string) =>
   );
 
 /**
- * A source robots.txt or its terms closed to the crawler past the
+ * A source the crawl opt-out list closed to the crawler past the
  * closed-source grace (expiry.closed_grace). Its listings stay public until
  * an operator releases the park.
  */
 export type ClosedPark = {
   source_id: string;
-  /** Why the source is closed, e.g. robots_disallowed or authorization_pending. */
+  /** Why the source is closed, e.g. opted_out. */
   waiting_state: string;
   waiting_since: string;
   active: number;
@@ -1496,5 +1493,49 @@ export function payerReasonLabel(reason: string): string {
       return "Payer name shared with other profiles";
     default:
       return reason.replace(/_/g, " ");
+  }
+}
+
+// ── Crawl opt-out list ─────────────────────────────────────────────────
+
+/** How an opt-out names a site (crawlpolicy.OptOutKind). */
+export type OptOutKind = "domain" | "brand" | "url_prefix";
+
+/** One site that asked us to stop crawling it (optout.Entry). */
+export type OptOut = {
+  id: string;
+  kind: OptOutKind;
+  value: string;
+  reason: string;
+  requested_at: string;
+  added_by: string;
+  created_at: string;
+};
+
+export const listOptOuts = () => adminGet<{ items: OptOut[]; kinds: OptOutKind[] }>(`/admin/opt-outs`);
+
+/**
+ * Adds a site to the opt-out list. The reason (who asked, and how) is
+ * required: it is stored on the entry and in the audit log. Every source on
+ * the site is stopped at once.
+ */
+export const addOptOut = (o: { kind: OptOutKind; value: string; requested_at?: string }, reason: string) =>
+  adminSend<{ entry: OptOut; stopped_sources: string[] }>(`/admin/opt-outs`, "POST", o, { reason });
+
+/** Takes a site off the list; its stopped sources stay stopped. */
+export const removeOptOut = (id: string, reason?: string) =>
+  adminSend<{ ok: boolean; id: string }>(`/admin/opt-outs/${encodeURIComponent(id)}`, "DELETE", undefined, { reason });
+
+/** An opt-out kind as an operator reads it. */
+export function optOutKindLabel(kind: string): string {
+  switch (kind) {
+    case "domain":
+      return "Domain (and subdomains)";
+    case "brand":
+      return "Brand (every country domain)";
+    case "url_prefix":
+      return "URL prefix (one site on a shared host)";
+    default:
+      return kind;
   }
 }

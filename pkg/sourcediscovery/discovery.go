@@ -2,8 +2,8 @@
 // them for operator review: tenants of multi-tenant ATS platforms whose jobs
 // are in Africa (Common Crawl URL index, then a sample of each board's jobs)
 // and African employer career sites whose job pages carry schema.org
-// JobPosting JSON-LD. Every proposal is checked against robots.txt (our user
-// agent) and the terms deny list, and is inserted PAUSED with
+// JobPosting JSON-LD. Every proposal is checked against the crawl opt-out
+// list (robots.txt and site terms do not gate it), and is inserted PAUSED with
 // discovery_review=pending: nothing it finds is crawled until an operator
 // approves it in the admin crawl screens.
 package sourcediscovery
@@ -24,8 +24,8 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/market"
 )
 
-// Fetcher reads public URLs. *httpx.Client satisfies it (robots.txt, the
-// terms deny list and retries included); NewHTTPFetcher adapts a plain
+// Fetcher reads public URLs. *httpx.Client satisfies it (the opt-out list,
+// robots.txt Crawl-delay and retries included); NewHTTPFetcher adapts a plain
 // client for the Common Crawl index, which paces and retries itself.
 type Fetcher interface {
 	Get(ctx context.Context, url string, headers map[string]string) ([]byte, int, error)

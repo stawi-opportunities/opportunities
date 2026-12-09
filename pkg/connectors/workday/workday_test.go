@@ -19,7 +19,6 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/httpx"
 	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
-	"github.com/stawi-opportunities/opportunities/pkg/robots"
 )
 
 func TestParseBoard(t *testing.T) {
@@ -311,39 +310,42 @@ func TestLaterClosedPageTruncatesThePass(t *testing.T) {
 type denyAll struct{}
 
 func (denyAll) Do(req *http.Request) (*http.Response, error) {
-	return nil, fmt.Errorf("%s: %w", req.URL, robots.ErrDisallowed)
+	return nil, fmt.Errorf("%s: %w", req.URL, crawlpolicy.ErrOptedOut)
 }
 
-// robots.txt refusing every posting detail closes the board to the
-// crawler: the pass ends in the robots_disallowed wait, as the sitemap
-// connector's does, not as an empty healthy pass. One refused posting
-// among others is only skipped.
-func TestEveryDetailDisallowedIsAWait(t *testing.T) {
-	const jobs = "/wday/cxs/absa/ABSAcareersite/job/"
+// The opt-out list refusing every posting detail closes the board to the
+// crawler: the pass ends in the opted_out wait, as the sitemap connector's
+// does, not as an empty healthy pass. One refused posting among others is
+// only skipped. robots.txt disallowing the postings changes nothing.
+func TestEveryDetailOptedOutIsAWait(t *testing.T) {
+	const jobs = "https://absa.wd3.myworkdayjobs.com/wday/cxs/absa/ABSAcareersite/job"
 	for _, tc := range []struct {
 		name    string
 		total   int
-		robots  string
+		optOut  string
 		wantErr bool
 		kept    int
 	}{
-		{"every posting, one page", 3, "User-agent: *\nDisallow: " + jobs, true, 0},
-		{"every posting, two pages", 25, "User-agent: *\nDisallow: " + jobs, true, 0},
-		{"one posting", 3, "User-agent: *\nDisallow: " + jobs + "Johannesburg/Role_R-1$", false, 2},
+		{"every posting, one page", 3, jobs, true, 0},
+		{"every posting, two pages", 25, jobs, true, 0},
+		{"one posting", 3, jobs + "/Johannesburg/Role_R-1", false, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFake(t, tc.total)
-			f.robots = tc.robots
-			c := New(httpx.NewClientFromDoer(f, "opportunities-bot/2.0").RespectRobots())
+			f.robots = "User-agent: *\nDisallow: /"
+			optOuts := crawlpolicy.StaticOptOuts(crawlpolicy.NewOptOutList([]crawlpolicy.OptOutRule{
+				{Kind: crawlpolicy.OptOutURLPrefix, Value: tc.optOut},
+			}))
+			c := New(httpx.NewClientFromDoer(f, "opportunities-bot/2.0").HonourCrawlDelay().WithOptOuts(optOuts))
 			it := c.Crawl(context.Background(), absa)
 			got := drain(context.Background(), it, 10)
 			assert.Len(t, got, tc.kept)
 			f.mu.Lock()
 			gets := len(f.gets)
 			f.mu.Unlock()
-			assert.Equal(t, tc.kept, gets, "no detail is fetched past robots.txt")
+			assert.Equal(t, tc.kept, gets, "no opted-out detail is fetched")
 			if tc.wantErr {
-				require.ErrorIs(t, it.Err(), robots.ErrDisallowed)
+				require.ErrorIs(t, it.Err(), crawlpolicy.ErrOptedOut)
 				return
 			}
 			require.NoError(t, it.Err())

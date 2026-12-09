@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/stawi-opportunities/opportunities/pkg/connectors"
+	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
 )
@@ -20,20 +21,13 @@ type HTTPDoer interface {
 	Do(req *http.Request) (*http.Response, error)
 }
 
-// RobotsChecker decides whether the crawler is allowed to fetch a URL.
-// Implementations may consult robots.txt, an in-memory allowlist, or a
-// canned policy used in tests.
-type RobotsChecker interface {
-	Allowed(ctx context.Context, rawURL, userAgent string) (bool, error)
-}
-
 // Verifier composes the source-level fitness checks. Construct with
 // NewVerifier and call Run for each source under review.
 type Verifier struct {
 	httpClient    HTTPDoer
 	connectors    *connectors.Registry
 	registry      *opportunity.Registry
-	robots        RobotsChecker
+	optOuts       crawlpolicy.OptOuts
 	userAgent     string
 	probeTimeout  time.Duration
 	sampleTimeout time.Duration
@@ -41,30 +35,31 @@ type Verifier struct {
 
 // Config bundles the dependencies the verifier needs.
 type Config struct {
-	HTTP          HTTPDoer
-	Connectors    *connectors.Registry
-	Registry      *opportunity.Registry
-	Robots        RobotsChecker
+	HTTP       HTTPDoer
+	Connectors *connectors.Registry
+	Registry   *opportunity.Registry
+	// OptOuts is the owner-managed opt-out list; nil checks nothing.
+	OptOuts       crawlpolicy.OptOuts
 	UserAgent     string
 	ProbeTimeout  time.Duration
 	SampleTimeout time.Duration
 }
 
 // NewVerifier returns a configured Verifier. HTTP, Connectors, and
-// Registry are required; Robots may be nil (treated as "allow all"); the
+// Registry are required; OptOuts may be nil (nothing is opted out); the
 // timeouts default to 10s and 60s respectively.
 func NewVerifier(cfg Config) *Verifier {
 	v := &Verifier{
 		httpClient:    cfg.HTTP,
 		connectors:    cfg.Connectors,
 		registry:      cfg.Registry,
-		robots:        cfg.Robots,
+		optOuts:       cfg.OptOuts,
 		userAgent:     cfg.UserAgent,
 		probeTimeout:  cfg.ProbeTimeout,
 		sampleTimeout: cfg.SampleTimeout,
 	}
 	if v.userAgent == "" {
-		v.userAgent = "stawi-source-verifier/1.0"
+		v.userAgent = "opportunities-bot/2.0 (+https://stawicv.com)"
 	}
 	if v.probeTimeout <= 0 {
 		v.probeTimeout = 10 * time.Second
@@ -110,11 +105,16 @@ func (v *Verifier) Run(ctx context.Context, src *domain.Source) *domain.Verifica
 		return rep
 	}
 
-	// 4. Reachability.
-	v.checkReachable(ctx, src.BaseURL, rep)
+	// 4. The opt-out list (a site that asked us to stop). robots.txt and the
+	// site's terms do not gate crawling.
+	v.checkOptOut(ctx, src.BaseURL, rep)
+	if !rep.OptOutClear {
+		v.finalize(rep)
+		return rep
+	}
 
-	// 5. robots.txt.
-	v.checkRobots(ctx, src.BaseURL, rep)
+	// 5. Reachability.
+	v.checkReachable(ctx, src.BaseURL, rep)
 
 	// 6. Sample extraction (best-effort).
 	v.checkSample(ctx, src, rep)
@@ -178,25 +178,16 @@ func (v *Verifier) probe(ctx context.Context, method, rawURL string) (int, error
 	return resp.StatusCode, nil
 }
 
-func (v *Verifier) checkRobots(ctx context.Context, rawURL string, rep *domain.VerificationReport) {
-	if v.robots == nil {
-		// No robots checker configured — treat as allowed. Operators can
-		// still inspect the report and reject manually.
-		rep.RobotsAllowed = true
-		return
-	}
-	allowed, err := v.robots.Allowed(ctx, rawURL, v.userAgent)
-	if err != nil {
-		// An unreadable robots.txt is not a permission: the crawler would
-		// refuse the host too (pkg/robots), so the source is not approved
-		// until robots.txt can be read. Re-run verification later.
-		rep.Errors = append(rep.Errors, fmt.Sprintf("robots check: %v", err))
-		rep.RobotsAllowed = false
-		return
-	}
-	rep.RobotsAllowed = allowed
-	if !allowed {
-		rep.Errors = append(rep.Errors, "robots.txt disallows crawling")
+func (v *Verifier) checkOptOut(ctx context.Context, rawURL string, rep *domain.VerificationReport) {
+	err := crawlpolicy.CheckOptOut(ctx, v.optOuts, rawURL)
+	switch {
+	case err == nil:
+		rep.OptOutClear = true
+	case errors.Is(err, crawlpolicy.ErrOptedOut):
+		rep.Errors = append(rep.Errors, fmt.Sprintf("the site is on the opt-out list: %v", err))
+	default:
+		// The list could not be read: not approved until it can be.
+		rep.Errors = append(rep.Errors, fmt.Sprintf("opt-out check: %v", err))
 	}
 }
 
@@ -270,7 +261,7 @@ func (v *Verifier) finalize(rep *domain.VerificationReport) {
 	// best-effort — they raise the OverallPass bar but do not block it
 	// when the LLM is unavailable. Operators can decide via AutoApprove
 	// whether to wait on a sample.
-	hardChecks := rep.URLValid && rep.BlocklistClean && rep.KindsKnown && rep.Reachable && rep.RobotsAllowed
+	hardChecks := rep.URLValid && rep.BlocklistClean && rep.KindsKnown && rep.Reachable && rep.OptOutClear
 	rep.OverallPass = hardChecks
 }
 

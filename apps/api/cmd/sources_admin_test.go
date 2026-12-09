@@ -17,6 +17,7 @@ import (
 	"github.com/lib/pq"
 	"github.com/stretchr/testify/require"
 
+	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/freshness"
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
@@ -269,7 +270,7 @@ func (f *fakeDispatcher) Verify(_ context.Context, id string) (*domain.Source, *
 			BlocklistClean: true,
 			KindsKnown:     true,
 			Reachable:      true,
-			RobotsAllowed:  true,
+			OptOutClear:    true,
 			OverallPass:    true,
 		}
 	}
@@ -417,7 +418,7 @@ func TestSourcesAdmin_CreateRejectsBlockedURL(t *testing.T) {
 	_, _, _, mux := adminTestHarness(t)
 	body := map[string]any{
 		"type":     "generic_html",
-		"base_url": "https://linkedin.com/jobs",
+		"base_url": "https://www.google.com/about/careers",
 	}
 	raw, _ := json.Marshal(body)
 	req := httptest.NewRequest("POST", "/admin/sources", bytes.NewReader(raw))
@@ -426,6 +427,28 @@ func TestSourcesAdmin_CreateRejectsBlockedURL(t *testing.T) {
 	mux.ServeHTTP(rr, req)
 	if rr.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400, got %d", rr.Code)
+	}
+}
+
+// A site on the crawl opt-out list cannot be added as a source; a board
+// whose terms once kept it out can.
+func TestSourcesAdmin_CreateRejectsOptedOutSite(t *testing.T) {
+	a, _, _, mux := adminTestHarness(t)
+	a.optOuts = crawlpolicy.StaticOptOuts(crawlpolicy.NewOptOutList([]crawlpolicy.OptOutRule{
+		{Kind: crawlpolicy.OptOutBrand, Value: "jobberman"},
+	}))
+	for base, want := range map[string]int{
+		"https://www.jobberman.com.gh":     http.StatusBadRequest,
+		"https://www.brightermonday.co.ke": http.StatusCreated,
+	} {
+		raw, _ := json.Marshal(map[string]any{"type": "generic_html", "base_url": base, "kinds": []string{"job"}})
+		req := httptest.NewRequest("POST", "/admin/sources", bytes.NewReader(raw))
+		setAdminAuth(req)
+		rr := httptest.NewRecorder()
+		mux.ServeHTTP(rr, req)
+		if rr.Code != want {
+			t.Fatalf("%s: got %d, want %d (%s)", base, rr.Code, want, rr.Body.String())
+		}
 	}
 }
 

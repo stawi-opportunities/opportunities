@@ -62,7 +62,7 @@ func TestDetailOutcomeDecidesCompleteness(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := serveOddDetail(t, tc.status, tc.body)
-			c := New(httpx.NewClient(5*time.Second, "opportunities-bot/2.0").RespectRobots())
+			c := New(httpx.NewClient(5*time.Second, "opportunities-bot/2.0").HonourCrawlDelay())
 			ctx := context.Background()
 			it := c.Crawl(ctx, plain(srv.URL)).(*iterator)
 			var n int
@@ -86,7 +86,7 @@ func TestDetailOutcomeDecidesCompleteness(t *testing.T) {
 // pass is not marked truncated by it, and the batch is read again later.
 func TestDetailRateLimitEndsTheSlice(t *testing.T) {
 	srv := serveOddDetail(t, http.StatusTooManyRequests, "")
-	c := New(httpx.NewClient(5*time.Second, "opportunities-bot/2.0").RespectRobots())
+	c := New(httpx.NewClient(5*time.Second, "opportunities-bot/2.0").HonourCrawlDelay())
 	ctx := context.Background()
 	it := c.Crawl(ctx, plain(srv.URL)).(*iterator)
 	for it.Next(ctx) {

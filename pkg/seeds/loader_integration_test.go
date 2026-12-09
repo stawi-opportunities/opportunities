@@ -196,14 +196,15 @@ func (s *SeedLoadSuite) TestRecipeWithoutHistoryIsKept() {
 	s.Equal("https://remoteok.com/custom", active.List.Endpoint)
 }
 
-// A terms-forbidden board inserts paused even when its seed says active.
-func (s *SeedLoadSuite) TestTermsForbiddenBoardInsertsPaused() {
+// Terms no longer gate crawling: a board whose terms once kept it out
+// inserts with the status its seed gives, like any other.
+func (s *SeedLoadSuite) TestFormerTermsBoardKeepsItsSeedStatus() {
 	dir := s.writeSeeds(`[
 	{"source_type":"generic_html","base_url":"https://www.jobberman.com.gh","country":"GH","priority":"hot","status":"active"},
-	{"source_type":"generic_html","base_url":"https://www.myjobmag.com","country":"NG","priority":"hot","status":"active"}
+	{"source_type":"generic_html","base_url":"https://www.brightermonday.co.ke","country":"KE","priority":"hot","status":"paused"}
 ]`)
 	_, err := seeds.LoadAndInsert(s.ctx, dir, s.sources, nil)
 	s.Require().NoError(err)
-	s.Equal(domain.SourcePaused, s.source("https://www.jobberman.com.gh").Status)
-	s.Equal(domain.SourceActive, s.source("https://www.myjobmag.com").Status)
+	s.Equal(domain.SourceActive, s.source("https://www.jobberman.com.gh").Status)
+	s.Equal(domain.SourcePaused, s.source("https://www.brightermonday.co.ke").Status)
 }

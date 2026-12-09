@@ -4,12 +4,12 @@ import { StatusBadge } from "@/components/ui";
 /** Error codes that need an operator to understand why a source is idle. */
 export const ERROR_EXPLANATIONS: Record<string, { label: string; text: string }> = {
   authorization_pending: {
-    label: "Awaiting permission",
-    text: "The board's terms forbid crawling without permission. It is not crawled until access is granted.",
+    label: "Awaiting API access",
+    text: "The provider has not approved our API key or app name yet (or none is configured). It is not crawled until access is granted.",
   },
-  robots_disallowed: {
-    label: "Blocked by robots.txt",
-    text: "The site's robots.txt disallows the listing page, so nothing is fetched. Change the listing path or drop the source.",
+  opted_out: {
+    label: "Opted out",
+    text: "The site asked us to stop crawling it and is on the opt-out list (Opt-outs page). Nothing is fetched from it.",
   },
 };
 

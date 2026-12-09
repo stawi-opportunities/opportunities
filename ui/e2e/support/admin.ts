@@ -78,7 +78,7 @@ type ClosedPark = { source_id: string; waiting_state: string; waiting_since: str
 
 function closedParks(): ClosedPark[] {
   return [
-    { source_id: 'src_closed_board', waiting_state: 'robots_disallowed', waiting_since: '2026-11-10T08:00:00Z', active: 140, would_hide: 132, parked_at: '2026-11-24T08:00:00Z' },
+    { source_id: 'src_closed_board', waiting_state: 'opted_out', waiting_since: '2026-11-10T08:00:00Z', active: 140, would_hide: 132, parked_at: '2026-11-24T08:00:00Z' },
     { source_id: 'src_closed_busy', waiting_state: 'authorization_pending', waiting_since: '2026-11-12T08:00:00Z', active: 60, would_hide: 60, parked_at: '2026-11-26T08:00:00Z' },
     { source_id: 'src_closed_huge', waiting_state: 'terms_withdrawn', waiting_since: '2026-11-01T08:00:00Z', active: 15000, would_hide: 14200, parked_at: '2026-11-15T08:00:00Z' },
   ];
@@ -86,7 +86,6 @@ function closedParks(): ClosedPark[] {
 
 export const DRY_RUN_REPORT = {
   mode: 'recipe', verdict: 'ok',
-  robots: [{ url: 'https://careers.example.org/jobs', allowed: true }],
   pages: [{ index: 0, status: 200, items: 12 }, { index: 1, status: 200, items: 9 }],
   found: 21, accepted: 18, rejected: 3, reject_reasons: { missing_apply_url: 2, expired: 1 },
   completeness: { title: 1, employer: 0.94, apply_url: 1, country: 0.5, location: 0.72, posted_at: 0.33, deadline: 0.1, description: 1 },
@@ -141,6 +140,7 @@ export async function mockAdminApi(page: Page): Promise<AdminMock> {
     sources: new Map<string, Record<string, unknown>>(),
     closedParks: closedParks(),
     opportunities: opportunities(),
+    optOuts: [] as Array<Record<string, unknown>>,
   };
   const mock: AdminMock = {
     calls: [],
@@ -188,6 +188,28 @@ export async function mockAdminApi(page: Page): Promise<AdminMock> {
     if (method !== 'GET') mock.calls.push({ method, path, query: url.searchParams, body, headers: req.headers() });
 
     if (path === '/admin/ops/overview') return json(200, OVERVIEW);
+
+    // ── Crawl opt-out list ──
+    if (path === '/admin/opt-outs' && method === 'GET') return json(200, { items: state.optOuts, kinds: ['domain', 'brand', 'url_prefix'] });
+    if (path === '/admin/opt-outs' && method === 'POST') {
+      const reason = String(body?.reason ?? '').trim();
+      if (!reason) return err(400, 'invalid_opt_out', 'optout: a reason is required (who asked, and how)');
+      const entry = {
+        id: `oo${state.optOuts.length + 1}`, kind: body.kind, value: String(body.value).trim().toLowerCase(), reason,
+        requested_at: `${body.requested_at ?? '2026-12-09'}T00:00:00Z`, added_by: 'prof_e2e_recruiter', created_at: '2026-12-09T09:00:00Z',
+      };
+      state.optOuts.push(entry);
+      audit('opt_out.add', 'opt_out', entry.id, null, entry, reason);
+      return json(201, { entry, stopped_sources: ['src_jobberman_ng'] });
+    }
+    const oo = /^\/admin\/opt-outs\/([^/]+)$/.exec(path);
+    if (oo && method === 'DELETE') {
+      const i = state.optOuts.findIndex((o) => o.id === oo[1]);
+      if (i < 0) return err(404, 'not_found', 'optout: entry not found');
+      const [gone] = state.optOuts.splice(i, 1);
+      audit('opt_out.remove', 'opt_out', oo[1], gone, null, url.searchParams.get('reason') ?? '');
+      return json(200, { ok: true, id: oo[1] });
+    }
 
     // ── Settings ──
     if (path === '/admin/settings' && method === 'GET') return json(200, { settings: state.settings, refresh_interval: '30s' });
@@ -345,7 +367,7 @@ export async function mockAdminApi(page: Page): Promise<AdminMock> {
       if (!action && method === 'GET') return json(200, src);
       if (action === 'verify' && method === 'POST') {
         src.status = 'verified';
-        return json(200, { overall_pass: true, reachable: true, robots_allowed: true, sample_extracted: true });
+        return json(200, { overall_pass: true, reachable: true, opt_out_clear: true, sample_extracted: true });
       }
       if (action === 'approve' && method === 'POST') {
         if (src.status !== 'verified') return err(409, 'invalid_transition', `source must be in "verified" to approve (current: "${src.status}")`);

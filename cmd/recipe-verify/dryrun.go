@@ -18,7 +18,6 @@ import (
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
 	"github.com/stawi-opportunities/opportunities/pkg/recipe"
-	"github.com/stawi-opportunities/opportunities/pkg/sourceverify"
 )
 
 // listEndpoint is the first URL the recipe's list rule requests, resolved
@@ -44,28 +43,6 @@ func firstTenant(rec *recipe.Recipe) string {
 		return rec.List.Tenants[0]
 	}
 	return ""
-}
-
-// checkRobots exits non-zero when robots.txt forbids any of urls for the
-// crawler's User-Agent.
-func checkRobots(ctx context.Context, rc *sourceverify.RobotsHTTPChecker, ua string, urls []string) {
-	denied := 0
-	for _, u := range urls {
-		ok, err := rc.Allowed(ctx, u, ua)
-		switch {
-		case err != nil:
-			fmt.Printf("WARN %s: %v\n", u, err)
-		case ok:
-			fmt.Printf("OK   %s\n", u)
-		default:
-			fmt.Printf("DENY %s\n", u)
-			denied++
-		}
-	}
-	if denied > 0 {
-		fmt.Println("\nVERDICT: NOT VERIFIED — robots.txt disallows the crawler")
-		os.Exit(1)
-	}
 }
 
 // dryCrawl runs the recipe for a bounded number of pages through the
@@ -238,21 +215,21 @@ func writeJSONL(path string, rows []sampleRow) error {
 }
 
 // runEngine dry-crawls a source with one of the crawler's connector engines
-// (as production builds them: robots enforced on every fetch, paced per
-// host, identifying honestly) and reports like the recipe dry crawl. It
+// (as production builds them: paced per host and by robots.txt
+// Crawl-delay, identifying honestly) and reports like the recipe dry crawl. It
 // returns the process exit code.
 func runEngine(ctx context.Context, src *domain.Source, reg *opportunity.Registry, ua string, d dryCrawl) int {
 	// Public-only, as the crawler: sitemap <loc>s and ATS links are
 	// third-party URLs (SSRF guard).
 	client := httpx.NewClientFromDoer(httpx.NewPublicClient(30*time.Second), ua).
-		WithReliefWebAppName(os.Getenv("RELIEFWEB_APPNAME")).RespectRobots()
+		WithReliefWebAppName(os.Getenv("RELIEFWEB_APPNAME")).HonourCrawlDelay()
 	limiter := httpx.NewHostLimiter(time.Second)
 	conn, ok := service.BuildRegistry(ctx, client, nil, limiter).Get(src.Type)
 	if !ok {
 		fmt.Printf("FAIL: no connector for engine %q\n", src.Type)
 		return 2
 	}
-	fmt.Printf("── dry crawl: %s engine, %d pages (robots enforced per fetch) ──\n", src.Type, d.pages)
+	fmt.Printf("── dry crawl: %s engine, %d pages (host-paced) ──\n", src.Type, d.pages)
 	it := conn.Crawl(ctx, *src)
 	var (
 		rows     []sampleRow

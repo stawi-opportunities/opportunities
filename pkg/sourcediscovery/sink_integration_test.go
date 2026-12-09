@@ -40,8 +40,8 @@ func TestRepoSinkProposesPausedSourcesWithTheirRecipe(t *testing.T) {
 	require.NoError(t, err)
 	c := Candidate{
 		Method: MethodATS, Platform: "workable", Tenant: "acme-farms", FoundVia: "commoncrawl:CC-MAIN-2026-47",
-		Proposal: prop, RobotsAllowed: true, TermsVerdict: TermsNotFound,
-		Sample: Summarize([]Job{{Title: "Farm hand", Country: "KE", URL: "https://apply.workable.com/j/1"}, {Title: "Cook", Country: "UG"}}),
+		Proposal: prop,
+		Sample:   Summarize([]Job{{Title: "Farm hand", Country: "KE", URL: "https://apply.workable.com/j/1"}, {Title: "Cook", Country: "UG"}}),
 	}
 	ok, err := sink.Propose(ctx, c)
 	require.NoError(t, err)

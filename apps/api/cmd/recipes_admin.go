@@ -112,9 +112,9 @@ func (a *recipesAdmin) loadSource(w http.ResponseWriter, r *http.Request) *domai
 // loadFetchableSource is loadSource for handlers that fetch the live site
 // (recipe test, source test, recipe generation): a paused, disabled or
 // rejected source is refused with 409 unless the request says ?force=true,
-// so an operator's pause (or a board paused because its terms forbid
-// crawling) is not undone by a test. Terms-forbidden boards are refused by
-// the HTTP client whatever force says.
+// so an operator's pause (or a source stopped because its site opted out)
+// is not undone by a test. Sites on the opt-out list are refused by the HTTP
+// client whatever force says.
 func (a *recipesAdmin) loadFetchableSource(w http.ResponseWriter, r *http.Request) *domain.Source {
 	src := a.loadSource(w, r)
 	if src == nil {

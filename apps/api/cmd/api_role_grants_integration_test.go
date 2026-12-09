@@ -80,9 +80,9 @@ func TestAdminStoreCallsRunAsTheAPIRole(t *testing.T) {
 			SeenAt: now.Add(-seen), Attributes: map[string]any{}})
 		require.NoError(t, cerr)
 	}
-	require.NoError(t, owner.Exec(`UPDATE sources SET waiting_state = 'robots_disallowed', waiting_since = ? WHERE id = 'closed'`, now.Add(-20*day)).Error)
+	require.NoError(t, owner.Exec(`UPDATE sources SET waiting_state = 'opted_out', waiting_since = ? WHERE id = 'closed'`, now.Add(-20*day)).Error)
 	require.NoError(t, owner.Exec(`INSERT INTO crawl_runs (id, source_id, status, started_at, jobs_found, completed_at, truncated)
-		VALUES (?, 'closed', 'completed', ?, 0, ?, 'robots_disallowed')`, xid.New().String(), now.Add(-6*time.Hour), now.Add(-5*time.Hour)).Error)
+		VALUES (?, 'closed', 'completed', ?, 0, ?, 'opted_out')`, xid.New().String(), now.Add(-6*time.Hour), now.Add(-5*time.Hour)).Error)
 	policy := jobqueue.ExpiryPolicy{ClosedGrace: 14 * day}
 	_, err = seed.ExpireStale(ctx, policy, now)
 	require.NoError(t, err)

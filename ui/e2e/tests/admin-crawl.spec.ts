@@ -319,7 +319,7 @@ test('operations: closed sources list, and release takes them down only behind a
   const closed = page.getByRole('region', { name: 'Closed sources' });
   const row = (id: string) => closed.getByRole('row').filter({ has: page.getByRole('link', { name: id }) });
 
-  await expect(row('src_closed_board')).toContainText('robots.txt disallows');
+  await expect(row('src_closed_board')).toContainText('opted out');
   await expect(row('src_closed_board')).toContainText('132 of 140 active');
   await expect(row('src_closed_busy')).toContainText('authorization pending');
   await expect(row('src_closed_huge')).toContainText('terms withdrawn');
@@ -348,14 +348,43 @@ test('operations: closed sources list, and release takes them down only behind a
 
   // Confirming sends confirm and the reason in the body, toasts the count and refreshes.
   await row('src_closed_board').getByRole('button', { name: 'Release' }).click();
-  await dialog.getByLabel(/^Reason/).fill('robots.txt closed for good');
+  await dialog.getByLabel(/^Reason/).fill('the site asked us to stop');
   await dialog.getByRole('button', { name: 'Take them down' }).click();
   await expect(page.getByText('132 listings of src_closed_board taken down')).toBeVisible();
   await expect(row('src_closed_board')).toHaveCount(0);
   expect(releases().map((c) => [c.path, c.body])).toEqual([
     ['/admin/ops/expiry/closed/src_closed_busy/release', { confirm: true, reason: '' }],
     ['/admin/ops/expiry/closed/src_closed_huge/release', { confirm: true, reason: '' }],
-    ['/admin/ops/expiry/closed/src_closed_board/release', { confirm: true, reason: 'robots.txt closed for good' }],
+    ['/admin/ops/expiry/closed/src_closed_board/release', { confirm: true, reason: 'the site asked us to stop' }],
   ]);
   await noSideScroll(page);
+});
+
+test('opt-outs: a site that asked us to stop is added with who asked, stopping its sources, and can be removed', async ({ page }) => {
+  const mock = await signInAdmin(page);
+  await page.goto('/admin/opt-outs');
+  await expect(page.getByRole('heading', { level: 1, name: 'Opt-outs' })).toBeVisible();
+  await expect(page.getByText('No site has asked us to stop.')).toBeVisible();
+
+  const add = page.getByRole('button', { name: 'Add and stop its sources' });
+  await page.getByLabel('Match').selectOption('brand');
+  await page.getByLabel('Site').fill('Jobberman');
+  await expect(add).toBeDisabled();
+  await page.getByLabel('Who asked, and how').fill("Email from Jobberman's legal team");
+  await page.getByLabel(/^Asked on/).fill('2026-12-08');
+  await add.click();
+  await expect(page.getByText('Added. 1 source stopped.')).toBeVisible();
+  const posted = mock.calls.find((c) => c.method === 'POST' && c.path === '/admin/opt-outs');
+  expect(posted?.body).toEqual({ kind: 'brand', value: 'Jobberman', requested_at: '2026-12-08', reason: "Email from Jobberman's legal team" });
+
+  const table = page.getByRole('region', { name: 'Opt-out list' });
+  await expect(table.getByRole('row').filter({ hasText: 'jobberman' })).toContainText('2026-12-08');
+  await noSideScroll(page);
+
+  await table.getByRole('button', { name: 'Remove' }).click();
+  await page.getByRole('dialog').getByLabel(/^Reason/).fill('Jobberman allowed us again');
+  await page.getByRole('dialog').getByRole('button', { name: 'Remove' }).click();
+  await expect(page.getByText('No site has asked us to stop.')).toBeVisible();
+  const removed = mock.calls.find((c) => c.method === 'DELETE' && c.path === '/admin/opt-outs/oo1');
+  expect(removed?.query.get('reason')).toBe('Jobberman allowed us again');
 });

@@ -15,9 +15,10 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/repository"
 )
 
-// A verification never un-pauses or re-enables a source, and never
-// touches a board whose terms forbid crawling.
-func TestSaveVerificationReport_KeepsStopsAndSkipsTermsForbiddenBoards(t *testing.T) {
+// A verification never un-pauses or re-enables a source. A board whose terms
+// once kept it out (Jobberman) is verified like any other: its report is
+// stored, and its pause is kept.
+func TestSaveVerificationReport_KeepsStops(t *testing.T) {
 	g, _, ctx := setupCandidateDB(t)
 	repo := repository.NewSourceRepository(func(context.Context, bool) *gorm.DB { return g })
 	mk := func(url string, st domain.SourceStatus) *domain.Source {
@@ -50,7 +51,7 @@ func TestSaveVerificationReport_KeepsStopsAndSkipsTermsForbiddenBoards(t *testin
 	}
 	row, err := repo.GetByID(ctx, jobberman.ID)
 	require.NoError(t, err)
-	require.Nil(t, row.LastVerifiedAt, "a terms-forbidden board is not touched at all")
+	require.NotNil(t, row.LastVerifiedAt, "terms no longer gate crawling: the report is stored")
 }
 
 // A status change by an operator (pause, resume, stop, start) clears the
@@ -65,7 +66,7 @@ func TestStatusTransitionsClearTheWait(t *testing.T) {
 	row, err := repo.GetByTypeAndURL(ctx, domain.SourceGenericHTML, "https://wait.example.com")
 	require.NoError(t, err)
 	since := time.Now().Add(-20 * 24 * time.Hour)
-	wait := func() { require.NoError(t, repo.SetWaiting(ctx, row.ID, &since, "robots_disallowed")) }
+	wait := func() { require.NoError(t, repo.SetWaiting(ctx, row.ID, &since, "opted_out")) }
 	waiting := func() bool {
 		got, err := repo.GetByID(ctx, row.ID)
 		require.NoError(t, err)

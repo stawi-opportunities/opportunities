@@ -33,6 +33,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
 	"github.com/stawi-opportunities/opportunities/pkg/normalize"
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
+	"github.com/stawi-opportunities/opportunities/pkg/optout"
 	"github.com/stawi-opportunities/opportunities/pkg/outbound"
 	"github.com/stawi-opportunities/opportunities/pkg/redact"
 	"github.com/stawi-opportunities/opportunities/pkg/repository"
@@ -109,11 +110,14 @@ func main() {
 	// Public-only: crawl URLs come from scraped/third-party data, so the
 	// client refuses loopback, private and metadata addresses (SSRF).
 	httpDoer := httpx.NewPublicClient(time.Duration(cfg.HTTPTimeoutSec) * time.Second)
-	httpClient := httpx.NewClientFromDoer(httpDoer, cfg.UserAgent)
-	if cfg.RespectRobots {
-		// Every fetch checks the host's robots.txt (cached per host) for
-		// the crawler's User-Agent; a disallowed URL is never requested.
-		httpClient.RespectRobots()
+	// The owner-managed opt-out list: a site that asked us to stop is
+	// never fetched.
+	httpClient := httpx.NewClientFromDoer(httpDoer, cfg.UserAgent).
+		WithOptOuts(optout.NewProvider(optout.NewRepository(dbFn), 0))
+	if cfg.HonourCrawlDelay {
+		// Every host's robots.txt (cached per host) is read for its
+		// Crawl-delay, which spaces the worker's requests to it.
+		httpClient.HonourCrawlDelay()
 	}
 
 	// Geocoder + normalizer.

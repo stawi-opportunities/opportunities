@@ -39,65 +39,62 @@ func (f *fakeSite) fetch(ctx context.Context, _ string) ([]byte, int, error) {
 	return []byte(f.body), f.status, f.err
 }
 
+// robots.txt never refuses a URL: a disallowing file, a missing one and an
+// unreadable one all crawl; only a 429 holds the host back (rate limit),
+// and a readable file's Crawl-delay is the hint.
 func TestCacheStatusPolicy(t *testing.T) {
 	cases := []struct {
 		name        string
 		status      int
 		err         error
-		want        bool
-		unreachable bool
+		wantDelay   time.Duration
 		rateLimited bool
 	}{
-		{"2xx is parsed", 200, nil, false, false, false},
-		{"404 means no rules", 404, nil, true, false, false},
-		{"401 means no rules", 401, nil, true, false, false},
-		{"429 is rate-limited, not unreachable", 429, nil, false, false, true},
-		{"5xx is unreachable", 503, nil, false, true, false},
-		{"network error is unreachable", 0, errors.New("dial tcp: refused"), false, true, false},
+		{"2xx is parsed for its Crawl-delay", 200, nil, 5 * time.Second, false},
+		{"404 means no hints", 404, nil, 0, false},
+		{"401 means no hints", 401, nil, 0, false},
+		{"429 is rate-limited", 429, nil, 0, true},
+		{"5xx means no hints", 503, nil, 0, false},
+		{"network error means no hints", 0, errors.New("dial tcp: refused"), 0, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			site := &fakeSite{body: "User-agent: *\nDisallow: /private\n", status: tc.status, err: tc.err}
+			site := &fakeSite{body: "User-agent: *\nDisallow: /\nCrawl-delay: 5\n", status: tc.status, err: tc.err}
 			c := NewCache(site.fetch, ua)
-			got, err := c.Allowed(context.Background(), "https://example.org/private/1")
-			switch {
-			case tc.unreachable:
-				require.ErrorIs(t, err, ErrUnreachable, "an unreadable robots.txt is a failure, not a disallow")
-				require.NotErrorIs(t, err, crawlpolicy.ErrRateLimited)
-			case tc.rateLimited:
+			got, err := c.CrawlDelay(context.Background(), "https://example.org/private/1")
+			if tc.rateLimited {
 				require.ErrorIs(t, err, crawlpolicy.ErrRateLimited, "a 429 is the host asking us to slow down")
-				require.NotErrorIs(t, err, ErrUnreachable, "and not a failure")
-			default:
-				require.NoError(t, err)
+			} else {
+				require.NoError(t, err, "robots.txt never refuses a URL")
 			}
-			assert.Equal(t, tc.want, got)
+			assert.Equal(t, tc.wantDelay, got)
 		})
 	}
 }
 
 func TestCacheFetchesOncePerHostUntilExpiry(t *testing.T) {
 	now := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
-	site := &fakeSite{body: "User-agent: *\nDisallow: /a\n", status: 200}
+	site := &fakeSite{body: "User-agent: *\nCrawl-delay: 1\n", status: 200}
 	c := NewCache(site.fetch, ua, WithTTL(time.Hour), WithClock(func() time.Time { return now }))
 	ctx := context.Background()
 
 	for _, u := range []string{"https://example.org/a", "https://example.org/b", "https://EXAMPLE.org/c"} {
-		_, err := c.Allowed(ctx, u)
+		_, err := c.CrawlDelay(ctx, u)
 		require.NoError(t, err)
 	}
 	assert.EqualValues(t, 1, site.calls.Load(), "one fetch per host")
 
-	_, err := c.Allowed(ctx, "https://other.example.org/a")
+	_, err := c.CrawlDelay(ctx, "https://other.example.org/a")
 	require.NoError(t, err)
 	assert.EqualValues(t, 2, site.calls.Load(), "hosts are cached separately")
 
 	now = now.Add(2 * time.Hour)
 	site.mu.Lock()
-	site.body = "User-agent: *\nDisallow: /b\n"
+	site.body = "User-agent: *\nCrawl-delay: 7\n"
 	site.mu.Unlock()
-	ok, err := c.Allowed(ctx, "https://example.org/a")
+	d, err := c.CrawlDelay(ctx, "https://example.org/a")
 	require.NoError(t, err)
-	assert.True(t, ok, "expired rules are refetched")
+	assert.Equal(t, 7*time.Second, d, "expired rules are refetched")
 	assert.EqualValues(t, 3, site.calls.Load())
 }
 
@@ -106,30 +103,30 @@ func TestCacheUnreachableIsRetriedSooner(t *testing.T) {
 	site := &fakeSite{status: 503}
 	c := NewCache(site.fetch, ua, WithUnreachableTTL(10*time.Minute), WithClock(func() time.Time { return now }))
 	ctx := context.Background()
-	ok, err := c.Allowed(ctx, "https://example.org/jobs")
-	require.ErrorIs(t, err, ErrUnreachable)
-	assert.False(t, ok)
+	d, err := c.CrawlDelay(ctx, "https://example.org/jobs")
+	require.NoError(t, err, "an unreadable robots.txt does not close the host")
+	assert.Zero(t, d)
 
 	site.mu.Lock()
-	site.status, site.body = 200, "User-agent: *\nAllow: /\n"
+	site.status, site.body = 200, "User-agent: *\nCrawl-delay: 3\n"
 	site.mu.Unlock()
 	now = now.Add(11 * time.Minute)
-	ok, err = c.Allowed(ctx, "https://example.org/jobs")
+	d, err = c.CrawlDelay(ctx, "https://example.org/jobs")
 	require.NoError(t, err)
-	assert.True(t, ok)
+	assert.Equal(t, 3*time.Second, d)
 }
 
 func TestCacheSharesOneFetchAcrossConcurrentCallers(t *testing.T) {
-	site := &fakeSite{body: "User-agent: *\nDisallow:\n", status: 200, gate: make(chan struct{})}
+	site := &fakeSite{body: "User-agent: *\nCrawl-delay: 2\n", status: 200, gate: make(chan struct{})}
 	c := NewCache(site.fetch, ua)
 	var wg sync.WaitGroup
 	for range 8 {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			ok, err := c.Allowed(context.Background(), "https://example.org/x")
+			d, err := c.CrawlDelay(context.Background(), "https://example.org/x")
 			assert.NoError(t, err)
-			assert.True(t, ok)
+			assert.Equal(t, 2*time.Second, d)
 		}()
 	}
 	time.Sleep(50 * time.Millisecond)
@@ -139,26 +136,26 @@ func TestCacheSharesOneFetchAcrossConcurrentCallers(t *testing.T) {
 }
 
 func TestCacheDoesNotCacheACancelledFetch(t *testing.T) {
-	site := &fakeSite{body: "User-agent: *\nAllow: /\n", status: 200, gate: make(chan struct{})}
+	site := &fakeSite{body: "User-agent: *\nCrawl-delay: 2\n", status: 200, gate: make(chan struct{})}
 	c := NewCache(site.fetch, ua)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, err := c.Allowed(ctx, "https://example.org/x")
+	_, err := c.CrawlDelay(ctx, "https://example.org/x")
 	require.ErrorIs(t, err, context.Canceled)
 
 	close(site.gate)
-	ok, err := c.Allowed(context.Background(), "https://example.org/x")
+	d, err := c.CrawlDelay(context.Background(), "https://example.org/x")
 	require.NoError(t, err)
-	assert.True(t, ok)
+	assert.Equal(t, 2*time.Second, d)
 	assert.EqualValues(t, 2, site.calls.Load())
 }
 
-func TestCacheAlwaysAllowsRobotsTxt(t *testing.T) {
-	site := &fakeSite{status: 503}
+func TestCacheDoesNotPaceRobotsTxt(t *testing.T) {
+	site := &fakeSite{status: 429}
 	c := NewCache(site.fetch, ua)
-	ok, err := c.Allowed(context.Background(), "https://example.org/robots.txt")
+	d, err := c.CrawlDelay(context.Background(), "https://example.org/robots.txt")
 	require.NoError(t, err)
-	assert.True(t, ok)
+	assert.Zero(t, d)
 	assert.EqualValues(t, 0, site.calls.Load())
 }
 
@@ -171,7 +168,7 @@ func TestCacheEvictsBeyondMaxHosts(t *testing.T) {
 	ctx := context.Background()
 	for i := range 5 {
 		now = now.Add(time.Minute)
-		_, err := c.Allowed(ctx, "https://h"+string(rune('a'+i))+".example.org/")
+		_, err := c.CrawlDelay(ctx, "https://h"+string(rune('a'+i))+".example.org/")
 		require.NoError(t, err)
 	}
 	c.mu.Lock()

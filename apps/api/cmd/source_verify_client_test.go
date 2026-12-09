@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/httpx"
-	"github.com/stawi-opportunities/opportunities/pkg/sourceverify"
 )
 
 // The admin source verifier must not reach internal addresses: a source
@@ -42,9 +41,10 @@ func TestSourceVerifyClient_RefusesNonPublicTargets(t *testing.T) {
 		}
 	}
 
-	// The robots probe the verifier runs goes through the same client.
-	robots := sourceverify.NewRobotsHTTPChecker(client)
-	_, _ = robots.Allowed(context.Background(), internal.URL+"/jobs", "test-agent")
+	// The crawler-identity client the dry runs use (and its robots.txt
+	// Crawl-delay read) goes through the same guarded client.
+	c := httpx.NewClientFromDoer(client, "test-agent").HonourCrawlDelay()
+	_, _ = c.Verify(context.Background(), internal.URL+"/jobs")
 	if hits != 0 {
 		t.Fatalf("the internal server was reached %d times", hits)
 	}

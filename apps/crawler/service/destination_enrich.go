@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/httpx"
+	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/destination"
 )
 
@@ -30,19 +31,21 @@ type DestinationEnrichDeps struct {
 	LLMMaxPerTick int
 	Policy        destination.Policy
 	Runner        destination.RunnerConfig
+	// OptOuts is the owner-managed opt-out list (nil checks nothing).
+	OptOuts crawlpolicy.OptOuts
 }
 
 // NewDestinationRunner builds the enrichment loop. Every hop is a request of
 // a public-address-only client that never follows redirects itself, so the
-// fetcher applies the crawl policy (terms deny list, robots.txt and its
-// Crawl-delay, 429 cooldown) on the shared host limiter and detects traps at
-// each hop. robots.txt is read by the public client, which follows its
-// redirects and refuses terms-forbidden ones.
+// fetcher applies the crawl policy (the opt-out list, robots.txt Crawl-delay,
+// 429 cooldown) on the shared host limiter and detects traps (challenges,
+// captchas, logins) at each hop. robots.txt is read by the public client,
+// which follows its redirects.
 func NewDestinationRunner(deps DestinationEnrichDeps) (*destination.Runner, *destination.Store) {
 	client := httpx.NewPublicNoRedirectClient(deps.HopTimeout)
 	fetcher := destination.NewFetcher(client, deps.HostLimiter, destination.FetchConfig{
 		UserAgent: deps.UserAgent, MaxHops: deps.MaxHops, MaxShorteners: deps.MaxShorteners, HostInterval: deps.HostInterval,
-		RobotsDoer: httpx.NewPublicClient(deps.HopTimeout),
+		RobotsDoer: httpx.NewPublicClient(deps.HopTimeout), OptOuts: deps.OptOuts,
 	})
 	enricher := destination.NewEnricher(fetcher, deps.LLM, deps.LLMContext, destination.EnricherConfig{LLMMaxPerTick: deps.LLMMaxPerTick})
 	store := destination.NewStore(deps.DB, deps.Policy)
