@@ -41,14 +41,14 @@ func MeDeleteAccountHandler(svc AccountService) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
 		profileID := httpmw.ProfileIDFromContext(ctx)
-		// The UI may send an optional reason; it is not stored.
+		// Any request body is ignored (nothing about the delete is stored).
 		_, _ = io.Copy(io.Discard, io.LimitReader(r.Body, 8*1024))
 
 		out, err := svc.Delete(ctx, profileID)
 		switch {
 		case errors.Is(err, account.ErrPlanRenews):
 			httpmw.ProblemJSON(w, http.StatusConflict, "plan_renews",
-				"Your plan still renews every month. Cancel it in Settings, Plan first, then delete your account.")
+				"Your plan still renews every month. Cancel it in Settings, Subscription first, then delete your account.")
 			return
 		case errors.Is(err, account.ErrPaymentPending):
 			httpmw.ProblemJSON(w, http.StatusConflict, "payment_pending",
