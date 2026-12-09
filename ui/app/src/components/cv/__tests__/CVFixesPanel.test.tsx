@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import type { CVFixes } from '@/api/cvFixes';
 
 const fetchCVFixes = vi.fn();
@@ -79,7 +79,7 @@ describe('CVFixesPanel', () => {
     const locked = within(panel).getByTestId('cv-fixes-locked');
     expect(locked.textContent).toContain('2 more fixes for your CV');
     expect(locked.textContent).toContain(
-      'Subscribe to see all 3, with the reason for each and wording you can use.'
+      'Subscribe to see all 3, with the reason for each and what to change.'
     );
     const link = within(locked).getByRole('link', { name: 'See plans' });
     expect(link.getAttribute('href')).toBe('/pricing/');
@@ -94,7 +94,7 @@ describe('CVFixesPanel', () => {
     const locked = await screen.findByTestId('cv-fixes-locked');
     expect(locked.textContent).toContain('1 more fix for your CV');
     expect(locked.textContent).toContain(
-      'Subscribe to see both, with the reason for each and wording you can use.'
+      'Subscribe to see both, with the reason for each and what to change.'
     );
   });
 
@@ -109,6 +109,60 @@ describe('CVFixesPanel', () => {
     const { container } = render(<CVFixesPanel />);
     await waitFor(() => expect(fetchCVFixes).toHaveBeenCalled());
     expect(container.innerHTML).toBe('');
+  });
+
+  describe('while the latest CV is still being checked', () => {
+    beforeEach(() => vi.useFakeTimers({ shouldAdvanceTime: true }));
+    afterEach(() => vi.useRealTimers());
+
+    const pending: CVFixes = {
+      present: false,
+      pending: true,
+      paid: true,
+      cv_version: 0,
+      total: 0,
+      locked_count: 0,
+      fixes: [],
+    };
+
+    it('asks again until the fixes arrive, then shows them', async () => {
+      fetchCVFixes
+        .mockResolvedValueOnce(pending)
+        .mockResolvedValueOnce(pending)
+        .mockResolvedValue(paid);
+      render(<CVFixesPanel />);
+      await waitFor(() => expect(fetchCVFixes).toHaveBeenCalledTimes(1));
+      expect(screen.queryByTestId('cv-fixes')).toBeNull();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_000);
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_000);
+      });
+      expect(await screen.findByTestId('cv-fixes')).toBeTruthy();
+      expect(fetchCVFixes).toHaveBeenCalledTimes(3);
+    });
+
+    it('gives up after a few tries and stays absent', async () => {
+      fetchCVFixes.mockResolvedValue(pending);
+      render(<CVFixesPanel />);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10 * 60_000);
+      });
+      const calls = fetchCVFixes.mock.calls.length;
+      expect(calls).toBeGreaterThan(2);
+      expect(calls).toBeLessThanOrEqual(13);
+      expect(screen.queryByTestId('cv-fixes')).toBeNull();
+    });
+  });
+
+  it('names each fix by its number and title', async () => {
+    fetchCVFixes.mockResolvedValue(paid);
+    render(<CVFixesPanel />);
+    const panel = await screen.findByTestId('cv-fixes');
+    expect(
+      within(panel).getByRole('listitem', { name: 'Fix 1 Add a 2-line summary at the top' })
+    ).toBeTruthy();
   });
 
   it('loads the fixes again when the CV changes', async () => {

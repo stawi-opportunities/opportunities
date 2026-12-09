@@ -23,6 +23,12 @@ type Store interface {
 	Latest(ctx context.Context, candidateID string) (*candidatestore.CVFixesRecord, error)
 }
 
+// Uploads reports the seeker's latest CV upload
+// (candidatestore.CVJobRepository).
+type Uploads interface {
+	LatestReported(ctx context.Context, candidateID string) (*candidatestore.CVStructureJobRecord, error)
+}
+
 // TierResolver says whether the subject has an active plan. A nil
 // *freetier.Gate satisfies it and fails closed (not paid).
 type TierResolver interface {
@@ -33,13 +39,19 @@ type TierResolver interface {
 type Service struct {
 	Store Store
 	Tier  TierResolver
+	// Uploads, when set, ties the fixes to the latest upload: fixes worked
+	// out for an older CV are never shown as advice for a newer one.
+	Uploads Uploads
 }
 
 // View is what one seeker may see.
 type View struct {
-	// Present is false when no fixes were worked out for the seeker's CV
-	// (no CV, or it is still being read).
-	Present   bool
+	// Present is false when no fixes were worked out for the seeker's
+	// current CV (no CV, it is still being read, or it could not be read).
+	Present bool
+	// Pending is true while the latest upload's fixes are still being
+	// worked out; the client may ask again shortly.
+	Pending   bool
 	Paid      bool
 	CVVersion int
 	// Total counts every fix, shown or locked.
@@ -67,7 +79,12 @@ func (s *Service) For(ctx context.Context, profileID string) (View, error) {
 		return View{}, fmt.Errorf("cvfixes: %w", err)
 	}
 	v := View{Paid: paid, Fixes: []candidatestore.CVFix{}}
-	if rec == nil || len(rec.Fixes) == 0 {
+	current, pending, err := s.forLatestUpload(ctx, profileID, rec)
+	if err != nil {
+		return View{}, err
+	}
+	v.Pending = pending
+	if !current || len(rec.Fixes) == 0 {
 		return v, nil
 	}
 	v.Present = true
@@ -79,4 +96,35 @@ func (s *Service) For(ctx context.Context, profileID string) (View, error) {
 	}
 	v.LockedCount = v.Total - len(v.Fixes)
 	return v, nil
+}
+
+// forLatestUpload reports whether rec belongs to the seeker's latest CV
+// upload and, when it does not, whether that upload's fixes may still
+// come. Without upload tracking (or for a CV uploaded before it) the
+// stored fixes are taken as current.
+func (s *Service) forLatestUpload(ctx context.Context, profileID string, rec *candidatestore.CVFixesRecord) (current, pending bool, err error) {
+	if s.Uploads == nil {
+		return rec != nil, false, nil
+	}
+	job, err := s.Uploads.LatestReported(ctx, profileID)
+	if errors.Is(err, candidatestore.ErrCVStructureJobNotFound) {
+		return rec != nil, false, nil
+	}
+	if err != nil {
+		return false, false, fmt.Errorf("cvfixes: latest upload: %w", err)
+	}
+	if job.CVVersion == 0 {
+		// The upload's version was never recorded: nothing to compare.
+		return rec != nil, false, nil
+	}
+	if rec != nil && rec.CVVersion == job.CVVersion {
+		return true, false, nil
+	}
+	if rec != nil && rec.CVVersion > job.CVVersion {
+		// The fixes claim a newer CV than the latest upload: not trusted.
+		return false, false, nil
+	}
+	// The latest upload has no fixes yet. They follow its reading, unless
+	// the reading failed (then none come).
+	return false, job.Status != candidatestore.CVStructureFailed, nil
 }

@@ -50,8 +50,8 @@ func (h *CVFixesStoreHandler) Validate(_ context.Context, payload any) error {
 }
 
 // Execute saves the event's fixes. A store failure is returned so the
-// queue redelivers; an event without a candidate can never be stored and
-// is acknowledged.
+// queue redelivers; an undecodable event or one without a candidate can
+// never be stored and is acknowledged.
 func (h *CVFixesStoreHandler) Execute(ctx context.Context, payload any) error {
 	raw, ok := payload.(*json.RawMessage)
 	if !ok || raw == nil {
@@ -59,7 +59,9 @@ func (h *CVFixesStoreHandler) Execute(ctx context.Context, payload any) error {
 	}
 	var env eventsv1.Envelope[eventsv1.CVImprovedV1]
 	if err := json.Unmarshal(*raw, &env); err != nil {
-		return fmt.Errorf("cv-fixes: decode: %w", err)
+		// Redelivery cannot fix a malformed message.
+		util.Log(ctx).WithError(err).Warn("cv-fixes: undecodable event; dropped")
+		return nil
 	}
 	in := env.Payload
 	log := util.Log(ctx).WithField("candidate_id", in.CandidateID).WithField("cv_version", in.CVVersion)

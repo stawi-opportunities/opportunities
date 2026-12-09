@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react';
 import { fetchCVFixes, type CVFix, type CVFixes } from '@/api/cvFixes';
 
+const PENDING_TRIES = 12;
+const PENDING_EVERY_MS = 10_000;
+
 const IMPACT: Record<string, { label: string; className: string }> = {
   high: { label: 'Do this first', className: 'bg-brand-soft text-brand-ink' },
   medium: { label: 'Worth doing', className: 'bg-warning-soft text-warning-ink' },
@@ -18,11 +21,22 @@ export function CVFixesPanel({ refreshKey }: { refreshKey?: unknown }) {
 
   useEffect(() => {
     let live = true;
-    void fetchCVFixes().then((d) => {
-      if (live) setData(d);
-    });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // The fixes follow the CV's reading by a little while: ask again while
+    // the server says they are on the way, a few times, then stop.
+    const load = (attempt: number) => {
+      void fetchCVFixes().then((d) => {
+        if (!live) return;
+        setData(d);
+        if (d?.pending && attempt < PENDING_TRIES) {
+          timer = setTimeout(() => load(attempt + 1), PENDING_EVERY_MS);
+        }
+      });
+    };
+    load(0);
     return () => {
       live = false;
+      if (timer) clearTimeout(timer);
     };
   }, [refreshKey]);
 
@@ -62,7 +76,7 @@ export function CVFixesPanel({ refreshKey }: { refreshKey?: unknown }) {
             </p>
             <p className="mt-0.5 text-sm text-secondary">
               Subscribe to see {data.total === 2 ? 'both' : `all ${data.total}`}, with the reason
-              for each and wording you can use.
+              for each and what to change.
             </p>
           </div>
           <a
@@ -80,9 +94,14 @@ export function CVFixesPanel({ refreshKey }: { refreshKey?: unknown }) {
 function FixItem({ fix, n }: { fix: CVFix; n: number }) {
   const impact = IMPACT[fix.impact ?? ''];
   const titleId = `cv-fix-${n}`;
+  const numberId = `cv-fix-${n}-n`;
   return (
-    <li aria-label={`Fix ${n}: ${fix.title}`} className="rounded-lg border border-muted px-4 py-3">
+    <li
+      aria-labelledby={`${numberId} ${titleId}`}
+      className="rounded-lg border border-muted px-4 py-3"
+    >
       <div className="flex items-start gap-3">
+        <span id={numberId} className="sr-only">{`Fix ${n}`}</span>
         <span
           aria-hidden="true"
           className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-inverse text-xs font-bold text-inverse-on"
@@ -104,7 +123,7 @@ function FixItem({ fix, n }: { fix: CVFix; n: number }) {
           {fix.suggestions && fix.suggestions.length > 0 && (
             <div className="mt-2">
               <p className="text-xs font-medium text-secondary">Words to add</p>
-              <ul className="mt-1 flex flex-wrap gap-1.5" aria-label="Words to add">
+              <ul className="mt-1 flex flex-wrap gap-1.5">
                 {fix.suggestions.map((s) => (
                   <li
                     key={s}

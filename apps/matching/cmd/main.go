@@ -455,8 +455,10 @@ func main() {
 			ScorerModelVersion:    "cv-scorer-v1",
 		})
 		improveH := eventv1.NewCVImproveHandler(eventv1.CVImproveDeps{
-			Svc:          svc,
-			Fixes:        eventv1.ScorerFixes{Scorer: cvScorer},
+			Svc: svc,
+			// No embedder: cv-extract already scored role fit; the fixes stay
+			// deterministic and cost no second pair of embedding calls.
+			Fixes:        eventv1.ScorerFixes{Scorer: cv.NewScorer(nil)},
 			ModelVersion: cfg.InferenceModel,
 		})
 		embedH := eventv1.NewCVEmbedHandler(eventv1.CVEmbedDeps{
@@ -509,8 +511,7 @@ func main() {
 	// and the queue redelivers them forever; ack them explicitly.
 	// cv-improved is consumed: its fixes back GET /me/cv/fixes.
 	cvFixesRepo := candidatestore.NewCVFixesRepository(dbFn)
-	svc.Init(ctx, frame.WithRegisterEvents(
-		append(eventv1.DomainEventSinks(), eventv1.NewCVFixesStoreHandler(cvFixesRepo))...))
+	svc.Init(ctx, frame.WithRegisterEvents(eventv1.DomainEventHandlers(cvFixesRepo)...))
 
 	// --- Debouncer (shared by Phase-2 and Phase-4 paths) ---
 	// Constructed here so both the candidate-change consumers (Phase 2) and
@@ -796,7 +797,7 @@ func main() {
 	mux.Handle("PUT /me/cv", authMW(httpv1.MeCVHandler(uploadDeps)))
 	mux.Handle("GET /me/cv", authMW(httpv1.MeCVGetHandler(uploadDeps)))
 	// The seeker's latest CV fixes; the free plan sees the first in full.
-	mux.Handle("GET /me/cv/fixes", authMW(httpv1.MeCVFixesHandler(&cvfixes.Service{Store: cvFixesRepo, Tier: freeGate})))
+	mux.Handle("GET /me/cv/fixes", authMW(httpv1.MeCVFixesHandler(&cvfixes.Service{Store: cvFixesRepo, Tier: freeGate, Uploads: cvJobs})))
 	mux.Handle("POST /candidates/preferences", authMW(httpv1.PreferencesHandler(svc, sqlDB)))
 	mux.Handle("GET /candidates/match", authMW(httpv1.MatchHandler(httpv1.MatchDeps{
 		Svc:             svc,

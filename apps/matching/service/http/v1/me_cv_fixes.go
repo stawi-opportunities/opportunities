@@ -15,6 +15,7 @@ import (
 // cvFixesResponse is the GET /me/cv/fixes body.
 type cvFixesResponse struct {
 	Present     bool                   `json:"present"`
+	Pending     bool                   `json:"pending"`
 	Paid        bool                   `json:"paid"`
 	CVVersion   int                    `json:"cv_version"`
 	Total       int                    `json:"total"`
@@ -48,6 +49,7 @@ func MeCVFixesHandler(svc *cvfixes.Service) http.HandlerFunc {
 		w.Header().Set("Cache-Control", "private, no-store")
 		_ = json.NewEncoder(w).Encode(cvFixesResponse{
 			Present:     v.Present,
+			Pending:     v.Pending,
 			Paid:        v.Paid,
 			CVVersion:   v.CVVersion,
 			Total:       v.Total,

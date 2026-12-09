@@ -88,8 +88,10 @@ func TestCVFixesStore_Failures(t *testing.T) {
 		})
 	}
 
+	store := &fakeFixesStore{}
 	bad := json.RawMessage(`{not json`)
-	require.Error(t, NewCVFixesStoreHandler(&fakeFixesStore{}).Execute(context.Background(), &bad))
+	require.NoError(t, NewCVFixesStoreHandler(store).Execute(context.Background(), &bad), "a malformed event is acked, not redelivered forever")
+	require.Empty(t, store.saved)
 	empty := json.RawMessage(nil)
 	require.Error(t, NewCVFixesStoreHandler(&fakeFixesStore{}).Validate(context.Background(), &empty))
 }

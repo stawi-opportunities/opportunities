@@ -21,6 +21,8 @@ export interface CVFix {
  */
 export interface CVFixes {
   present: boolean;
+  /** The latest CV's fixes are still being worked out: ask again shortly. */
+  pending?: boolean;
   paid: boolean;
   cv_version: number;
   total: number;
@@ -34,6 +36,7 @@ export async function fetchCVFixes(): Promise<CVFixes | null> {
     const body = await authRuntime().fetch<Partial<CVFixes>>('/matching/me/cv/fixes');
     return {
       present: Boolean(body.present),
+      pending: Boolean(body.pending),
       paid: Boolean(body.paid),
       cv_version: body.cv_version ?? 0,
       total: body.total ?? 0,

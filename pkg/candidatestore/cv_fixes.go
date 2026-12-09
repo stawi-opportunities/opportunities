@@ -77,10 +77,13 @@ func (r *cvFixesRepository) Save(ctx context.Context, candidateID string, cvVers
 	}
 	rec.UpdatedAt = time.Now().UTC()
 	res := r.db(ctx, false).WithContext(ctx).Clauses(clause.OnConflict{
-		Columns:   []clause.Column{{Name: "candidate_id"}},
-		DoUpdates: clause.AssignmentColumns([]string{"cv_version", "fix_count", "fixes", "model_version", "updated_at"}),
+		Columns: []clause.Column{{Name: "candidate_id"}},
+		// deleted_at too: a soft-deleted row (account erasure) comes back
+		// live with the new fixes instead of staying hidden.
+		DoUpdates: clause.AssignmentColumns([]string{"cv_version", "fix_count", "fixes", "model_version", "updated_at", "deleted_at"}),
 		Where: clause.Where{Exprs: []clause.Expression{clause.Expr{
-			SQL: "candidate_cv_fixes.cv_version < excluded.cv_version OR " +
+			SQL: "candidate_cv_fixes.deleted_at IS NOT NULL OR " +
+				"candidate_cv_fixes.cv_version < excluded.cv_version OR " +
 				"(candidate_cv_fixes.cv_version = excluded.cv_version AND " +
 				"(excluded.fix_count > 0 OR candidate_cv_fixes.fix_count = 0))",
 		}}},

@@ -65,7 +65,7 @@ for (const scheme of ['light', 'dark'] as const) {
       await expect(panel.getByText('Cook with six years in busy hotel kitchens', { exact: false })).toBeVisible();
       const locked = panel.getByTestId('cv-fixes-locked');
       await expect(locked).toContainText('2 more fixes for your CV');
-      await expect(locked).toContainText('Subscribe to see all 3, with the reason for each and wording you can use.');
+      await expect(locked).toContainText('Subscribe to see all 3, with the reason for each and what to change.');
       await expect(locked.getByRole('link', { name: 'See plans' })).toHaveAttribute('href', '/pricing/');
       // The locked fixes never reach the page.
       await expect(panel.getByText('stock control')).toHaveCount(0);
@@ -77,6 +77,14 @@ for (const scheme of ['light', 'dark'] as const) {
     });
   });
 }
+
+test('fixes still being worked out appear once they are ready', async ({ page }) => {
+  const state = candidateState({ subscription: 'active', plan: 'starter', cvFixes: { ...cvFixes, pendingReads: 1 } });
+  await signIn(page, state, '/dashboard/#cv');
+  await expect(page.locator('#cv-upload')).toBeVisible();
+  await expect(page.getByTestId('cv-fixes')).toHaveCount(0);
+  await expect(page.getByTestId('cv-fixes').getByRole('listitem', { name: /^Fix \d/ })).toHaveCount(3);
+});
 
 test('a seeker without a CV sees no CV fixes', async ({ page }) => {
   const state = candidateState({ subscription: 'none', cvPresent: false, cvFixes });

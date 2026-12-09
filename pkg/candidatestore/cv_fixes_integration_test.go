@@ -131,3 +131,22 @@ func TestCVFixes_RejectsAMissingCandidate(t *testing.T) {
 	_, err := repo.Save(ctx, "", 1, []candidatestore.CVFix{fix("a")}, "")
 	require.Error(t, err)
 }
+
+func TestCVFixes_ASoftDeletedRowComesBackWithNewFixes(t *testing.T) {
+	db, ctx := setupDB(t)
+	g, err := gorm.Open(postgres.New(postgres.Config{Conn: db}), &gorm.Config{})
+	require.NoError(t, err)
+	repo := candidatestore.NewCVFixesRepository(func(context.Context, bool) *gorm.DB { return g })
+	_, err = repo.Save(ctx, "cand-del", 5, []candidatestore.CVFix{fix("old")}, "")
+	require.NoError(t, err)
+	require.NoError(t, g.Where("candidate_id = ?", "cand-del").Delete(&candidatestore.CVFixesRecord{}).Error)
+
+	stored, err := repo.Save(ctx, "cand-del", 1, []candidatestore.CVFix{fix("new")}, "")
+	require.NoError(t, err)
+	require.True(t, stored)
+	got, err := repo.Latest(ctx, "cand-del")
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	require.Equal(t, "new", got.Fixes[0].ID)
+	require.Equal(t, 1, got.CVVersion)
+}

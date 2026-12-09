@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/pitabwire/util"
 	"github.com/stretchr/testify/suite"
@@ -34,6 +35,7 @@ type CVFixesSuite struct {
 	ctx      context.Context
 	db       *sql.DB
 	repo     candidatestore.CVFixesRepository
+	jobs     candidatestore.CVJobRepository
 	consumer *eventv1.CVFixesStoreHandler
 	gate     *freetier.Gate
 }
@@ -46,6 +48,7 @@ func (s *CVFixesSuite) SetupSuite() {
 	g, err := gorm.Open(postgres.New(postgres.Config{Conn: s.db}), &gorm.Config{})
 	s.Require().NoError(err)
 	s.repo = candidatestore.NewCVFixesRepository(func(ctx context.Context, _ bool) *gorm.DB { return g.WithContext(ctx) })
+	s.jobs = candidatestore.NewCVJobRepository(func(ctx context.Context, _ bool) *gorm.DB { return g.WithContext(ctx) })
 	s.consumer = eventv1.NewCVFixesStoreHandler(s.repo)
 	s.gate = &freetier.Gate{Limits: freetier.Default(), Tier: freetier.SQLTier{DB: s.db}, Shortlist: noShortlist{}}
 }
@@ -74,7 +77,7 @@ func (s *CVFixesSuite) get(profileID string, tier cvfixes.TierResolver) (*httpte
 	req := httptest.NewRequest(http.MethodGet, "/me/cv/fixes", nil)
 	req.Header.Set("X-Candidate-ID", profileID)
 	rec := httptest.NewRecorder()
-	h := httpv1.MeCVFixesHandler(&cvfixes.Service{Store: s.repo, Tier: tier})
+	h := httpv1.MeCVFixesHandler(&cvfixes.Service{Store: s.repo, Tier: tier, Uploads: s.jobs})
 	httpmw.NewCandidateAuth(nil)(h).ServeHTTP(rec, req)
 	var body map[string]any
 	if rec.Code == http.StatusOK {
@@ -183,6 +186,67 @@ func (s *CVFixesSuite) TestNilGateFailsClosedToFree() {
 	var nilGate *freetier.Gate
 	_, body := s.get(id, nilGate)
 	s.Equal(false, body["paid"])
+	s.Len(fixesOf(body), 1)
+}
+
+// upload records a CV upload of version as the upload path does, finished
+// with status ("" leaves it being read).
+func (s *CVFixesSuite) upload(profileID string, version int, status string) {
+	id, err := s.jobs.Reserve(s.ctx, profileID, 0, time.Now().Add(-time.Hour))
+	s.Require().NoError(err)
+	s.Require().NoError(s.jobs.SetVersion(s.ctx, id, version))
+	s.Require().NoError(s.jobs.MarkQueued(s.ctx, id))
+	if status != "" {
+		_, err = s.jobs.Finish(s.ctx, id, status, nil, "")
+		s.Require().NoError(err)
+	}
+}
+
+func (s *CVFixesSuite) TestFixesFollowTheLatestUpload() {
+	cases := []struct {
+		name        string
+		fixesFor    int
+		upload      int
+		status      string
+		wantPresent bool
+		wantPending bool
+	}{
+		{name: "fixes for the latest upload are shown", fixesFor: 2, upload: 2, status: candidatestore.CVStructureDone, wantPresent: true},
+		{name: "a newer CV still being read hides the old fixes and is pending", fixesFor: 1, upload: 2, wantPending: true},
+		{name: "a newer CV read but not yet improved is pending", fixesFor: 1, upload: 2, status: candidatestore.CVStructureDone, wantPending: true},
+		{name: "a newer CV that could not be read shows no old fixes", fixesFor: 1, upload: 2, status: candidatestore.CVStructureFailed},
+		{name: "fixes claiming a newer CV than the latest upload are not shown", fixesFor: 3, upload: 1, status: candidatestore.CVStructureDone},
+	}
+	for _, tc := range cases {
+		s.Run(tc.name, func() {
+			id := s.seeker("active")
+			s.improve(id, tc.fixesFor, threeFixes()...)
+			s.upload(id, tc.upload, tc.status)
+
+			rec, body := s.get(id, s.gate)
+
+			s.Equal(http.StatusOK, rec.Code, rec.Body.String())
+			s.Equal(tc.wantPresent, body["present"])
+			s.Equal(tc.wantPending, body["pending"])
+			if !tc.wantPresent {
+				s.Empty(fixesOf(body))
+				s.NotContains(rec.Body.String(), "summary", "old fixes are never sent as advice for another CV")
+			}
+		})
+	}
+}
+
+func (s *CVFixesSuite) TestFirstUploadIsPendingUntilItsFixesArrive() {
+	id := s.seeker("none")
+	s.upload(id, 1, candidatestore.CVStructureDone)
+	_, body := s.get(id, s.gate)
+	s.Equal(false, body["present"])
+	s.Equal(true, body["pending"])
+
+	s.improve(id, 1, threeFixes()...)
+	_, body = s.get(id, s.gate)
+	s.Equal(true, body["present"])
+	s.Equal(false, body["pending"])
 	s.Len(fixesOf(body), 1)
 }
 
