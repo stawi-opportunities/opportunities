@@ -26,8 +26,9 @@ function prefs(over: Partial<NotificationPrefs> = {}): NotificationPrefs {
   };
 }
 
-function renderSettings() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+function renderSettings(
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+) {
   return render(
     <QueryClientProvider client={client}>
       <SettingsNotifications t={(k: StringKey, f?: string) => CATALOG.en[k] ?? f ?? k} />
@@ -110,5 +111,42 @@ describe('SettingsNotifications — messages on your phone', () => {
     await waitFor(() => expect(alerts).toHaveAttribute('aria-checked', 'true'));
     expect(screen.getByRole('switch', { name: 'Job / match summaries' })).toBeInTheDocument();
     expect(screen.getByRole('switch', { name: 'Marketing emails' })).toBeInTheDocument();
+  });
+
+  it('shows the saved choice when the seeker comes back to the tab', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    vi.mocked(api.fetchNotificationPrefs).mockResolvedValue(prefs({ whatsapp: true, sms: true }));
+    vi.mocked(api.updateNotificationPrefs).mockResolvedValue({
+      ok: true,
+      ...prefs({ whatsapp: false, sms: true, channels_chosen: true }),
+    });
+    const first = renderSettings(client);
+    const wa = await screen.findByRole('switch', { name: 'WhatsApp' });
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Save preferences' })).toBeEnabled()
+    );
+    fireEvent.click(wa);
+    fireEvent.click(screen.getByRole('button', { name: 'Save preferences' }));
+    await waitFor(() =>
+      expect(toast).toHaveBeenCalledWith('Notification preferences saved.', 'success')
+    );
+    first.unmount();
+
+    renderSettings(client);
+    const again = await screen.findByRole('switch', { name: 'WhatsApp' });
+    await waitFor(() => expect(again).toHaveAttribute('aria-checked', 'false'));
+    expect(screen.queryByText(/You have not chosen yet/)).not.toBeInTheDocument();
+  });
+
+  it('cannot change or save the phone channels when they failed to load', async () => {
+    vi.mocked(api.fetchNotificationPrefs).mockRejectedValue(new Error('503'));
+    renderSettings();
+
+    const wa = await screen.findByRole('switch', { name: 'WhatsApp' });
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Save preferences' })).toBeDisabled()
+    );
+    expect(wa).toBeDisabled();
+    expect(screen.getByRole('switch', { name: 'SMS (text message)' })).toBeDisabled();
   });
 });

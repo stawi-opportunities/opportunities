@@ -332,3 +332,28 @@ func TestTemplateChannels(t *testing.T) {
 	require.Equal(t, []string{notify.ChannelEmail}, channels(notify.DefaultTemplatePassEnded))
 	require.Nil(t, channels("template.unknown"))
 }
+
+// A template in the catalog with no channel text is not "any channel".
+func TestTemplateChannels_NoTextIsNoChannel(t *testing.T) {
+	channels := notify.TemplateChannels([]notify.Definition{{Name: "t.empty", Data: map[string]string{"subject": "s"}}})
+
+	got := channels("t.empty")
+	require.NotNil(t, got)
+	require.Empty(t, got)
+	require.Equal(t, notify.RouteDecision{Skip: true},
+		notify.DecideRoute(notify.ChannelPrefs{Found: true, Chosen: true, WhatsApp: true, SMS: true}, got))
+}
+
+// In a batch, skipped messages are dropped and the rest are sent.
+func TestMessageChannels_MixedBatch(t *testing.T) {
+	next := &recordingClient{}
+	cli := notify.WithMessageChannels(next,
+		prefsOf(notify.ChannelPrefs{Found: true, Chosen: true}, nil), &fakeProfiles{}, templatesOf(allChannels))
+	reply := &notificationv1.Notification{Type: notify.ChannelWhatsApp, Recipient: &commonv1.ContactLink{ProfileId: "prof_1"}}
+
+	_, err := cli.Send(t.Context(), &notificationv1.SendRequest{Data: []*notificationv1.Notification{profileNotification(), reply}})
+
+	require.NoError(t, err)
+	require.Len(t, next.sent, 1)
+	require.Equal(t, notify.ChannelWhatsApp, next.sent[0].GetType())
+}

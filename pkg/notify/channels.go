@@ -93,12 +93,12 @@ func DecideRoute(p ChannelPrefs, templateChannels []string) RouteDecision {
 }
 
 // TemplateChannels returns which channels each template in defs has text
-// for, in preference order (WhatsApp, SMS, email); nil for a template not in
-// defs.
+// for, in preference order (WhatsApp, SMS, email): empty when it has none,
+// nil for a template not in defs (unknown: any channel).
 func TemplateChannels(defs []Definition) func(template string) []string {
 	byName := make(map[string][]string, len(defs))
 	for _, d := range defs {
-		var chs []string
+		chs := []string{}
 		if d.Data[ChannelWhatsApp] != "" {
 			chs = append(chs, ChannelWhatsApp)
 		}
@@ -201,6 +201,8 @@ func (c *channelClient) route(ctx context.Context, n *notificationv1.Notificatio
 // as service-notification orders contacts; "" when there is none.
 func (c *channelClient) emailContact(ctx context.Context, profileID string) (string, error) {
 	if c.profiles == nil {
+		util.Log(ctx).WithField("profile_id", profileID).
+			Warn("notify: no profile service client; cannot find the email of a seeker who turned phone messages off")
 		return "", nil
 	}
 	resp, err := c.profiles.GetById(ctx, &profilev1.GetByIdRequest{Id: profileID})

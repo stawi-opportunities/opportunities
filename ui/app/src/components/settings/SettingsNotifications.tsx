@@ -1,5 +1,5 @@
 import { useState, useCallback, useEffect } from 'react';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   fetchNotificationPrefs,
   updateNotificationPrefs,
@@ -16,6 +16,7 @@ const DIGEST_VALUES: DigestCadence[] = ['twice_daily', 'daily', 'weekly', 'off']
 
 export function SettingsNotifications({ t }: { t: (k: StringKey, fallback?: string) => string }) {
   const { push } = useToast();
+  const queryClient = useQueryClient();
 
   const [digest, setDigest] = useState<DigestCadence>('weekly');
   const [matchAlerts, setMatchAlerts] = useState(false);
@@ -51,7 +52,19 @@ export function SettingsNotifications({ t }: { t: (k: StringKey, fallback?: stri
 
   const mutation = useMutation({
     mutationFn: (prefs: NotificationPrefs) => updateNotificationPrefs(prefs),
-    onSuccess: () => push(t('settings.notificationsSaved'), 'success'),
+    onSuccess: (saved, sent) => {
+      // The server's answer is the truth (it reports the channel choice
+      // even when this save did not send one); keep the cache in step so
+      // coming back to the tab shows it.
+      const fields: Partial<NotificationPrefs> & { ok?: boolean } = { ...saved };
+      delete fields.ok;
+      const next: NotificationPrefs = { ...sent, ...fields };
+      queryClient.setQueryData(['me', 'notifications'], next);
+      if (typeof next.whatsapp === 'boolean') setWhatsapp(next.whatsapp);
+      if (typeof next.sms === 'boolean') setSms(next.sms);
+      if (typeof next.channels_chosen === 'boolean') setChannelsChosen(next.channels_chosen);
+      push(t('settings.notificationsSaved'), 'success');
+    },
     onError: () => push(t('settings.notificationsFailed'), 'error'),
   });
 
@@ -133,27 +146,32 @@ export function SettingsNotifications({ t }: { t: (k: StringKey, fallback?: stri
             hint={t('settings.whatsappHint')}
             checked={whatsapp}
             onChange={chooseWhatsapp}
+            disabled={!loaded}
           />
           <SwitchRow
             label={t('settings.sms')}
             hint={t('settings.smsHint')}
             checked={sms}
             onChange={chooseSms}
+            disabled={!loaded}
           />
-          {!channelsChosen ? (
+          {!channelsChosen && (
             <p className="text-xs text-secondary">{t('settings.phoneNotChosen')}</p>
-          ) : !whatsapp && !sms ? (
-            <p role="status" className="rounded-md bg-surface-muted px-3 py-2 text-xs text-main">
-              {t('settings.phoneEmailOnly')}
-            </p>
-          ) : null}
+          )}
+          <div role="status">
+            {channelsChosen && !whatsapp && !sms && (
+              <p className="rounded-md bg-surface-muted px-3 py-2 text-xs text-main">
+                {t('settings.phoneEmailOnly')}
+              </p>
+            )}
+          </div>
         </fieldset>
 
         <div className="pt-2">
           <button
             type="button"
             onClick={handleSave}
-            disabled={mutation.isPending || prefsQuery.isLoading}
+            disabled={mutation.isPending || !loaded}
             className="min-h-[44px] rounded-md bg-brand px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-brand-deep disabled:opacity-50"
           >
             {mutation.isPending ? t('common.loading') : t('settings.saveNotifications')}

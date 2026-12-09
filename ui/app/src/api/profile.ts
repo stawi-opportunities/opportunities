@@ -299,7 +299,9 @@ export async function fetchNotificationPrefs(): Promise<NotificationPrefs> {
 /**
  * PUT notifications — digest schedule (gateway /matching/… first).
  */
-export async function updateNotificationPrefs(prefs: NotificationPrefs): Promise<{ ok: boolean }> {
+export async function updateNotificationPrefs(
+  prefs: NotificationPrefs
+): Promise<{ ok: boolean } & Partial<NotificationPrefs>> {
   let lastErr: unknown;
   for (const path of NOTIFICATION_PATHS) {
     try {
