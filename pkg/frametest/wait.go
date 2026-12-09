@@ -28,9 +28,13 @@ const frameInternalEventsQueue = "frame.events.internal_._queue"
 // so polling it provides the missing synchronization.
 //
 // If topic is not registered as a queue publisher, WaitPublisherReady
-// falls back to waiting for the Frame-internal events queue publisher
-// (the transport used by EventsManager.Emit). This covers tests that
-// emit via EventsManager without registering an explicit queue publisher.
+// falls back to waiting for the Frame-internal events queue (the
+// transport used by EventsManager.Emit): both its publisher and its
+// subscriber. Run opens publishers before subscribers, and a mem://
+// topic drops a message published before any subscription exists, so
+// the publisher alone does not make an Emit deliverable. This covers
+// tests that emit via EventsManager without registering an explicit
+// queue publisher.
 //
 // Call this in tests that:
 //
@@ -48,16 +52,25 @@ func WaitPublisherReady(t *testing.T, svc *frame.Service, topic string, timeout 
 		if err == nil && pub != nil && pub.Initiated() {
 			return
 		}
-		// Fall back: if the requested topic is not a registered queue
-		// publisher, wait for the internal events queue publisher instead.
-		if topic != frameInternalEventsQueue {
-			if fb, fbErr := svc.QueueManager().GetPublisher(frameInternalEventsQueue); fbErr == nil && fb != nil && fb.Initiated() {
-				return
-			}
+		// Fall back only when topic is not a registered queue publisher;
+		// a registered one must itself be ready.
+		if err != nil && topic != frameInternalEventsQueue && eventsQueueReady(svc) {
+			return
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatalf("frametest: publisher %q not ready within %s", topic, timeout)
+}
+
+// eventsQueueReady reports whether the Frame-internal events queue can
+// deliver an Emit: its publisher and its subscriber are both open.
+func eventsQueueReady(svc *frame.Service) bool {
+	pub, err := svc.QueueManager().GetPublisher(frameInternalEventsQueue)
+	if err != nil || pub == nil || !pub.Initiated() {
+		return false
+	}
+	sub, err := svc.QueueManager().GetSubscriber(frameInternalEventsQueue)
+	return err == nil && sub != nil && sub.Initiated()
 }
 
 // WaitSubscriberReady polls svc.QueueManager().GetSubscriber(reference)

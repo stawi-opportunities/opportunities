@@ -137,6 +137,7 @@ cv-extract queue, so the upload answers at once:
   No `profile_fields`: the merge has not happened yet.
 - **413** `document_too_large`: the file or its decoded content is over the limits.
 - **422** `text_extraction_failed` / `empty_cv`: unreadable. These do not use up an upload, but count as attempts.
+- **422** `unsupported_document`: a password-protected or pre-Word 97 `.doc` (Word 97-2003 `.doc` files are read).
 - **429** `rate_limited`: at most `CV_UPLOAD_RATE_LIMIT` (5) uploads per
   `CV_UPLOAD_RATE_WINDOW` (10m) per candidate. `Retry-After` header, and `retry_after_seconds` in the problem body.
 - **429** `rate_limited` also when a candidate exceeds `CV_UPLOAD_ATTEMPT_LIMIT` (20) attempts per window,

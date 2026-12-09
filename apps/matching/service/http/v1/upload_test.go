@@ -17,6 +17,7 @@ type fakeTextExtractor struct{ out string }
 
 func (f *fakeTextExtractor) FromPDF(context.Context, []byte) (string, error)  { return f.out, nil }
 func (f *fakeTextExtractor) FromDOCX(context.Context, []byte) (string, error) { return f.out, nil }
+func (f *fakeTextExtractor) FromDOC(context.Context, []byte) (string, error)  { return f.out, nil }
 
 func TestUploadHandlerRejectsMissingCandidateID(t *testing.T) {
 	handler := UploadHandler(UploadDeps{CV: &cvupload.Service{

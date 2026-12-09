@@ -53,7 +53,7 @@ func TestCVStaleNudgeHandlerEmitsOneEventPerStaleCandidate(t *testing.T) {
 	col := &nudgeCollector{}
 	svc.EventsManager().Add(col)
 	go func() { _ = svc.Run(ctx, "") }()
-	frametest.WaitPublisherReady(t, svc, eventsv1.TopicCandidateCVStaleNudge, 2*time.Second)
+	frametest.WaitPublisherReady(t, svc, eventsv1.TopicCandidateCVStaleNudge, 5*time.Second)
 
 	handler := CVStaleNudgeHandler(CVStaleNudgeDeps{
 		Svc: svc,

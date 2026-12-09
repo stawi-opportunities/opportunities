@@ -399,7 +399,7 @@ export function OpportunitySideChat({ snap }: { snap: OpportunitySnapshot }) {
             <input
               ref={fileRef}
               type="file"
-              accept=".pdf,.docx,.txt,.rtf,.md,text/plain,application/pdf"
+              accept=".pdf,.doc,.docx,.txt,.rtf,.md,text/plain,application/pdf,application/msword"
               className="hidden"
               onChange={(e) => void onPickCV(e)}
             />
