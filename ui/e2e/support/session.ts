@@ -87,6 +87,10 @@ export interface CandidateState {
    * before the backend ships), so the UI must hide the tab.
    */
   portfolio?: PortfolioState;
+  /** Make DELETE /me fail with this status and problem body. */
+  deleteError?: { status: number; body: Record<string, unknown> };
+  /** Set once DELETE /me succeeded. */
+  deleted?: boolean;
 }
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -360,6 +364,29 @@ async function candidateApi(route: Route, s: CandidateState) {
     }
     return json(200, s.discovery ?? { discoverable: false });
   }
+  if (path === '/me' && method === 'DELETE') {
+    if (s.deleteError) {
+      return route.fulfill({
+        status: s.deleteError.status,
+        headers: { ...cors(), 'content-type': 'application/problem+json' },
+        body: JSON.stringify(s.deleteError.body),
+      });
+    }
+    s.deleted = true;
+    return json(200, { deleted: true, removed: { candidate_profiles: 1 }, kept: [] });
+  }
+  if (path === '/me/export-data' && method === 'POST') {
+    return route.fulfill({
+      status: 200,
+      headers: { ...cors(), 'content-disposition': 'attachment; filename="stawi-cv-my-data-2026-12-09.json"' },
+      json: {
+        exported_at: '2026-12-09T10:00:00Z',
+        profile: { name: 'Amina W', current_title: 'Registered nurse' },
+        saved_jobs: [{ opportunity_id: 'opp-1', title: 'Night nurse' }],
+        portfolio: s.portfolio ?? null,
+      },
+    });
+  }
   if (path === '/me/profile-fields') return json(200, s.profileFields ?? {});
   if (path === '/me/notifications') {
     if (method === 'PUT') {
@@ -417,6 +444,10 @@ export async function routeSession(page: Page, state: CandidateState) {
         back.searchParams.set('code', 'code-fixture');
         back.searchParams.set('state', url.searchParams.get('state')!);
         return route.fulfill({ status: 302, headers: { location: back.toString() } });
+      }
+      if (url.pathname === '/oauth2/sessions/logout') {
+        const back = url.searchParams.get('post_logout_redirect_uri') ?? '/';
+        return route.fulfill({ status: 302, headers: { location: back } });
       }
       if (url.pathname === '/oauth2/token') {
         return route.fulfill({ status: 200, headers: cors(), json: tokens() });

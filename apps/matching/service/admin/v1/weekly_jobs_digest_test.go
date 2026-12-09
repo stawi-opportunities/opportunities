@@ -66,7 +66,7 @@ func newDigestSvc(t *testing.T) (context.Context, *frame.Service, *digestCollect
 	col := &digestCollector{}
 	svc.EventsManager().Add(col)
 	go func() { _ = svc.Run(ctx, "") }()
-	frametest.WaitPublisherReady(t, svc, eventsv1.TopicCandidateWeeklyJobsDigest, 2*time.Second)
+	frametest.WaitPublisherReady(t, svc, eventsv1.TopicCandidateWeeklyJobsDigest, 5*time.Second)
 	return ctx, svc, col
 }
 

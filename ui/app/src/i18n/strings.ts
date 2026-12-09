@@ -573,13 +573,7 @@ export interface Strings {
   'settings.noSessions': string;
   'settings.account': string;
   'settings.deleteAccount': string;
-  'settings.deleteAccountWarning': string;
-  'settings.deleteConfirm': string;
-  'settings.deleteReason': string;
-  'settings.accountDeleted': string;
   'settings.dataExport': string;
-  'settings.dataExportHint': string;
-  'settings.dataExportRequested': string;
   'settings.language': string;
   'settings.uiLanguage': string;
   'settings.workingLanguages': string;
@@ -1260,15 +1254,7 @@ const en: Strings = {
   'settings.noSessions': 'No other active sessions.',
   'settings.account': 'Account',
   'settings.deleteAccount': 'Delete account',
-  'settings.deleteAccountWarning':
-    'This action is permanent and cannot be undone. All your data will be deleted.',
-  'settings.deleteConfirm': 'Are you sure you want to delete your account?',
-  'settings.deleteReason': "We're sorry to see you go. Tell us why (optional):",
-  'settings.accountDeleted': 'Account deleted successfully.',
-  'settings.dataExport': 'Export my data',
-  'settings.dataExportHint': 'Download all your profile, matches, and activity data.',
-  'settings.dataExportRequested':
-    "Data export requested. You will receive an email when it's ready.",
+  'settings.dataExport': 'Your data',
   'settings.language': 'Language',
   'settings.uiLanguage': 'UI language',
   'settings.workingLanguages': 'Working languages',

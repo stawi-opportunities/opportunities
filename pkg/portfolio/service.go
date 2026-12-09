@@ -221,6 +221,34 @@ func (s *Service) DeletePhoto(ctx context.Context, profileID, id string) error {
 	return nil
 }
 
+// Erase removes the whole portfolio of a profile for good (account
+// deletion): first every stored photo object, then every row, removed and
+// moderated ones included. A photo object that cannot be deleted stops the
+// erase with an error before any row goes, so calling it again finishes it.
+func (s *Service) Erase(ctx context.Context, profileID string) (int64, error) {
+	items, err := s.Repo.ListAll(ctx, profileID)
+	if err != nil {
+		return 0, err
+	}
+	for _, it := range items {
+		if it.Kind != KindPhoto {
+			continue
+		}
+		for _, k := range []string{it.ObjectKey, it.ThumbKey} {
+			if k == "" {
+				continue
+			}
+			if s.Objects == nil {
+				return 0, fmt.Errorf("portfolio: erase photo %s: %w", it.ID, ErrStorageUnavailable)
+			}
+			if err := s.Objects.DeleteObject(ctx, k); err != nil && !errors.Is(err, archive.ErrNotFound) {
+				return 0, fmt.Errorf("portfolio: erase photo %s: %w", it.ID, err)
+			}
+		}
+	}
+	return s.Repo.Erase(ctx, profileID)
+}
+
 // Moderate removes any item (admin) and, for a photo, its objects.
 func (s *Service) Moderate(ctx context.Context, id, note string) error {
 	it, err := s.Repo.Moderate(ctx, id, CleanText(note, false), s.Now().UTC())

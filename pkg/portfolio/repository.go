@@ -46,6 +46,12 @@ type Repository interface {
 	ReplaceText(ctx context.Context, profileID string, photos []PhotoInput, work []WorkInput, links []LinkInput) error
 	// Moderate removes any live item by id (admin) and returns it.
 	Moderate(ctx context.Context, id, note string, at time.Time) (*Item, error)
+	// ListAll returns every item of a profile, removed ones included, read
+	// as the owner (account deletion: which stored photos to delete).
+	ListAll(ctx context.Context, profileID string) ([]Item, error)
+	// Erase hard-deletes every item of a profile, removed ones included,
+	// as the owner (account deletion) and returns how many went.
+	Erase(ctx context.Context, profileID string) (int64, error)
 }
 
 // GormRepository implements Repository with gorm.
@@ -109,6 +115,28 @@ func (r *GormRepository) List(ctx context.Context, profileID string) (items []It
 		return err
 	})
 	return items, err
+}
+
+func (r *GormRepository) ListAll(ctx context.Context, profileID string) (items []Item, err error) {
+	err = r.asOwner(ctx, profileID, func(tx *gorm.DB) error {
+		if err := tx.Unscoped().Where("profile_id = ?", profileID).Order("created_at").Find(&items).Error; err != nil {
+			return fmt.Errorf("portfolio: list all: %w", err)
+		}
+		return nil
+	})
+	return items, err
+}
+
+func (r *GormRepository) Erase(ctx context.Context, profileID string) (n int64, err error) {
+	err = r.asOwner(ctx, profileID, func(tx *gorm.DB) error {
+		res := tx.Unscoped().Where("profile_id = ?", profileID).Delete(&Item{})
+		if res.Error != nil {
+			return fmt.Errorf("portfolio: erase: %w", res.Error)
+		}
+		n = res.RowsAffected
+		return nil
+	})
+	return n, err
 }
 
 func (r *GormRepository) ListForService(ctx context.Context, profileID string) (items []Item, err error) {
