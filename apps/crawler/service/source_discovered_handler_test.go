@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 
 	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
@@ -291,5 +292,28 @@ func TestSourceDiscoveredSkipsOptedOutSite(t *testing.T) {
 		if len(repo.upserts) != want {
 			t.Errorf("%s: upserts=%v, want %d", u, repo.upserts, want)
 		}
+	}
+}
+
+type brokenOptOuts struct{}
+
+func (brokenOptOuts) OptOutList(context.Context) (crawlpolicy.OptOutList, error) {
+	return crawlpolicy.OptOutList{}, errors.New("db down")
+}
+
+// An unreadable opt-out list fails the event (redelivered), minting nothing.
+func TestSourceDiscoveredRetriesWhenOptOutListUnreadable(t *testing.T) {
+	repo := newFakeUpserter()
+	repo.rows["s-origin"] = &domain.Source{BaseModel: domain.BaseModel{ID: "s-origin"}, BaseURL: "https://example.com", Status: domain.SourceActive}
+	h := NewSourceDiscoveredHandler(repo, nil).WithOptOuts(brokenOptOuts{})
+	raw, _ := json.Marshal(eventsv1.NewEnvelope(eventsv1.TopicSourcesDiscovered, eventsv1.SourceDiscoveredV1{
+		DiscoveredURL: "https://jobs.newboard.example/", SourceID: "s-origin"}))
+	rm := json.RawMessage(raw)
+	err := h.Execute(context.Background(), &rm)
+	if !errors.Is(err, crawlpolicy.ErrOptOutUnavailable) {
+		t.Fatalf("err = %v, want ErrOptOutUnavailable", err)
+	}
+	if len(repo.upserts) != 0 {
+		t.Fatalf("upserts = %v", repo.upserts)
 	}
 }

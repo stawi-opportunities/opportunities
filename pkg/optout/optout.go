@@ -143,7 +143,19 @@ type Provider struct {
 
 	mu   sync.Mutex // held by the one refreshing caller
 	snap atomic.Pointer[snapshot]
+	// failedAt and failErr: the last failed first load, served to callers
+	// for failBackoff so a database outage at start-up is not queried by
+	// every caller in turn.
+	failedAt atomic.Pointer[failure]
 }
+
+type failure struct {
+	at  time.Time
+	err error
+}
+
+// failBackoff is how long a failed first load is answered from memory.
+const failBackoff = 2 * time.Second
 
 type snapshot struct {
 	list crawlpolicy.OptOutList
@@ -170,6 +182,9 @@ func (p *Provider) OptOutList(ctx context.Context) (crawlpolicy.OptOutList, erro
 			return s.list, nil
 		}
 	} else {
+		if f := p.failedAt.Load(); f != nil && p.now().Sub(f.at) < failBackoff {
+			return crawlpolicy.OptOutList{}, f.err
+		}
 		p.mu.Lock()
 	}
 	defer p.mu.Unlock()
@@ -181,6 +196,7 @@ func (p *Provider) OptOutList(ctx context.Context) (crawlpolicy.OptOutList, erro
 			util.Log(ctx).WithError(err).Warn("crawl opt-out list: refresh failed; keeping the previous list")
 			return s.list, nil
 		}
+		p.failedAt.Store(&failure{at: p.now(), err: err})
 		return crawlpolicy.OptOutList{}, err
 	}
 	return p.snap.Load().list, nil
@@ -196,6 +212,11 @@ func (p *Provider) Refresh(ctx context.Context) error {
 	for _, r := range rows {
 		rules = append(rules, r.Rule())
 	}
-	p.snap.Store(&snapshot{list: crawlpolicy.NewOptOutList(rules), at: p.now()})
+	list := crawlpolicy.NewOptOutList(rules)
+	for _, d := range list.Dropped() {
+		util.Log(ctx).WithField("opt_out", d.String()).
+			Error("crawl opt-out list: an entry cannot be read and is not applied; fix or re-add it")
+	}
+	p.snap.Store(&snapshot{list: list, at: p.now()})
 	return nil
 }

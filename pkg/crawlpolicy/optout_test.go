@@ -81,6 +81,7 @@ func TestOptOutList_Match(t *testing.T) {
 func TestNewOptOutList_DropsInvalidEntries(t *testing.T) {
 	list := NewOptOutList([]OptOutRule{{Kind: "bogus", Value: "x"}, {Kind: OptOutDomain, Value: "nodot"}})
 	assert.Zero(t, list.Len())
+	assert.Len(t, list.Dropped(), 2)
 	_, ok := list.Match("https://nodot")
 	assert.False(t, ok)
 }
@@ -102,6 +103,6 @@ func TestCheckOptOut(t *testing.T) {
 	require.NoError(t, CheckOptOut(ctx, nil, "https://example.org/1"), "no list configured checks nothing")
 
 	err = CheckOptOut(ctx, failingOptOuts{}, "https://example.net/1")
-	require.Error(t, err, "an unreadable list refuses rather than crawls unchecked")
+	require.ErrorIs(t, err, ErrOptOutUnavailable, "an unreadable list refuses rather than crawls unchecked")
 	require.NotErrorIs(t, err, ErrOptedOut)
 }

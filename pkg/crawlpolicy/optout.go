@@ -25,6 +25,11 @@ import (
 // ErrOptedOut is a fetch refused because the site is on the opt-out list.
 var ErrOptedOut = errors.New("site is on the crawl opt-out list")
 
+// ErrOptOutUnavailable is a fetch refused because the opt-out list could not
+// be read: nothing is fetched unchecked. It is transient (the list's
+// database), so callers back off rather than fail the URL or the source.
+var ErrOptOutUnavailable = errors.New("crawl opt-out list unavailable")
+
 // OptOutKind is how an opt-out entry names a site.
 type OptOutKind string
 
@@ -134,22 +139,29 @@ func decodeLoose(s string) string {
 
 // OptOutList is an immutable snapshot of the opt-out list.
 type OptOutList struct {
-	rules []OptOutRule
+	rules   []OptOutRule
+	dropped []OptOutRule
 }
 
 // NewOptOutList builds a snapshot; entries that do not normalise are
-// dropped (the store validates on write, so none should be).
+// dropped (the store validates on write, so none should be; Dropped
+// reports them).
 func NewOptOutList(rules []OptOutRule) OptOutList {
 	out := make([]OptOutRule, 0, len(rules))
+	var dropped []OptOutRule
 	for _, r := range rules {
 		v, err := NormalizeOptOut(r.Kind, r.Value)
 		if err != nil {
+			dropped = append(dropped, r)
 			continue
 		}
 		out = append(out, OptOutRule{Kind: r.Kind, Value: v})
 	}
-	return OptOutList{rules: out}
+	return OptOutList{rules: out, dropped: dropped}
 }
+
+// Dropped returns the entries NewOptOutList could not read.
+func (l OptOutList) Dropped() []OptOutRule { return append([]OptOutRule(nil), l.dropped...) }
 
 // Len is the number of entries.
 func (l OptOutList) Len() int { return len(l.rules) }
@@ -223,7 +235,7 @@ func CheckOptOut(ctx context.Context, src OptOuts, rawURL string) error {
 	}
 	list, err := src.OptOutList(ctx)
 	if err != nil {
-		return fmt.Errorf("%s: read opt-out list: %w", rawURL, err)
+		return fmt.Errorf("%s: %w: %w", rawURL, ErrOptOutUnavailable, err)
 	}
 	if r, ok := list.Match(rawURL); ok {
 		return fmt.Errorf("%s (%s): %w", rawURL, r, ErrOptedOut)

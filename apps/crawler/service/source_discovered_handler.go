@@ -131,12 +131,17 @@ func (h *SourceDiscoveredHandler) Execute(ctx context.Context, payload any) erro
 		return nil
 	}
 
+	if isBlockedHost(host) || sourceverify.IsBlockedURL(p.DiscoveredURL) {
+		return nil
+	}
 	// The opt-out list is checked on the full URL: an entry may name one
 	// employer's site on a host shared with others (a URL prefix). An
-	// unreadable list skips the discovery too (the event can come again).
-	if isBlockedHost(host) || sourceverify.IsBlockedURL(p.DiscoveredURL) ||
-		crawlpolicy.CheckOptOut(ctx, h.optOuts, p.DiscoveredURL) != nil {
+	// unreadable list fails the event, so it is redelivered.
+	switch err := crawlpolicy.CheckOptOut(ctx, h.optOuts, p.DiscoveredURL); {
+	case errors.Is(err, crawlpolicy.ErrOptedOut):
 		return nil
+	case err != nil:
+		return fmt.Errorf("source-discovered: %w", err)
 	}
 
 	// Multi-tenant ATS platforms (Greenhouse, Lever, Ashby) are each owned by a

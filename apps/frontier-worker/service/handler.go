@@ -248,6 +248,13 @@ func (h *Handler) runOne(ctx context.Context, u frontier.URL) {
 	}
 
 	body, status, err := h.deps.Fetcher.Get(ctx, u.CanonicalURL, nil)
+	if errors.Is(err, crawlpolicy.ErrOptOutUnavailable) {
+		// The opt-out list could not be read: nothing was fetched; try
+		// again soon without spending an attempt.
+		log.WithError(err).Warn("frontier-worker: opt-out list unavailable; deferred")
+		h.deferURL(ctx, u, deferRateLimited, err.Error())
+		return
+	}
 	if errors.Is(err, crawlpolicy.ErrOptedOut) {
 		// The site is on the opt-out list: deferred, no attempt spent, so
 		// lifting the opt-out does not lose the URL.

@@ -119,6 +119,7 @@ func TestProvider_ReadFailures(t *testing.T) {
 	require.NotErrorIs(t, err, crawlpolicy.ErrOptedOut)
 
 	repo.set([]Entry{entry(crawlpolicy.OptOutBrand, "jobberman")}, nil)
+	now = now.Add(failBackoff)
 	_, err = p.OptOutList(ctx)
 	require.NoError(t, err)
 
@@ -159,4 +160,24 @@ func TestProvider_OneRefresherAtATime(t *testing.T) {
 	assert.EqualValues(t, 2, repo.calls.Load(), "the other callers did not query")
 	close(repo.gate)
 	<-refreshing
+}
+
+// A failed first load is answered from memory for a short while, so a
+// database outage at start-up is not queried by every caller in turn.
+func TestProvider_FailedFirstLoadBacksOff(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	repo := &fakeLister{err: errors.New("db down")}
+	p := NewProvider(repo, time.Minute)
+	p.now = func() time.Time { return now }
+	for range 3 {
+		_, err := p.OptOutList(ctx)
+		require.Error(t, err)
+	}
+	assert.EqualValues(t, 1, repo.calls.Load())
+	now = now.Add(failBackoff + time.Millisecond)
+	repo.set(nil, nil)
+	_, err := p.OptOutList(ctx)
+	require.NoError(t, err)
+	assert.EqualValues(t, 2, repo.calls.Load())
 }

@@ -29,6 +29,9 @@ var apiRoleGrants = map[string][]string{
 	"catalog_commands":    {"SELECT", "INSERT", "UPDATE", "DELETE"},
 	"crawl_settings":      {"SELECT", "INSERT", "UPDATE", "DELETE"},
 	"closed_source_parks": {"SELECT", "UPDATE"},
+	// crawl_opt_outs: the admin's opt-out list (add, list, remove; the
+	// api's own provider reads it before every admin probe).
+	"crawl_opt_outs": {"SELECT", "INSERT", "DELETE"},
 	// seed_retirements: the expiry preview and closed-source release tell a
 	// retired source (it drains) from an operator-paused one.
 	"seed_retirements":         {"SELECT"},

@@ -22,7 +22,7 @@ const PLACEHOLDERS: Record<OptOutKind, string> = {
 
 /**
  * The crawl opt-out list: sites that asked us to stop crawling them. An entry
- * refuses every fetch of the site in every crawl process within a minute, and
+ * refuses every fetch of the site in every crawl process within 30 seconds, and
  * adding it stops the site's sources at once. robots.txt and a site's terms
  * do not keep a site out of the crawl; this list does.
  */
@@ -51,7 +51,7 @@ export function OptOuts() {
   });
 
   const remove = useMutation({
-    mutationFn: ({ id, why }: { id: string; why: string }) => removeOptOut(id, why || undefined),
+    mutationFn: ({ id, why }: { id: string; why: string }) => removeOptOut(id, why),
     onSuccess: () => {
       setRemoving(null);
       toast("Removed from the opt-out list. Its sources stay stopped until you start them.", { type: "success" });
@@ -184,7 +184,14 @@ export function OptOuts() {
         message={`The crawler may fetch ${removing?.value ?? "this site"} again. Its stopped sources stay stopped until you start them. Only remove it if the site allowed it.`}
         confirmLabel="Remove"
         busy={remove.isPending}
-        onConfirm={(why) => removing && remove.mutate({ id: removing.id, why })}
+        onConfirm={(why) => {
+          if (!removing) return;
+          if (!why) {
+            toast("Say why the site may be crawled again (its permission, and when).", { type: "error" });
+            return;
+          }
+          remove.mutate({ id: removing.id, why });
+        }}
         onCancel={() => setRemoving(null)}
       />
     </div>

@@ -176,6 +176,11 @@ func (a *optOutAdmin) stopSources(ctx context.Context, e *optout.Entry, operator
 // handleRemove takes a site off the list. Its stopped sources stay stopped:
 // an operator starts each one again if the site allows it.
 func (a *optOutAdmin) handleRemove(w http.ResponseWriter, r *http.Request) {
+	if strings.TrimSpace(adminReason(r)) == "" {
+		writeError(w, http.StatusBadRequest, "reason_required",
+			"say why the site may be crawled again (?reason=): its permission, and when")
+		return
+	}
 	e, err := a.store.Delete(r.Context(), r.PathValue("id"))
 	if err != nil {
 		if errors.Is(err, optout.ErrNotFound) {

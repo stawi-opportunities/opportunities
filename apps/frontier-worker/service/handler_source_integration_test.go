@@ -4,6 +4,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -103,4 +104,18 @@ func TestRunOne_SkipsPausedSourcesAndClosedURLs(t *testing.T) {
 	require.Contains(t, fr.deferred, "u2")
 	require.Empty(t, fr.completed)
 	require.Empty(t, fr.failed, "an opted-out URL spends no attempt")
+
+	// An unreadable list defers too: nothing fetched, no attempt spent.
+	h = NewHandler(Deps{Frontier: fr, Sources: sources, MaxAttempts: 3,
+		Fetcher: httpx.NewClientFromDoer(doer, "opportunities-bot/2.0").WithOptOuts(brokenOptOuts{})})
+	h.runOne(ctx, frontier.URL{URLID: "u3", SourceID: "active", CanonicalURL: "https://active.example.org/job/3"})
+	require.Zero(t, doer.hits)
+	require.Contains(t, fr.deferred, "u3")
+	require.Empty(t, fr.failed, "an unreadable opt-out list spends no attempt")
+}
+
+type brokenOptOuts struct{}
+
+func (brokenOptOuts) OptOutList(context.Context) (crawlpolicy.OptOutList, error) {
+	return crawlpolicy.OptOutList{}, errors.New("db down")
 }

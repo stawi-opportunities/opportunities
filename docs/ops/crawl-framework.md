@@ -73,15 +73,21 @@ The crawler takes no shortcuts round a site's signals:
   domain: `jobberman` covers jobberman.com and jobberman.com.gh) or a
   `url_prefix` (one employer's board on a shared host, matched on a path
   boundary), with who asked and how (`reason`, required) and when
-  (`requested_at`). Every crawl-plane HTTP client (crawler, frontier
-  worker, source discovery, destination enrichment, admin verify, dry runs
-  and recipe tests) refuses a URL on the list, and every redirect hop onto
+  (`requested_at`). Every HTTP client of the crawl-plane services (crawler,
+  frontier worker, source discovery, destination enrichment, admin verify,
+  dry runs and recipe tests) refuses a URL on the list, and every redirect hop onto
   it, before any request (`crawlpolicy.ErrOptedOut`); the list is re-read
   lazily at most every 30 seconds per process (`optout.Provider`), and the
   api re-reads it at once after a change. Adding an entry also stops every
   source whose base or listing URL it covers (status `disabled`, schedule
   archived), in the same audited transaction. A crawl that still meets the
-  list ends in the `opted_out` wait. Removing an entry does not restart
+  list ends in the `opted_out` wait. A list that cannot be read refuses
+  every fetch (`crawlpolicy.ErrOptOutUnavailable`): a crawl backs off as
+  for a 429, a frontier URL is deferred, a discovery event is redelivered;
+  a process that read the list once keeps its last copy through an outage.
+  The developer CLIs (`cmd/ats-tenants`, `crawl-once`, `destination-probe`,
+  `recipe-gen`, `recipe-verify`) have no database and do not read the
+  list: check it in the admin before running one against a site. Removing an entry does not restart
   anything. **If a site asks us to stop, add it here** (see "Opt-out
   requests" below).
 - **What we never do with the data.** Listings are searched and surfaced
@@ -216,8 +222,8 @@ A site on a shared ATS host whose REST API names the site only in a query
 parameter (Oracle Recruiting Cloud) is kept out by stopping its source:
 add a URL prefix for its career page (the source's base URL).
 
-Remove an entry only when the site allows crawling again; its sources stay
-stopped until an operator starts them. API: `GET/POST /admin/opt-outs`,
+Remove an entry only when the site allows crawling again (a reason is
+required); its sources stay stopped until an operator starts them. API: `GET/POST /admin/opt-outs`,
 `DELETE /admin/opt-outs/{id}?reason=` (crawl-settings.md lists the fields).
 
 ### Formerly excluded boards

@@ -746,7 +746,9 @@ pages:
 	// A host that answered 429 (robots.txt or a page, after the client's
 	// own retries) asked the crawler to slow down: the run backs off and
 	// resumes from its cursor later, as neither a failure nor a wait.
-	rateLimited := waitCode == "" && errors.Is(iterErr, crawlpolicy.ErrRateLimited)
+	// An unreadable opt-out list (nothing fetched) backs off the same way.
+	rateLimited := waitCode == "" && (errors.Is(iterErr, crawlpolicy.ErrRateLimited) ||
+		errors.Is(iterErr, crawlpolicy.ErrOptOutUnavailable))
 	switch {
 	case waitCode != "":
 		log.WithField("state", waitCode).WithField("recheck_after", SourceWaitRecheck.String()).

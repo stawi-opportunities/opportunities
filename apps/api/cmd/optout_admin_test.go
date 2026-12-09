@@ -177,12 +177,15 @@ func TestOptOutAdmin_Remove(t *testing.T) {
 		id = k
 	}
 	code, _ = optOutCall(t, mux, http.MethodDelete, "/admin/opt-outs/"+id, nil)
+	require.Equal(t, http.StatusBadRequest, code, "removing needs a reason")
+	require.Len(t, store.rows, 1)
+	code, _ = optOutCall(t, mux, http.MethodDelete, "/admin/opt-outs/"+id+"?reason=the+site+allowed+it", nil)
 	require.Equal(t, http.StatusOK, code)
 	assert.Empty(t, store.rows)
 	assert.Contains(t, sources.stopped, "s-bm", "removing the entry does not restart the source")
 	assert.Equal(t, 2, *refreshed)
 
-	code, _ = optOutCall(t, mux, http.MethodDelete, "/admin/opt-outs/"+id, nil)
+	code, _ = optOutCall(t, mux, http.MethodDelete, "/admin/opt-outs/"+id+"?reason=again", nil)
 	assert.Equal(t, http.StatusNotFound, code)
 }
 

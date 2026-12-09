@@ -1522,8 +1522,8 @@ export const listOptOuts = () => adminGet<{ items: OptOut[]; kinds: OptOutKind[]
 export const addOptOut = (o: { kind: OptOutKind; value: string; requested_at?: string }, reason: string) =>
   adminSend<{ entry: OptOut; stopped_sources: string[] }>(`/admin/opt-outs`, "POST", o, { reason });
 
-/** Takes a site off the list; its stopped sources stay stopped. */
-export const removeOptOut = (id: string, reason?: string) =>
+/** Takes a site off the list (a reason is required); its stopped sources stay stopped. */
+export const removeOptOut = (id: string, reason: string) =>
   adminSend<{ ok: boolean; id: string }>(`/admin/opt-outs/${encodeURIComponent(id)}`, "DELETE", undefined, { reason });
 
 /** An opt-out kind as an operator reads it. */
