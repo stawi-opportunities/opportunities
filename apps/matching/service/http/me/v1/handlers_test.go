@@ -37,10 +37,21 @@ func setupExtensionEnv(t *testing.T) (*http.ServeMux, *sql.DB, context.Context) 
 
 func setupExtensionEnvWith(t *testing.T, invokes matching.InvokeCounter) (*http.ServeMux, *sql.DB, context.Context) {
 	t.Helper()
+	return setupExtensionEnvTier(t, invokes, false)
+}
+
+// setupExtensionEnvTier with realTier resolves the tier from
+// candidate_profiles.subscription (free seekers are free), as in production.
+func setupExtensionEnvTier(t *testing.T, invokes matching.InvokeCounter, realTier bool) (*http.ServeMux, *sql.DB, context.Context) {
+	t.Helper()
 	ctx := context.Background()
 	db := testhelpers.PostgresContainerNoMigrate(t, ctx)
 	testhelpers.ApplyGreenfieldSchema(t, ctx, db)
 
+	gate := freetier.AllPaid() // most tests exercise the paid product
+	if realTier {
+		gate = &freetier.Gate{Limits: freetier.Default(), Tier: freetier.SQLTier{DB: db}, Shortlist: matching.NewStore(db)}
+	}
 	mux := http.NewServeMux()
 	// Header-only auth for integration tests (X-Candidate-ID). Production
 	// main.go always passes NewCandidateAuth(authenticator) instead.
@@ -56,7 +67,7 @@ func setupExtensionEnvWith(t *testing.T, invokes matching.InvokeCounter) (*http.
 		Debouncer:        matching.NewMemoryDebouncer(),
 		IdempotencyStore: applications.NewIdempotencyStore(db, time.Hour),
 		InvokeCounter:    invokes,
-		FreeTier:         freetier.AllPaid(), // these tests exercise the paid product
+		FreeTier:         gate,
 	}, httpmw.NewCandidateAuth(nil))
 	return mux, db, ctx
 }
@@ -338,6 +349,29 @@ func TestRefreshMatches_WithEmbeddingRecomputes(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(w2.Body.Bytes(), &page))
 	require.NotEmpty(t, page.Items, "matches must appear after refresh")
+}
+
+// Free (unsubscribed) seekers get no automatic matching: a refresh keeps
+// their match vector (the free teaser needs it) but writes no matches, and
+// says matching needs a subscription.
+func TestRefreshMatches_FreeIsNotMatched(t *testing.T) {
+	mux, db, ctx := setupExtensionEnvTier(t, nil, true)
+	const cand = "u_refresh_free"
+	seedProfile(t, db, ctx, cand, "free", "")
+	emb := unitVec1024(0)
+	seedIndex(t, db, ctx, cand, emb, []string{"job"}, []string{"KE"}, 0.1)
+	seedOpp(t, db, ctx, "opp_free1", emb, "job", "KE")
+
+	w := doMe(t, mux, "POST", "/api/me/matches/refresh", nil, cand, "idem-refresh-free")
+	require.Equal(t, http.StatusOK, w.Code, "body=%s", w.Body.String())
+	var res map[string]any
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &res))
+	require.Equal(t, true, res["ok"])
+	require.Equal(t, true, res["subscription_required"])
+	require.EqualValues(t, 0, res["matches_written"])
+	var n int
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM candidate_matches WHERE candidate_id = $1`, cand).Scan(&n))
+	require.Zero(t, n, "no matches are written for a free seeker")
 }
 
 // A refresh that puts a match on the shortlist keeps the empty state's

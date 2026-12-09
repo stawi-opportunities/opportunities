@@ -180,3 +180,35 @@ func TestPreferenceMatchHandler_NoEmitWhenAllMatchersDisabled(t *testing.T) {
 		t.Fatalf("emitted=%d, want 0 (all matchers disabled)", col.Len())
 	}
 }
+
+// A free (unsubscribed) seeker's preference change runs no matching.
+func TestPreferenceMatchHandler_FreeSeekerIsNotMatched(t *testing.T) {
+	search := &countingPrefSearch{}
+	h := NewPreferenceMatchHandler(PreferenceMatchDeps{
+		Match: httpv1.NewMatchService(&prefFakeStore{emb: eventsv1.CandidateEmbeddingV1{CandidateID: "cnd_free", Vector: []float32{0.1}}}, search, 5),
+		Matchers: func() *matchers.Registry {
+			r := matchers.NewRegistry()
+			r.Register(&fakeMatcher{kind: "job"})
+			return r
+		}(),
+		Paid: func(context.Context, string) (bool, error) { return false, nil },
+	})
+	env := eventsv1.NewEnvelope(eventsv1.TopicCandidatePreferencesUpdated, eventsv1.PreferencesUpdatedV1{
+		CandidateID: "cnd_free", OptIns: map[string]json.RawMessage{"job": json.RawMessage(`{}`)},
+	})
+	raw, _ := json.Marshal(env)
+	rm := json.RawMessage(raw)
+	if err := h.Execute(context.Background(), &rm); err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if search.calls != 0 {
+		t.Fatalf("matching ran %d times for a free seeker", search.calls)
+	}
+}
+
+type countingPrefSearch struct{ calls int }
+
+func (c *countingPrefSearch) KNNWithFilters(context.Context, httpv1.SearchRequest) ([]httpv1.SearchHit, error) {
+	c.calls++
+	return nil, nil
+}

@@ -48,6 +48,10 @@ type PreferenceMatchDeps struct {
 	// Alerts delivers the match alert (delayed for unpaid candidates). Nil:
 	// no alert.
 	Alerts *alerts.Dispatcher
+	// Paid says whether the candidate has an active subscription. Free
+	// seekers get no automatic matching, so a preference change rematches
+	// only a paid one. Nil: everyone is matched (tests of the paid product).
+	Paid func(ctx context.Context, candidateID string) (bool, error)
 }
 
 // PreferenceMatchHandler subscribes to TopicCandidatePreferencesUpdated
@@ -107,6 +111,16 @@ func (h *PreferenceMatchHandler) Execute(ctx context.Context, payload any) error
 	if h.deps.Matchers == nil || h.deps.Match == nil {
 		log.Warn("preference-match: matcher registry or match service not wired; skipping")
 		return nil
+	}
+	if h.deps.Paid != nil {
+		paid, err := h.deps.Paid(ctx, in.CandidateID)
+		if err != nil {
+			return fmt.Errorf("preference-match: tier: %w", err)
+		}
+		if !paid {
+			log.Debug("preference-match: free seeker; no automatic matching")
+			return nil
+		}
 	}
 
 	for kind := range in.OptIns {

@@ -119,7 +119,7 @@ test('FAQPage JSON-LD carries every question on the page, as plain text', async 
   }
   // Free-plan limits come from data/free_tier.json, not hard-coded copy.
   const free = block.mainEntity!.find((q) => /free plan/i.test(q.name))!.acceptedAnswer.text;
-  expect(free).toContain(`top ${FREE.visibleMatches} matches`);
+  expect(free).toContain(`${FREE.alertDelayHours / 24} days`);
   expect(free).toContain(`${FREE.alertDelayHours} hours`);
   expect(free).toContain(`up to ${FREE.savedJobsLimit} jobs`);
 });

@@ -16,6 +16,7 @@ import (
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/frametest"
 	"github.com/stawi-opportunities/opportunities/pkg/freetier"
+	"github.com/stawi-opportunities/opportunities/pkg/matching"
 )
 
 // fakeCandidateStore implements the reader interface used by the match handler.
@@ -145,8 +146,9 @@ func TestMatchHandlerMissingEmbeddingReturns404(t *testing.T) {
 	defer svc.Stop(ctx)
 
 	handler := MatchHandler(MatchDeps{
-		Svc:   svc,
-		Store: &fakeCandidateStore{err: candidatestore.ErrNotFound},
+		Svc:      svc,
+		FreeTier: freetier.AllPaid(), // the paid product
+		Store:    &fakeCandidateStore{err: candidatestore.ErrNotFound},
 	})
 
 	req := httptest.NewRequest(http.MethodGet, "/candidates/match?candidate_id=cnd_missing", nil)
@@ -200,5 +202,52 @@ func TestMatchHandler_SideEffectsSurviveClientDisconnect(t *testing.T) {
 	}
 	if col.Len() != 1 {
 		t.Fatalf("MatchesReadyV1 dropped after the client disconnected")
+	}
+}
+
+type freeTierResolver struct{}
+
+func (freeTierResolver) Paid(context.Context, string) (bool, error) { return false, nil }
+
+type countingSearch struct{ calls int }
+
+func (c *countingSearch) KNNWithFilters(context.Context, SearchRequest) ([]SearchHit, error) {
+	c.calls++
+	return []SearchHit{{CanonicalID: "can_a", Score: 0.95}}, nil
+}
+
+type lockedShortlist struct{ locked int }
+
+func (l lockedShortlist) FreeShortlist(context.Context, string, int, int, float64) (matching.FreeShortlist, error) {
+	return matching.FreeShortlist{Unlocked: []string{}, Rows: []matching.FreeShortlistRow{}, LockedCount: l.locked}, nil
+}
+
+// A free (unsubscribed) seeker is not matched on request: no search runs,
+// no matches are returned, and the response says matching needs a
+// subscription, with the count of matches they are missing.
+func TestMatchHandler_FreeSeekerIsNotMatched(t *testing.T) {
+	search := &countingSearch{}
+	handler := MatchHandler(MatchDeps{
+		FreeTier: &freetier.Gate{Limits: freetier.Default(), Tier: freeTierResolver{}, Shortlist: lockedShortlist{locked: 4}},
+		Store: &fakeCandidateStore{
+			emb: eventsv1.CandidateEmbeddingV1{CandidateID: "cnd_free", CVVersion: 1, Vector: []float32{0.1, 0.2, 0.3}},
+		},
+		Search: search,
+		TopK:   5,
+	})
+	rec := httptest.NewRecorder()
+	handler(rec, httptest.NewRequest(http.MethodGet, "/candidates/match?candidate_id=cnd_free", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var resp matchResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if search.calls != 0 {
+		t.Fatalf("search ran %d times for a free seeker", search.calls)
+	}
+	if len(resp.Matches) != 0 || !resp.SubscriptionRequired || resp.LockedCount == nil || *resp.LockedCount != 4 {
+		t.Fatalf("resp=%+v body=%s", resp, rec.Body.String())
 	}
 }

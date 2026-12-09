@@ -1,6 +1,6 @@
 {{- /* Fill placeholders in content strings: {brand} with the product name,
        the free-plan limits from data/free_tier.json ({freeMatches},
-       {alertDelayHours}, {savedJobsLimit}) and the job posting prices from
+       {alertDelayHours}, {alertDelayDays}, {savedJobsLimit}) and the job posting prices from
        data/plans.json "posting" ({freePostDays}, and {post7}, {post14}, ...
        for one post of that many days), so copy never drifts from them. */ -}}
 {{- $free := hugo.Data.free_tier -}}
@@ -8,6 +8,7 @@
 {{- $s := replace (string .) "{brand}" hugo.Data.brand.name -}}
 {{- $s = replace $s "{freeMatches}" (string $free.visibleMatches) -}}
 {{- $s = replace $s "{alertDelayHours}" (string $free.alertDelayHours) -}}
+{{- $s = replace $s "{alertDelayDays}" (string (div (int $free.alertDelayHours) 24)) -}}
 {{- $s = replace $s "{savedJobsLimit}" (string $free.savedJobsLimit) -}}
 {{- $s = replace $s "{freePostDays}" (string $posting.freePostDays) -}}
 {{- range $posting.durations -}}

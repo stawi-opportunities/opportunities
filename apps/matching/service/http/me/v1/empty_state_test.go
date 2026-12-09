@@ -299,3 +299,37 @@ func TestEmptyState_QueuedFirstMatchAlertIsNotPromisedAgain(t *testing.T) {
 	owed, _ = firstMatchCols(t, ctx, db, cand)
 	require.True(t, owed)
 }
+
+// A free seeker's widening saves the preference (background matching uses
+// it) but matches nothing now: no automatic matching for free seekers.
+func TestWiden_FreeSeekerSavesThePreferenceButIsNotMatched(t *testing.T) {
+	ctx := context.Background()
+	db := testhelpers.PostgresContainerNoMigrate(t, ctx)
+	testhelpers.ApplyGreenfieldSchema(t, ctx, db)
+	store := matching.NewStore(db)
+	mux := emptyStateMux(t, db, &freetier.Gate{Limits: freetier.Default(), Tier: freetier.SQLTier{DB: db}, Shortlist: store, MinScore: 0.70})
+
+	const cand = "u_widen_free"
+	seedProfile(t, db, ctx, cand, "free", "")
+	_, err := db.ExecContext(ctx, `UPDATE candidate_profiles SET current_title='Registered Nurse', seniority='Senior',
+		years_experience=8, preferred_locations='Nairobi, Kenya', remote_preference='onsite' WHERE id=$1`, cand)
+	require.NoError(t, err)
+	emb := unitVec1024(0)
+	seedIndex(t, db, ctx, cand, emb, []string{"job"}, nil, 0.45)
+	seedOpp(t, db, ctx, "opp_kampala", emb, "job", "UG")
+	_, err = db.ExecContext(ctx, `UPDATE opportunities SET title='Registered Nurse', issuing_entity = canonical_id`)
+	require.NoError(t, err)
+
+	w := doMe(t, mux, "POST", "/api/me/matches/widen", map[string]string{"kind": matching.WidenNearby}, cand, "idem-widen-free")
+	require.Equal(t, http.StatusOK, w.Code, "body=%s", w.Body.String())
+	var res map[string]any
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &res))
+	require.Equal(t, true, res["subscription_required"])
+	require.Equal(t, false, res["rematched"])
+	var countries string
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT preferred_countries FROM candidate_profiles WHERE id=$1`, cand).Scan(&countries))
+	require.Contains(t, countries, "UG", "the choice is saved")
+	var n int
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM candidate_matches WHERE candidate_id=$1`, cand).Scan(&n))
+	require.Zero(t, n, "nothing is matched for a free seeker")
+}

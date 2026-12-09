@@ -348,6 +348,14 @@ func WidenHandler(d *Deps) http.HandlerFunc {
 			return
 		}
 		d.EmptyStates.drop(ctx, ms.matchKey)
+		if !ms.paid {
+			// No automatic matching for free seekers: the preference is
+			// saved (background matching for the teaser uses it), nothing
+			// is matched now.
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "kind": offer.Kind, "rematched": false, "subscription_required": true})
+			return
+		}
 		// Re-rank with the widened profile. Not counted against the daily
 		// refresh budget: the option was offered because it adds matches.
 		seeker, embedding := seekerForRefresh(ctx, d, ms.index.Embedding, ms.profileID, ms.matchKey)

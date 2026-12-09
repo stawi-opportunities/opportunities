@@ -106,6 +106,9 @@ type matchResponse struct {
 	// LockedCount is set for an unpaid candidate: how many further matches
 	// exist, never which.
 	LockedCount *int `json:"locked_count,omitempty"`
+	// SubscriptionRequired is set for an unpaid candidate: free seekers are
+	// not matched on request (they search jobs themselves).
+	SubscriptionRequired bool `json:"subscription_required,omitempty"`
 }
 
 type matchResponseRow struct {
@@ -151,6 +154,28 @@ func MatchHandler(deps MatchDeps) http.HandlerFunc {
 		}
 		if candidateID == "" {
 			http.Error(w, `{"error":"candidate_id is required"}`, http.StatusBadRequest)
+			return
+		}
+
+		// Free seekers get no automatic matching (owner decision
+		// 2026-12-09): no search runs for them; they learn how many matches
+		// they are missing, never which.
+		if paid, pErr := deps.FreeTier.Paid(ctx, candidateID); pErr != nil || !paid {
+			if pErr != nil {
+				log.WithError(pErr).Error("match: tier lookup failed")
+				http.Error(w, `{"error":"could not load your plan"}`, http.StatusBadGateway)
+				return
+			}
+			view, vErr := deps.FreeTier.View(ctx, candidateID, candidateID)
+			if vErr != nil {
+				log.WithError(vErr).Error("match: free tier lookup failed")
+				http.Error(w, `{"error":"could not load your plan"}`, http.StatusBadGateway)
+				return
+			}
+			locked := view.LockedCount
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(matchResponse{OK: true, CandidateID: candidateID,
+				Matches: []matchResponseRow{}, LockedCount: &locked, SubscriptionRequired: true})
 			return
 		}
 

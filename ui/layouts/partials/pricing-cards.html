@@ -34,11 +34,10 @@
   <div class="grid gap-4 sm:grid-cols-2">
     <article class="flex flex-col rounded-xl bg-surface-muted p-5 sm:p-6" data-plan="free">
       <h2 class="text-lg">Free, always <span class="font-normal text-secondary">· US$0</span></h2>
-      <p class="mt-1 text-sm text-secondary">See that it works for you.</p>
+      <p class="mt-1 text-sm text-secondary">Search every job yourself.</p>
       <ul class="mt-3 flex-1 space-y-2 text-sm" role="list">
         {{ partial "inline/plan-feature.html" "Browse, search and apply to every listing" }}
-        {{ partial "inline/plan-feature.html" (printf "Your top %d matches in full, and a count of the rest" (int $free.visibleMatches)) }}
-        {{ partial "inline/plan-feature.html" (printf "Match alerts %d hours after members get them" (int $free.alertDelayHours)) }}
+        {{ partial "inline/plan-feature.html" (printf "One strong match every %d days at most, %d days after members get it" (div (int $free.alertDelayHours) 24) (div (int $free.alertDelayHours) 24)) }}
         {{ partial "inline/plan-feature.html" (printf "Save up to %d jobs" (int $free.savedJobsLimit)) }}
         {{ partial "inline/plan-feature.html" "Free job-fit check: paste any job advert" }}
       </ul>

@@ -94,6 +94,11 @@ type WeeklyJobsDigestDeps struct {
 	// Hidden lists the listings each candidate marked "not for me"; they
 	// are left out of the digest. Nil hides nothing.
 	Hidden HiddenListingLister
+	// Enabled turns the digest on (WEEKLY_JOBS_DIGEST_ENABLED). Off by
+	// default since the 2026-12-09 owner decision: a free seeker's only
+	// automatic email is the single delayed match teaser, so a run answers
+	// ok and sends nothing.
+	Enabled bool
 }
 
 // HiddenListingLister returns the listings a candidate marked "not for me"
@@ -120,6 +125,7 @@ func withoutHidden(jobs []eventsv1.DigestJob, hidden map[string]struct{}, limit 
 
 type weeklyJobsDigestResponse struct {
 	OK       bool   `json:"ok"`
+	Disabled bool   `json:"disabled,omitempty"`
 	Cadence  string `json:"cadence"`
 	Emitted  int    `json:"emitted"`
 	Skipped  int    `json:"skipped"`
@@ -163,6 +169,11 @@ func WeeklyJobsDigestHandler(deps WeeklyJobsDigestDeps) http.HandlerFunc {
 		log := util.Log(ctx)
 		if r.Method != http.MethodPost {
 			http.Error(w, `{"error":"method not allowed"}`, http.StatusMethodNotAllowed)
+			return
+		}
+		if !deps.Enabled {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(weeklyJobsDigestResponse{OK: true, Disabled: true})
 			return
 		}
 

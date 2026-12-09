@@ -386,21 +386,19 @@ func TestFreeTier_EnforcedOnEveryRoute(t *testing.T) {
 		for i := 1; i <= tierMatches; i++ {
 			e.listing(fmt.Sprintf("shared-o%02d", i))
 		}
+		// Free seekers are not matched on request (owner decision
+		// 2026-12-09): no rows, nothing stored, subscription_required.
 		code, body := e.do(http.MethodGet, "/candidates/match", "free-2", nil)
 		require.Equal(t, http.StatusOK, code, body)
-		requireNothingOf(t, "/candidates/match", body, listingIDs("shared", visible+1, tierMatches))
+		requireNothingOf(t, "/candidates/match", body, listingIDs("shared", 1, tierMatches))
 		var free map[string]any
 		require.NoError(t, json.Unmarshal([]byte(body), &free))
-		rows := items(free)
-		require.Equal(t, listingIDs("shared", 1, visible), oppIDs(rows))
-		require.EqualValues(t, preview, free["locked_count"])
-		for _, r := range rows {
-			require.NotContains(t, r, "score")
-			require.NotContains(t, r, "apply_url")
-		}
+		require.Empty(t, items(free))
+		require.Equal(t, true, free["subscription_required"])
+		require.EqualValues(t, 0, free["locked_count"], "nothing was matched for them")
 
 		paid := e.get("/candidates/match", "paid-2")
-		rows = items(paid)
+		rows := items(paid)
 		require.Len(t, rows, tierMatches)
 		require.NotContains(t, paid, "locked_count")
 		for _, r := range rows {
@@ -461,12 +459,13 @@ func TestFreeTier_EnforcedOnEveryRoute(t *testing.T) {
 	})
 }
 
-// /candidates/match for an unpaid candidate shows the free shortlist rows.
-// Matches an older CV produced (still stored, still scoring high) must not
-// hold the slots after a new CV: the user sees the new CV's matches, never
-// an empty list with a locked count. The row's product id differs from the
-// profile id (the JWT sub, under which matches are stored).
-func TestFreeTier_MatchRunAfterNewCVShowsCurrentMatches(t *testing.T) {
+// /candidates/match runs no match for an unpaid candidate (owner decision
+// 2026-12-09: free seekers search jobs themselves). Matches background
+// matching stored for them are never shown by it, only counted, and the
+// count leaves out matches an older CV produced. The row's product id
+// differs from the profile id (the JWT sub, under which matches are
+// stored).
+func TestFreeTier_MatchRunDoesNotMatchAFreeSeeker(t *testing.T) {
 	e := newTierEnv(t)
 	const sub = "prof-newcv"
 	e.exec(`INSERT INTO candidate_profiles (id, profile_id, subscription) VALUES ('xid-newcv-000000001', $1, 'free')`, sub)
@@ -487,23 +486,11 @@ func TestFreeTier_MatchRunAfterNewCVShowsCurrentMatches(t *testing.T) {
 	require.Equal(t, http.StatusOK, code, body)
 	var got map[string]any
 	require.NoError(t, json.Unmarshal([]byte(body), &got))
-	require.Equal(t, listingIDs("shared", 1, freetier.Default().VisibleMatches), oppIDs(items(got)))
+	require.Empty(t, items(got))
+	require.Equal(t, true, got["subscription_required"])
 	require.NotContains(t, body, "oldcv-")
-}
-
-// A first-time free user (no index row, first run) always sees up to the
-// free number of matches.
-func TestFreeTier_FirstMatchRunShowsUnlockedMatches(t *testing.T) {
-	e := newTierEnv(t)
-	e.exec(`INSERT INTO candidate_profiles (id, profile_id, subscription) VALUES ('xid-first-0000000001', 'prof-first', 'free')`)
-	for i := 1; i <= tierMatches; i++ {
-		e.listing(fmt.Sprintf("shared-o%02d", i))
-	}
-	code, body := e.do(http.MethodGet, "/candidates/match", "prof-first", nil)
-	require.Equal(t, http.StatusOK, code, body)
-	var got map[string]any
-	require.NoError(t, json.Unmarshal([]byte(body), &got))
-	visible := freetier.Default().VisibleMatches
-	require.Len(t, items(got), visible)
-	require.EqualValues(t, min(tierMatches-visible, freetier.Default().LockedPreview), got["locked_count"])
+	require.NotContains(t, body, "shared-")
+	var n int
+	require.NoError(t, e.db.QueryRowContext(e.ctx, `SELECT count(*) FROM candidate_matches WHERE candidate_id = $1 AND opportunity_id LIKE 'shared-%'`, sub).Scan(&n))
+	require.Zero(t, n, "no match run stored anything")
 }

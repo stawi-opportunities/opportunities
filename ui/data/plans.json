@@ -9,12 +9,13 @@
       "price": 10,
       "usdCents": 1000,
       "interval": "month",
-      "summary": "Every job that fits your CV, the day it appears.",
+      "summary": "Your best 2 matches, the moment they appear.",
       "features": [
-        "Every match above 70% fit, not just your top 3",
-        "A fit score on every match",
+        "Your best 2 matches the moment they appear, each a very strong fit",
+        "No weak alerts: when nothing fits well, we send nothing",
+        "Every match above 70% fit on your dashboard, each with its fit score",
         "How to apply: the email steps, contacts and portal notes",
-        "Instant match alerts, plus digests twice daily, daily or weekly",
+        "A digest of your best new matches twice daily, daily or weekly",
         "Unlimited saved jobs",
         "Refresh your matches up to 30 times a day"
       ]

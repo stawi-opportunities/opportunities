@@ -118,6 +118,7 @@ func TestWeeklyJobsDigestEmitsOneEnvelopePerCandidate(t *testing.T) {
 	stats := &fakeWeeklyStats{out: eventsv1.DigestStats{TotalNewThisWeek: 42}}
 
 	handler := WeeklyJobsDigestHandler(WeeklyJobsDigestDeps{
+		Enabled:        true,
 		Svc:            svc,
 		Lister:         lister,
 		Jobs:           jobs,
@@ -151,7 +152,8 @@ func TestWeeklyJobsDigestEmitsOneEnvelopePerCandidate(t *testing.T) {
 func TestWeeklyJobsDigestSkipsCandidatesWithNoJobs(t *testing.T) {
 	_, svc, _ := newDigestSvc(t)
 	handler := WeeklyJobsDigestHandler(WeeklyJobsDigestDeps{
-		Svc: svc,
+		Enabled: true,
+		Svc:     svc,
 		Lister: &fakeUnpaidLister{rows: []UnpaidCandidate{
 			{ID: "cnd_1", Country: "ZW", Kinds: []string{"job"}, EmailDigest: "weekly", WeeklySummary: true, CommEmail: true},
 		}},
@@ -174,7 +176,8 @@ func TestWeeklyJobsDigestSkipsCandidatesWithNoJobs(t *testing.T) {
 func TestWeeklyJobsDigestPerCandidateFailureDoesNotAbortSweep(t *testing.T) {
 	_, svc, _ := newDigestSvc(t)
 	handler := WeeklyJobsDigestHandler(WeeklyJobsDigestDeps{
-		Svc: svc,
+		Enabled: true,
+		Svc:     svc,
 		Lister: &fakeUnpaidLister{rows: []UnpaidCandidate{
 			{ID: "cnd_a", Country: "KE", Kinds: []string{"job"}, EmailDigest: "weekly", WeeklySummary: true, CommEmail: true},
 			{ID: "cnd_b", Country: "NG", Kinds: []string{"job"}, EmailDigest: "weekly", WeeklySummary: true, CommEmail: true},
@@ -203,7 +206,8 @@ func TestWeeklyJobsDigestPerCandidateFailureDoesNotAbortSweep(t *testing.T) {
 func TestWeeklyJobsDigestEmitsEvenWhenStatsErrors(t *testing.T) {
 	_, svc, _ := newDigestSvc(t)
 	handler := WeeklyJobsDigestHandler(WeeklyJobsDigestDeps{
-		Svc: svc,
+		Enabled: true,
+		Svc:     svc,
 		Lister: &fakeUnpaidLister{rows: []UnpaidCandidate{
 			{ID: "cnd_x", Country: "KE", Kinds: []string{"job"}, EmailDigest: "weekly", WeeklySummary: true, CommEmail: true},
 		}},
@@ -228,10 +232,11 @@ func TestWeeklyJobsDigestEmitsEvenWhenStatsErrors(t *testing.T) {
 func TestWeeklyJobsDigestRejectsNonPost(t *testing.T) {
 	_, svc, _ := newDigestSvc(t)
 	handler := WeeklyJobsDigestHandler(WeeklyJobsDigestDeps{
-		Svc:    svc,
-		Lister: &fakeUnpaidLister{},
-		Jobs:   &fakeNewJobsLister{byCountry: map[string][]eventsv1.DigestJob{}},
-		Stats:  &fakeWeeklyStats{},
+		Enabled: true,
+		Svc:     svc,
+		Lister:  &fakeUnpaidLister{},
+		Jobs:    &fakeNewJobsLister{byCountry: map[string][]eventsv1.DigestJob{}},
+		Stats:   &fakeWeeklyStats{},
 	})
 	req := httptest.NewRequest(http.MethodGet, "/_admin/candidates/weekly_jobs_digest", nil)
 	rec := httptest.NewRecorder()
@@ -276,7 +281,8 @@ func TestWeeklyJobsDigest_GateClaimAndSendErrors(t *testing.T) {
 	capture := &captureNotificationService{}
 	claimer := &fakeClaimer{}
 	deps := WeeklyJobsDigestDeps{
-		Svc: svc, Lister: lister, Jobs: jobs, Stats: &fakeWeeklyStats{},
+		Enabled: true,
+		Svc:     svc, Lister: lister, Jobs: jobs, Stats: &fakeWeeklyStats{},
 		DefaultCadence: "auto", WeeklyWeekday: time.Monday, Location: time.UTC,
 		Now: func() time.Time { return monday }, NotificationCli: notifyClient(t, capture), Claimer: claimer,
 	}
@@ -308,5 +314,27 @@ func TestWeeklyJobsDigest_GateClaimAndSendErrors(t *testing.T) {
 	}
 	if failClaimer.released != 1 || len(failClaimer.touched) != 0 {
 		t.Fatalf("failed send not released: %+v", failClaimer)
+	}
+}
+
+// Off by default: free seekers get no digest (their only automatic email is
+// the delayed match teaser), so a run lists no one and sends nothing.
+func TestWeeklyJobsDigestDisabledSendsNothing(t *testing.T) {
+	_, svc, col := newDigestSvc(t)
+	lister := &fakeUnpaidLister{rows: []UnpaidCandidate{
+		{ID: "cnd_1", Country: "KE", Locale: "en", Kinds: []string{"job"}, EmailDigest: "weekly", WeeklySummary: true, CommEmail: true},
+	}}
+	jobs := &fakeNewJobsLister{byCountry: map[string][]eventsv1.DigestJob{"KE": {{CanonicalID: "j1", Title: "Engineer KE", Country: "KE", Kind: "job"}}}}
+	handler := WeeklyJobsDigestHandler(WeeklyJobsDigestDeps{Svc: svc, Lister: lister, Jobs: jobs, Stats: &fakeWeeklyStats{},
+		DefaultCadence: "weekly", WeeklyWeekday: time.Monday})
+	rec := httptest.NewRecorder()
+	handler(rec, httptest.NewRequest(http.MethodPost, "/_admin/candidates/weekly_jobs_digest", nil))
+	var resp weeklyJobsDigestResponse
+	_ = json.Unmarshal(rec.Body.Bytes(), &resp)
+	if rec.Code != http.StatusOK || !resp.OK || !resp.Disabled || resp.Emitted != 0 {
+		t.Fatalf("status=%d resp=%+v", rec.Code, resp)
+	}
+	if len(jobs.calls) != 0 || col.Len() != 0 {
+		t.Fatalf("jobs listed %d times, %d envelopes emitted", len(jobs.calls), col.Len())
 	}
 }

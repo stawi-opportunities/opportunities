@@ -194,6 +194,10 @@ type CandidatesConfig struct {
 	// whose comment gives the calibration behind 0.85). It applies only to
 	// alerts: the shortlist floor stays MATCHING_MIN_SCORE.
 	MatchingAlertMinScore float64 `env:"MATCHING_ALERT_MIN_SCORE" envDefault:"0.85"`
+	// WeeklyJobsDigestEnabled turns on the free seekers' weekly "new jobs"
+	// email. Off: free seekers get no automatic matching or digests, only
+	// the single delayed match teaser (owner decision 2026-12-09).
+	WeeklyJobsDigestEnabled bool `env:"WEEKLY_JOBS_DIGEST_ENABLED" envDefault:"false"`
 	// Semantic-first reverse-KNN knobs (MatchInvoke / GapFill).
 	// MATCHING_SEMANTIC_RECALL: HNSW neighbour count (default 250).
 	// MATCHING_SEMANTIC_MAX_DISTANCE: cosine distance ceiling 0–2 (default 0.90).

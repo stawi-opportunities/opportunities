@@ -568,6 +568,21 @@ func refreshMatches(d *Deps) http.HandlerFunc {
 				noMatchMaterialDetail)
 			return
 		}
+		if !paid {
+			// Free seekers get no automatic matching (owner decision
+			// 2026-12-09): they search jobs themselves. The match vector is
+			// kept current above (new listings are still matched to it in the
+			// background, for the single delayed teaser), but nothing is
+			// matched on request.
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"ok":                    true,
+				"matches_written":       0,
+				"subscription_required": true,
+				"proof":                 true,
+			})
+			return
+		}
 		// Prefer the index's stored candidate key for match writes.
 		gapKey := strings.TrimSpace(idx.CandidateID)
 		if gapKey == "" {

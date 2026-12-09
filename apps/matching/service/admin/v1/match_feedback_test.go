@@ -196,7 +196,8 @@ func TestWeeklyJobsDigest_LeavesOutNotForMeListings(t *testing.T) {
 	_, svc, _ := newDigestSvc(t)
 	hidden := &fakeHidden{byKey: map[string]map[string]struct{}{"prof_1": {"j1": {}}}}
 	handler := WeeklyJobsDigestHandler(WeeklyJobsDigestDeps{
-		Svc: svc,
+		Enabled: true,
+		Svc:     svc,
 		Lister: &fakeUnpaidLister{rows: []UnpaidCandidate{
 			{ID: "cnd_1", MatchKey: "prof_1", Country: "KE", Kinds: []string{"job"}, EmailDigest: "weekly", WeeklySummary: true, CommEmail: true},
 		}},
