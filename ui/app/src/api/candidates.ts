@@ -408,6 +408,10 @@ export interface ApplicationSummary {
   applied_at: string;
   last_event_at: string;
   method: 'auto' | 'manual' | string;
+  /** The seeker's own stage (applied when never moved). Older servers omit it. */
+  stage?: string;
+  /** How they applied: online, phone or in_person. */
+  channel?: string;
 }
 
 export interface FeedItem {
@@ -533,6 +537,36 @@ export async function applyToOpportunity(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ opportunity_id: opportunityId, method }),
   });
+}
+
+export interface ApplicationStageUpdate {
+  stage?: string;
+  channel?: string;
+  /** Only fill what the server does not have yet (moving an old local copy up). */
+  if_unset?: boolean;
+}
+
+export interface ApplicationStageResult {
+  opportunity_id: string;
+  application_id: string;
+  stage: string;
+  channel?: string;
+  updated: boolean;
+}
+
+/** Records where the seeker's own application stands and how they applied. */
+export async function setApplicationStage(
+  opportunityId: string,
+  update: ApplicationStageUpdate
+): Promise<ApplicationStageResult> {
+  return await authRuntime().fetch(
+    `/matching/me/applications/${encodeURIComponent(opportunityId)}/stage`,
+    {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(update),
+    }
+  );
 }
 
 /** Response from POST /matching/me/matches/refresh (on-demand gap-fill). */

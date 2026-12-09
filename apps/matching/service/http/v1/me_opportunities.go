@@ -11,6 +11,7 @@ import (
 
 	"github.com/pitabwire/util"
 
+	"github.com/stawi-opportunities/opportunities/pkg/applications"
 	"github.com/stawi-opportunities/opportunities/pkg/freetier"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
@@ -65,6 +66,10 @@ type applicationSummaryDTO struct {
 	AppliedAt   time.Time `json:"applied_at"`
 	LastEventAt time.Time `json:"last_event_at"`
 	Method      string    `json:"method"`
+	// Stage is where the seeker says it stands (applied when never moved).
+	Stage string `json:"stage"`
+	// Channel is how they applied: online, phone or in_person.
+	Channel string `json:"channel,omitempty"`
 }
 
 type feedPageDTO struct {
@@ -235,6 +240,8 @@ func LoadFeed(ctx context.Context, deps OpportunitiesDeps, req FeedRequest) (Fee
 				AppliedAt:   it.Application.AppliedAt,
 				LastEventAt: it.Application.LastEventAt,
 				Method:      it.Application.Method,
+				Stage:       string(applications.StageOf(it.Application.Stage)),
+				Channel:     it.Application.Channel,
 			}
 		}
 		if !view.ShowFitScore() {

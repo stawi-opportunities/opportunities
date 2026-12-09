@@ -917,11 +917,11 @@ const en: Strings = {
   'category.emptyBody': 'In the meantime, search jobs by title and location.',
 
   'status.applied': 'Applied',
-  'status.responded': 'Responded',
+  'status.responded': 'They replied',
   'status.interview': 'Interview scheduled',
   'status.offer': 'Offer received',
-  'status.rejected': 'Rejected',
-  'status.hired': 'Hired',
+  'status.rejected': 'Not chosen',
+  'status.hired': 'Got the job',
   'card.match': '% match',
   'card.new': 'New',
 

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   fetchOpportunities,
+  setApplicationStage,
   starOpportunity,
   unstarOpportunity,
   type FeedItem,
@@ -14,11 +15,14 @@ import { useToast } from '@/hooks/useToast';
 import { openApplyAndTrack } from '@/utils/apply';
 import { SiteApplications } from './SiteApplications';
 import {
+  CHANNELS,
   STAGES,
+  isChannel,
+  migrateLocalStages,
+  stageLabel,
+  stageOfApplication,
   type ApplicationStage,
-  loadStageOverrides,
-  resolveStage,
-  setStageOverride,
+  type ApplyChannel,
 } from '@/utils/applicationStages';
 
 /**
@@ -34,10 +38,19 @@ export function ApplicationsPanel() {
   );
 }
 
+/** Moves stages older versions kept in this browser to the server, once per page load. */
+let migration: Promise<void> | null = null;
+function migrateOnce(): Promise<void> {
+  migration ??= migrateLocalStages((id, stage) =>
+    setApplicationStage(id, { stage, if_unset: true })
+  ).catch(() => undefined);
+  return migration;
+}
+
 /**
- * Applications pipeline as stage columns.
- * Stage can be advanced client-side (persisted locally) when the feed only
- * returns a coarse application status without patchable application IDs.
+ * Applications pipeline by stage. The seeker moves each one on as they hear
+ * back and says how they applied (online, by phone, in person); both are
+ * saved to their account.
  */
 function FeedApplications() {
   const { t } = useI18n();
@@ -47,7 +60,7 @@ function FeedApplications() {
   const [hasError, setHasError] = useState(false);
   const [snapshots, setSnapshots] = useState<Record<string, OpportunitySnapshot | null>>({});
   const [pendingItems, setPendingItems] = useState<Set<string>>(new Set());
-  const [overrides, setOverrides] = useState(() => loadStageOverrides());
+  const [savingStage, setSavingStage] = useState<Set<string>>(new Set());
 
   useEffect(() => {
     let mounted = true;
@@ -55,6 +68,7 @@ function FeedApplications() {
       setLoading(true);
       setHasError(false);
       try {
+        await migrateOnce();
         const page = await fetchOpportunities({ filter: 'applied' });
         if (!mounted) return;
         setItems(page.items);
@@ -104,45 +118,47 @@ function FeedApplications() {
     };
   }, [items, snapshots]);
 
-  const stageOf = useCallback(
-    (it: FeedItem) => {
-      void overrides; // re-read when overrides state changes
-      return resolveStage(it.opportunity_id, it.application?.status);
-    },
-    [overrides]
-  );
-
   const byStage = useMemo(() => {
-    const map = new Map<string, FeedItem[]>();
+    const map = new Map<ApplicationStage, FeedItem[]>();
     for (const s of STAGES) map.set(s.id, []);
-    map.set('other', []);
-    for (const it of items) {
-      const st = stageOf(it);
-      const key = STAGES.some((s) => s.id === st) ? st : 'other';
-      map.get(key)!.push(it);
-    }
+    for (const it of items) map.get(stageOfApplication(it.application))!.push(it);
     return map;
-  }, [items, stageOf]);
+  }, [items]);
 
-  const onStageChange = (opportunityId: string, stage: ApplicationStage) => {
-    setStageOverride(opportunityId, stage);
-    setOverrides(loadStageOverrides());
+  const saveApplication = async (
+    opportunityId: string,
+    change: { stage?: ApplicationStage; channel?: ApplyChannel },
+    done: string
+  ) => {
+    const before = items;
+    setSavingStage((prev) => new Set(prev).add(opportunityId));
     setItems((prev) =>
       prev.map((it) =>
         it.opportunity_id === opportunityId && it.application
-          ? {
-              ...it,
-              application: {
-                ...it.application,
-                status: stage,
-                last_event_at: new Date().toISOString(),
-              },
-            }
+          ? { ...it, application: { ...it.application, ...change } }
           : it
       )
     );
-    toast(`Moved to ${STAGES.find((s) => s.id === stage)?.label ?? stage}.`, 'success');
+    try {
+      await setApplicationStage(opportunityId, change);
+      toast(done, 'success');
+    } catch {
+      setItems(before);
+      toast('Could not save that. Check your connection and try again.', 'error');
+    } finally {
+      setSavingStage((prev) => {
+        const next = new Set(prev);
+        next.delete(opportunityId);
+        return next;
+      });
+    }
   };
+
+  const onStageChange = (opportunityId: string, stage: ApplicationStage) =>
+    saveApplication(opportunityId, { stage }, `Moved to ${stageLabel(stage)}.`);
+
+  const onChannelChange = (opportunityId: string, channel: ApplyChannel) =>
+    saveApplication(opportunityId, { channel }, 'Saved how you applied.');
 
   const onStar = useCallback(
     async (id: string) => {
@@ -254,13 +270,14 @@ function FeedApplications() {
       <div className="rounded-lg border border-muted bg-surface p-8 text-center">
         <h2 className="text-base font-semibold text-main">Application pipeline</h2>
         <p className="mt-2 text-sm text-secondary">
-          Roles you apply to appear here by stage (Applied → Interview → Offer). Start from Matches.
+          Jobs you apply for show here, so you can keep track of each one: applied, interview,
+          offer. Start from your shortlist.
         </p>
         <a
           href="/dashboard/#matches"
           className="mt-4 inline-block text-sm font-medium text-brand-ink hover:text-brand-ink"
         >
-          Go to matches →
+          Go to your shortlist →
         </a>
       </div>
     );
@@ -271,66 +288,101 @@ function FeedApplications() {
       <div>
         <h2 className="text-lg font-semibold text-main">Application pipeline</h2>
         <p className="mt-1 text-sm text-secondary">
-          {items.length} application{items.length === 1 ? '' : 's'}. Advance stages as you hear back
-          from employers (saved on this device until server sync is available).
+          {items.length} application{items.length === 1 ? '' : 's'}. Move each one on as you hear
+          back. Saved to your account, so you see it on any phone or computer.
         </p>
       </div>
 
-      <div className="flex gap-3 overflow-x-auto pb-2">
+      <div className="flex flex-col gap-3 lg:flex-row lg:overflow-x-auto lg:pb-2">
         {STAGES.map((col) => {
           const colItems = byStage.get(col.id) ?? [];
           return (
-            <div
+            <section
               key={col.id}
-              className="flex w-[min(100%,280px)] shrink-0 flex-col rounded-lg border border-muted bg-surface-muted/40"
+              aria-labelledby={`stage-col-${col.id}`}
+              data-testid={`stage-column-${col.id}`}
+              className={`${colItems.length === 0 ? 'hidden lg:flex' : 'flex'} w-full flex-col rounded-lg border border-muted bg-surface-muted/40 lg:w-[280px] lg:shrink-0`}
             >
               <div className="flex items-center justify-between border-b border-muted px-3 py-2">
-                <h3 className="text-sm font-semibold text-main">{col.label}</h3>
+                <h3 id={`stage-col-${col.id}`} className="text-sm font-semibold text-main">
+                  {col.label}
+                </h3>
                 <span className="rounded-full bg-surface px-2 py-0.5 text-xs tabular-nums text-secondary">
                   {colItems.length}
                 </span>
               </div>
-              <ul className="flex max-h-[70vh] flex-col gap-2 overflow-y-auto p-2">
+              <ul className="flex flex-col gap-2 p-2 lg:max-h-[70vh] lg:overflow-y-auto">
                 {colItems.length === 0 && (
                   <li className="px-2 py-6 text-center text-xs text-secondary">None</li>
                 )}
-                {colItems.map((it) => (
-                  <li key={it.opportunity_id} className="rounded-lg bg-surface shadow-sm">
-                    <OpportunityCard
-                      item={{
-                        ...it,
-                        application: it.application
-                          ? { ...it.application, status: stageOf(it) }
-                          : it.application,
-                      }}
-                      snapshot={snapshots[it.opportunity_id] ?? null}
-                      onStar={onStar}
-                      onUnstar={onUnstar}
-                      onApply={onApply}
-                      isPending={pendingItems.has(it.opportunity_id)}
-                    />
-                    <div className="border-t border-muted px-3 py-2">
-                      <label className="flex items-center gap-2 text-xs text-secondary">
-                        <span className="shrink-0">Stage</span>
-                        <select
-                          className="min-h-[36px] w-full rounded-md border border-muted bg-surface px-2 py-1 text-xs text-main"
-                          value={String(stageOf(it))}
-                          onChange={(e) =>
-                            onStageChange(it.opportunity_id, e.target.value as ApplicationStage)
-                          }
-                        >
-                          {STAGES.map((s) => (
-                            <option key={s.id} value={s.id}>
-                              {s.label}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                    </div>
-                  </li>
-                ))}
+                {colItems.map((it) => {
+                  const stage = stageOfApplication(it.application);
+                  const channel = isChannel(it.application?.channel) ? it.application.channel : '';
+                  const title = it.title || snapshots[it.opportunity_id]?.title || 'this job';
+                  const saving = savingStage.has(it.opportunity_id);
+                  return (
+                    <li
+                      key={it.opportunity_id}
+                      className="rounded-lg bg-surface shadow-sm"
+                      data-testid="application-item"
+                    >
+                      <OpportunityCard
+                        item={{
+                          ...it,
+                          application: it.application
+                            ? { ...it.application, status: stage }
+                            : it.application,
+                        }}
+                        snapshot={snapshots[it.opportunity_id] ?? null}
+                        onStar={onStar}
+                        onUnstar={onUnstar}
+                        onApply={onApply}
+                        isPending={pendingItems.has(it.opportunity_id)}
+                      />
+                      <div className="grid grid-cols-1 gap-2 border-t border-muted px-3 py-2 sm:grid-cols-2 lg:grid-cols-1">
+                        <label className="flex flex-col gap-1 text-xs font-medium text-secondary">
+                          Where it stands
+                          <select
+                            aria-label={`Where it stands: ${title}`}
+                            className="min-h-[44px] w-full rounded-md border border-muted bg-surface px-2 text-sm text-main focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-page"
+                            value={stage}
+                            disabled={saving}
+                            onChange={(e) =>
+                              onStageChange(it.opportunity_id, e.target.value as ApplicationStage)
+                            }
+                          >
+                            {STAGES.map((s) => (
+                              <option key={s.id} value={s.id}>
+                                {s.label}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label className="flex flex-col gap-1 text-xs font-medium text-secondary">
+                          How you applied
+                          <select
+                            aria-label={`How you applied: ${title}`}
+                            className="min-h-[44px] w-full rounded-md border border-muted bg-surface px-2 text-sm text-main focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-page"
+                            value={channel}
+                            disabled={saving}
+                            onChange={(e) =>
+                              onChannelChange(it.opportunity_id, e.target.value as ApplyChannel)
+                            }
+                          >
+                            {channel === '' && <option value="">Choose…</option>}
+                            {CHANNELS.map((c) => (
+                              <option key={c.id} value={c.id}>
+                                {c.label}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      </div>
+                    </li>
+                  );
+                })}
               </ul>
-            </div>
+            </section>
           );
         })}
       </div>
