@@ -71,7 +71,7 @@ test.describe('sign-up → onboarding → free dashboard', () => {
 async function expectFreeDashboard(page: Page) {
   await expect(page.getByTestId('free-dashboard')).toBeVisible();
   await expect(page.getByTestId('free-search')).toBeVisible();
-  await expect(page.getByTestId('free-upsell')).toContainText('best 2 matches the moment they appear');
+  await expect(page.getByTestId('free-upsell')).toContainText('get their best 2 the moment they appear');
   await expect(page.getByTestId('subscribe-prompt')).toBeVisible();
   await expect(page.getByRole('tabpanel').getByText(/^Match \d\d:/)).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Find new matches' })).toHaveCount(0);
