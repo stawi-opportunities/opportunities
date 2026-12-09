@@ -1,11 +1,11 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 const updateProfileFields = vi.fn();
+let saved: Record<string, unknown> = { target_job_title: 'Driver', preferred_countries: ['KE'] };
 vi.mock('@/api/profile', () => ({
-  fetchProfileFields: () =>
-    Promise.resolve({ target_job_title: 'Driver', preferred_countries: ['KE'] }),
+  fetchProfileFields: () => Promise.resolve(saved),
   updateProfileFields: (p: unknown) => updateProfileFields(p),
 }));
 vi.mock('@/hooks/useMatchingProfileGate', () => ({
@@ -18,6 +18,10 @@ import { CVPreferencesTab } from '../CVPreferencesTab';
 import { QUERY_KEYS } from '@/constants/queryKeys';
 
 describe('CVPreferencesTab', () => {
+  beforeEach(() => {
+    saved = { target_job_title: 'Driver', preferred_countries: ['KE'] };
+  });
+
   it('saving refreshes the cached preferences the matches page link-out reads', async () => {
     updateProfileFields.mockResolvedValue({ ok: true });
     const client = new QueryClient();
@@ -52,5 +56,44 @@ describe('CVPreferencesTab', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save match preferences' }));
     await waitFor(() => expect(updateProfileFields).toHaveBeenCalled());
     expect(invalidate).not.toHaveBeenCalled();
+  });
+
+  it('informal work: plain questions that fit the work, no office fields until asked', async () => {
+    saved = {
+      target_job_title: 'Driver',
+      preferred_countries: ['KE'],
+      work_details: { years: '3to5' },
+    };
+    updateProfileFields.mockResolvedValue({ ok: true });
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <CVPreferencesTab />
+      </QueryClientProvider>
+    );
+    await screen.findByTestId('work-preferences');
+    expect(screen.queryByText(/salary|time ?zones|sponsorship|authorized to work/i)).toBeNull();
+    expect(screen.getByLabelText('How long have you done this work?')).toHaveValue('3to5');
+    fireEvent.change(screen.getByLabelText('Do you have a driving licence?'), {
+      target: { value: 'yes' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save match preferences' }));
+    await waitFor(() =>
+      expect(updateProfileFields).toHaveBeenLastCalledWith(
+        expect.objectContaining({ work_details: { years: '3to5', driving_licence: 'yes' } })
+      )
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Show more options' }));
+    expect(await screen.findByText('Salary min')).toBeInTheDocument();
+  });
+
+  it('office work keeps the full form', async () => {
+    saved = { target_job_title: 'Accountant' };
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <CVPreferencesTab />
+      </QueryClientProvider>
+    );
+    expect(await screen.findByText('Salary min')).toBeInTheDocument();
+    expect(screen.queryByTestId('work-preferences')).toBeNull();
   });
 });

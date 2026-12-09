@@ -94,6 +94,8 @@ export interface ProfileFieldsPayload {
   us_work_auth?: boolean | null;
   needs_sponsorship?: boolean | null;
   work_history?: Array<Record<string, unknown>>;
+  /** Occupation answers: years, live_in, driving_licence, own_motorbike. */
+  work_details?: Record<string, string>;
 }
 
 function newId(): string {

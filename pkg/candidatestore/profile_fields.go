@@ -61,6 +61,9 @@ type ProfileFields struct {
 	USWorkAuth       *bool            `json:"us_work_auth,omitempty"`
 	NeedsSponsorship *bool            `json:"needs_sponsorship,omitempty"`
 	WorkHistory      []map[string]any `json:"work_history,omitempty"`
+	// WorkDetails are the occupation answers (domain.WorkDetails: years,
+	// live_in, driving_licence, own_motorbike); only allowed values are kept.
+	WorkDetails domain.WorkDetails `json:"work_details,omitempty"`
 }
 
 // GetProfileFields fetches one candidate's profile (no phone/email columns).
@@ -96,6 +99,7 @@ SELECT COALESCE(name,''),
        needs_sponsorship,
        COALESCE(work_history,'[]')::text,
        COALESCE(cv_contact_ids, ARRAY[]::text[]),
+       COALESCE(work_details,'{}'::jsonb)::text,
        updated_at,
        cv_scored_at
   FROM candidate_profiles WHERE ` + domain.CandidateKeyWhere + `
@@ -113,6 +117,7 @@ SELECT COALESCE(name,''),
 		workHistRaw   string
 		eduHistRaw    string
 		contactIDs    pq.StringArray
+		workDetails   domain.WorkDetails
 		usAuth        sql.NullBool
 		needsSpon     sql.NullBool
 		updatedAt     time.Time
@@ -136,6 +141,7 @@ SELECT COALESCE(name,''),
 		&usAuth, &needsSpon,
 		&workHistRaw,
 		&contactIDs,
+		&workDetails,
 		&updatedAt, &cvScoredAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -146,6 +152,9 @@ SELECT COALESCE(name,''),
 	}
 	pf.CandidateID = candidateID
 	pf.CVContactIDs = cleanIDs(contactIDs)
+	if len(workDetails) > 0 {
+		pf.WorkDetails = workDetails
+	}
 	pf.Certifications = splitCSV(certsRaw)
 	pf.PreferredRoles = splitCSV(preferredRaw)
 	pf.Industries = splitCSV(industriesRaw)
@@ -236,6 +245,7 @@ UPDATE candidate_profiles SET
   us_work_auth = $28,
   needs_sponsorship = $29,
   work_history = $30::jsonb,
+  work_details = $31::jsonb,
   updated_at = NOW()
 WHERE `+domain.CandidateKeyWhere,
 		candidateID,
@@ -268,6 +278,7 @@ WHERE `+domain.CandidateKeyWhere,
 		pf.USWorkAuth,
 		pf.NeedsSponsorship,
 		string(workJSON),
+		domain.CleanWorkDetails(pf.WorkDetails),
 	)
 	if err != nil {
 		return fmt.Errorf("candidatestore: put profile-fields: %w", err)
