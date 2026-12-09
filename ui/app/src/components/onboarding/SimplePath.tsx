@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Button } from '@/components/ui/Button';
 import { EAST_AFRICA, REMOTE_ONLY, REST_OF_AFRICA } from '@/constants/countries';
 import { MAX_OCCUPATIONS, isEmploymentType, looksLikePhone } from '@/onboarding/basics';
@@ -74,7 +74,18 @@ export function SimplePath({
   const [searching, setSearching] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const headingRef = useRef<HTMLHeadingElement | null>(null);
-  const ids = { other: useId(), country: useId(), town: useId(), phone: useId(), wa: useId() };
+  const ids = {
+    other: useId(),
+    country: useId(),
+    town: useId(),
+    phone: useId(),
+    wa: useId(),
+    err: useId(),
+  };
+  // The first question gets focus too, so a screen reader starts there.
+  useEffect(() => {
+    requestAnimationFrame(() => headingRef.current?.focus());
+  }, []);
 
   const steps = simpleSteps(a);
   const step: SimpleStep = steps[Math.min(index, steps.length - 1)]!;
@@ -192,7 +203,7 @@ export function SimplePath({
   );
 
   const errNote = err && (
-    <p className="field-error" role="alert" data-testid="simple-error">
+    <p id={ids.err} className="field-error" role="alert" data-testid="simple-error">
       {err}
     </p>
   );
@@ -257,6 +268,7 @@ export function SimplePath({
                 enterKeyHint="next"
                 maxLength={80}
                 aria-invalid={err ? true : undefined}
+                aria-describedby={err ? ids.err : undefined}
               />
             </div>
           ) : (
@@ -417,6 +429,7 @@ export function SimplePath({
               placeholder="+254 7…"
               maxLength={24}
               aria-invalid={err ? true : undefined}
+              aria-describedby={err ? ids.err : undefined}
             />
           </div>
           <label htmlFor={ids.wa} className="flex min-h-[2.75rem] items-center gap-3">
@@ -454,7 +467,7 @@ export function SimplePath({
               data-testid="simple-skip"
               onClick={() => {
                 const cleared =
-                  step === 'town' ? { ...a, town: '' } : { ...a, phone: '', whatsapp: a.whatsapp };
+                  step === 'town' ? { ...a, town: '' } : { ...a, phone: '', whatsapp: false };
                 setA(cleared);
                 advance(cleared);
               }}

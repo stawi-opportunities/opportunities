@@ -138,6 +138,16 @@ export default function Onboarding() {
   const [cvOnFile, setCvOnFile] = useState(false);
   const [savedProfile, setSavedProfile] = useState<ProfileFieldsPayload | null>(null);
   const [path, setPath] = useState<Path>('start');
+  const cvQuestionRef = useRef<HTMLHeadingElement | null>(null);
+  const cameBackRef = useRef(false);
+  // Back from a path to the CV question: focus it, so a screen reader hears it.
+  useEffect(() => {
+    if (path !== 'start') {
+      cameBackRef.current = true;
+      return;
+    }
+    if (cameBackRef.current) requestAnimationFrame(() => cvQuestionRef.current?.focus());
+  }, [path]);
   const wizardStepRef = useRef<1 | 2 | 3>(1);
   const [chatSession, setChatSession] = useState(0);
   /** Prevent double auto-advance chat → plan. */
@@ -506,7 +516,12 @@ export default function Onboarding() {
             </div>
           ) : path === 'start' ? (
             <section className="flex flex-col gap-4" aria-labelledby="cv-question">
-              <h2 id="cv-question" className="text-2xl font-bold text-main sm:text-3xl">
+              <h2
+                id="cv-question"
+                ref={cvQuestionRef}
+                tabIndex={-1}
+                className="text-2xl font-bold text-main outline-none sm:text-3xl"
+              >
                 Do you have a CV?
               </h2>
               <BigChoice
