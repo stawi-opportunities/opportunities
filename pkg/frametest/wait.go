@@ -80,16 +80,17 @@ func WaitSubscriberReady(t *testing.T, svc *frame.Service, reference string, tim
 	t.Fatalf("frametest: subscriber %q not ready within %s", reference, timeout)
 }
 
-// WaitQueuesReady waits, for each reference, for its publisher and — when
-// the service registered one under the same reference — its subscriber.
-// Use it after `go svc.Run(...)` in tests that publish to mem:// queues and
-// read the messages back.
-func WaitQueuesReady(t *testing.T, svc *frame.Service, timeout time.Duration, refs ...string) {
+// WaitPubSubReady waits, for each reference, for both its subscriber and
+// its publisher. Use it after `go svc.Run(...)` in tests that publish to
+// mem:// queues and read the messages back. Run registers subscribers
+// during startup, after the publishers, so a subscriber missing from the
+// QueueManager means "not registered yet", not "none": waiting only on
+// subscribers already visible lets a publish beat the subscription, and
+// mem:// drops that message.
+func WaitPubSubReady(t *testing.T, svc *frame.Service, timeout time.Duration, refs ...string) {
 	t.Helper()
 	for _, ref := range refs {
+		WaitSubscriberReady(t, svc, ref, timeout)
 		WaitPublisherReady(t, svc, ref, timeout)
-		if sub, err := svc.QueueManager().GetSubscriber(ref); err == nil && sub != nil {
-			WaitSubscriberReady(t, svc, ref, timeout)
-		}
 	}
 }
