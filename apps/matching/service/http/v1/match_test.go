@@ -119,13 +119,7 @@ func TestMatchHandlerReturnsScoredTopK(t *testing.T) {
 		t.Fatalf("apply_url missing from response: %+v", resp.Matches[0])
 	}
 
-	deadline := time.Now().Add(1 * time.Second)
-	for time.Now().Before(deadline) {
-		if col.Len() == 1 {
-			break
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
+	frametest.WaitUntil(ctx, func() bool { return col.Len() == 1 })
 	if col.Len() != 1 {
 		t.Fatalf("MatchesReadyV1 not emitted")
 	}
