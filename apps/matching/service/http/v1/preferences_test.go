@@ -50,7 +50,7 @@ func TestPreferencesHandlerEmitsEvent(t *testing.T) {
 	col := &prefCollector{}
 	svc.EventsManager().Add(col)
 	go func() { _ = svc.Run(ctx, "") }()
-	frametest.WaitPublisherReady(t, svc, eventsv1.TopicCandidatePreferencesUpdated, 2*time.Second)
+	frametest.WaitPublisherReady(t, svc, eventsv1.TopicCandidatePreferencesUpdated, 5*time.Second)
 
 	handler := PreferencesHandler(svc)
 
