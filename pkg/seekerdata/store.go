@@ -1,0 +1,477 @@
+// Package seekerdata reads and erases everything a job seeker owns on the
+// opportunities side, for the account export and the account delete.
+//
+// The seeker's rows are keyed by the platform profile id (the match key, what
+// the /me routes write with) or, for a few older tables and the payment
+// ledger, by the product candidate id (candidate_profiles.id). Keys holds
+// both, and every query matches either.
+//
+// Nothing here touches the platform profile: the sign-in account belongs to
+// the profile service.
+package seekerdata
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"gorm.io/gorm"
+
+	"github.com/stawi-opportunities/opportunities/pkg/applications"
+	"github.com/stawi-opportunities/opportunities/pkg/billing"
+	"github.com/stawi-opportunities/opportunities/pkg/candidatestore"
+	"github.com/stawi-opportunities/opportunities/pkg/domain"
+	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
+	"github.com/stawi-opportunities/opportunities/pkg/matching"
+	"github.com/stawi-opportunities/opportunities/pkg/savedjobs"
+)
+
+// ErasedKey replaces the seeker's id on the records kept after a delete
+// (payments and billing receipts): the record stays for the accounts but no
+// longer points at a person.
+const ErasedKey = "erased"
+
+// feedbackCandidateSetting binds a transaction to one candidate's rows of
+// candidate_match_feedback (row-level security, migration
+// 20261130_0035_match_feedback_rls.sql).
+const feedbackCandidateSetting = "stawi.feedback_candidate"
+
+// Keys are the ids the seeker's rows carry.
+type Keys struct {
+	// ProfileID is the platform profile id (JWT sub).
+	ProfileID string
+	// CandidateIDs are the seeker's candidate_profiles ids, soft-deleted
+	// rows included.
+	CandidateIDs []string
+}
+
+// All returns every distinct non-empty key.
+func (k Keys) All() []string {
+	out := make([]string, 0, len(k.CandidateIDs)+1)
+	for _, id := range append([]string{k.ProfileID}, k.CandidateIDs...) {
+		if id = strings.TrimSpace(id); id != "" && !slices.Contains(out, id) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// Store reads and erases a seeker's rows.
+type Store struct {
+	db func(ctx context.Context, readOnly bool) *gorm.DB
+}
+
+// NewStore builds the store on a Frame pool's DB func.
+func NewStore(db func(ctx context.Context, readOnly bool) *gorm.DB) *Store {
+	return &Store{db: db}
+}
+
+// Candidates returns the seeker's candidate_profiles rows (live first), with
+// their keys. A legacy row carries the profile id in id and an empty
+// profile_id; it matches too.
+func (s *Store) Candidates(ctx context.Context, profileID string) ([]domain.CandidateProfile, Keys, error) {
+	keys := Keys{ProfileID: profileID}
+	if strings.TrimSpace(profileID) == "" {
+		return nil, keys, errors.New("seekerdata: empty profile id")
+	}
+	var rows []domain.CandidateProfile
+	if err := s.db(ctx, false).Unscoped().
+		Where("profile_id = ? OR id = ?", profileID, profileID).
+		Order("deleted_at DESC NULLS FIRST").Order("created_at").
+		Find(&rows).Error; err != nil {
+		return nil, keys, fmt.Errorf("seekerdata: load candidate rows: %w", err)
+	}
+	for _, r := range rows {
+		keys.CandidateIDs = append(keys.CandidateIDs, r.ID)
+	}
+	return rows, keys, nil
+}
+
+// asFeedbackCandidate runs fn once per key, each in a short transaction bound
+// to that key's feedback rows.
+func (s *Store) asFeedbackCandidate(ctx context.Context, readOnly bool, keys []string, fn func(tx *gorm.DB, key string) error) error {
+	for _, key := range keys {
+		err := s.db(ctx, readOnly).Transaction(func(tx *gorm.DB) error {
+			if err := tx.Exec(`SELECT set_config('`+feedbackCandidateSetting+`', ?, true)`, key).Error; err != nil {
+				return fmt.Errorf("bind feedback candidate: %w", err)
+			}
+			return fn(tx, key)
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Erased counts the rows removed (or, for kept records, unlinked) per table.
+type Erased map[string]int64
+
+// Erase hard-deletes every row the seeker owns and unlinks the payment
+// records kept for the accounts. Each table is one short statement, children
+// before parents and the candidate rows last, so a call that fails half-way
+// is finished by calling it again. Portfolio items are erased by the
+// portfolio service (row-level security and stored photos).
+//
+// The append-only ledgers (candidate_match_events, application_events,
+// engagement_events, match_run_events) refuse deletes by design and are not
+// touched.
+func (s *Store) Erase(ctx context.Context, keys Keys) (Erased, error) {
+	all := keys.All()
+	out := Erased{}
+	if len(all) == 0 {
+		return out, nil
+	}
+	db := s.db(ctx, false)
+	exec := func(table string, q *gorm.DB) error {
+		if q.Error != nil {
+			return fmt.Errorf("seekerdata: erase %s: %w", table, q.Error)
+		}
+		out[table] += q.RowsAffected
+		return nil
+	}
+
+	apps := db.Model(&applications.ApplicationRecord{}).Select("application_id").Where("candidate_id IN ?", all)
+	for _, child := range []struct {
+		table string
+		model any
+	}{
+		{"application_notes", &applications.NoteRecord{}},
+		{"application_reminders", &applications.ReminderRecord{}},
+		{"application_attachments", &applications.AttachmentRecord{}},
+	} {
+		if err := exec(child.table, db.Where("application_id IN (?)", apps).Delete(child.model)); err != nil {
+			return out, err
+		}
+	}
+
+	byCandidate := []struct {
+		table string
+		model any
+	}{
+		{"applications", &applications.ApplicationRecord{}},
+		{"idempotency_keys", &applications.IdempotencyRecord{}},
+		{"candidate_applications", &domain.CandidateApplication{}},
+		{"candidate_saved_jobs", &savedjobs.Record{}},
+		{"candidate_matches", &matching.CandidateMatchRecord{}},
+		{"match_notification_receipts", &matching.MatchNotificationReceiptRecord{}},
+		{"match_alert_outbox", &matching.MatchAlertOutboxRecord{}},
+		{"placement_reembed_outbox", &matching.PlacementReembedOutboxRecord{}},
+		{"candidate_match_indexes", &matching.CandidateMatchIndexRecord{}},
+		{"candidate_preferences", &matching.CandidatePreferenceRecord{}},
+		{"match_rules", &matching.MatchRuleRecord{}},
+		{"candidate_placement_profiles", &matching.CandidatePlacementProfileRecord{}},
+		{"cv_structure_jobs", &candidatestore.CVStructureJobRecord{}},
+		{"cv_upload_attempts", &candidatestore.CVUploadAttemptRecord{}},
+	}
+	for _, t := range byCandidate {
+		if err := exec(t.table, db.Unscoped().Where("candidate_id IN ?", all).Delete(t.model)); err != nil {
+			return out, err
+		}
+	}
+
+	if err := s.asFeedbackCandidate(ctx, false, all, func(tx *gorm.DB, key string) error {
+		return exec("candidate_match_feedback",
+			tx.Where("candidate_id = ?", key).Delete(&matching.MatchFeedbackRecord{}))
+	}); err != nil {
+		return out, fmt.Errorf("seekerdata: erase candidate_match_feedback: %w", err)
+	}
+
+	// Kept for the accounts and tax, unlinked from the seeker.
+	if err := exec("candidate_checkouts", db.Model(&billing.CheckoutRecord{}).
+		Where("candidate_id IN ?", all).
+		Updates(map[string]any{"candidate_id": ErasedKey, "updated_at": time.Now().UTC()})); err != nil {
+		return out, err
+	}
+	if err := exec("billing_lifecycle_receipts", db.Model(&billing.LifecycleReceipt{}).
+		Where("candidate_id IN ?", all).Update("candidate_id", ErasedKey)); err != nil {
+		return out, err
+	}
+
+	if len(keys.CandidateIDs) > 0 {
+		if err := exec("candidate_profiles", db.Unscoped().
+			Where("id IN ?", keys.CandidateIDs).Delete(&domain.CandidateProfile{})); err != nil {
+			return out, err
+		}
+	}
+	return out, nil
+}
+
+// Limits bound each list in an export.
+type Limits struct {
+	// Rows is the most rows returned per list; the newest are kept.
+	Rows int
+}
+
+// DefaultLimits keep an export to a few megabytes at most.
+var DefaultLimits = Limits{Rows: 2000}
+
+// Data is the seeker's own rows, as exported.
+type Data struct {
+	Preferences   *Preferences       `json:"preferences"`
+	CV            *CV                `json:"cv"`
+	SavedJobs     []SavedJob         `json:"saved_jobs"`
+	Applications  []Application      `json:"applications"`
+	Matches       []Match            `json:"matches"`
+	Feedback      []Feedback         `json:"match_feedback"`
+	Notifications []NotificationSent `json:"notifications_sent"`
+	// Truncated names the lists cut at Limits.Rows.
+	Truncated []string `json:"truncated,omitempty"`
+}
+
+// Preferences are the matching settings and opt-ins.
+type Preferences struct {
+	OptIns         json.RawMessage `json:"opt_ins,omitempty"`
+	Rules          json.RawMessage `json:"match_rules,omitempty"`
+	Kinds          []string        `json:"kinds,omitempty"`
+	Countries      []string        `json:"countries,omitempty"`
+	SalaryFloorUSD *int            `json:"salary_floor_usd,omitempty"`
+	RemoteOnly     bool            `json:"remote_only"`
+	DailyCap       int             `json:"daily_cap,omitempty"`
+	WeeklyCap      int             `json:"weekly_cap,omitempty"`
+}
+
+// CV is what was read from the seeker's CV and conversations.
+type CV struct {
+	Summary            string   `json:"summary"`
+	Qualifications     string   `json:"qualifications"`
+	PreferencesText    string   `json:"preferences"`
+	ConversationDigest string   `json:"conversation_digest"`
+	Missing            []string `json:"missing,omitempty"`
+}
+
+// SavedJob is a saved listing.
+type SavedJob struct {
+	OpportunityID string    `json:"opportunity_id"`
+	Title         string    `json:"title,omitempty"`
+	SavedAt       time.Time `json:"saved_at"`
+}
+
+// Application is a tracked application with its notes and reminders.
+type Application struct {
+	ApplicationID string          `json:"application_id"`
+	OpportunityID string          `json:"opportunity_id"`
+	Status        string          `json:"status"`
+	Stage         *string         `json:"stage,omitempty"`
+	SubmittedAt   *time.Time      `json:"submitted_at,omitempty"`
+	CreatedAt     time.Time       `json:"created_at"`
+	Metadata      json.RawMessage `json:"metadata,omitempty"`
+	Notes         []string        `json:"notes,omitempty"`
+	Reminders     []Reminder      `json:"reminders,omitempty"`
+}
+
+// Reminder is an application reminder.
+type Reminder struct {
+	DueAt  time.Time `json:"due_at"`
+	Status string    `json:"status"`
+	Note   *string   `json:"note,omitempty"`
+}
+
+// Match is one listing matched to the seeker.
+type Match struct {
+	OpportunityID string     `json:"opportunity_id"`
+	Status        string     `json:"status"`
+	Score         float64    `json:"score"`
+	MatchedAt     time.Time  `json:"matched_at"`
+	ViewedAt      *time.Time `json:"viewed_at,omitempty"`
+	AppliedAt     *time.Time `json:"applied_at,omitempty"`
+	DismissedAt   *time.Time `json:"dismissed_at,omitempty"`
+}
+
+// Feedback is the seeker's vote on a match.
+type Feedback struct {
+	OpportunityID string    `json:"opportunity_id"`
+	Vote          string    `json:"vote"`
+	Reason        string    `json:"reason,omitempty"`
+	ReasonText    string    `json:"reason_text,omitempty"`
+	UpdatedAt     time.Time `json:"updated_at"`
+}
+
+// NotificationSent is a match alert sent to the seeker.
+type NotificationSent struct {
+	OpportunityID string    `json:"opportunity_id"`
+	Channel       string    `json:"channel"`
+	SentAt        time.Time `json:"sent_at"`
+}
+
+// Export reads the seeker's rows. It writes nothing.
+func (s *Store) Export(ctx context.Context, keys Keys, lim Limits) (*Data, error) {
+	all := keys.All()
+	out := &Data{SavedJobs: []SavedJob{}, Applications: []Application{}, Matches: []Match{},
+		Feedback: []Feedback{}, Notifications: []NotificationSent{}}
+	if len(all) == 0 {
+		return out, nil
+	}
+	if lim.Rows <= 0 {
+		lim = DefaultLimits
+	}
+	db := s.db(ctx, true)
+	cut := func(name string, n int) {
+		if n > lim.Rows {
+			out.Truncated = append(out.Truncated, name)
+		}
+	}
+
+	if err := s.exportPreferences(db, all, out); err != nil {
+		return nil, err
+	}
+
+	var placement []matching.CandidatePlacementProfileRecord
+	if err := db.Where("candidate_id IN ?", all).Order("updated_at DESC").Limit(1).Find(&placement).Error; err != nil {
+		return nil, fmt.Errorf("seekerdata: export cv: %w", err)
+	}
+	if len(placement) == 1 {
+		p := placement[0]
+		out.CV = &CV{Summary: p.SummaryText, Qualifications: p.QualificationsText,
+			PreferencesText: p.PreferencesText, ConversationDigest: p.ConversationDigest, Missing: p.Missing}
+	}
+
+	var saved []savedjobs.Record
+	if err := db.Where("candidate_id IN ?", all).Order("created_at DESC").Limit(lim.Rows + 1).Find(&saved).Error; err != nil {
+		return nil, fmt.Errorf("seekerdata: export saved jobs: %w", err)
+	}
+	cut("saved_jobs", len(saved))
+	titles, err := s.titles(db, saved)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range saved[:min(len(saved), lim.Rows)] {
+		out.SavedJobs = append(out.SavedJobs, SavedJob{OpportunityID: r.OpportunityID, Title: titles[r.OpportunityID], SavedAt: r.CreatedAt})
+	}
+
+	if err := s.exportApplications(db, all, lim, out, cut); err != nil {
+		return nil, err
+	}
+
+	var matches []matching.CandidateMatchRecord
+	if err := db.Where("candidate_id IN ?", all).Order("created_at DESC").Limit(lim.Rows + 1).Find(&matches).Error; err != nil {
+		return nil, fmt.Errorf("seekerdata: export matches: %w", err)
+	}
+	cut("matches", len(matches))
+	for _, m := range matches[:min(len(matches), lim.Rows)] {
+		out.Matches = append(out.Matches, Match{OpportunityID: m.OpportunityID, Status: m.Status, Score: m.Score,
+			MatchedAt: m.CreatedAt, ViewedAt: m.ViewedAt, AppliedAt: m.AppliedAt, DismissedAt: m.DismissedAt})
+	}
+
+	if err := s.asFeedbackCandidate(ctx, true, all, func(tx *gorm.DB, key string) error {
+		var rows []matching.MatchFeedbackRecord
+		if err := tx.Where("candidate_id = ?", key).Order("updated_at DESC").Limit(lim.Rows).Find(&rows).Error; err != nil {
+			return err
+		}
+		for _, f := range rows {
+			out.Feedback = append(out.Feedback, Feedback{OpportunityID: f.OpportunityID, Vote: f.Vote,
+				Reason: f.Reason, ReasonText: f.ReasonText, UpdatedAt: f.UpdatedAt})
+		}
+		return nil
+	}); err != nil {
+		return nil, fmt.Errorf("seekerdata: export feedback: %w", err)
+	}
+
+	var sent []matching.MatchNotificationReceiptRecord
+	if err := db.Where("candidate_id IN ?", all).Order("sent_at DESC").Limit(lim.Rows + 1).Find(&sent).Error; err != nil {
+		return nil, fmt.Errorf("seekerdata: export notifications: %w", err)
+	}
+	cut("notifications_sent", len(sent))
+	for _, n := range sent[:min(len(sent), lim.Rows)] {
+		out.Notifications = append(out.Notifications, NotificationSent{OpportunityID: n.OpportunityID, Channel: n.Channel, SentAt: n.SentAt})
+	}
+	return out, nil
+}
+
+func (s *Store) exportPreferences(db *gorm.DB, all []string, out *Data) error {
+	var opt []matching.CandidatePreferenceRecord
+	if err := db.Where("candidate_id IN ?", all).Order("updated_at DESC").Limit(1).Find(&opt).Error; err != nil {
+		return fmt.Errorf("seekerdata: export opt-ins: %w", err)
+	}
+	var rules []matching.MatchRuleRecord
+	if err := db.Where("candidate_id IN ?", all).Order("updated_at DESC").Limit(1).Find(&rules).Error; err != nil {
+		return fmt.Errorf("seekerdata: export match rules: %w", err)
+	}
+	// The embedding column is never read (gorm does not map it).
+	var idx []matching.CandidateMatchIndexRecord
+	if err := db.Where("candidate_id IN ?", all).Order("updated_at DESC").Limit(1).Find(&idx).Error; err != nil {
+		return fmt.Errorf("seekerdata: export match settings: %w", err)
+	}
+	if len(opt) == 0 && len(rules) == 0 && len(idx) == 0 {
+		return nil
+	}
+	p := &Preferences{}
+	if len(opt) == 1 {
+		p.OptIns = opt[0].OptIns
+	}
+	if len(rules) == 1 {
+		p.Rules = rules[0].Document
+	}
+	if len(idx) == 1 {
+		i := idx[0]
+		p.Kinds, p.Countries, p.SalaryFloorUSD, p.RemoteOnly = i.Kinds, i.Countries, i.SalaryFloorUSD, i.RemoteOnly
+		p.DailyCap, p.WeeklyCap = i.DailyCap, i.WeeklyCap
+	}
+	out.Preferences = p
+	return nil
+}
+
+func (s *Store) exportApplications(db *gorm.DB, all []string, lim Limits, out *Data, cut func(string, int)) error {
+	var apps []applications.ApplicationRecord
+	if err := db.Where("candidate_id IN ?", all).Order("created_at DESC").Limit(lim.Rows + 1).Find(&apps).Error; err != nil {
+		return fmt.Errorf("seekerdata: export applications: %w", err)
+	}
+	cut("applications", len(apps))
+	apps = apps[:min(len(apps), lim.Rows)]
+	if len(apps) == 0 {
+		return nil
+	}
+	ids := make([]string, 0, len(apps))
+	for _, a := range apps {
+		ids = append(ids, a.ApplicationID)
+	}
+	var notes []applications.NoteRecord
+	if err := db.Where("application_id IN ? AND deleted_at IS NULL", ids).Order("created_at").Find(&notes).Error; err != nil {
+		return fmt.Errorf("seekerdata: export application notes: %w", err)
+	}
+	var reminders []applications.ReminderRecord
+	if err := db.Where("application_id IN ? AND deleted_at IS NULL", ids).Order("due_at").Find(&reminders).Error; err != nil {
+		return fmt.Errorf("seekerdata: export application reminders: %w", err)
+	}
+	for _, a := range apps {
+		ex := Application{ApplicationID: a.ApplicationID, OpportunityID: a.OpportunityID, Status: a.Status,
+			Stage: a.CurrentStage, SubmittedAt: a.SubmittedAt, CreatedAt: a.CreatedAt, Metadata: a.Metadata}
+		for _, n := range notes {
+			if n.ApplicationID == a.ApplicationID {
+				ex.Notes = append(ex.Notes, n.Body)
+			}
+		}
+		for _, r := range reminders {
+			if r.ApplicationID == a.ApplicationID {
+				ex.Reminders = append(ex.Reminders, Reminder{DueAt: r.DueAt, Status: r.Status, Note: r.Note})
+			}
+		}
+		out.Applications = append(out.Applications, ex)
+	}
+	return nil
+}
+
+// titles names the saved listings still in the catalog.
+func (s *Store) titles(db *gorm.DB, saved []savedjobs.Record) (map[string]string, error) {
+	out := map[string]string{}
+	if len(saved) == 0 {
+		return out, nil
+	}
+	ids := make([]string, 0, len(saved))
+	for _, r := range saved {
+		ids = append(ids, r.OpportunityID)
+	}
+	var rows []struct{ ID, Title string }
+	if err := db.Model(&jobqueue.OpportunityRecord{}).Select("canonical_id AS id, title").
+		Where("canonical_id IN ?", ids).Scan(&rows).Error; err != nil {
+		return nil, fmt.Errorf("seekerdata: saved job titles: %w", err)
+	}
+	for _, r := range rows {
+		out[r.ID] = r.Title
+	}
+	return out, nil
+}

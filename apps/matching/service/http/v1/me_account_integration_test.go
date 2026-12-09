@@ -1,0 +1,375 @@
+//go:build integration
+
+package v1
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/suite"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
+
+	"github.com/stawi-opportunities/opportunities/apps/matching/service/business/account"
+	"github.com/stawi-opportunities/opportunities/pkg/applications"
+	"github.com/stawi-opportunities/opportunities/pkg/archive"
+	"github.com/stawi-opportunities/opportunities/pkg/billing"
+	"github.com/stawi-opportunities/opportunities/pkg/candidatestore"
+	"github.com/stawi-opportunities/opportunities/pkg/domain"
+	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
+	"github.com/stawi-opportunities/opportunities/pkg/matching"
+	"github.com/stawi-opportunities/opportunities/pkg/portfolio"
+	"github.com/stawi-opportunities/opportunities/pkg/savedjobs"
+	"github.com/stawi-opportunities/opportunities/pkg/seekerdata"
+	"github.com/stawi-opportunities/opportunities/tests/integration/testhelpers"
+)
+
+// AccountSuite runs DELETE /me and POST /me/export-data against real
+// PostgreSQL. The service uses a role subject to row-level security, as in
+// production; fixtures and checks use the owner.
+type AccountSuite struct {
+	suite.Suite
+	ctx     context.Context
+	gdb     *gorm.DB // owner: fixtures and checks (bypasses RLS)
+	app     *gorm.DB // runtime role, subject to RLS
+	objects *archive.FakeObjects
+	cvFiles *recordingFiles
+	srv     *httptest.Server
+}
+
+func TestAccountSuite(t *testing.T) { suite.Run(t, new(AccountSuite)) }
+
+// recordingFiles stands in for the platform files service.
+type recordingFiles struct{ deleted []string }
+
+func (f *recordingFiles) DeleteObject(_ context.Context, ref string) error {
+	f.deleted = append(f.deleted, ref)
+	return nil
+}
+
+func (s *AccountSuite) SetupSuite() {
+	t := s.T()
+	s.ctx = context.Background()
+	owner, app := testhelpers.PostgresWithAppRole(t, s.ctx)
+	var err error
+	s.gdb, err = gorm.Open(postgres.New(postgres.Config{Conn: owner}), &gorm.Config{})
+	s.Require().NoError(err)
+	s.app, err = gorm.Open(postgres.New(postgres.Config{Conn: app}), &gorm.Config{})
+	s.Require().NoError(err)
+	s.srv = httptest.NewServer(http.NotFoundHandler())
+}
+
+func (s *AccountSuite) TearDownSuite() { s.srv.Close() }
+
+// ownedTables are every table the delete must empty for a seeker, with the
+// column holding the seeker's key.
+var ownedTables = []struct {
+	table, column string
+	productKey    bool // keyed by candidate_profiles.id, not the profile id
+}{
+	{"candidate_profiles", "profile_id", false},
+	{"candidate_match_indexes", "candidate_id", false},
+	{"candidate_preferences", "candidate_id", false},
+	{"match_rules", "candidate_id", false},
+	{"candidate_matches", "candidate_id", false},
+	{"candidate_placement_profiles", "candidate_id", false},
+	{"match_notification_receipts", "candidate_id", false},
+	{"match_alert_outbox", "candidate_id", false},
+	{"placement_reembed_outbox", "candidate_id", false},
+	{"candidate_match_feedback", "candidate_id", false},
+	{"candidate_saved_jobs", "candidate_id", false},
+	{"applications", "candidate_id", false},
+	{"idempotency_keys", "candidate_id", false},
+	{"candidate_applications", "candidate_id", true},
+	{"cv_structure_jobs", "candidate_id", false},
+	{"cv_upload_attempts", "candidate_id", false},
+	{"candidate_portfolio_items", "profile_id", false},
+}
+
+func (s *AccountSuite) SetupTest() {
+	for _, tb := range ownedTables {
+		s.Require().NoError(s.gdb.Exec(`TRUNCATE ` + tb.table + ` CASCADE`).Error)
+	}
+	for _, tb := range []string{"application_notes", "application_reminders", "application_attachments",
+		"candidate_checkouts", "billing_lifecycle_receipts"} {
+		s.Require().NoError(s.gdb.Exec(`TRUNCATE ` + tb).Error)
+	}
+	s.objects = archive.NewFakeObjects()
+	s.cvFiles = &recordingFiles{}
+
+	dbFn := func(ctx context.Context, _ bool) *gorm.DB { return s.app.WithContext(ctx) }
+	sqlApp, err := s.app.DB()
+	s.Require().NoError(err)
+	signer, err := portfolio.NewSigner(testSigningKey, "https://cv.example", 15*time.Minute, nil)
+	s.Require().NoError(err)
+	svc := &account.Service{
+		Store:     seekerdata.NewStore(dbFn),
+		Payments:  billing.NewStore(sqlApp),
+		Portfolio: portfolio.NewService(portfolio.NewGormRepository(dbFn), s.objects, signer, portfolio.DefaultLimits),
+		CVFiles:   s.cvFiles,
+		Now:       time.Now,
+	}
+	s.srv.Close()
+	mux := http.NewServeMux()
+	AccountRoutes{Seeker: httpmw.NewCandidateAuthAllowHeader()}.Register(mux, svc)
+	s.srv = httptest.NewServer(mux)
+}
+
+// --- fixtures ---
+
+type seekerFixture struct {
+	profileID   string
+	candidateID string
+	oppID       string // the listing every row refers to
+}
+
+// seed writes one row in every table a seeker owns, plus a paid checkout
+// and its billing receipt.
+func (s *AccountSuite) seed(f seekerFixture, mutate func(*domain.CandidateProfile)) {
+	db := s.gdb
+	now := time.Now().UTC()
+	cand := &domain.CandidateProfile{
+		BaseModel: domain.BaseModel{ID: f.candidateID}, ProfileID: f.profileID,
+		Name: "Seeker " + f.profileID, CurrentTitle: "Cook", Bio: "I cook for " + f.profileID,
+		CVStorageURI: "media_" + f.profileID, CVUrl: "https://files.example/" + f.profileID,
+		EmailDigest: "weekly", Subscription: domain.SubscriptionFree,
+		OnboardingDraft: `{"step":2}`,
+	}
+	if mutate != nil {
+		mutate(cand)
+	}
+	s.Require().NoError(db.Create(cand).Error)
+	key := f.profileID
+	must := func(v any) { s.Require().NoError(db.Create(v).Error) }
+	// The embedding column is not written by gorm (pgvector).
+	s.Require().NoError(db.Exec(`INSERT INTO candidate_match_indexes (candidate_id, countries, embedding)
+		VALUES (?, '{KE}', array_fill(0.1, ARRAY[1024])::vector)`, key).Error)
+	must(&matching.CandidatePreferenceRecord{CandidateID: key, OptIns: json.RawMessage(`{"job":true}`)})
+	must(&matching.MatchRuleRecord{CandidateID: key, Document: json.RawMessage(`{"min":1}`)})
+	must(&matching.CandidateMatchRecord{MatchID: "m_" + key, CandidateID: key, OpportunityID: f.oppID, Status: "new", Score: 0.8, Metadata: json.RawMessage(`{}`)})
+	must(&matching.CandidatePlacementProfileRecord{CandidateID: key, SummaryText: "summary of " + key, QualificationsText: "cooking"})
+	must(&matching.MatchNotificationReceiptRecord{CandidateID: key, MatchID: "m_" + key, Channel: "email", OpportunityID: f.oppID})
+	must(&matching.MatchAlertOutboxRecord{ID: "ao_" + f.candidateID, CandidateID: key, DedupeKey: "d_" + key, Payload: json.RawMessage(`{}`)})
+	must(&matching.PlacementReembedOutboxRecord{ID: "ro_" + f.candidateID, CandidateID: key, DedupeKey: "r_" + key})
+	must(&matching.MatchFeedbackRecord{CandidateID: key, OpportunityID: f.oppID, Vote: "good"})
+	must(&savedjobs.Record{CandidateID: key, OpportunityID: f.oppID})
+	must(&applications.ApplicationRecord{ApplicationID: "app_" + key, CandidateID: key, OpportunityID: f.oppID, MatchID: "m_" + key, Status: "applied", Metadata: json.RawMessage(`{}`)})
+	must(&applications.NoteRecord{NoteID: "note_" + key, ApplicationID: "app_" + key, Body: "called back"})
+	must(&applications.ReminderRecord{ReminderID: "rem_" + key, ApplicationID: "app_" + key, DueAt: now, Status: "pending"})
+	must(&applications.AttachmentRecord{AttachmentID: "att_" + key, ApplicationID: "app_" + key, R2Key: "att/" + key, ContentType: "application/pdf", Bytes: 10})
+	must(&applications.IdempotencyRecord{CandidateID: key, Key: "k1", RouteGroup: "apply", StatusCode: 200, ResponseBody: json.RawMessage(`{}`), ExpiresAt: now.Add(time.Hour)})
+	must(&domain.CandidateApplication{CandidateID: f.candidateID, CanonicalJobID: "job1", Status: "pending"})
+	must(&candidatestore.CVStructureJobRecord{CandidateID: key, Status: "done"})
+	must(&candidatestore.CVUploadAttemptRecord{CandidateID: key})
+	full, thumb := portfolio.ObjectKeys(f.profileID, "ph_"+f.candidateID)
+	_, _ = s.objects.PutObject(s.ctx, full, f.profileID, "image/jpeg", []byte("jpg"))
+	_, _ = s.objects.PutObject(s.ctx, thumb, f.profileID, "image/jpeg", []byte("jpg"))
+	must(&portfolio.Item{BaseModel: domain.BaseModel{ID: "ph_" + f.candidateID}, ProfileID: f.profileID, Kind: portfolio.KindPhoto, ObjectKey: full, ThumbKey: thumb, Caption: "my kitchen"})
+	must(&portfolio.Item{ProfileID: f.profileID, Kind: portfolio.KindWork, Title: "Cook", Place: "Hotel " + f.profileID})
+	paid := now.Add(-48 * time.Hour)
+	must(&billing.CheckoutRecord{PromptID: "chk_" + f.candidateID, CandidateID: f.candidateID, PlanID: "starter", Status: "paid",
+		AmountCents: 50000, Currency: "KES", Country: "KE", PaidAt: &paid, ActivatedAt: &paid, CreatedAt: paid})
+	must(&billing.LifecycleReceipt{Key: "rcpt_" + f.candidateID, Event: "activated", CandidateID: f.candidateID})
+}
+
+var (
+	amina  = seekerFixture{profileID: "prof_amina", candidateID: "cand_amina0001", oppID: "opp_amina"}
+	baraka = seekerFixture{profileID: "prof_baraka", candidateID: "cand_baraka001", oppID: "opp_baraka"}
+)
+
+func (s *AccountSuite) count(table, column, key string) int64 {
+	var n int64
+	s.Require().NoError(s.gdb.Table(table).Where(column+" = ?", key).Count(&n).Error)
+	return n
+}
+
+func (s *AccountSuite) do(method, path, profile string) *http.Response {
+	req, err := http.NewRequestWithContext(s.ctx, method, s.srv.URL+path, nil)
+	s.Require().NoError(err)
+	if profile != "" {
+		req.Header.Set("X-Profile-ID", profile)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	s.Require().NoError(err)
+	s.T().Cleanup(func() { _ = resp.Body.Close() })
+	return resp
+}
+
+// --- delete ---
+
+func (s *AccountSuite) TestDelete_RemovesEveryOwnedRowAndLeavesOtherSeekers() {
+	s.seed(amina, nil)
+	s.seed(baraka, nil)
+	before := map[string]int64{}
+	for _, tb := range ownedTables {
+		before[tb.table] = s.count(tb.table, tb.column, baraka.key(tb.productKey))
+		s.Positive(before[tb.table], "fixture missing for %s", tb.table)
+	}
+
+	resp := s.do(http.MethodDelete, "/me", amina.profileID)
+	body := readAll(resp)
+	s.Require().Equal(http.StatusOK, resp.StatusCode, body)
+	s.Contains(body, `"deleted":true`)
+
+	for _, tb := range ownedTables {
+		s.Zero(s.count(tb.table, tb.column, amina.key(tb.productKey)), "%s still holds the deleted seeker", tb.table)
+		s.Equal(before[tb.table], s.count(tb.table, tb.column, baraka.key(tb.productKey)), "%s lost the other seeker's rows", tb.table)
+	}
+	s.Zero(s.count("candidate_profiles", "id", amina.candidateID))
+	// Hard deletes: nothing left behind as a soft-deleted row.
+	var soft int64
+	s.Require().NoError(s.gdb.Unscoped().Model(&domain.CandidateProfile{}).Where("id = ?", amina.candidateID).Count(&soft).Error)
+	s.Zero(soft)
+	for _, tb := range []string{"application_notes", "application_reminders", "application_attachments"} {
+		s.Zero(s.count(tb, "application_id", "app_"+amina.profileID), tb)
+		s.Equal(int64(1), s.count(tb, "application_id", "app_"+baraka.profileID), tb)
+	}
+
+	// Payment records are kept for the accounts, no longer linked to the seeker.
+	s.Zero(s.count("candidate_checkouts", "candidate_id", amina.candidateID))
+	s.Equal(int64(1), s.count("candidate_checkouts", "prompt_id", "chk_"+amina.candidateID))
+	s.Equal(int64(1), s.count("candidate_checkouts", "candidate_id", seekerdata.ErasedKey))
+	s.Equal(int64(1), s.count("candidate_checkouts", "candidate_id", baraka.candidateID))
+	s.Zero(s.count("billing_lifecycle_receipts", "candidate_id", amina.candidateID))
+	s.Equal(int64(1), s.count("billing_lifecycle_receipts", "key", "rcpt_"+amina.candidateID))
+
+	// Stored files: the CV in the files service and the portfolio photos.
+	s.Equal([]string{"files:media_" + amina.profileID}, s.cvFiles.deleted)
+	for _, k := range s.objects.Keys() {
+		s.NotContains(k, "ph_"+amina.candidateID, "portfolio photo object left behind")
+	}
+	s.Len(s.objects.Keys(), 2, "the other seeker's photo objects are kept")
+}
+
+func (f seekerFixture) key(product bool) string {
+	if product {
+		return f.candidateID
+	}
+	return f.profileID
+}
+
+func (s *AccountSuite) TestDelete_SecondCallIsANoOp() {
+	s.seed(amina, nil)
+	first := s.do(http.MethodDelete, "/me", amina.profileID)
+	s.Require().Equal(http.StatusOK, first.StatusCode, readAll(first))
+
+	again := s.do(http.MethodDelete, "/me", amina.profileID)
+	body := readAll(again)
+	s.Require().Equal(http.StatusOK, again.StatusCode, body)
+	s.Contains(body, `"deleted":true`)
+	s.Zero(s.count("candidate_profiles", "profile_id", amina.profileID))
+	s.Len(s.cvFiles.deleted, 1, "the CV file is deleted once")
+}
+
+func (s *AccountSuite) TestDelete_RefusesWhileAPlanStillRenews() {
+	s.seed(amina, func(c *domain.CandidateProfile) {
+		c.Subscription = domain.SubscriptionPaid
+		c.BillingSubscriptionID = "sub_amina"
+		c.PlanID = "starter"
+	})
+	resp := s.do(http.MethodDelete, "/me", amina.profileID)
+	body := readAll(resp)
+	s.Equal(http.StatusConflict, resp.StatusCode, body)
+	s.Contains(body, "plan_renews")
+	s.Equal(int64(1), s.count("candidate_profiles", "profile_id", amina.profileID), "nothing deleted")
+	s.Equal(int64(1), s.count("candidate_matches", "candidate_id", amina.profileID))
+	s.Empty(s.cvFiles.deleted)
+}
+
+func (s *AccountSuite) TestDelete_AllowsACancelledPlan() {
+	s.seed(amina, func(c *domain.CandidateProfile) {
+		c.Subscription = domain.SubscriptionPaid
+		c.BillingSubscriptionID = "sub_amina"
+		c.CancelAtPeriodEnd = true
+	})
+	resp := s.do(http.MethodDelete, "/me", amina.profileID)
+	s.Equal(http.StatusOK, resp.StatusCode, readAll(resp))
+	s.Zero(s.count("candidate_profiles", "profile_id", amina.profileID))
+}
+
+func (s *AccountSuite) TestDelete_RefusesWhileAPaymentIsInProgress() {
+	s.seed(amina, nil)
+	s.Require().NoError(s.gdb.Create(&billing.CheckoutRecord{PromptID: "chk_open", CandidateID: amina.candidateID,
+		PlanID: "starter", Status: "pending", CreatedAt: time.Now().UTC()}).Error)
+	resp := s.do(http.MethodDelete, "/me", amina.profileID)
+	body := readAll(resp)
+	s.Equal(http.StatusConflict, resp.StatusCode, body)
+	s.Contains(body, "payment_pending")
+	s.Equal(int64(1), s.count("candidate_profiles", "profile_id", amina.profileID))
+}
+
+func (s *AccountSuite) TestDelete_AbandonedOldCheckoutDoesNotBlock() {
+	s.seed(amina, nil)
+	old := time.Now().UTC().Add(-72 * time.Hour)
+	s.Require().NoError(s.gdb.Create(&billing.CheckoutRecord{PromptID: "chk_old", CandidateID: amina.candidateID,
+		PlanID: "starter", Status: "pending", CreatedAt: old}).Error)
+	resp := s.do(http.MethodDelete, "/me", amina.profileID)
+	s.Equal(http.StatusOK, resp.StatusCode, readAll(resp))
+}
+
+func (s *AccountSuite) TestRoutes_RequireSignIn() {
+	s.seed(amina, nil)
+	for _, tc := range []struct{ method, path string }{
+		{http.MethodDelete, "/me"},
+		{http.MethodPost, "/me/export-data"},
+	} {
+		resp := s.do(tc.method, tc.path, "")
+		s.Equal(http.StatusUnauthorized, resp.StatusCode, tc.path)
+	}
+	s.Equal(int64(1), s.count("candidate_profiles", "profile_id", amina.profileID))
+}
+
+// --- export ---
+
+func (s *AccountSuite) TestExport_ReturnsOnlyTheSeekersOwnData() {
+	s.seed(amina, nil)
+	s.seed(baraka, nil)
+
+	resp := s.do(http.MethodPost, "/me/export-data", amina.profileID)
+	body := readAll(resp)
+	s.Require().Equal(http.StatusOK, resp.StatusCode, body)
+	s.Contains(resp.Header.Get("Content-Type"), "application/json")
+	s.Contains(resp.Header.Get("Content-Disposition"), "attachment")
+	s.Contains(resp.Header.Get("Content-Disposition"), ".json")
+	s.Equal("no-store", resp.Header.Get("Cache-Control"))
+
+	var bundle map[string]json.RawMessage
+	s.Require().NoError(json.Unmarshal([]byte(body), &bundle))
+	for _, section := range []string{"exported_at", "profile", "preferences", "cv", "saved_jobs", "applications",
+		"matches", "match_feedback", "portfolio", "notifications", "subscription"} {
+		s.Contains(bundle, section)
+	}
+	for _, want := range []string{"I cook for prof_amina", "opp_amina", "summary of prof_amina", "my kitchen",
+		"Hotel prof_amina", "called back", "chk_cand_amina0001", "https://cv.example/"} {
+		s.Contains(body, want)
+	}
+	s.NotContains(body, "baraka", "another seeker's data leaked into the export")
+	// The export changes nothing.
+	s.Equal(int64(1), s.count("candidate_profiles", "profile_id", amina.profileID))
+}
+
+func (s *AccountSuite) TestExport_UnknownSeekerGetsAnEmptyBundle() {
+	resp := s.do(http.MethodPost, "/me/export-data", "prof_nobody")
+	body := readAll(resp)
+	s.Require().Equal(http.StatusOK, resp.StatusCode, body)
+	var bundle map[string]json.RawMessage
+	s.Require().NoError(json.Unmarshal([]byte(body), &bundle))
+	s.JSONEq(`null`, string(bundle["profile"]))
+	s.JSONEq(`[]`, string(bundle["matches"]))
+}
+
+func (s *AccountSuite) TestDelete_RemovesALegacyRowKeyedByTheProfileID() {
+	// Rows created before id and profile_id were separated carry the
+	// profile id in id and an empty profile_id.
+	legacy := seekerFixture{profileID: "prof_legacy", candidateID: "prof_legacy", oppID: "opp_legacy"}
+	s.seed(legacy, func(c *domain.CandidateProfile) { c.ProfileID = "" })
+	resp := s.do(http.MethodDelete, "/me", legacy.profileID)
+	s.Require().Equal(http.StatusOK, resp.StatusCode, readAll(resp))
+	s.Zero(s.count("candidate_profiles", "id", legacy.profileID))
+	s.Zero(s.count("candidate_matches", "candidate_id", legacy.profileID))
+	s.Zero(s.count("candidate_applications", "candidate_id", legacy.profileID))
+}
