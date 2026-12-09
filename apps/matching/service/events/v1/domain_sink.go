@@ -24,7 +24,6 @@ import (
 func UnconsumedDomainTopics() []string {
 	return []string{
 		eventsv1.TopicCandidateMatchesReady,
-		eventsv1.TopicCVImproved,
 		eventsv1.TopicCandidateCVStaleNudge,
 		eventsv1.TopicCandidateWeeklyJobsDigest,
 	}

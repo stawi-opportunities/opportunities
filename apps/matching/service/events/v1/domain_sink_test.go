@@ -67,6 +67,8 @@ func TestDomainEventSinks_CoverEveryEmittedTopic(t *testing.T) {
 	consumed := map[string]bool{
 		// preference_match.go consumes it (registered in cmd/main.go).
 		eventsv1.TopicCandidatePreferencesUpdated: true,
+		// cv_fixes_store.go saves the fixes for GET /me/cv/fixes.
+		eventsv1.TopicCVImproved: true,
 	}
 	sinks := map[string]bool{}
 	for _, topic := range UnconsumedDomainTopics() {
