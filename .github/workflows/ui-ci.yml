@@ -1,7 +1,12 @@
 name: UI CI
 
 on:
+  # Pushes run on main only. Branch pushes would duplicate the PR's check
+  # names, and their path filter diffs against the previous branch head, so
+  # updating a Go-only branch with main re-ran the UI jobs under the required
+  # check names.
   push:
+    branches: [main]
     paths:
       - 'ui/**'
       - 'functions/**'
