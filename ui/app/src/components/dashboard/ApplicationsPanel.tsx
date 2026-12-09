@@ -155,6 +155,9 @@ function FeedApplications() {
       await setApplicationStage(opportunityId, change);
       toast(done, 'success');
     } catch {
+      // The card moves back; keep focus on the control that was used.
+      const used = document.activeElement?.id;
+      if (used) setRefocusId(used);
       setItems((prev) =>
         prev.map((it) =>
           it.opportunity_id === opportunityId && it.application

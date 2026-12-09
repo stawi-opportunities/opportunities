@@ -114,9 +114,9 @@ test('says how they applied: in person', async ({ page }) => {
 test('a failed save puts the card back and says so', async ({ page }) => {
   const state0 = stateWithApplications({ stageError: 503 });
   await openApplications(page, state0);
-  await page
-    .getByRole('combobox', { name: 'Where it stands: Night watchman' })
-    .selectOption({ label: 'Offer' });
+  const select = page.getByRole('combobox', { name: 'Where it stands: Night watchman' });
+  await select.focus();
+  await select.selectOption({ label: 'Offer' });
   await expect(page.getByRole('alert').filter({ hasText: 'Could not save that.' })).toBeVisible();
   await expect(page.getByRole('combobox', { name: 'Where it stands: Night watchman' })).toHaveValue(
     'applied'
@@ -124,6 +124,8 @@ test('a failed save puts the card back and says so', async ({ page }) => {
   await expect(page.getByTestId('stage-column-offer').getByTestId('application-item')).toHaveCount(
     0
   );
+  // The card moved back; focus stays on its stage control.
+  await expect(select).toBeFocused();
 });
 
 test('stages kept in this browser by older versions move to the server once, then are cleared', async ({
