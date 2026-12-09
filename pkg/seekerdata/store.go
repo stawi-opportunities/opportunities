@@ -167,6 +167,7 @@ func (s *Store) Erase(ctx context.Context, keys Keys) (Erased, error) {
 		{"candidate_placement_profiles", &matching.CandidatePlacementProfileRecord{}},
 		{"cv_structure_jobs", &candidatestore.CVStructureJobRecord{}},
 		{"cv_upload_attempts", &candidatestore.CVUploadAttemptRecord{}},
+		{"candidate_cv_fixes", &candidatestore.CVFixesRecord{}},
 	}
 	for _, t := range byCandidate {
 		if err := exec(t.table, db.Unscoped().Where("candidate_id IN ?", all).Delete(t.model)); err != nil {

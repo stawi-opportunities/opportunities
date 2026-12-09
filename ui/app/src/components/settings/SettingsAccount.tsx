@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/Button';
 import type { StringKey } from '@/i18n/strings';
 import { BRAND } from '@design/brand';
 import { WhatsAppButton, whatsappGroupUrl } from '@/components/whatsapp/WhatsAppJoin';
+import { SettingsEmployerDiscovery } from './SettingsEmployerDiscovery';
 import { useAuth } from '@/providers/AuthProvider';
 
 /** What a delete removes, in the words the seeker uses. */
@@ -128,6 +129,8 @@ export function SettingsAccount({ t }: { t: (k: StringKey, fallback?: string) =>
           </a>
         </div>
       </Panel>
+
+      <SettingsEmployerDiscovery />
 
       <Panel title={t('settings.dataExport', 'Your data')}>
         <p className="text-sm text-secondary">

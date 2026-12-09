@@ -210,10 +210,13 @@ func (c *OpportunityFanOutConsumer) notifyMatches(ctx context.Context, res match
 			}
 		}
 
-		// Per-match user notification when opted into match_alerts, or the
-		// first match of a candidate whose shortlist was empty: the empty
-		// state promised an email when one fits.
-		if c.deps.DB == nil {
+		// Per-match user notification: an every-match alert for a paid
+		// candidate who opted into match_alerts, the first match of one whose
+		// shortlist was empty (the empty state promised an email when one
+		// fits), or, for a free candidate, the delayed teaser. The dispatcher
+		// decides which by tier; only a match strong enough to be alerted
+		// goes further.
+		if c.deps.DB == nil || !c.deps.Alerts.Qualifies(row.Score) {
 			continue
 		}
 		ok, err := candidateWantsMatchAlerts(ctx, c.deps.DB, m.CandidateID)
@@ -230,14 +233,9 @@ func (c *OpportunityFanOutConsumer) notifyMatches(ctx context.Context, res match
 					Warn("fanout: first-match lookup failed; alert not sent")
 				continue
 			}
-			if !first {
+			if !first && !c.deps.Alerts.TeaserCandidate(ctx, m.CandidateID) {
 				continue
 			}
-		}
-		if c.deps.Alerts == nil {
-			util.Log(ctx).WithField("candidate_id", m.CandidateID).
-				Warn("opportunity_fanout: no alert dispatcher — match alert not sent")
-			continue
 		}
 		// Only now, for a candidate who would get an alert, read their vote
 		// (most fan-out matches alert no one), and before the first-match
@@ -271,7 +269,7 @@ func (c *OpportunityFanOutConsumer) notifyMatches(ctx context.Context, res match
 			}
 			continue
 		}
-		if !first {
+		if ok && !first {
 			// An every-match alert kept any empty-state promise.
 			if uErr := candidatestore.ClearFirstMatchOwed(ctx, c.deps.DB, m.CandidateID); uErr != nil {
 				util.Log(ctx).WithError(uErr).WithField("candidate_id", m.CandidateID).

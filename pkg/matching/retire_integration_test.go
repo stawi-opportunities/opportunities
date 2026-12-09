@@ -405,7 +405,7 @@ func TestRetired_ExcludedFromCandidateReads(t *testing.T) {
 		require.Equal(t, "keep", got[0].OpportunityID)
 	})
 	t.Run("unseen digest", func(t *testing.T) {
-		got, err := s.ListTopUnseenMatchesForDigest(ctx, cand, "email", 10)
+		got, err := s.ListTopUnseenMatchesForDigest(ctx, cand, "email", 0.70, 10)
 		require.NoError(t, err)
 		require.Len(t, got, 1)
 		require.Equal(t, "keep", got[0].OpportunityID)

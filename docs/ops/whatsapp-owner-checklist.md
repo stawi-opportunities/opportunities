@@ -177,6 +177,28 @@ Notes:
 - Until `stawi_login_code` is approved, phone users get sign-in codes only if they messaged us
   in the last 24 hours; switch WhatsApp on only after it is approved.
 
+### 8.5 `stawi_free_match` — free teaser (from the "Stawi CV" number)
+
+Until this is approved the free teaser (`template.opportunities.matches.free`) goes out on
+WhatsApp as `stawi_job_matches` (8.3) with `{{1}}` = 1. Once Meta approves it, set
+`WHATSAPP_TEMPLATE_FREE_TEASER=stawi_free_match` on matching and re-run the matching setup Job:
+the teaser then names this template with the job title, the count of more strong matches and the
+local Starter price as `{{1}}`..`{{3}}`.
+
+| Field | English (`en`) |
+|---|---|
+| Category | Utility (accept Marketing if Meta re-categorises it) |
+| Header | none |
+| Body | `A strong match for you on Stawi CV: {{1}}. Subscribers got it 2 days ago. You have {{2}} more strong matches waiting. Subscribe to get your best matches the moment they appear, with the fit score and the apply link, for {{3}} a month.` |
+| Sample for {{1}} | `Registered Nurse` |
+| Sample for {{2}} | `4` |
+| Sample for {{3}} | `KES 1,300` |
+| Footer | `Reply STOP to stop these messages` |
+| Button | Visit website — `Subscribe`, static URL `https://stawicv.com/dashboard/?renew=starter#billing` |
+
+"2 days" is the free-tier alert delay (`ui/data/free_tier.json` `alertDelayHours` 48); if that
+changes, submit a new version of this template.
+
 ## 9. Secrets (done 2026-12-03)
 
 All WhatsApp credentials live in one SOPS Secret, `whatsapp-meta` in `prod-communications`

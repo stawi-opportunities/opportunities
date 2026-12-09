@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -79,11 +81,14 @@ func claimDigest(ctx context.Context, c DigestClaimer, id, emailDigest string, a
 	}, nil
 }
 
-// DigestMatchSource lists top unseen matches and records notification receipts.
-// *matching.Store implements this. Unit tests inject fakes.
+// DigestMatchSource lists the best unalerted strong matches and claims
+// them for the digest (an alert receipt written before the send, so a
+// match alerted elsewhere meanwhile is not named twice). *matching.Store
+// implements this. Unit tests inject fakes.
 type DigestMatchSource interface {
-	ListTopUnseenMatchesForDigest(ctx context.Context, candidateID, channel string, limit int) ([]matching.DigestMatch, error)
-	InsertNotificationReceipts(ctx context.Context, candidateID, channel string, items []matching.DigestMatch) error
+	ListTopUnseenMatchesForDigest(ctx context.Context, candidateID, channel string, minScore float64, limit int) ([]matching.DigestMatch, error)
+	ClaimAlertMatches(ctx context.Context, candidateID string, opportunityIDs []string, minScore float64, limit int) ([]matching.DigestMatch, error)
+	ReleaseAlertMatches(ctx context.Context, candidateID string, opportunityIDs []string) error
 }
 
 // recordFeedbackLookupFailed counts a failed vote lookup (a variable so
@@ -109,6 +114,9 @@ type MatchesWeeklyDigestDeps struct {
 	// DefaultMinScore floors gap-fill when the index has no per-candidate
 	// threshold (MATCHING_MIN_SCORE). 0 → 0.70.
 	DefaultMinScore float64
+	// AlertMinScore is the floor a match must reach to be in the digest
+	// (MATCHING_ALERT_MIN_SCORE; see matching.AlertFloor).
+	AlertMinScore float64
 	// Semantic-first reverse-KNN knobs (MATCHING_SEMANTIC_* / MATCHING_HARD_GEO).
 	SemanticRecall int
 	MaxDistance    float64
@@ -166,8 +174,9 @@ type matchesWeeklyDigestResponse struct {
 // MatchesWeeklyDigestHandler serves POST /_admin/matches/weekly_digest —
 // Trustage (or ops) invokes this on a configurable cron. For each entitled
 // subscriber whose notification prefs accept the run cadence it MatchInvokes
-// (reason=digest, no row caps / no invoke budget), then emails the top-3
-// unseen matches (no receipt yet) and records receipts on successful send.
+// (reason=digest, no row caps / no invoke budget), then sends at most the
+// best matching.PaidAlertMaxMatches unalerted matches at or above the alert
+// floor, and nothing when none qualify.
 //
 // Request body (optional):
 //
@@ -352,7 +361,7 @@ func (deps MatchesWeeklyDigestDeps) sendOne(
 	var top []matching.DigestMatch
 	if unseen != nil {
 		var lErr error
-		top, lErr = unseen.ListTopUnseenMatchesForDigest(ctx, key, "email", 3)
+		top, lErr = unseen.ListTopUnseenMatchesForDigest(ctx, key, matching.AlertReceiptChannel, deps.AlertMinScore, matching.PaidAlertMaxMatches)
 		if lErr != nil {
 			// Any failure holds the digest back; only a failed vote lookup
 			// (fail closed) is counted with the other feedback lookups.
@@ -370,18 +379,6 @@ func (deps MatchesWeeklyDigestDeps) sendOne(
 		return
 	}
 
-	rows := make([]eventsv1.MatchRow, 0, len(top))
-	for _, t := range top {
-		rows = append(rows, eventsv1.MatchRow{
-			CanonicalID: t.OpportunityID,
-			ApplyURL:    t.ApplyURL,
-			Score:       t.Score,
-			Title:       t.Title,
-			Company:     t.Company,
-			Slug:        t.Slug,
-		})
-	}
-
 	// Claim the send before it happens: a run cut short after the send
 	// cannot leave the gate open for the next hourly fire.
 	ok, release, cErr := claimDigest(ctx, deps.Claimer, m.ID, m.EmailDigest, now)
@@ -394,6 +391,52 @@ func (deps MatchesWeeklyDigestDeps) sendOne(
 		resp.Skipped++ // another run sent or claimed it within the gap
 		return
 	}
+	// Then the matches: one alerted meanwhile (an every-match alert) is not
+	// named again.
+	var claimedIDs []string
+	if unseen != nil {
+		ids := make([]string, 0, len(top))
+		for _, t := range top {
+			ids = append(ids, t.OpportunityID)
+		}
+		claimed, clErr := unseen.ClaimAlertMatches(ctx, key, ids, deps.AlertMinScore, matching.PaidAlertMaxMatches)
+		if clErr != nil {
+			log.WithError(clErr).WithField("candidate_id", m.ID).Warn("matches-digest: claim matches failed")
+			release()
+			resp.Failed++
+			return
+		}
+		top = claimed
+		for _, t := range top {
+			claimedIDs = append(claimedIDs, t.OpportunityID)
+		}
+		if len(top) == 0 {
+			release()
+			resp.Skipped++
+			return
+		}
+	}
+	releaseMatches := func() {
+		if unseen == nil || len(claimedIDs) == 0 {
+			return
+		}
+		if rErr := unseen.ReleaseAlertMatches(ctx, key, claimedIDs); rErr != nil {
+			log.WithError(rErr).WithField("candidate_id", m.ID).
+				Error("matches-digest: release matches failed; they will not be alerted")
+		}
+	}
+
+	rows := make([]eventsv1.MatchRow, 0, len(top))
+	for _, t := range top {
+		rows = append(rows, eventsv1.MatchRow{
+			CanonicalID: t.OpportunityID,
+			ApplyURL:    t.ApplyURL,
+			Score:       t.Score,
+			Title:       t.Title,
+			Company:     t.Company,
+			Slug:        t.Slug,
+		})
+	}
 
 	// Primary delivery: NotificationService.Send (profile-style).
 	if deps.NotificationCli != nil {
@@ -401,18 +444,24 @@ func (deps MatchesWeeklyDigestDeps) sendOne(
 		if deps.ProfileID != nil {
 			profileID = deps.ProfileID(ctx, m.ID)
 		}
+		site := strings.TrimRight(deps.PublicSiteURL, "/")
 		matchVars := make([]any, 0, len(rows))
 		for _, r := range rows {
+			job := site + "/jobs/"
+			if r.Slug != "" {
+				job += url.PathEscape(r.Slug) + "/"
+			}
 			matchVars = append(matchVars, map[string]any{
 				"canonical_id": r.CanonicalID,
 				"title":        r.Title,
 				"company":      r.Company,
 				"apply_url":    r.ApplyURL,
 				"slug":         r.Slug,
+				"job_url":      job,
 				"score":        r.Score,
+				"fit_pct":      math.Round(r.Score * 100),
 			})
 		}
-		site := strings.TrimRight(deps.PublicSiteURL, "/")
 		sendErr := notify.Send(ctx, deps.NotificationCli, notify.Message{
 			Template:  deps.Templates.Digest(),
 			ProfileID: profileID,
@@ -420,6 +469,7 @@ func (deps MatchesWeeklyDigestDeps) sendOne(
 				"candidate_id":   key,
 				"match_batch_id": res.RunID,
 				"count":          float64(len(matchVars)),
+				"several":        len(matchVars) > 1,
 				"dashboard_url":  site + "/dashboard/#matches",
 				"matches":        matchVars,
 			},
@@ -427,15 +477,10 @@ func (deps MatchesWeeklyDigestDeps) sendOne(
 		if sendErr != nil {
 			log.WithError(sendErr).WithField("candidate_id", m.ID).
 				Warn("matches-digest: notify send failed")
+			releaseMatches()
 			release()
 			resp.Failed++
 			return
-		}
-		if unseen != nil {
-			if rErr := unseen.InsertNotificationReceipts(ctx, key, "email", top); rErr != nil {
-				log.WithError(rErr).WithField("candidate_id", m.ID).
-					Warn("matches-digest: insert receipts failed")
-			}
 		}
 		// The digest went out: when their shortlist has a match, it kept
 		// any empty-state promise and no first-match email is owed. Only

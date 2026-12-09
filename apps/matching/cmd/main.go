@@ -33,6 +33,7 @@ import (
 	adminv1 "github.com/stawi-opportunities/opportunities/apps/matching/service/admin/v1"
 	"github.com/stawi-opportunities/opportunities/apps/matching/service/alerts"
 	"github.com/stawi-opportunities/opportunities/apps/matching/service/business/account"
+	"github.com/stawi-opportunities/opportunities/apps/matching/service/business/cvfixes"
 	"github.com/stawi-opportunities/opportunities/apps/matching/service/business/cvupload"
 	eventv1 "github.com/stawi-opportunities/opportunities/apps/matching/service/events/v1"
 	meV1 "github.com/stawi-opportunities/opportunities/apps/matching/service/http/me/v1"
@@ -361,6 +362,8 @@ func main() {
 		ATSReport:        cfg.MessageTemplateATSReport,
 		PassEndingSoon:   cfg.MessageTemplatePassEndingSoon,
 		PassEnded:        cfg.MessageTemplatePassEnded,
+
+		WhatsAppFreeTeaser: cfg.WhatsAppTemplateFreeTeaser,
 	}
 	// Send asks for a recipient's language only where these templates
 	// have text in it (English otherwise); the catalog says which.
@@ -406,12 +409,27 @@ func main() {
 		Shortlist: matching.NewStore(sqlDB),
 		MinScore:  cfg.MatchingMinScore,
 	}
+	acceptsEmail := func(ctx context.Context, candidateID string) bool {
+		if sqlDB == nil {
+			return false
+		}
+		ok, err := candidatestore.AcceptsEmail(ctx, sqlDB, candidateID)
+		return err == nil && ok
+	}
 	matchAlerts := &alerts.Dispatcher{
-		Notify:      notificationCli,
-		Templates:   notifyTemplates,
-		ProfileID:   profileIDForCandidate,
-		SiteURL:     cfg.PublicSiteURL,
-		UpgradeURL:  adminv1.ResolvePlansURL(cfg.PlansURL, cfg.PublicSiteURL),
+		Notify:    notificationCli,
+		Templates: notifyTemplates,
+		ProfileID: profileIDForCandidate,
+		SiteURL:   cfg.PublicSiteURL,
+		MinScore:  cfg.MatchingAlertMinScore,
+		Claims:    matching.NewStore(sqlDB),
+		Country: func(ctx context.Context, candidateID string) string {
+			p, err := candidatestore.LoadSeekerProfile(ctx, sqlDB, candidateID)
+			if err != nil || p == nil {
+				return ""
+			}
+			return p.HomeCountry
+		},
 		FreeTier:    freeGate,
 		DB:          dbFn,
 		WantsAlerts: wantsMatchAlerts,
@@ -419,13 +437,8 @@ func main() {
 		RestoreFirstMatch: func(ctx context.Context, candidateID string) error {
 			return candidatestore.RestoreFirstMatchAlert(ctx, sqlDB, candidateID)
 		},
-		WantsFirstMatch: func(ctx context.Context, candidateID string) bool {
-			if sqlDB == nil {
-				return false
-			}
-			ok, err := candidatestore.AcceptsEmail(ctx, sqlDB, candidateID)
-			return err == nil && ok
-		},
+		WantsFirstMatch: acceptsEmail,
+		WantsTeaser:     acceptsEmail,
 	}
 	// WhatsApp assistant (off unless its flag is on):
 	// apps/matching/cmd/whatsapp.go.
@@ -482,8 +495,10 @@ func main() {
 			ScorerModelVersion:    "cv-scorer-v1",
 		})
 		improveH := eventv1.NewCVImproveHandler(eventv1.CVImproveDeps{
-			Svc:          svc,
-			Fixes:        cvFixAdapter{scorer: cvScorer},
+			Svc: svc,
+			// No embedder: cv-extract already scored role fit; the fixes stay
+			// deterministic and cost no second pair of embedding calls.
+			Fixes:        eventv1.ScorerFixes{Scorer: cv.NewScorer(nil)},
 			ModelVersion: cfg.InferenceModel,
 		})
 		embedH := eventv1.NewCVEmbedHandler(eventv1.CVEmbedDeps{
@@ -531,10 +546,12 @@ func main() {
 	}
 
 	// Domain events matching emits but does not consume (matches-ready,
-	// cv-improved, stale nudge, weekly digest) come back on this service's
+	// stale nudge, weekly digest) come back on this service's
 	// events queue. Without a handler the strict events manager nacks them
 	// and the queue redelivers them forever; ack them explicitly.
-	svc.Init(ctx, frame.WithRegisterEvents(eventv1.DomainEventSinks()...))
+	// cv-improved is consumed: its fixes back GET /me/cv/fixes.
+	cvFixesRepo := candidatestore.NewCVFixesRepository(dbFn)
+	svc.Init(ctx, frame.WithRegisterEvents(eventv1.DomainEventHandlers(cvFixesRepo)...))
 
 	// --- Debouncer (shared by Phase-2 and Phase-4 paths) ---
 	// Constructed here so both the candidate-change consumers (Phase 2) and
@@ -810,6 +827,8 @@ func main() {
 	// GET returns file-id + qualifications from placement summary.
 	mux.Handle("PUT /me/cv", authMW(httpv1.MeCVHandler(uploadDeps)))
 	mux.Handle("GET /me/cv", authMW(httpv1.MeCVGetHandler(uploadDeps)))
+	// The seeker's latest CV fixes; the free plan sees the first in full.
+	mux.Handle("GET /me/cv/fixes", authMW(httpv1.MeCVFixesHandler(&cvfixes.Service{Store: cvFixesRepo, Tier: freeGate, Uploads: cvJobs})))
 	mux.Handle("POST /candidates/preferences", authMW(httpv1.PreferencesHandler(svc, sqlDB)))
 	mux.Handle("GET /candidates/match", authMW(httpv1.MatchHandler(httpv1.MatchDeps{
 		Svc:             svc,
@@ -1428,6 +1447,7 @@ func main() {
 					Weights:         matching.DefaultWeights(),
 					Since:           30 * 24 * time.Hour,
 					DefaultMinScore: cfg.MatchingMinScore,
+					AlertMinScore:   cfg.MatchingAlertMinScore,
 					SemanticRecall:  cfg.MatchingSemanticRecall,
 					MaxDistance:     cfg.MatchingSemanticMaxDistance,
 					HardCountries:   cfg.MatchingHardGeo,
@@ -1738,41 +1758,6 @@ func (a cvScorerAdapter) Score(ctx context.Context, cvText string, fields *extra
 	}
 }
 
-// cvFixAdapter bridges cv.Scorer ΓåÆ eventv1.FixGenerator.
-// detectPriorityFixes is unexported in pkg/cv; we call Scorer.Score
-// which already runs it and returns the fixes in report.PriorityFixes.
-type cvFixAdapter struct{ scorer *cv.Scorer }
-
-func (a cvFixAdapter) Generate(ctx context.Context, in *eventsv1.CVExtractedV1) ([]eventv1.PriorityFix, error) {
-	fields := &extraction.CVFields{
-		Name: in.Name, Email: in.Email, Phone: in.Phone, Location: in.Location,
-		CurrentTitle: in.CurrentTitle, Bio: in.Bio, Seniority: in.Seniority,
-		YearsExperience: in.YearsExperience, PrimaryIndustry: in.PrimaryIndustry,
-		StrongSkills: in.StrongSkills, WorkingSkills: in.WorkingSkills,
-		ToolsFrameworks: in.ToolsFrameworks, Certifications: in.Certifications,
-		PreferredRoles: in.PreferredRoles, Languages: in.Languages,
-		Education: in.Education, PreferredLocations: in.PreferredLocations,
-		RemotePreference: in.RemotePreference,
-	}
-	// Re-run Score to compute PriorityFixes deterministically.
-	// Passes empty cvText since the CVExtractedV1 event doesn't carry it;
-	// fixes driven by field-level checks still fire correctly.
-	report := a.scorer.Score(ctx, "", fields, in.CurrentTitle)
-	out := make([]eventv1.PriorityFix, 0, len(report.PriorityFixes))
-	for _, f := range report.PriorityFixes {
-		out = append(out, eventv1.PriorityFix{
-			FixID:          f.ID,
-			Title:          f.Title,
-			ImpactLevel:    f.Impact,
-			Category:       f.Category,
-			Why:            f.Why,
-			AutoApplicable: f.AutoApplicable,
-			Rewrite:        "", // v1: skip AI rewrites to conserve quota
-		})
-	}
-	return out, nil
-}
-
 type embedderAdapter struct{ e *extraction.Extractor }
 
 func (a embedderAdapter) Embed(ctx context.Context, text string) ([]float32, error) {
@@ -2024,5 +2009,7 @@ func notifyTemplatesFromConfig(cfg *candidatesconfig.CandidatesConfig) notify.Te
 		PostIntakeHelp: cfg.MessageTemplatePostIntakeHelp,
 		PostIntakePay:  cfg.MessageTemplatePostIntakePay,
 		PostExpiring:   cfg.MessageTemplatePostExpiring,
+
+		WhatsAppFreeTeaser: cfg.WhatsAppTemplateFreeTeaser,
 	}
 }

@@ -50,8 +50,15 @@ export interface CandidateState {
    * stays processing until readyAfterMs after the upload, then reports `outcome`.
    */
   cvAsync?: { readyAfterMs: number; outcome: 'done' | 'failed'; gap?: boolean; startedAt?: number };
+  /** profile_fields a synchronous PUT /me/cv answers with (what the CV reading found). */
+  cvUploadProfileFields?: Record<string, unknown>;
   /** Make the next PUT /me/cv fail with this status and problem body. */
   cvUploadError?: { status: number; body: Record<string, unknown> };
+  /**
+   * The latest CV's fixes, served by GET /me/cv/fixes with the free-plan
+   * limit applied as the matching API does. Undefined: not deployed (404).
+   */
+  cvFixes?: { cv_version: number; fixes: Record<string, unknown>[]; pendingReads?: number };
   /**
    * Match feedback votes by listing id. Undefined: the endpoint is not
    * deployed (404, as before the backend ships), so the UI must hide it.
@@ -64,6 +71,14 @@ export interface CandidateState {
    * saves it). Default empty.
    */
   notifications?: Record<string, unknown>;
+  /**
+   * GET /me/employer-discovery body; a PUT sets it. Default: not
+   * discoverable. `discoveryFails`: answer the PUT with a 502;
+   * `discoveryNoProfile`: with a 404 (no profile yet), as the API does.
+   */
+  discovery?: { discoverable: boolean; since?: string };
+  discoveryFails?: boolean;
+  discoveryNoProfile?: boolean;
   /** GET /me/profile-fields body (saved preferences); default empty. */
   profileFields?: Record<string, unknown>;
   /**
@@ -228,6 +243,26 @@ async function candidateApi(route: Route, s: CandidateState) {
     }
     return json(200, { items: rows.slice(0, limit), next_cursor: rows.length > limit ? 'c2' : undefined });
   }
+  if (path === '/me/cv/fixes') {
+    if (!s.cvFixes) return route.fulfill({ status: 404, headers: cors(), body: '404 page not found' });
+    if (s.cvFixes.pendingReads) {
+      // The latest CV is still being checked: no fixes yet.
+      s.cvFixes.pendingReads -= 1;
+      return json(200, { present: false, pending: true, paid: paid(s), cv_version: 0, total: 0, locked_count: 0, fixes: [] });
+    }
+    // As the matching API does: without an active plan only the first fix
+    // is sent, the rest are counted.
+    const all = s.cvPresent ? s.cvFixes.fixes : [];
+    const shown = paid(s) ? all : all.slice(0, 1);
+    return json(200, {
+      present: all.length > 0,
+      paid: paid(s),
+      cv_version: s.cvFixes.cv_version,
+      total: all.length,
+      locked_count: all.length - shown.length,
+      fixes: shown,
+    });
+  }
   if (path === '/me/cv' && method === 'GET') {
     if (!s.cvPresent) return json(200, { ok: true, present: false });
     const base = { ok: true, present: true, placement_ready: true, cv_length: 1200, structure_job_id: 'job-1' };
@@ -263,7 +298,12 @@ async function candidateApi(route: Route, s: CandidateState) {
       s.cvAsync.startedAt = Date.now();
       return json(202, { ok: true, cv_length: 1200, structure_status: 'processing', structure_job_id: 'job-1', fully_processed: false });
     }
-    return json(200, { ok: true, cv_length: 1200, fully_processed: true });
+    return json(200, {
+      ok: true,
+      cv_length: 1200,
+      fully_processed: true,
+      ...(s.cvUploadProfileFields ? { profile_fields: s.cvUploadProfileFields } : {}),
+    });
   }
   if (path === '/me/onboarding' && method === 'GET') return json(200, s.draft);
   if (path === '/me/onboarding') {
@@ -380,6 +420,17 @@ async function candidateApi(route: Route, s: CandidateState) {
       channel: app.channel,
       updated: app.stage !== before.stage || app.channel !== before.channel,
     });
+  }
+  if (path === '/me/employer-discovery') {
+    if (method === 'PUT') {
+      if (s.discoveryFails) return json(502, { title: 'could not save the preference' });
+      if (s.discoveryNoProfile) return json(404, { title: 'create your profile first', status: 404 });
+      const b = (s.posts[path]?.at(-1) ?? {}) as { discoverable?: boolean };
+      s.discovery = b.discoverable
+        ? { discoverable: true, since: s.discovery?.since ?? iso(NOW) }
+        : { discoverable: false };
+    }
+    return json(200, s.discovery ?? { discoverable: false });
   }
   if (path === '/me' && method === 'DELETE') {
     if (s.deleteError) {
