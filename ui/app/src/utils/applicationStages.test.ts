@@ -40,6 +40,22 @@ describe('migrateLocalStages', () => {
     expect(push).not.toHaveBeenCalled();
   });
 
+  it('pushes all stages at once rather than one after another', async () => {
+    seed({ o1: 'interview', o2: 'offer' });
+    const started: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const run = migrateLocalStages(async (id) => {
+      started.push(id);
+      await gate;
+    });
+    await Promise.resolve();
+    expect(started).toEqual(['o1', 'o2']);
+    release();
+    await run;
+    expect(local()).toBeNull();
+  });
+
   it('keeps a stage the server could not take, to retry on the next load', async () => {
     seed({ o1: 'interview', o2: 'offer' });
     const push = vi.fn(async (id: string) => {
@@ -109,9 +125,13 @@ describe('migrateLocalStages', () => {
 });
 
 describe('stageOfApplication', () => {
-  it('reads the server stage, and applied for anything else', () => {
+  it('reads the server stage, then the platform status, else applied', () => {
     expect(stageOfApplication({ stage: 'offer' })).toBe('offer');
     expect(stageOfApplication({ status: 'submitted' })).toBe('applied');
+    // An older server without `stage`: the platform status still shows.
+    expect(stageOfApplication({ status: 'interview' })).toBe('interview');
+    expect(stageOfApplication({ status: 'screening' })).toBe('responded');
+    expect(stageOfApplication({ status: 'accepted' })).toBe('hired');
     expect(stageOfApplication({ stage: 'weird' })).toBe('applied');
     expect(stageOfApplication(undefined)).toBe('applied');
   });

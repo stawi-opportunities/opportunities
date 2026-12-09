@@ -86,11 +86,24 @@ type StageResult struct {
 	Updated       bool
 }
 
-// StageOf is the seeker stage of an application; one the seeker never
-// moved reads as applied.
-func StageOf(seekerStage string) SeekerStage {
+// DisplayStage is the stage to show: the seeker's own when they set one,
+// else what the platform status says (an employer or a tracked reply may
+// have moved it on), else applied.
+func DisplayStage(seekerStage string, status Status) SeekerStage {
 	if st := SeekerStage(seekerStage); st.Valid() {
 		return st
+	}
+	switch status {
+	case StatusScreening:
+		return SeekerResponded
+	case StatusInterview:
+		return SeekerInterview
+	case StatusOffer:
+		return SeekerOffer
+	case StatusAccepted:
+		return SeekerHired
+	case StatusRejected:
+		return SeekerRejected
 	}
 	return SeekerApplied
 }
@@ -140,7 +153,7 @@ UPDATE applications
 	return StageResult{
 		ApplicationID: app.ApplicationID,
 		OpportunityID: app.OpportunityID,
-		Stage:         StageOf(app.SeekerStage),
+		Stage:         DisplayStage(app.SeekerStage, app.Status),
 		Channel:       Channel(app.Channel),
 		Updated:       n > 0,
 	}, nil

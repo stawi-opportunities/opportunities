@@ -45,9 +45,22 @@ export function stageLabel(stage: ApplicationStage): string {
   return STAGES.find((s) => s.id === stage)?.label ?? stage;
 }
 
-/** The stage to show; an application never moved (or an older server) reads as applied. */
+/** Platform statuses (pkg/applications) that say where an application stands. */
+const STATUS_STAGE: Record<string, ApplicationStage> = {
+  screening: 'responded',
+  interview: 'interview',
+  offer: 'offer',
+  accepted: 'hired',
+  rejected: 'rejected',
+};
+
+/**
+ * The stage to show: the server's stage, else (an older server without it)
+ * what the platform status says, else applied.
+ */
 export function stageOfApplication(app?: { stage?: string; status?: string }): ApplicationStage {
-  return isStage(app?.stage) ? app.stage : 'applied';
+  if (isStage(app?.stage)) return app.stage;
+  return (app?.status && STATUS_STAGE[app.status]) || 'applied';
 }
 
 function readLocal(): Record<string, unknown> | null {
@@ -99,14 +112,16 @@ export async function migrateLocalStages(
 ): Promise<void> {
   const local = readLocal();
   if (local === null) return;
+  const entries = Object.entries(local).filter((e): e is [string, ApplicationStage] =>
+    isStage(e[1])
+  );
+  const results = await Promise.allSettled(entries.map(([id, stage]) => push(id, stage)));
   const left: Record<string, ApplicationStage> = {};
-  for (const [id, stage] of Object.entries(local)) {
-    if (!isStage(stage)) continue;
-    try {
-      await push(id, stage);
-    } catch (err) {
-      if (!isApplicationGone(err)) left[id] = stage;
+  results.forEach((r, i) => {
+    if (r.status === 'rejected' && !isApplicationGone(r.reason)) {
+      const [id, stage] = entries[i]!;
+      left[id] = stage;
     }
-  }
+  });
   writeLocal(left);
 }

@@ -37,11 +37,26 @@ func TestStageUpdateValidate(t *testing.T) {
 	}
 }
 
-func TestStageOf_NeverMovedReadsAsApplied(t *testing.T) {
+func TestDisplayStage_SeekerFirstThenPlatformStatus(t *testing.T) {
 	t.Parallel()
-	for in, want := range map[string]SeekerStage{"": SeekerApplied, "phone screen": SeekerApplied, "offer": SeekerOffer} {
-		if got := StageOf(in); got != want {
-			t.Errorf("StageOf(%q) = %q, want %q", in, got, want)
+	cases := []struct {
+		seeker string
+		status Status
+		want   SeekerStage
+	}{
+		{"offer", StatusRejected, SeekerOffer},
+		{"", StatusSubmitted, SeekerApplied},
+		{"", StatusScreening, SeekerResponded},
+		{"", StatusInterview, SeekerInterview},
+		{"", StatusOffer, SeekerOffer},
+		{"", StatusAccepted, SeekerHired},
+		{"", StatusRejected, SeekerRejected},
+		{"", StatusWithdrawn, SeekerApplied},
+		{"phone screen", StatusNew, SeekerApplied},
+	}
+	for _, tc := range cases {
+		if got := DisplayStage(tc.seeker, tc.status); got != tc.want {
+			t.Errorf("DisplayStage(%q, %q) = %q, want %q", tc.seeker, tc.status, got, tc.want)
 		}
 	}
 }

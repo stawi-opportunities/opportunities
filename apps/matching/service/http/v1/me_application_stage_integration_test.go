@@ -185,6 +185,20 @@ func (s *ApplicationStageSuite) TestPlatformStageAndSeekerStageAreSeparate() {
 	s.Equal("screening", app.CurrentStage)
 }
 
+// A stage the platform moved (e.g. an employer's interview) shows until the
+// seeker sets their own.
+func (s *ApplicationStageSuite) TestPlatformStatusShowsUntilTheSeekerSetsAStage() {
+	for _, st := range []applications.Status{applications.StatusScreening, applications.StatusInterview} {
+		next := st
+		_, err := s.store.ApplyTransition(s.ctx, "seeker-a-o1", applications.Patch{Status: &next})
+		s.Require().NoError(err)
+	}
+	s.Equal("interview", s.appliedFeed("seeker-a")["o1"][0])
+
+	s.Require().Equal(http.StatusOK, s.put("seeker-a", "o1", `{"stage":"rejected"}`).Code)
+	s.Equal("rejected", s.appliedFeed("seeker-a")["o1"][0])
+}
+
 func (s *ApplicationStageSuite) TestAnotherSeekerCannotTouchIt() {
 	s.Require().Equal(http.StatusOK, s.put("seeker-a", "o1", `{"stage":"interview"}`).Code)
 

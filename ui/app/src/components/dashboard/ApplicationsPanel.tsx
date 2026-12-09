@@ -61,6 +61,15 @@ function FeedApplications() {
   const [snapshots, setSnapshots] = useState<Record<string, OpportunitySnapshot | null>>({});
   const [pendingItems, setPendingItems] = useState<Set<string>>(new Set());
   const [savingStage, setSavingStage] = useState<Set<string>>(new Set());
+  // A changed card moves to another column and remounts; put keyboard focus
+  // back on the control the seeker just used.
+  const [refocusId, setRefocusId] = useState<string | null>(null);
+  useEffect(() => {
+    if (!refocusId) return;
+    const el = document.getElementById(refocusId);
+    if (el && document.activeElement !== el) el.focus();
+    setRefocusId(null);
+  }, [refocusId, items]);
 
   useEffect(() => {
     let mounted = true;
@@ -354,11 +363,14 @@ function FeedApplications() {
                           <select
                             aria-label={`Where it stands: ${title}`}
                             className="min-h-[44px] w-full rounded-md border border-muted bg-surface px-2 text-sm text-main focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-page"
+                            id={`stage-${it.opportunity_id}`}
                             value={stage}
-                            disabled={saving}
-                            onChange={(e) =>
-                              onStageChange(it.opportunity_id, e.target.value as ApplicationStage)
-                            }
+                            aria-disabled={saving || undefined}
+                            onChange={(e) => {
+                              if (saving) return;
+                              setRefocusId(e.target.id);
+                              onStageChange(it.opportunity_id, e.target.value as ApplicationStage);
+                            }}
                           >
                             {STAGES.map((s) => (
                               <option key={s.id} value={s.id}>
@@ -373,10 +385,13 @@ function FeedApplications() {
                             aria-label={`How you applied: ${title}`}
                             className="min-h-[44px] w-full rounded-md border border-muted bg-surface px-2 text-sm text-main focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-page"
                             value={channel}
-                            disabled={saving}
-                            onChange={(e) =>
-                              onChannelChange(it.opportunity_id, e.target.value as ApplyChannel)
-                            }
+                            id={`how-${it.opportunity_id}`}
+                            aria-disabled={saving || undefined}
+                            onChange={(e) => {
+                              if (saving) return;
+                              setRefocusId(e.target.id);
+                              onChannelChange(it.opportunity_id, e.target.value as ApplyChannel);
+                            }}
                           >
                             {channel === '' && <option value="">Choose…</option>}
                             {CHANNELS.map((c) => (
