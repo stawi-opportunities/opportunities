@@ -51,6 +51,13 @@ type CrawlerConfig struct {
 	USAJobsAPIKey       string `env:"USAJOBS_API_KEY" envDefault:""`
 	USAJobsContactEmail string `env:"USAJOBS_CONTACT_EMAIL" envDefault:""`
 
+	// ReliefWebAppName is the appname ReliefWeb approved for the crawler
+	// (an application identifier, not a secret). The HTTP client sets it on
+	// every request to ReliefWeb's jobs API (api.reliefweb.int/v2/jobs);
+	// unset, a ReliefWeb source sends nothing and waits in
+	// authorization_pending.
+	ReliefWebAppName string `env:"RELIEFWEB_APPNAME" envDefault:""`
+
 	// InferenceTimeoutSec bounds a single LLM call (extraction / recipe
 	// synthesis). It must be far larger than HTTPTimeoutSec: page fetches want
 	// to fail fast, but an LLM generating full JSON from a long page routinely

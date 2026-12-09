@@ -1,35 +1,140 @@
 {
   "version": 1,
   "acquisition": "api",
-  "kind": { "mode": "fixed", "fixed": "job" },
+  "kind": {
+    "mode": "fixed",
+    "fixed": "job"
+  },
   "list": {
     "window": true,
     "mode": "api",
     "endpoint": "",
     "method": "GET",
-    "headers": { "Accept": "application/json" },
+    "headers": {
+      "Accept": "application/json"
+    },
     "params": {
-      "appname": "stawicv",
       "profile": "full",
       "preset": "latest",
-      "limit": "500"
+      "limit": "100",
+      "fields[exclude][0]": "body",
+      "fields[exclude][1]": "how_to_apply",
+      "fields[exclude][2]": "how_to_apply-html"
     },
     "items_path": "$.data",
-    "pagination": { "mode": "none", "delay_ms": 2000 }
+    "pagination": {
+      "mode": "none",
+      "delay_ms": 2000
+    },
+    "exclude_records": {
+      "$.fields.type[0].name": "(?i)^tender"
+    }
   },
   "detail": {
     "record_source": "record",
-    "title": { "from": ["record"], "json_path": "$.fields.title", "required": true, "transform": ["trim"] },
-    "description": { "from": ["record"], "json_path": "$.fields.body-html", "required": true, "transform": ["html_to_text"] },
-    "issuing_entity": { "from": ["record"], "json_path": "$.fields.source[0].name", "required": true, "transform": ["trim"] },
-    "apply_url": { "from": ["record"], "json_path": "$.fields.url_alias", "required": true },
-    "location_text": { "from": ["record"], "json_path": "$.fields.city[0].name" },
-    "posted_at": { "from": ["record"], "json_path": "$.fields.date.created", "transform": ["parse_date"] },
-    "deadline": { "from": ["record"], "json_path": "$.fields.date.closing", "transform": ["parse_date"] },
-    "categories": { "from": ["record"], "json_path": "$.fields.career_categories[*].name" },
+    "title": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.fields.title",
+      "required": true,
+      "transform": [
+        "trim"
+      ]
+    },
+    "description": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.fields[\"body-html\"]",
+      "required": true,
+      "transform": [
+        "html_to_text"
+      ]
+    },
+    "issuing_entity": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.fields.source[0].name",
+      "required": true,
+      "transform": [
+        "trim"
+      ]
+    },
+    "apply_url": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.fields.url_alias",
+      "required": true
+    },
+    "location_text": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.fields.city[0].name"
+    },
+    "posted_at": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.fields.date.created",
+      "transform": [
+        "parse_date"
+      ]
+    },
+    "deadline": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.fields.date.closing",
+      "transform": [
+        "parse_date"
+      ]
+    },
     "attributes": {
-      "external_id": { "from": ["record"], "json_path": "$.id" },
-      "employment_type": { "from": ["record"], "json_path": "$.fields.type[0].name" }
+      "external_id": {
+        "from": [
+          "record"
+        ],
+        "json_path": "$.id"
+      },
+      "employment_type": {
+        "from": [
+          "record"
+        ],
+        "json_path": "$.fields.type[0].name"
+      },
+      "career_categories": {
+        "from": [
+          "record"
+        ],
+        "json_path": "$.fields.career_categories[*].name",
+        "join": "; "
+      },
+      "themes": {
+        "from": [
+          "record"
+        ],
+        "json_path": "$.fields.theme[*].name",
+        "join": "; "
+      },
+      "industry": {
+        "from": [
+          "record"
+        ],
+        "json_path": "$.fields.career_categories[0].name"
+      }
+    },
+    "anchor_country": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.fields.country[0].iso3",
+      "transform": [
+        "country_code"
+      ]
     }
   }
 }

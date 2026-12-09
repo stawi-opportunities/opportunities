@@ -244,7 +244,8 @@ func writeJSONL(path string, rows []sampleRow) error {
 func runEngine(ctx context.Context, src *domain.Source, reg *opportunity.Registry, ua string, d dryCrawl) int {
 	// Public-only, as the crawler: sitemap <loc>s and ATS links are
 	// third-party URLs (SSRF guard).
-	client := httpx.NewClientFromDoer(httpx.NewPublicClient(30*time.Second), ua).RespectRobots()
+	client := httpx.NewClientFromDoer(httpx.NewPublicClient(30*time.Second), ua).
+		WithReliefWebAppName(os.Getenv("RELIEFWEB_APPNAME")).RespectRobots()
 	limiter := httpx.NewHostLimiter(time.Second)
 	conn, ok := service.BuildRegistry(ctx, client, nil, limiter).Get(src.Type)
 	if !ok {

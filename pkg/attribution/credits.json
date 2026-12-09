@@ -3,14 +3,28 @@
     "name": "RemoteOK",
     "source_type": "api",
     "base_url": "https://remoteok.com",
-    "hosts": ["remoteok.com", "remoteok.io"],
+    "hosts": [
+      "remoteok.com",
+      "remoteok.io"
+    ],
     "terms": "RemoteOK API terms: mention RemoteOK as the source and link back to the listing on remoteok.com with a followed link (no rel=nofollow)"
   },
   {
     "name": "Jobicy",
     "source_type": "api",
     "base_url": "https://jobicy.com",
-    "hosts": ["jobicy.com"],
+    "hosts": [
+      "jobicy.com"
+    ],
     "terms": "Jobicy API terms: credit Jobicy as the source with a link to the listing on jobicy.com; sync no more often than hourly"
+  },
+  {
+    "name": "ReliefWeb",
+    "source_type": "api",
+    "base_url": "https://api.reliefweb.int/v2/jobs",
+    "hosts": [
+      "reliefweb.int"
+    ],
+    "terms": "ReliefWeb API (approved appname, owner 2026-12-09): name ReliefWeb as the source with a link to the job's page on reliefweb.int, and the organisation that posted it; ReliefWeb asked for the public URL where the data appears"
   }
 ]

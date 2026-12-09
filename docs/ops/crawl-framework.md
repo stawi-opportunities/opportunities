@@ -109,8 +109,12 @@ The crawler takes no shortcuts round a site's signals:
   decision ("Allow ReliefWeb's API by exception", 2026-11-30, confirmed
   2026-12-01):
   ReliefWeb's official jobs API, its documented interface for programmatic
-  access with an appname ReliefWeb registered for us. It is limited to
-  `https://api.reliefweb.int/v2/jobs` with `appname=stawicv`
+  access with an appname ReliefWeb approved for us (2026-12-09). The
+  appname is crawler configuration (`RELIEFWEB_APPNAME`, never a recipe or
+  seed): the HTTP client sets it on every request to the jobs API,
+  replacing any a recipe carries, and with none configured sends nothing
+  (`authorization_pending`). The exemption is limited to
+  `https://api.reliefweb.int/v2/jobs` with the configured appname
   (`pkg/connectors/httpx/robots_exempt.go`); the honest User-Agent and
   pacing still apply, and ReliefWeb's HTML site, other API paths and every
   other host stay under robots.txt. The second is the USAJOBS Search API
@@ -972,3 +976,38 @@ Recipe tab: edit JSON, live dry-run, activate, history/rollback, queue AI genera
 - [crawl-pipeline.md](./crawl-pipeline.md)
 - [first-deploy-runbook.md](./first-deploy-runbook.md)
 - [capacity-planning.md](./capacity-planning.md)
+
+## ReliefWeb (humanitarian and development jobs, worldwide)
+
+Approved appname 2026-12-09 (owner). Sources: `ReliefWeb API jobs:
+worldwide` (`https://api.reliefweb.int/v2/jobs`, stock recipe
+`reliefweb-api-jobs-worldwide`, active, every 12h) and the per-country
+seeds (`reliefweb-api-jobs`, newest 100 per country).
+
+- **What a pass reads.** `preset=latest` (published postings, newest
+  first), `profile=full` without the markdown body and how-to-apply copies
+  (`fields[exclude]`), 50 a page, offset-paged up to 25 pages: about 1,000
+  postings (998 published on 2026-12-09; a dry run accepted 978 of 978).
+  ReliefWeb's server resets HTTP/2 streams on large pages (200 full
+  records were cut short, 100 sometimes), so pages stay small. It is a
+  window feed (the host is in `windowFeedHosts`): never reconciled;
+  postings leave by their closing date (every posting has one) or MaxAge.
+  ReliefWeb's limits are 1,000 entries a call and 10,000 calls a day; a
+  pass is about 21 calls plus the per-country seeds' one each.
+- **Mapping.** Title, `body-html` as text, the posting organisation
+  (`source[0].name`) as employer, the ReliefWeb job page (`url_alias`) as
+  apply URL, country from `country[0].iso3`, every country named as the
+  location, closing and posting dates, `type` (Job, Consultancy,
+  Internship, Volunteer Opportunity) as employment type, and the career
+  category as `industry`, which categorises a posting whose title names no
+  role. Tenders and calls for proposals (`type` "Tender/RFPs/EOIs") are
+  procurement notices, not jobs, and are left out (`exclude_records`).
+- **Terms and attribution.** ReliefWeb's API documentation: "Use of the API
+  is governed by the ReliefWeb Terms & Conditions, including their limits
+  on reusing content. Materials may be owned by their original sources, so
+  respect their rights. Always send a valid appname." The Terms &
+  Conditions grant use "for the User's personal, non-commercial use"; the
+  owner's approved appname is the basis for this use. Every listing shows
+  "Source: ReliefWeb" with a followed link to its reliefweb.int page
+  (`pkg/attribution/credits.json`) and names the posting organisation. The
+  public page describing this use, for ReliefWeb, is `/sources/`.

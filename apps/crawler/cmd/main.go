@@ -255,7 +255,8 @@ func main() {
 	// client refuses loopback, private and metadata addresses (SSRF).
 	httpDoer := httpx.NewPublicClient(time.Duration(cfg.HTTPTimeoutSec) * time.Second)
 	httpClient := httpx.NewClientFromDoer(httpDoer, cfg.UserAgent).
-		WithUSAJobs(cfg.USAJobsAPIKey, cfg.USAJobsContactEmail)
+		WithUSAJobs(cfg.USAJobsAPIKey, cfg.USAJobsContactEmail).
+		WithReliefWebAppName(cfg.ReliefWebAppName)
 	if cfg.RespectRobots {
 		// Every fetch checks the host's robots.txt (cached per host) for
 		// the crawler's User-Agent; a disallowed URL is never requested.

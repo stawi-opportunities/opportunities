@@ -59,6 +59,9 @@ type Client struct {
 	// USAJOBS key (WithUSAJobs).
 	secrets        map[string]string
 	usajobsContact string
+	// reliefWebAppName is the appname ReliefWeb approved for the crawler,
+	// set on every request to its jobs API (WithReliefWebAppName).
+	reliefWebAppName string
 }
 
 // RespectRobots makes every request check the host's robots.txt for the
@@ -122,7 +125,7 @@ const (
 // checkRobots returns robots.ErrDisallowed (wrapped) for a URL the host
 // forbids; nil when robots are not enforced or the URL is allowed.
 func (c *Client) checkRobots(ctx context.Context, url string) error {
-	if c.robots == nil || robotsExempt(url) {
+	if c.robots == nil || c.robotsExempt(url) {
 		return nil
 	}
 	ok, err := c.robots.Allowed(ctx, url)
@@ -230,6 +233,9 @@ func (c *Client) send(ctx context.Context, method, url string, reqBody []byte, h
 	headers, err := c.resolveSecrets(url, headers)
 	if err != nil {
 		return nil, 0, fmt.Errorf("%s: %w", url, err)
+	}
+	if url, err = c.withReliefWebAppName(url); err != nil {
+		return nil, 0, err
 	}
 	if err := checkTerms(url); err != nil {
 		return nil, 0, err

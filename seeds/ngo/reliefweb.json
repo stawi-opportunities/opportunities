@@ -1,6 +1,21 @@
 [
   {
     "source_type": "api",
+    "base_url": "https://api.reliefweb.int/v2/jobs",
+    "name": "ReliefWeb API jobs: worldwide (humanitarian and development)",
+    "country": "",
+    "language": "en",
+    "region": "global",
+    "crawl_interval_sec": 43200,
+    "priority": "hot",
+    "kinds": [
+      "job"
+    ],
+    "recipe": "reliefweb-api-jobs-worldwide",
+    "status": "active"
+  },
+  {
+    "source_type": "api",
     "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=KEN",
     "name": "ReliefWeb API jobs: Kenya",
     "country": "KE",
