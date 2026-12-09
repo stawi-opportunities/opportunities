@@ -21,6 +21,8 @@ const REMOVED = [
 const KEPT = [
   'Your sign-in account. You also use it for other apps, so it stays.',
   'Payment records the law asks us to keep, with your name taken off them.',
+  'Our internal logs of which jobs we showed you and how your applications moved. They hold an id number, not your name, phone or CV.',
+  'Phone numbers and emails from your CV, which the contacts service keeps.',
 ];
 
 function exportFileName(data: Record<string, unknown>): string {
@@ -85,10 +87,14 @@ export function SettingsAccount({ t }: { t: (k: StringKey, fallback?: string) =>
   const deleteMutation = useMutation({
     mutationFn: deleteAccount,
     onSuccess: async () => {
+      // Sign-out leaves for the sign-in service, which sends the browser
+      // home. If it does not navigate (or fails), go home anyway.
+      const home = () => window.location.assign('/');
       try {
         await logout();
+        window.setTimeout(home, 5_000);
       } catch {
-        window.location.assign('/');
+        home();
       }
     },
   });
@@ -159,8 +165,8 @@ export function SettingsAccount({ t }: { t: (k: StringKey, fallback?: string) =>
         ) : !confirming ? (
           <>
             <p className="text-sm text-secondary">
-              Remove your profile, CV, matches and everything else you have on Stawi CV. You can
-              download your data first.
+              Remove your profile, CV, matches, saved jobs, applications and work photos from Stawi
+              CV. You can download your data first.
             </p>
             <button
               type="button"

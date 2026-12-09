@@ -91,6 +91,8 @@ type Deleted struct {
 var keptAfterDelete = []string{
 	"Your sign-in account (it is shared with other apps and is managed separately).",
 	"Payment records the law requires us to keep, with your name removed from them.",
+	"Our internal logs of which jobs were shown to you and how applications moved. They cannot be edited and hold an id number, not your name, phone or CV.",
+	"Phone numbers and emails read from your CV that were saved in the sign-in contacts service.",
 }
 
 // Delete removes everything the seeker owns on the opportunities side. It

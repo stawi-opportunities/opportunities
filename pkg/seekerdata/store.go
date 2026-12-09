@@ -311,7 +311,7 @@ func (s *Store) Export(ctx context.Context, keys Keys, lim Limits) (*Data, error
 	}
 	db := s.db(ctx, true)
 	cut := func(name string, n int) {
-		if n > lim.Rows {
+		if n > lim.Rows && !slices.Contains(out.Truncated, name) {
 			out.Truncated = append(out.Truncated, name)
 		}
 	}
@@ -359,10 +359,14 @@ func (s *Store) Export(ctx context.Context, keys Keys, lim Limits) (*Data, error
 
 	if err := s.asFeedbackCandidate(ctx, true, all, func(tx *gorm.DB, key string) error {
 		var rows []matching.MatchFeedbackRecord
-		if err := tx.Where("candidate_id = ?", key).Order("updated_at DESC").Limit(lim.Rows).Find(&rows).Error; err != nil {
+		if err := tx.Where("candidate_id = ?", key).Order("updated_at DESC").Limit(lim.Rows + 1).Find(&rows).Error; err != nil {
 			return err
 		}
 		for _, f := range rows {
+			if len(out.Feedback) == lim.Rows {
+				cut("match_feedback", lim.Rows+1)
+				break
+			}
 			out.Feedback = append(out.Feedback, Feedback{OpportunityID: f.OpportunityID, Vote: f.Vote,
 				Reason: f.Reason, ReasonText: f.ReasonText, UpdatedAt: f.UpdatedAt})
 		}
