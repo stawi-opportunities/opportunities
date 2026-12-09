@@ -365,7 +365,8 @@ export function ListingBrowser({
       ? ''
       : summary(total, meta, state);
 
-  const featuredCategories = FEATURED_BY_KIND[meta.kind];
+  const featuredCategories =
+    !state.q && !state.l && filterCount === 0 ? FEATURED_BY_KIND[meta.kind] : undefined;
 
   return (
     <div className="grid gap-8 lg:grid-cols-[16rem_minmax(0,1fr)] lg:gap-12">
