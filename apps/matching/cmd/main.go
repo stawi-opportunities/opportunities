@@ -55,6 +55,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/billing"
 	"github.com/stawi-opportunities/opportunities/pkg/candidatestore"
 	"github.com/stawi-opportunities/opportunities/pkg/catalogfix"
+	"github.com/stawi-opportunities/opportunities/pkg/catalogquality"
 	"github.com/stawi-opportunities/opportunities/pkg/chatagentclient"
 	"github.com/stawi-opportunities/opportunities/pkg/chatfix"
 	"github.com/stawi-opportunities/opportunities/pkg/cv"
@@ -97,6 +98,30 @@ func runCatalogFixture(ctx context.Context, dbFn func(context.Context, bool) *go
 	util.Log(ctx).WithField("titles", rep.Titles).WithField("locations", rep.Locations).
 		WithField("deadlines", rep.Deadlines).WithField("categories", rep.Categories).WithField("countries", rep.Countries).
 		Info("catalog data fixture complete")
+}
+
+// runCatalogQualityBackfill repairs, audited (admin_audit_log rows with the
+// before and after values), the catalog rows stored before ingest cleaned
+// them: see catalogquality. Like the catalog fixture, a failure is logged
+// and does not hold back the release; the next setup Job retries it, and a
+// repaired row is never changed twice. CATALOG_QUALITY_BACKFILL_ENABLED=false
+// skips it.
+func runCatalogQualityBackfill(ctx context.Context, cfg *candidatesconfig.CandidatesConfig, dbFn func(context.Context, bool) *gorm.DB) {
+	log := util.Log(ctx)
+	if !cfg.CatalogQualityBackfillEnabled {
+		log.Info("catalog quality backfill: disabled")
+		return
+	}
+	fixCtx := migrate.SystemScope(ctx, "catalog quality backfill")
+	fix := &catalogquality.Backfill{DB: dbFn(fixCtx, false)}
+	rep, err := fix.Run(fixCtx)
+	if err != nil {
+		log.WithError(err).WithField("changed_before_failure", rep.Total()).Error("catalog quality backfill failed")
+		return
+	}
+	log.WithField("posted_at", rep.PostedAt).WithField("employment_type", rep.EmploymentType).
+		WithField("remote", rep.Remote).WithField("country", rep.Country).
+		Info("catalog quality backfill complete")
 }
 
 // runChatFixture removes what older job side-chat left in candidate data:
@@ -190,6 +215,9 @@ func main() {
 		return migrate.Run(sctx, svc.DatastoreManager(), cfg.GetDatabaseMigrationPath())
 	})
 	svc.Setup().RegisterFunc(setup.NameBootstrap, func(sctx context.Context) error {
+		// Before the catalog fixture: it would also clear the reserved
+		// country codes, unaudited.
+		runCatalogQualityBackfill(sctx, &cfg, dbFn)
 		runCatalogFixture(sctx, dbFn)
 		runChatFixture(sctx, dbFn)
 		// Ensure service-notification templates exist for this product.

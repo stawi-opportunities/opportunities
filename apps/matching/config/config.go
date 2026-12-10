@@ -198,6 +198,13 @@ type CandidatesConfig struct {
 	// email. Off: free seekers get no automatic matching or digests, only
 	// the single delayed match teaser (owner decision 2026-12-09).
 	WeeklyJobsDigestEnabled bool `env:"WEEKLY_JOBS_DIGEST_ENABLED" envDefault:"false"`
+
+	// CatalogQualityBackfillEnabled runs, in the setup Job, the audited
+	// repair of catalog rows stored before ingest cleaned them (future
+	// posted_at, employment-type spellings, a remote flag on on-site
+	// occupations, country codes that are no country): see catalogquality.
+	// A repaired row no longer matches, so later runs change nothing.
+	CatalogQualityBackfillEnabled bool `env:"CATALOG_QUALITY_BACKFILL_ENABLED" envDefault:"true"`
 	// Semantic-first reverse-KNN knobs (MatchInvoke / GapFill).
 	// MATCHING_SEMANTIC_RECALL: HNSW neighbour count (default 250).
 	// MATCHING_SEMANTIC_MAX_DISTANCE: cosine distance ceiling 0–2 (default 0.90).
