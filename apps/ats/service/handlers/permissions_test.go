@@ -37,7 +37,7 @@ func TestServiceDescriptorAndProcedureMap(t *testing.T) {
 func TestProcedureMap_CandidateRPCsAreSelfService(t *testing.T) {
 	procMap := permissions.BuildProcedureMap(ServiceDescriptor())
 	want := []string{
-		"ApplyToJob", "ListMyApplications", "CreateWorkspace", "ListMyWorkspaces", "AcceptInvite",
+		"ApplyToJob", "ListMyApplications", "DeleteMyApplications", "CreateWorkspace", "ListMyWorkspaces", "AcceptInvite",
 		"ListMyInterviews", "ListMyInterviewSlots", "BookMyInterview",
 		"GetPostingConfig", "CreatePost", "ListMyPosts", "GetMyPost", "UpdateMyPost", "CloseMyPost", "RenewMyPost", "ClaimPostDraft",
 		"BuyPostPack", "GetPostPayment",

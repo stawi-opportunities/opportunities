@@ -80,6 +80,7 @@ describe('SettingsAccount: delete account', () => {
     const confirm = screen.getByRole('region', { name: 'Delete your account?' });
     expect(within(confirm).getByText(/saved jobs/i)).toBeInTheDocument();
     expect(within(confirm).getByText(/work photos/i)).toBeInTheDocument();
+    expect(within(confirm).getByText(/Applicant deleted their account/)).toBeInTheDocument();
     expect(within(confirm).getByText(/sign-in account/i)).toBeInTheDocument();
     expect(within(confirm).getByText(/cannot be undone/i)).toBeInTheDocument();
     expect(api.deleteAccount).not.toHaveBeenCalled();
@@ -134,6 +135,23 @@ describe('SettingsAccount: delete account', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Yes, delete everything' }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent(/could not delete your account/i);
+    expect(logout).not.toHaveBeenCalled();
+  });
+
+  it('says nothing was deleted when the employer applications could not be removed', async () => {
+    vi.mocked(api.deleteAccount).mockRejectedValue(
+      apiError(
+        503,
+        'employer_applications_unavailable',
+        'We could not remove your applications to employers just now, so nothing was deleted. Please try again in a few minutes.'
+      )
+    );
+    renderAccount();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete my account' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Yes, delete everything' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/nothing was deleted/);
     expect(logout).not.toHaveBeenCalled();
   });
 });

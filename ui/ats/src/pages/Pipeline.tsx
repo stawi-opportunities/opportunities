@@ -4,7 +4,7 @@ import { api, isPersonal, MANAGE_POSTS_URL, NEXT_STAGE, type Application, type J
 import { useWorkspace } from "../workspace";
 import { navigate } from "../router";
 import { useAsync } from "../useAsync";
-import { candidateName, errorText, sourceLabel, stageLabel, when } from "../format";
+import { applicantName, candidateName, errorText, sourceLabel, stageLabel, when } from "../format";
 import { ConfirmDialog, Dialog } from "../components/Dialog";
 import { ApplicantWorkDialog } from "../components/ApplicantWork";
 import { EmptyState, ErrorState, PageHeader, SkeletonList, useToast } from "../components/ui";
@@ -147,7 +147,7 @@ function JobPipeline({ job, post }: { job: Job; post: boolean }) {
     const next = NEXT_STAGE[a.stage];
     if (!next) return;
     if (next === "hired") setPending({ kind: "hire", app: a });
-    else void act(a.id, () => api.advance(a.id, next), `${candidateName(a.profile_id)} moved to ${stageLabel(next)}.`);
+    else void act(a.id, () => api.advance(a.id, next), `${applicantName(a)} moved to ${stageLabel(next)}.`);
   };
 
   const schedule = (a: Application) =>
@@ -156,7 +156,7 @@ function JobPipeline({ job, post }: { job: Job; post: boolean }) {
       async () => {
         const iv = await api.proposeInterview(a.id, 30);
         const s = await api.listSlots(iv.id);
-        setBooking({ id: iv.id, slots: s.slots || [], name: candidateName(a.profile_id) });
+        setBooking({ id: iv.id, slots: s.slots || [], name: applicantName(a) });
       },
       "",
     );
@@ -210,7 +210,7 @@ function JobPipeline({ job, post }: { job: Job; post: boolean }) {
         {shown.length > 0 && (
           <ul className="flex flex-col gap-3" aria-label="Candidates">
             {shown.map((a) => {
-              const name = candidateName(a.profile_id);
+              const name = applicantName(a);
               const next = a.status === "active" ? NEXT_STAGE[a.stage] : undefined;
               const open = a.status === "active" && a.stage !== "hired" && a.stage !== "rejected";
               return (
@@ -229,9 +229,14 @@ function JobPipeline({ job, post }: { job: Job; post: boolean }) {
                       {a.cover_note}
                     </blockquote>
                   )}
-                  {a.consent_at && (
+                  {a.consent_at && !a.applicant_deleted && (
                     <p className="mt-1 text-xs text-secondary">
                       Shared their profile with you on {when(a.consent_at)}
+                    </p>
+                  )}
+                  {a.applicant_deleted && (
+                    <p className="mt-2 text-sm text-secondary" data-testid="applicant-deleted">
+                      They deleted their {BRAND.name} account, so their details and message are no longer shown.
                     </p>
                   )}
                   {a.summary && <p className="mt-2 line-clamp-2 text-secondary">{a.summary}</p>}
@@ -246,21 +251,23 @@ function JobPipeline({ job, post }: { job: Job; post: boolean }) {
                         Schedule interview
                       </button>
                     )}
-                    <button
-                      type="button"
-                      className="btn-secondary btn-sm"
-                      disabled={busy === a.id}
-                      onClick={() =>
-                        void act(
-                          a.id,
-                          async () => setSummary({ name, text: (await api.screenSummary(a.id)).summary }),
-                          "",
-                        )
-                      }
-                    >
-                      Summarise CV
-                    </button>
-                    {a.consent_at && (
+                    {!a.applicant_deleted && (
+                      <button
+                        type="button"
+                        className="btn-secondary btn-sm"
+                        disabled={busy === a.id}
+                        onClick={() =>
+                          void act(
+                            a.id,
+                            async () => setSummary({ name, text: (await api.screenSummary(a.id)).summary }),
+                            "",
+                          )
+                        }
+                      >
+                        Summarise CV
+                      </button>
+                    )}
+                    {a.consent_at && !a.applicant_deleted && (
                       <button type="button" className="btn-secondary btn-sm" onClick={() => setWork({ id: a.id, name })}>
                         Their work
                       </button>
@@ -320,7 +327,7 @@ function JobPipeline({ job, post }: { job: Job; post: boolean }) {
 
       <ConfirmDialog
         open={pending?.kind === "reject"}
-        title={`Reject ${pending ? candidateName(pending.app.profile_id) : ""}?`}
+        title={`Reject ${pending ? applicantName(pending.app) : ""}?`}
         message="They leave this job's pipeline. You cannot undo this here."
         confirmLabel="Reject"
         danger
@@ -328,19 +335,19 @@ function JobPipeline({ job, post }: { job: Job; post: boolean }) {
         onCancel={() => setPending(null)}
         onConfirm={() => {
           const a = pending!.app;
-          void act(a.id, () => api.advance(a.id, "rejected"), `${candidateName(a.profile_id)} rejected.`).then((ok) => ok && setPending(null));
+          void act(a.id, () => api.advance(a.id, "rejected"), `${applicantName(a)} rejected.`).then((ok) => ok && setPending(null));
         }}
       />
       <ConfirmDialog
         open={pending?.kind === "hire"}
-        title={`Hire ${pending ? candidateName(pending.app.profile_id) : ""}?`}
+        title={`Hire ${pending ? applicantName(pending.app) : ""}?`}
         message={`This marks them as hired for ${job.title}.`}
         confirmLabel="Hire"
         busy={!!pending && busy === pending.app.id}
         onCancel={() => setPending(null)}
         onConfirm={() => {
           const a = pending!.app;
-          void act(a.id, () => api.hire(a.id), `${candidateName(a.profile_id)} hired.`).then((ok) => ok && setPending(null));
+          void act(a.id, () => api.hire(a.id), `${applicantName(a)} hired.`).then((ok) => ok && setPending(null));
         }}
       />
       <AddCandidateDialog

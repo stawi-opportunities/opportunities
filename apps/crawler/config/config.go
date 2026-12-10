@@ -26,6 +26,16 @@ type CrawlerConfig struct {
 	AutoPauseRecoveryEnabled bool          `env:"AUTO_PAUSE_RECOVERY_ENABLED" envDefault:"true"`
 	AutoPauseRecoverySpacing time.Duration `env:"AUTO_PAUSE_RECOVERY_SPACING" envDefault:"3m"`
 
+	// The failure breaker's mass-failure valve: when more than
+	// CRAWL_MASS_FAILURE_PERCENT of the sources with a crawl outcome in the
+	// last CRAWL_MASS_FAILURE_WINDOW are failing (and at least
+	// CRAWL_MASS_FAILURE_MIN_SOURCES had one), the fault is taken to be ours
+	// and no source is paused; the crawl.source.health.total metric counts
+	// event "pause_suppressed_mass_failure". 0 percent disables the valve.
+	CrawlMassFailurePercent    float64       `env:"CRAWL_MASS_FAILURE_PERCENT" envDefault:"30"`
+	CrawlMassFailureWindow     time.Duration `env:"CRAWL_MASS_FAILURE_WINDOW" envDefault:"1h"`
+	CrawlMassFailureMinSources int           `env:"CRAWL_MASS_FAILURE_MIN_SOURCES" envDefault:"10"`
+
 	// Source discovery (pkg/sourcediscovery): POST /admin/sources/discovery/run
 	// (Trustage, definitions/trustage/sources-discovery.json) starts one
 	// bounded run that proposes ATS boards and employer career sites as

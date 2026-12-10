@@ -47,6 +47,8 @@ export type WireApplication = {
   /** Applied through the board: the candidate's message and when they consented to share. */
   coverNote?: string;
   consentAt?: string;
+  /** The candidate deleted their account: nothing about them is left. */
+  applicantDeleted?: boolean;
 };
 
 export type WireTalentHit = { profileId?: string; candidateId?: string; score?: number; summary?: string };
@@ -114,6 +116,7 @@ export function toApplication(w: WireApplication | undefined): Application {
     employer_name: opt(a.employerName),
     cover_note: opt(a.coverNote),
     consent_at: opt(a.consentAt),
+    applicant_deleted: a.applicantDeleted === true,
   };
 }
 

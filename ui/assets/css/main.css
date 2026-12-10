@@ -143,6 +143,14 @@
   html[data-authed][data-post-job] [data-post-job-link] {
     display: revert !important;
   }
+  /* Paid job posts (prices, packs, adding days): hidden until the same
+     probe answers paidAvailable (html[data-post-paid]). */
+  [data-post-paid-only] {
+    display: none !important;
+  }
+  html[data-authed][data-post-job][data-post-paid] [data-post-paid-only] {
+    display: revert !important;
+  }
 
   /* Chat composers draw their own focus ring on the wrapper. */
   .preference-chat-input:focus,

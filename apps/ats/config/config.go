@@ -29,7 +29,12 @@ type Config struct {
 	// sent under: service-notification takes the From address from that
 	// partition's support_contacts.email (hello@stawicv.com) and looks the
 	// templates up there. Required with NOTIFICATION_SERVICE_URI.
-	NotificationSenderTenantID    string `env:"NOTIFICATION_SENDER_TENANT_ID" envDefault:""`
+	NotificationSenderTenantID string `env:"NOTIFICATION_SENDER_TENANT_ID" envDefault:""`
+	// NotifyWhatsAppLive / NotifySMSLive: which phone channels
+	// service-notification can deliver on (as on matching). A message
+	// addressed only to a profile is never sent on one that cannot.
+	NotifyWhatsAppLive            bool   `env:"NOTIFY_WHATSAPP_LIVE" envDefault:"false"`
+	NotifySMSLive                 bool   `env:"NOTIFY_SMS_LIVE" envDefault:"false"`
 	NotificationSenderPartitionID string `env:"NOTIFICATION_SENDER_PARTITION_ID" envDefault:""`
 	// BillingTenantID / BillingPartitionID name the Stawi CV partition job
 	// post checkouts are opened in (the same as matching's seeker

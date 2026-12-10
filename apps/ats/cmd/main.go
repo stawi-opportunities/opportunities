@@ -171,6 +171,13 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 		case perr != nil:
 			return nil, fmt.Errorf("ats: notification sender: %w", perr)
 		}
+		// Messages addressed only to a profile never go to a phone channel
+		// that cannot deliver (email instead). The ATS has no seeker
+		// preferences and no service profile client, so it names the
+		// channel and service-notification picks the profile's contact.
+		notifyClient = notify.WithMessageChannels(notifyClient,
+			notify.PhoneChannels{WhatsApp: cfg.NotifyWhatsAppLive, SMS: cfg.NotifySMSLive}, nil, nil,
+			notify.TemplateChannels(notify.SyncCatalog(atsTemplates(cfg))))
 	}
 
 	if cfg.CalendarServiceURI == "" {
@@ -601,4 +608,20 @@ type httpTimeout time.Duration
 
 func (t httpTimeout) Apply(o *apis.DialSettings) {
 	o.HTTPDialOpts = append(o.HTTPDialOpts, options.WithHTTPTimeout(time.Duration(t)))
+}
+
+// atsTemplates is the ATS's message template names (config overrides
+// included), for which channels each has text for.
+func atsTemplates(cfg *atsconfig.Config) notify.Templates {
+	return notify.Templates{
+		ATSInterviewScheduled: cfg.MessageTemplateInterviewScheduled,
+		ATSApplicationUpdated: cfg.MessageTemplateApplicationUpdated,
+		ATSInterviewProposed:  cfg.MessageTemplateInterviewProposed,
+		ATSApplicantNew:       cfg.MessageTemplateApplicantNew,
+		ATSWorkspaceInvite:    cfg.MessageTemplateWorkspaceInvite,
+		PostIntakeLink:        cfg.MessageTemplatePostIntakeLink,
+		PostIntakeHelp:        cfg.MessageTemplatePostIntakeHelp,
+		PostIntakePay:         cfg.MessageTemplatePostIntakePay,
+		PostExpiring:          cfg.MessageTemplatePostExpiring,
+	}
 }

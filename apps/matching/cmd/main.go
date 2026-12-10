@@ -341,7 +341,7 @@ func main() {
 		if platClients != nil && platClients.Profile != nil {
 			profiles = platClients.Profile
 		}
-		notificationCli = notify.WithMessageChannels(cli,
+		notificationCli = notify.WithMessageChannels(cli, phoneChannelsFromConfig(&cfg),
 			func(ctx context.Context, profileID string) (notify.ChannelPrefs, error) {
 				return notify.MessageChannels(ctx, sqlDB, profileID)
 			},
@@ -1487,6 +1487,7 @@ func main() {
 		}
 		extDeps := &meV1.Deps{
 			DB:               sqlDB,
+			PhoneChannels:    phoneChannelsFromConfig(&cfg),
 			Matches:          matching.NewStore(sqlDB),
 			MatchEvents:      matching.NewEventLog(sqlDB),
 			Rules:            matching.NewRulesStore(sqlDB),
@@ -1571,6 +1572,20 @@ func main() {
 	}
 	if platformFiles != nil {
 		accountSvc.CVFiles = &placement.FilesObjects{Store: platformFiles}
+	}
+	if bucket := strings.TrimSpace(cfg.R2AttachmentsBucket); bucket != "" {
+		blobs, berr := applications.NewR2BlobStore(applications.R2BlobConfig{
+			AccountID: cfg.R2AccountID, AccessKeyID: cfg.R2AccessKeyID, SecretAccessKey: cfg.R2SecretAccessKey, Bucket: bucket,
+		})
+		if berr != nil {
+			log.WithError(berr).Fatal("account: attachments store")
+		}
+		accountSvc.Attachments = blobs
+	}
+	if ats := account.NewATSApplications(ctx, strings.TrimSpace(cfg.ATSServiceURI)); ats != nil {
+		accountSvc.OnSite = ats
+	} else {
+		log.Warn("account: ATS_SERVICE_URI unset; account delete is refused (applications to employers would be left)")
 	}
 	httpv1.AccountRoutes{Seeker: authMW}.Register(mux, accountSvc)
 
@@ -1992,6 +2007,12 @@ func ensureNotificationTemplates(ctx context.Context, cfg *candidatesconfig.Cand
 	log.WithField("templates", notify.RequiredTemplateNamesFor(tpls)).
 		WithField("synced", len(notify.SyncCatalog(tpls))).
 		Info("setup: notification templates synced")
+}
+
+// phoneChannelsFromConfig is which phone channels service-notification can
+// deliver on.
+func phoneChannelsFromConfig(cfg *candidatesconfig.CandidatesConfig) notify.PhoneChannels {
+	return notify.PhoneChannels{WhatsApp: cfg.NotifyWhatsAppLive, SMS: cfg.NotifySMSLive}
 }
 
 // notifyTemplatesFromConfig is the product's template names (config
