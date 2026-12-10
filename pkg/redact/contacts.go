@@ -109,8 +109,8 @@ func contactSpans(s string) [][2]int {
 		return spans
 	}
 	for _, m := range phoneCandidateRe.FindAllStringIndex(s, -1) {
-		if m[0] > 0 && partOfToken(s[m[0]-1]) {
-			// Inside a word, path or identifier (/jobs/0123456789,
+		if inIdentifier(s[:m[0]], s[m[0]:m[1]]) {
+			// Inside a URL, path or identifier (/jobs/0123456789,
 			// REF0012345678): not written as a number to call.
 			continue
 		}
@@ -122,10 +122,33 @@ func contactSpans(s string) [][2]int {
 	return spans
 }
 
-// partOfToken reports whether b continues a word, URL path or identifier.
-func partOfToken(b byte) bool {
-	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' ||
-		b == '/' || b == '=' || b == '_' || b == '-' || b == '#'
+// tokenStartRe finds where the token holding a candidate starts: after
+// white space, a quote or a tag bracket.
+var tokenStartRe = regexp.MustCompile(`[^\s"'<>()]*$`)
+
+// tokenKeywordRe: a phone word glued to the number (Tel0722..., Mob-0722...).
+var tokenKeywordRe = regexp.MustCompile(`(?i)(?:tel|phone|mob|mobile|cell|call|whats\s?app|sms|contact|simu|namba)[^\pL]*$`)
+
+// inIdentifier reports whether a candidate run sits inside a URL, path or
+// identifier rather than being written as a number: its token starts with
+// "/" or holds "://" or "=" (href, src, query strings), or letters are glued
+// to it with no phone word (REF0012345678). A run led by "+", and a
+// number after another number or a dash (0722123456/0733456789,
+// ID-0722123456), always counts.
+func inIdentifier(before, run string) bool {
+	if strings.HasPrefix(strings.TrimLeft(run, "("), "+") {
+		return false
+	}
+	tok := tokenStartRe.FindString(before)
+	if tok == "" {
+		return false
+	}
+	if strings.HasPrefix(tok, "/") || strings.Contains(tok, "://") || strings.Contains(tok, "=") {
+		return true
+	}
+	last := tok[len(tok)-1]
+	letter := last >= 'a' && last <= 'z' || last >= 'A' && last <= 'Z' || last == '_'
+	return letter && !tokenKeywordRe.MatchString(tok)
 }
 
 // trailingNumberRe is a run of digits and number separators (and inline

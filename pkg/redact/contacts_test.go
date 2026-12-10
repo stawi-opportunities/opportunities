@@ -63,6 +63,11 @@ func TestContacts_RemovesContactDetails(t *testing.T) {
 		{name: "kenya cc dashed", in: "254-722-123-456", gone: []string{"722-123"}},
 		{name: "nigeria cc spaced", in: "234 803 123 4567", gone: []string{"803 123"}},
 		{name: "long styled tag inside a number", in: `Call 0722 <span style="font-weight:bold;color:#123456;font-size:14px">123</span> 456`, gone: []string{"0722"}},
+		{name: "slash separated list", in: "0722123456/0733456789", gone: []string{"0722123456", "0733456789"}},
+		{name: "slash separated international", in: "+254712345678/+254733123456", gone: []string{"712345678", "733123456"}},
+		{name: "dash prefix", in: "Mob-0722123456", gone: []string{"0722123456"}},
+		{name: "glued keyword", in: "Tel0722123456", gone: []string{"0722123456"}},
+		{name: "slash keyword international", in: "WhatsApp/+254712345678", gone: []string{"254712345678"}},
 		{name: "telegram link", in: "Message t.me/acmejobs", gone: []string{"t.me/acmejobs"}},
 	}
 	for _, tc := range cases {
