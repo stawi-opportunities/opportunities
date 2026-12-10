@@ -1022,7 +1022,7 @@ Never invent apply URLs from the board homepage. Never emit title-empty URL stub
 
 ### Setup steps
 
-The crawler setup Job registers two Frame steps: `migrate` (GORM schema) and `bootstrap` (Trustage workflow sync, seeds, then the auto-pause recovery below). Matching's `bootstrap` step is its catalog data fixture (`catalogfix`) and notification templates.
+The crawler setup Job registers two Frame steps: `migrate` (GORM schema) and `bootstrap` (Trustage workflow sync, seeds, the auto-pause recovery, then the reviewed reconcile releases below). Matching's `bootstrap` step is its catalog data fixture (`catalogfix`) and notification templates.
 
 - Job args `["migrate"]` (legacy), `["setup"]` and an unset task list run every step.
 - **Naming steps skips the others.** `setup migrate` or `FRAME_SETUP_TASKS=migrate` runs only the schema step: no seeds, no Trustage workflow sync, no catalog fixture. Use it only for a schema-only run, and run a full `setup` afterwards (or when a release changes seeds, workflows or the fixture).
@@ -1038,6 +1038,10 @@ After the seeds, `bootstrap` resumes the sources the crawler paused on its own f
 Limits: a pause through the crawler's own `/admin/sources/pause` (ADMIN_TOKEN, no audit row) cannot be told from the breaker's, so a source paused there whose last failure matches a cause above is resumed; pause through the api (audited) to hold one. The DNS cause matches any resolver SERVFAIL, including a site whose own DNS is broken; such a source fails again and the breaker pauses it, for good.
 
 Each resume is the operator resume's change (`SourceRepository.EnableSource`'s fields: `active`, failures reset, waiting state cleared) plus a staggered `next_crawl_at`, as a compare-and-set on the row as read (an operator change meanwhile wins), and writes an `admin_audit_log` row (`actor_id` `system:auto-pause-recovery`, action `source.resume`, before and after, the cause in the reason) in the same transaction. A source with such a row is never resumed again, so a re-run, or a recovered source the breaker pauses later, changes nothing. Resumed sources are due `AUTO_PAUSE_RECOVERY_SPACING` (3m) apart, sources of one host as far apart as possible; the schedule reconcile (every 10 minutes) creates their Trustage schedules and the overdue sweep takes them in turn. `AUTO_PAUSE_RECOVERY_ENABLED=false` skips the step (on for the recovery release; turn it off or remove it afterwards). The step logs `auto-pause recovery complete` with what it resumed by cause and what it left paused by reason; list the rows with `GET /admin/audit?actor=system:auto-pause-recovery`.
+
+### Reviewed releases of parked reconciles
+
+A complete pass that would hide more than the blast-radius breaker allows parks its `reconcile_source` (dead, outcome `parked`), and every later pass parks again while the board stays that way. When an operator has checked the listings at the origin and they are gone, the release is the admin Release action (`POST /admin/ops/catalog-commands/{id}/release`, audited) or, without an operator session, an entry in `pkg/jobqueue/released_reconciles.json` (command id, source id, review date, the evidence). The crawler setup Job's `bootstrap` step releases each listed command once (`ForceReconcile`: breaker bypassed, grace and missed-passes rules kept) with a `catalog_command.release` audit row by `system:reviewed-reconcile-release`; a command that is not a parked reconcile of the listed source, or was released before, is left alone. Reconciles are only ever requested by a run that completed a full pass without error, so a failed or partial fetch never produces one. 2026-12-10: `dcb12udljkmg00b88lh0` (jobs.sasol.com, 10 of 22 listings, all "Sorry, this position has been filled." at the origin and out of its sitemap).
 
 ### Re-crawl freshness (embed and fan-out)
 

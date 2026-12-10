@@ -166,6 +166,21 @@ func recoverAutoPausedSources(ctx context.Context, cfg *crawlerconfig.CrawlerCon
 	return nil
 }
 
+// releaseReviewedReconciles releases, once and audited, the parked reconciles
+// an operator reviewed (pkg/jobqueue/released_reconciles.json).
+func releaseReviewedReconciles(ctx context.Context, dbFn func(context.Context, bool) *gorm.DB) error {
+	list, err := jobqueue.ReleasedReconciles()
+	if err != nil {
+		return err
+	}
+	n, err := service.ApplyReleasedReconciles(ctx, dbFn, list)
+	if err != nil {
+		return err
+	}
+	util.Log(ctx).WithField("listed", len(list)).WithField("released", n).Info("reviewed reconcile releases applied")
+	return nil
+}
+
 func main() {
 	ctx := context.Background()
 
@@ -253,7 +268,10 @@ func main() {
 		if err := seedSources(sctx, &cfg, dbFn, reg); err != nil {
 			return err
 		}
-		return recoverAutoPausedSources(sctx, &cfg, dbFn, loader)
+		if err := recoverAutoPausedSources(sctx, &cfg, dbFn, loader); err != nil {
+			return err
+		}
+		return releaseReviewedReconciles(sctx, dbFn)
 	})
 	if setupmode.ShouldMigrate(&cfg) {
 		if err := svc.RunSetupForProcess(ctx, &cfg); err != nil {
