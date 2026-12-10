@@ -386,12 +386,8 @@ func main() {
 		if sqlDB == nil || candidateID == "" {
 			return false
 		}
-		var alerts bool
-		err := sqlDB.QueryRowContext(ctx,
-			`SELECT COALESCE(match_alerts, false) FROM candidate_profiles WHERE `+domain.CandidateKeyWhere+` `+domain.CandidateKeyPick,
-			candidateID,
-		).Scan(&alerts)
-		return err == nil && alerts
+		on, err := candidatestore.WantsMatchAlerts(ctx, sqlDB, candidateID)
+		return err == nil && on
 	}
 	entitlementsFor := func(ctx context.Context, candidateID string) billing.Entitlements {
 		if sqlDB == nil || candidateID == "" {

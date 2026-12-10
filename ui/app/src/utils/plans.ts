@@ -46,7 +46,7 @@ export const PLANS: Plan[] = [
     matchesPerWeek: null,
     // Same lines as ui/data/plans.json (the public pricing page).
     features: [
-      'Match alerts: your best 2 matches the moment they appear, each a very strong fit',
+      'Your best 2 matches the moment they appear, each a very strong fit',
       'No weak alerts: when nothing fits well, we send nothing',
       'Every match above 70% fit on your dashboard, each with its fit score',
       'How to apply: the email steps, contacts and portal notes',

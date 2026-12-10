@@ -1213,9 +1213,9 @@ const en: Strings = {
   'settings.daily': 'Daily',
   'settings.weekly': 'Weekly',
   'settings.off': 'Off',
-  'settings.matchAlerts': 'Notify on every match',
+  'settings.matchAlerts': 'Instant match alerts',
   'settings.matchAlertsHint':
-    'Optional. When off (default), we only send your scheduled digest summary — not a message for each new role.',
+    'On for subscribers: your best 2 new matches the moment they appear, only very strong fits. Turn off to get just your digest. Free accounts get one strong match later instead.',
   'settings.weeklySummary': 'Job / match summaries',
   'settings.weeklySummaryHint':
     'Receive scheduled email summaries of matches (subscribers) or new jobs (free accounts). Turn off to stop all digests.',

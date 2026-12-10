@@ -1,5 +1,6 @@
 ﻿import { useQuery } from '@tanstack/react-query';
 import { searchJobs } from '@/api/search';
+import { countryJobsHref } from '@/utils/countryPage';
 
 /**
  * The home page's countries, in the order ui/layouts/index.html renders
@@ -61,7 +62,7 @@ export default function HomeCountries() {
               className="grid min-h-[2.25rem] grid-cols-[6.5rem_minmax(0,1fr)_3.5rem] items-center gap-3 text-sm"
             >
               <a
-                href={`/l/${c.code.toLowerCase()}/`}
+                href={countryJobsHref(c.code)}
                 className="truncate font-semibold text-inverse-on underline-offset-[3px] hover:underline"
               >
                 {c.name}
