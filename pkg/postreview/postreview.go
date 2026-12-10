@@ -194,18 +194,29 @@ func EnqueueDecision(db *gorm.DB, d Decision) error {
 	return nil
 }
 
-// PublicReason is the part of a moderator's hidden reason a poster is
-// shown: the text after "rejected:", nothing for an internal code
-// (operator_removed).
-func PublicReason(reason string) string {
+// MaxReasonRunes bounds a moderator's rejection reason (the admin api
+// stores at most this much, and a poster is sent at most this much).
+const MaxReasonRunes = 200
+
+// ClampReason is reason trimmed and cut to MaxReasonRunes characters.
+func ClampReason(reason string) string {
 	reason = strings.TrimSpace(reason)
-	if rest, ok := strings.CutPrefix(reason, rejectedPfx); ok {
-		return strings.TrimSpace(rest)
-	}
-	if strings.HasPrefix(reason, "operator_") {
-		return ""
+	if r := []rune(reason); len(r) > MaxReasonRunes {
+		reason = strings.TrimSpace(string(r[:MaxReasonRunes]))
 	}
 	return reason
+}
+
+// PublicReason is the part of a moderator's hidden reason a poster is
+// shown: the text after "rejected:" (what the admin "Reject" action
+// stores), clamped (ClampReason). Any other reason is an internal code
+// (operator_removed, a hold) and shows nothing.
+func PublicReason(reason string) string {
+	rest, ok := strings.CutPrefix(strings.TrimSpace(reason), rejectedPfx)
+	if !ok {
+		return ""
+	}
+	return ClampReason(rest)
 }
 
 // JobURL is the public page of the listing with slug on site.

@@ -908,6 +908,9 @@ export function moderationErrorText(e: unknown): string {
   if (err.code === "employer_unlisted") {
     return "The poster closed this listing, so it cannot be approved.";
   }
+  if (err.code === "listing_changed") {
+    return "Another moderator already reviewed this post. Reload to see what was decided.";
+  }
   return err.message;
 }
 

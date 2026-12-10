@@ -2,6 +2,7 @@ package postreview_test
 
 import (
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -87,23 +88,42 @@ func TestMessage_ReleasedNoticeTellsThePosterItIsLive(t *testing.T) {
 	require.Empty(t, msg.ContactID)
 	require.Equal(t, "Cook needed", msg.Variables["job_title"])
 	require.Equal(t, "https://stawicv.test/jobs/cook-needed-ab12/", msg.Variables["job_url"])
+	require.Empty(t, msg.Channel, "a poster is a user: their own channel choice applies, as for other user notices")
 }
 
 func TestMessage_RejectedNoticeGivesThePosterTheReason(t *testing.T) {
-	cases := []struct{ stored, want string }{
-		{"rejected: asks applicants for a fee", "asks applicants for a fee"},
-		{"rejected:", ""},
-		{"operator_removed", ""},
-		{"duplicate post", "duplicate post"},
+	long := strings.Repeat("é", postreview.MaxReasonRunes+50)
+	cases := []struct{ name, stored, want string }{
+		{"moderator reason", "rejected: asks applicants for a fee", "asks applicants for a fee"},
+		{"empty moderator reason", "rejected:", ""},
+		{"internal code", "operator_removed", ""},
+		{"free text without the rejected prefix", "duplicate post", ""},
+		{"a hold reason", "held: new poster review", ""},
+		{"long reason is cut to the cap", "rejected: " + long, strings.Repeat("é", postreview.MaxReasonRunes)},
 	}
 	for _, tc := range cases {
-		t.Run(tc.stored, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			row := postreview.NoticeRecord{ID: "r2", Kind: postreview.KindRejected, ProfileID: "poster-2", Title: "Cook", Reason: tc.stored}
 			msg, ok := postreview.Message(row, "https://stawicv.test")
 			require.True(t, ok)
 			require.Equal(t, notify.DefaultTemplatePostReviewRejected, msg.Template)
 			require.Equal(t, "poster-2", msg.ProfileID)
 			require.Equal(t, tc.want, msg.Variables["reason"])
+			require.Empty(t, msg.Channel)
+		})
+	}
+}
+
+func TestClampReason_TrimsAndCutsOnCharacters(t *testing.T) {
+	cases := []struct{ name, in, want string }{
+		{"short", "  fee  ", "fee"},
+		{"at the cap", strings.Repeat("a", postreview.MaxReasonRunes), strings.Repeat("a", postreview.MaxReasonRunes)},
+		{"over the cap", strings.Repeat("a", postreview.MaxReasonRunes+1), strings.Repeat("a", postreview.MaxReasonRunes)},
+		{"multibyte not split", strings.Repeat("ü", postreview.MaxReasonRunes+3), strings.Repeat("ü", postreview.MaxReasonRunes)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, postreview.ClampReason(tc.in))
 		})
 	}
 }

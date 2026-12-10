@@ -13,6 +13,12 @@ import (
 // ErrListingNotFound means no listing has the slug.
 var ErrListingNotFound = errors.New("jobqueue: listing not found")
 
+// ErrListingChanged means the listing was held for review when read and
+// another request (a second moderator, the employer) ended or changed that
+// hold to a state other than the one asked for before this request could:
+// the caller reloads instead of overwriting a review decision.
+var ErrListingChanged = errors.New("jobqueue: listing changed since it was read")
+
 // VisibilityChange is what SetListingVisibilityDB did to one listing.
 type VisibilityChange struct {
 	CanonicalID string
@@ -28,35 +34,59 @@ type VisibilityChange struct {
 }
 
 // SetListingVisibilityDB hides the listing with slug for reason (hide) or
-// makes it visible, on db (the caller's transaction). The update is
-// conditional on the state read first; when another request changed the
-// listing in between, it is applied anyway (the moderator's last word
-// wins) but not reported as Changed. ErrListingNotFound for an unknown slug.
+// makes it visible, on db (the caller's transaction). ErrListingNotFound
+// for an unknown slug.
+//
+// A listing held for review (hidden, reason "held: ...") is claimed with an
+// update conditional on it still being held, so of concurrent requests
+// exactly one ends the hold and is reported as Changed (it alone queues the
+// poster's notice). A request that loses that race succeeds unchanged when
+// the listing already has the state it asked for, and fails with
+// ErrListingChanged otherwise (a release racing a rejection never tells the
+// poster the opposite of what happened).
+//
+// Any other listing is updated conditionally on the state read; when
+// another request changed it in between, it is applied anyway (the
+// moderator's last word wins) but not reported as Changed, unless the
+// listing has meanwhile been held (ErrListingChanged).
 func SetListingVisibilityDB(ctx context.Context, db *gorm.DB, slug string, hide bool, reason string) (VisibilityChange, error) {
 	db = db.WithContext(ctx)
-	var prior []struct {
-		CanonicalID  string
-		Hidden       bool
-		HiddenReason *string
+	prior, err := readVisibility(db, slug)
+	if err != nil {
+		return VisibilityChange{}, err
 	}
-	if err := db.Raw(`SELECT canonical_id, hidden, hidden_reason FROM opportunities WHERE slug = ?`, slug).Scan(&prior).Error; err != nil {
-		return VisibilityChange{}, fmt.Errorf("read listing %s: %w", slug, err)
-	}
-	if len(prior) != 1 {
-		return VisibilityChange{}, ErrListingNotFound
-	}
-	ch := VisibilityChange{CanonicalID: prior[0].CanonicalID, Slug: slug, PriorHidden: prior[0].Hidden, Hidden: hide}
-	if prior[0].HiddenReason != nil {
-		ch.PriorReason = *prior[0].HiddenReason
-	}
+	ch := VisibilityChange{CanonicalID: prior.CanonicalID, Slug: slug, PriorHidden: prior.Hidden, PriorReason: prior.reason(), Hidden: hide}
 	var newReason any
 	if hide {
 		ch.Reason = reason
 		newReason = reason
 	}
+	heldLike := heldReasonPrefix + "%"
+
+	if prior.held() {
+		res := db.Exec(`UPDATE opportunities SET hidden = ?, hidden_reason = ?, updated_at = now()
+			WHERE slug = ? AND hidden AND hidden_reason LIKE ?`, hide, newReason, slug, heldLike)
+		if res.Error != nil {
+			return VisibilityChange{}, fmt.Errorf("set listing %s visibility: %w", slug, res.Error)
+		}
+		if res.RowsAffected == 1 {
+			ch.Changed = ch.PriorHidden != ch.Hidden || (hide && ch.PriorReason != ch.Reason)
+			return ch, nil
+		}
+		// Another request ended the hold first.
+		now, err := readVisibility(db, slug)
+		if err != nil {
+			return VisibilityChange{}, err
+		}
+		if now.Hidden == hide && (!hide || now.reason() == reason) {
+			return ch, nil
+		}
+		return VisibilityChange{}, ErrListingChanged
+	}
+
 	res := db.Exec(`UPDATE opportunities SET hidden = ?, hidden_reason = ?, updated_at = now()
 		WHERE slug = ? AND hidden = ? AND hidden_reason IS NOT DISTINCT FROM ?`,
-		hide, newReason, slug, prior[0].Hidden, prior[0].HiddenReason)
+		hide, newReason, slug, prior.Hidden, prior.HiddenReason)
 	if res.Error != nil {
 		return VisibilityChange{}, fmt.Errorf("set listing %s visibility: %w", slug, res.Error)
 	}
@@ -64,14 +94,46 @@ func SetListingVisibilityDB(ctx context.Context, db *gorm.DB, slug string, hide 
 		ch.Changed = ch.PriorHidden != ch.Hidden || (hide && ch.PriorReason != ch.Reason)
 		return ch, nil
 	}
-	res = db.Exec(`UPDATE opportunities SET hidden = ?, hidden_reason = ?, updated_at = now() WHERE slug = ?`, hide, newReason, slug)
+	// Changed since read: the last word wins, but never over a new hold,
+	// which is a review decision this request did not see.
+	res = db.Exec(`UPDATE opportunities SET hidden = ?, hidden_reason = ?, updated_at = now()
+		WHERE slug = ? AND NOT (hidden AND COALESCE(hidden_reason, '') LIKE ?)`, hide, newReason, slug, heldLike)
 	if res.Error != nil {
 		return VisibilityChange{}, fmt.Errorf("set listing %s visibility: %w", slug, res.Error)
 	}
-	if res.RowsAffected != 1 {
-		return VisibilityChange{}, ErrListingNotFound
+	if res.RowsAffected == 1 {
+		return ch, nil
 	}
-	return ch, nil
+	if _, err := readVisibility(db, slug); err != nil {
+		return VisibilityChange{}, err
+	}
+	return VisibilityChange{}, ErrListingChanged
+}
+
+type listingVisibility struct {
+	CanonicalID  string
+	Hidden       bool
+	HiddenReason *string
+}
+
+func (v listingVisibility) reason() string {
+	if v.HiddenReason == nil {
+		return ""
+	}
+	return *v.HiddenReason
+}
+
+func (v listingVisibility) held() bool { return v.Hidden && isHeldReason(v.reason()) }
+
+func readVisibility(db *gorm.DB, slug string) (listingVisibility, error) {
+	var rows []listingVisibility
+	if err := db.Raw(`SELECT canonical_id, hidden, hidden_reason FROM opportunities WHERE slug = ?`, slug).Scan(&rows).Error; err != nil {
+		return listingVisibility{}, fmt.Errorf("read listing %s: %w", slug, err)
+	}
+	if len(rows) != 1 {
+		return listingVisibility{}, ErrListingNotFound
+	}
+	return rows[0], nil
 }
 
 // posterDecision is the notice ch owes a post's poster: released or

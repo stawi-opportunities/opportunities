@@ -24,6 +24,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
+	"github.com/stawi-opportunities/opportunities/pkg/postreview"
 )
 
 type jobsAdmin struct {
@@ -387,7 +388,8 @@ func (a *jobsAdmin) handleDelete(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_request", "slug required")
 		return
 	}
-	reason := strings.TrimSpace(r.URL.Query().Get("reason"))
+	// A rejection reason is shown to the poster: bounded like any user text.
+	reason := postreview.ClampReason(r.URL.Query().Get("reason"))
 	if reason == "" {
 		reason = "operator_removed"
 	}
@@ -407,6 +409,9 @@ func (a *jobsAdmin) handleDelete(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, jobqueue.ErrListingNotFound):
 		writeError(w, http.StatusNotFound, "not_found", "opportunity not found")
+		return
+	case errors.Is(err, jobqueue.ErrListingChanged):
+		writeListingChanged(w)
 		return
 	case err != nil:
 		writeError(w, http.StatusInternalServerError, "delete_failed", err.Error())
@@ -449,12 +454,21 @@ func (a *jobsAdmin) handleUnhide(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, jobqueue.ErrListingNotFound):
 		writeError(w, http.StatusNotFound, "not_found", "opportunity not found")
 		return
+	case errors.Is(err, jobqueue.ErrListingChanged):
+		writeListingChanged(w)
+		return
 	case err != nil:
 		writeError(w, http.StatusInternalServerError, "unhide_failed", err.Error())
 		return
 	}
 	finish(map[string]any{"hidden": false})
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "slug": slug, "hidden": false})
+}
+
+// writeListingChanged answers a release or rejection of a held post that
+// another moderator decided first, differently.
+func writeListingChanged(w http.ResponseWriter) {
+	writeError(w, http.StatusConflict, "listing_changed", "this post was already reviewed; reload to see its current state")
 }
 
 func (a *jobsAdmin) handleOpsOverview(w http.ResponseWriter, r *http.Request) {
