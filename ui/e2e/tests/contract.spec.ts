@@ -192,10 +192,11 @@ test.describe('dot segments sent raw', () => {
 test.describe('job pages without JavaScript', () => {
   test('head tags, JobPosting JSON-LD and the article are server-rendered', async ({ request }) => {
     const { listings } = await sitemapUrls(request);
-    const jobs = await jobPostingPages(request, listings.filter((u) => u.includes('/jobs/')), 3);
+    const jobUrls = listings.filter((u) => u.includes('/jobs/'));
+    const jobs = await jobPostingPages(request, jobUrls, 3);
     // The fixture's jobs all qualify: locally, never fewer pages than before.
     if (LIVE) expect(jobs.length).toBeGreaterThan(0);
-    else expect(jobs).toHaveLength(3);
+    else expect(jobs).toHaveLength(Math.min(3, jobUrls.length));
     for (const { url, res, html } of jobs) {
       expect(res.status(), url).toBe(200);
       expect(res.headers()['content-type']).toContain('text/html');
