@@ -3,12 +3,14 @@ import { authRuntime, getRoles } from "@/api/admin-client";
 import { isAccessDenied, onAccessDenied } from "@/api/access-denied";
 import { Button, LoadingSkeleton } from "@/components/ui";
 import { BRAND } from "@design/brand";
+import { AccessContext, accessFromRoles, type AdminAccess } from "@/components/access";
 
 export function AppGate({ children }: { children: ReactNode }) {
   const [state, setState] = useState<
     "checking" | "ok" | "denied" | "refused" | "signed-out" | "error"
   >("checking");
   const [attempt, setAttempt] = useState(0);
+  const [access, setAccess] = useState<AdminAccess>("admin");
   const [signInError, setSignInError] = useState("");
 
   useEffect(() => {
@@ -17,7 +19,11 @@ export function AppGate({ children }: { children: ReactNode }) {
       .then((roles) => {
         // A 403 already seen is final: the role check must not reopen it.
         if (cancelled || isAccessDenied()) return;
-        setState(roles.includes("admin") || roles.includes("owner") ? "ok" : "denied");
+        // Owners and admins get the whole admin; moderators get Posts to
+        // review only (the api enforces the same split).
+        const granted = accessFromRoles(roles);
+        if (granted) setAccess(granted);
+        setState(granted ? "ok" : "denied");
       })
       .catch(() => {
         if (cancelled || isAccessDenied()) return;
@@ -43,7 +49,7 @@ export function AppGate({ children }: { children: ReactNode }) {
         <LoadingSkeleton type="card" />
       </div>
     );
-  if (state === "ok") return <>{children}</>;
+  if (state === "ok") return <AccessContext.Provider value={access}>{children}</AccessContext.Provider>;
 
   return (
     <main id="main-content" className="grid min-h-screen place-items-center bg-surface-muted p-4">
@@ -67,7 +73,7 @@ export function AppGate({ children }: { children: ReactNode }) {
         {state === "signed-out" && (
           <>
             <h1 className="mt-4 text-2xl">Sign in to {BRAND.adminName}</h1>
-            <p className="mt-2 text-secondary">Admin tools need a signed-in owner or admin of the Stawi CV partition.</p>
+            <p className="mt-2 text-secondary">Admin tools need a signed-in owner, admin or moderator of the Stawi CV partition.</p>
             <Button
               className="mt-6"
               onClick={() => {
@@ -93,7 +99,7 @@ export function AppGate({ children }: { children: ReactNode }) {
             <h1 className="mt-4 text-2xl">You don&apos;t have access to this admin area</h1>
             <p className="mt-2 text-secondary">
               {state === "denied"
-                ? "This account is not an admin of the Stawi CV partition."
+                ? "This account is not an admin or moderator of the Stawi CV partition."
                 : "This account is signed in, but it is not an operator of the Stawi CV admin."}{" "}
               Ask an owner of the Stawi CV partition to give you access.
             </p>

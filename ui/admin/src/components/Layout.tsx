@@ -11,6 +11,7 @@ import { useToast } from "@/components/ui/Toast";
 import { useFocusTrap } from "@/hooks/useFocusTrap";
 import { BRAND } from "@design/brand";
 import { Lockup } from "@/components/Lockup";
+import { POSTS_TO_REVIEW, useAccess } from "@/components/access";
 
 /** "Admin": the app name without the parent brand. */
 const ADMIN_WORD = BRAND.adminName.replace(BRAND.parentName, "").trim();
@@ -38,6 +39,7 @@ function useBreadcrumbs(): Breadcrumb[] {
     audit: "Audit log",
     "payer-reviews": "Payer names",
     "opt-outs": "Opt-outs",
+    users: "Users & settings",
   };
 
   const crumbs: Breadcrumb[] = [{ label: "Ops", path: "/" }];
@@ -63,7 +65,13 @@ function useBreadcrumbs(): Breadcrumb[] {
     return crumbs;
   }
 
-  if (segs[0] === "settings" || segs[0] === "operations" || segs[0] === "audit" || segs[0] === "payer-reviews") {
+  if (
+    segs[0] === "settings" ||
+    segs[0] === "operations" ||
+    segs[0] === "audit" ||
+    segs[0] === "payer-reviews" ||
+    segs[0] === "users"
+  ) {
     crumbs.push({ label: labelMap[segs[0]] ?? segs[0] });
     return crumbs;
   }
@@ -133,11 +141,19 @@ const NAV: { to: string; label: string; match: (p: string) => boolean }[] = [
   { to: "/operations", label: "Operations", match: (p) => p.startsWith("/operations") },
   { to: "/audit", label: "Audit log", match: (p) => p.startsWith("/audit") },
   { to: "/payer-reviews", label: "Payer names", match: (p) => p.startsWith("/payer-reviews") },
+  { to: "/users", label: "Users & settings", match: (p) => p.startsWith("/users") },
+];
+
+// A moderator reviews held posts and nothing else.
+const MODERATOR_NAV: typeof NAV = [
+  { to: POSTS_TO_REVIEW, label: "Posts to review", match: (p) => p.startsWith("/jobs") },
 ];
 
 export function Layout() {
   const navigate = useNavigate();
   const location = useLocation();
+  const access = useAccess();
+  const nav = access === "moderator" ? MODERATOR_NAV : NAV;
   const crumbs = useBreadcrumbs();
   const userEmail = useAuthUser();
   const { toast } = useToast();
@@ -261,7 +277,7 @@ export function Layout() {
 
         <nav aria-label="Admin sections" className="flex-1 px-3 pt-4">
           <ul className="flex flex-col gap-0.5">
-            {NAV.map((n) => {
+            {nav.map((n) => {
               const active = n.match(location.pathname);
               return (
                 <li key={n.to}>
@@ -279,6 +295,7 @@ export function Layout() {
             })}
           </ul>
 
+          {access === "admin" && (
           <div className="mt-6 border-t border-muted pt-4">
             <p className="mb-2 px-1 text-xs font-semibold text-secondary">Quick jump</p>
             <form onSubmit={goSlug} className="mb-2">
@@ -294,6 +311,7 @@ export function Layout() {
               <input id="quick-variant" name="variant" placeholder="Variant id…" className="input-field !min-h-[40px] !px-3 text-sm" />
             </form>
           </div>
+          )}
         </nav>
 
         <div className="border-t border-muted p-4 text-sm text-secondary">
