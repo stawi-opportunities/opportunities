@@ -566,7 +566,7 @@ export function renderArticle(snap: JobSnapshot, descriptionHtml: string, now: n
     inSite && !expired
       ? `<a href="#apply" class="${cls}" data-testid="apply-in-site">${e(applyCopy('cta.apply'))}</a>`
       : applyUrl
-      ? `<a href="${e(applyUrl)}" target="_blank" rel="nofollow noopener noreferrer" class="${cls}" data-testid="apply-button"><span class="min-w-0 break-words">${e(applyLabel)}</span></a>` +
+      ? `<a href="${e(applyUrl)}" target="_blank" rel="nofollow noopener noreferrer" class="${cls}" data-testid="apply-button"><span class="min-w-0 break-words">${e(applyLabel)}</span><span class="sr-only"> (opens in a new tab)</span></a>` +
         applySavePromptHtml(`/${route.prefix}/${snap.slug}/`, promptCls)
       : `<a href="/${route.prefix}/" class="${cls}">Browse open ${e(route.plural.toLowerCase())}</a>`;
 
@@ -628,7 +628,7 @@ export function renderArticle(snap: JobSnapshot, descriptionHtml: string, now: n
 export function applySavePromptHtml(back: string, cls: string): string {
   const e = escapeHtml;
   return (
-    `<p class="${e(cls)}" data-testid="apply-save-prompt">Save your applications: ` +
+    `<p class="${e(cls)}" data-testid="apply-save-prompt" data-auth="out">Save your applications: ` +
     `<a href="/login/?next=${e(encodeURIComponent(back))}" class="link" rel="nofollow">create a free account</a></p>`
   );
 }

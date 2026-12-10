@@ -115,6 +115,7 @@ export default function OpportunityDetail() {
     const snap = q.data;
     const applyUrl = safeExternalUrl(snap?.apply_url);
     if (!hasSession || !snap || !applyUrl || autoApplyDone.current || appliesInSite(snap)) return;
+    if (applyState(snap).expired) return; // a closed listing opens nothing
     if (typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
     if (params.get('apply') !== '1') return;
@@ -567,6 +568,7 @@ function ApplyLink({
       data-testid="apply-button"
     >
       <span className="min-w-0 break-words">{label}</span>
+      <span className="sr-only"> (opens in a new tab)</span>
     </a>
   );
 }
@@ -581,7 +583,7 @@ function ApplySavePrompt({ snap, className }: { snap: OpportunitySnapshot; class
   if (hasSession) return null;
   const back = `/${kindMeta(snap.kind).path}/${snap.slug}/`;
   return (
-    <p className={className} data-testid="apply-save-prompt">
+    <p className={className} data-testid="apply-save-prompt" data-auth="out">
       Save your applications:{' '}
       <a href={`/login/?next=${encodeURIComponent(back)}`} className="link" rel="nofollow">
         create a free account

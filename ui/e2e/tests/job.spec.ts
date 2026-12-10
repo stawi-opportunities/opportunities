@@ -24,7 +24,8 @@ test.describe('search → job → apply', () => {
 
     const apply = page.getByTestId('apply-button').filter({ visible: true });
     await expect(apply).toHaveCount(1);
-    await expect(apply).toHaveText('Apply on brightermonday.co.ke');
+    await expect(apply).toHaveText('Apply on brightermonday.co.ke (opens in a new tab)');
+    await expect(apply).toHaveAccessibleName('Apply on brightermonday.co.ke (opens in a new tab)');
     // Phones get the sticky bar; desktops the apply card.
     // The island may swap the server markup while hydrating, so the box can
     // briefly be null: poll until the bar is laid out.
