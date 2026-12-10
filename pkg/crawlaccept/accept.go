@@ -48,6 +48,10 @@ type Result struct {
 	Rejected *Reject
 }
 
+// ReasonProcurementNotice rejects a "job" whose title is a procurement
+// notice (opportunity.IsProcurementNotice).
+const ReasonProcurementNotice = "procurement_notice"
+
 // Reject carries structured rejection info for telemetry + ledgers.
 type Reject struct {
 	Kind    string
@@ -67,6 +71,17 @@ func Accept(in Input) Result {
 	Prepare(&opp, in.Source)
 
 	kind := opp.Kind
+	// A procurement notice (request for quotation, RFP, invitation to bid,
+	// ...) is an organisation buying, not hiring: boards such as ReliefWeb
+	// list them as jobs. It never becomes a job, whatever the source says.
+	if (kind == "" || kind == "job") && opportunity.IsProcurementNotice(opp.Title) {
+		return Result{Rejected: &Reject{
+			Kind:   "job",
+			Title:  opp.Title,
+			Reason: ReasonProcurementNotice,
+			Detail: "title is a procurement notice (request for quotation or proposal, invitation to bid, expression of interest, call for tender)",
+		}}
+	}
 	if in.Kinds != nil {
 		if res := opportunity.Verify(&opp, in.Source, in.Kinds); !res.OK {
 			return Result{Rejected: &Reject{

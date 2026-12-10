@@ -2,9 +2,9 @@
 // normalisation learned to clean them: entity-escaped and shouted titles,
 // countries stored as names or missing, a board's placeholder country
 // (Andorra for "no location"), a board's
-// synthetic deadline (crawl day + 30), job rows with no category, and ad
-// or tracking script text in descriptions (StripAdScripts, audited in the
-// repair log).
+// synthetic deadline (crawl day + 30), job rows with no category,
+// procurement notices stored as jobs, and ad or tracking script text in
+// descriptions (StripAdScripts, audited in the repair log).
 //
 // Run is an idempotent data fixture. The product setup Job runs it after
 // the schema migration, so every release repairs whatever older code left
@@ -35,7 +35,10 @@ type Report struct {
 	Relabelled int `json:"relabelled"`
 	Categories int `json:"categories"`
 	Countries  int `json:"countries"`
-	AdScripts  int `json:"ad_scripts"`
+	// ProcurementNotices counts job rows hidden as procurement notices.
+	ProcurementNotices int `json:"procurement_notices"`
+	// AdScripts counts rows cleaned of ad and tracking script text.
+	AdScripts int `json:"ad_scripts"`
 }
 
 // Run applies every repair to the opportunities table of db.
@@ -64,6 +67,9 @@ func Run(ctx context.Context, db *gorm.DB) (Report, error) {
 	}
 	if rep.Deadlines, err = fixBoardDefaultDeadlines(db); err != nil {
 		return rep, fmt.Errorf("catalogfix: deadlines: %w", err)
+	}
+	if rep.ProcurementNotices, err = hideProcurementNotices(db); err != nil {
+		return rep, fmt.Errorf("catalogfix: procurement notices: %w", err)
 	}
 	if rep.AdScripts, err = StripAdScripts(ctx, db); err != nil {
 		return rep, err

@@ -92,10 +92,16 @@ test.describe('posting not available yet', () => {
     await expect(page.getByTestId('post-unavailable')).toBeVisible();
   });
 
-  test('signed out: no entry points; the page only offers sign-in', async ({ page }) => {
+  test('signed out: the entry points show (posting is open); the page offers sign-in', async ({ page }) => {
     await mockBackends(page);
     await page.goto('/');
-    for (const l of await entryLinks(page).all()) await expect(l).toBeHidden();
+    // The household line on the home page and the footer link.
+    const household = page.locator('p[data-post-job-link]');
+    await expect(household).toBeVisible();
+    await expect(household).toContainText('Need a house help, a cook or a watchman?');
+    await expect(page.locator('footer [data-post-job-link] a')).toBeVisible();
+    const menu = await openMenu(page);
+    await expect(menu.getByRole('link', { name: 'Post a job', exact: true })).toBeVisible();
     await page.goto('/post-job/');
     const gate = page.getByTestId('post-signin');
     await expect(gate.getByRole('heading')).toHaveText('Post a job');
