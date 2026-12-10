@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { listCategories } from '@/api/search';
 import type { CategoryEntry } from '@/types/search';
 import { KINDS } from '@design/kinds';
+import { categoryLabel } from '@/utils/format';
 
 /**
  * Live categories for every listing type (GET /api/categories), with how
@@ -58,7 +59,7 @@ export default function CategoryDirectory() {
               {items.map(({ c, n }) => (
                 <li key={c.key}>
                   <a className="chip" href={hrefFor(c.key, meta.kind)}>
-                    {c.label || c.key}
+                    {meta.kind === 'job' ? categoryLabel(c.key) : c.label || c.key}
                     <span className="text-secondary">
                       {n.toLocaleString()}{' '}
                       <span className="sr-only">
