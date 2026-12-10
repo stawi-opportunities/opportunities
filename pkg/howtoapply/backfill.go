@@ -18,6 +18,7 @@ import (
 
 	"github.com/stawi-opportunities/opportunities/pkg/extraction"
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
+	"github.com/stawi-opportunities/opportunities/pkg/publish"
 	"github.com/stawi-opportunities/opportunities/pkg/telemetry"
 )
 
@@ -232,8 +233,10 @@ func processOne(ctx context.Context, db *sql.DB, peeler Peeler, r Row, force, dr
 	if err != nil {
 		return outNone, err
 	}
-	how = strings.TrimSpace(how)
-	clean = strings.TrimSpace(clean)
+	// The peeler returns parts of the text it read; a board's ad and
+	// tracking scripts left there are not stored (publish.StripAdScripts).
+	how = strings.TrimSpace(publish.StripAdScripts(how))
+	clean = strings.TrimSpace(publish.StripAdScripts(clean))
 	if clean == "" {
 		return outNone, errEmptyDescription
 	}

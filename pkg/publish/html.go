@@ -25,8 +25,18 @@ var (
 //
 // Sanitizer policy (UGC): keeps p, h1–h6, ul/ol/li, a, strong, em, code, pre,
 // blockquote; strips script/style/event handlers/dangerous URL schemes.
-// Idempotent on already-sanitized HTML.
+// Ad, analytics and tracking script fragments a board left in the body
+// (StripAdScripts) are removed, whether they arrive as elements or as their
+// text. Idempotent on already-sanitized HTML.
 func DescriptionHTML(in string) string {
+	return StripAdScripts(IdentityHTML(stripAdElements(in)))
+}
+
+// IdentityHTML is DescriptionHTML without the ad and tracking strip: the
+// form listing identity (content hash, hash-derived posting ids) has always
+// been computed from. Normalisation hashes it so that cleaning the stored
+// text does not change a listing's identity. Never store or show it.
+func IdentityHTML(in string) string {
 	trimmed := strings.TrimSpace(in)
 	if trimmed == "" {
 		return ""
