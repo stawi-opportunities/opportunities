@@ -266,6 +266,7 @@ and resumes it. A board that answers with a challenge stays a link-out.
 | `authorization_pending` | API answers 401/403 (key or appname not approved) | no health decay or needs_tuning; rechecked every 6h |
 | `opted_out` | the site is on the opt-out list (it asked us to stop) | same as above |
 | `rate_limited` | the host answered 429 (robots.txt or a page) after retries | not a failure or a wait: nothing changes; the run backs off 5 to 10 minutes and resumes |
+| `infra_unavailable` | the crawler's own network failed: the cluster resolver answered SERVFAIL, timed out or refused (`lookup ... on 10.43.0.10:53: server misbehaving`), or the node has no route out (`network is unreachable`); a name that does not exist (NXDOMAIN) is the source's | as `rate_limited`; a run that has seen nothing else for 24 hours fails as an ordinary `iterator_failed`, so a site whose DNS is broken for good is still counted |
 
 Every crawl that is not a success (a wait or a failure) adds to the
 source's `unproductive_runs`, once per page-completed event (keyed by the
@@ -282,6 +283,27 @@ sooner than 6h later, and Trustage schedules every source at least every
 demoted to `degraded` so it shows in health reporting. The demotion is
 logged at Info and no alert rule fires on it (ReliefWeb, waiting on its
 appname, sits in this state without paging anyone).
+
+**The failure breaker.** Any other failure (`iterator_failed`: an HTTP
+403, 404, 410 or 5xx, a parse failure, a refused or timed-out connection to
+the site) counts against the source once per crawl run, not once per slice:
+the page-completed event carries the run's `run_id`, and the source keeps
+the run it last counted in `failure_run`, so the watchdog's re-drives of a
+failing run (up to `CRAWL_RUN_STUCK_MAX_ATTEMPTS`) and queue redeliveries
+count once (health event `failure_same_run`). A success clears it. Each
+counted failure takes 0.2 off the health score; at 3 consecutive failed
+runs a crawling source is `degraded`, at 5 it is `paused` (health event
+`paused`, logged at Error). The mass-failure valve: when more than
+`CRAWL_MASS_FAILURE_PERCENT` (30) of the sources with a crawl outcome
+(`last_outcome_at`, a success or a counted failure) in the last
+`CRAWL_MASS_FAILURE_WINDOW` (1h), this one included, are failing, and at
+least `CRAWL_MASS_FAILURE_MIN_SOURCES` (10) had one, the fault is taken to be
+ours: the failure is counted (the source can be `degraded`) but no source
+is paused. Each such suppression is counted as health event
+`pause_suppressed_mass_failure` on `crawl.source.health.total` and logged at
+Error (`mass crawl failure; the failure breaker pauses no source`) with the
+failing and crawled counts: alert on it. `CRAWL_MASS_FAILURE_PERCENT=0`
+turns the valve off.
 
 `authorization_pending` is only a 401, or a 403 whose body names the
 credential (an appname, an API key or token: ReliefWeb's "You are not

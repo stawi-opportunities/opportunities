@@ -494,6 +494,9 @@ func main() {
 		HostLimiter:         hostLimiter,
 	})
 	pageDoneH := service.NewPageCompletedHandler(sourceRepo)
+	pageDoneH.MassFailurePercent = cfg.CrawlMassFailurePercent
+	pageDoneH.MassFailureWindow = cfg.CrawlMassFailureWindow
+	pageDoneH.MassFailureMinSources = cfg.CrawlMassFailureMinSources
 	// Drift-triggered recipe regeneration: when a recipe-driven source's
 	// reject rate crosses the threshold, the page-completed handler emits
 	// recipe.regenerate.v1 so the generator re-synthesises off fresh pages.

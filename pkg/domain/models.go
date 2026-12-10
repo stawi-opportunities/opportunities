@@ -263,6 +263,15 @@ type Source struct {
 	// UnproductiveEvent is the crawl.page.completed event last counted in
 	// UnproductiveRuns, so a redelivered event is not counted twice.
 	UnproductiveEvent string `gorm:"column:unproductive_event;type:varchar(40);not null;default:''" json:"-"`
+	// FailureRun is the crawl run whose failure ConsecutiveFailures last
+	// counted (the event id for a failure outside a run): the watchdog
+	// re-drives a failing run several times and each re-drive reports the
+	// failure, but a run fails the source once. A success clears it.
+	FailureRun string `gorm:"column:failure_run;type:varchar(40);not null;default:''" json:"-"`
+	// LastOutcomeAt is when a crawl last succeeded or counted a failure; the
+	// failure breaker's mass-failure valve compares the sources crawled in a
+	// recent window.
+	LastOutcomeAt *time.Time `gorm:"column:last_outcome_at" json:"last_outcome_at,omitempty"`
 
 	// DiscoveredBy names the automatic discovery that found the source
 	// ("ats:workable", "sitemap_jsonld", "crawl_link"); "" for a source an

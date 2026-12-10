@@ -221,8 +221,9 @@ func (a *AutoPauseRecovery) classify(
 func (a *AutoPauseRecovery) pauseCause(ctx context.Context, src *domain.Source, crawls *repository.CrawlRepository) (string, error) {
 	if src.ConsecutiveFailures >= repository.AutoPauseFailures {
 		// Paused by the failure breaker: the failure that tripped it is the
-		// latest one the breaker counts (rate-limited slices are not).
-		last, err := crawls.LastCountedFailure(ctx, src.ID, []string{CodeRateLimited})
+		// latest one the breaker counts (rate-limited and infra_unavailable
+		// slices are not).
+		last, err := crawls.LastCountedFailure(ctx, src.ID, []string{CodeRateLimited, CodeInfraUnavailable})
 		if err != nil {
 			return "", err
 		}
