@@ -54,8 +54,9 @@ $body$ LANGUAGE plpgsql`
 const heldAtTriggerName = "opportunities_held_at"
 
 // heldAtTriggerDDL creates the trigger. Creating a trigger locks the table
-// against writes, so EnsureHeldAt creates it only when it is missing.
-const heldAtTriggerDDL = `CREATE TRIGGER ` + heldAtTriggerName + `
+// against writes, so EnsureHeldAt creates it only when it is missing (OR
+// REPLACE: a concurrent setup Job that created it first is no error).
+const heldAtTriggerDDL = `CREATE OR REPLACE TRIGGER ` + heldAtTriggerName + `
 	BEFORE INSERT OR UPDATE OF hidden, hidden_reason, held_at ON opportunities
 	FOR EACH ROW EXECUTE FUNCTION opportunities_held_at()`
 
