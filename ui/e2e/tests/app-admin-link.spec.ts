@@ -3,7 +3,8 @@ import { API } from '../support/mock';
 import { candidateState, signIn } from '../support/session';
 
 // The header's profile widget offers "Admin settings" to owners and admins
-// (token roles) and nothing of it to a seeker. It opens the floating admin
+// (token roles) and nothing of it to a seeker. The dashboard links people
+// who moderate posts to the /admin/ console ("Posts to review"). It opens the floating admin
 // panel (@stawi/admin in panel mode) over the page; a #stawi-admin link opens
 // it too. The /admin/ console is still served (admin.spec.ts).
 
@@ -119,6 +120,15 @@ test('an admin opens the admin settings panel from the profile menu', async ({ p
   await expect(page).toHaveURL(/\/dashboard\/$/);
 });
 
+for (const role of ['admin', 'moderator']) {
+  test(`a ${role} gets a Posts to review link to the /admin/ console`, async ({ page }) => {
+    await signIn(page, candidateState({ roles: [role] }), '/dashboard/', '/dashboard/', routes);
+    const link = page.getByRole('link', { name: 'Posts to review' });
+    await expect(link).toBeVisible();
+    await expect(link).toHaveAttribute('href', '/admin/');
+  });
+}
+
 test('a #stawi-admin link opens the panel at its section', async ({ page }) => {
   await signIn(page, candidateState({ roles: ['owner'] }), '/dashboard/', '/dashboard/', routes);
   await page.goto('/dashboard/#stawi-admin/payments');
@@ -142,6 +152,7 @@ test('a seeker gets no Admin settings and no panel', async ({ page }) => {
     await expect(item).toHaveCount(0);
     await page.waitForTimeout(200);
   }
+  await expect(page.getByRole('link', { name: 'Posts to review' })).toHaveCount(0);
   await page.goto('/dashboard/#stawi-admin');
   await page.waitForTimeout(1000);
   await expect(panel(page)).toHaveCount(0);

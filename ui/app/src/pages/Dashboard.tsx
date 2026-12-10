@@ -1,5 +1,6 @@
 import { useEffect, useState, useCallback } from 'react';
 import { PostJobLink } from '@/components/dashboard/PostJobLink';
+import { ReviewPostsLink } from '@/components/dashboard/ReviewPostsLink';
 import { useAuth } from '@/providers/AuthProvider';
 import { useSubscription } from '@/hooks/useSubscription';
 import { normalizePlan } from '@/utils/plans';
@@ -306,6 +307,7 @@ export default function Dashboard() {
           >
             {nav}
             <PostJobLink />
+            <ReviewPostsLink />
           </nav>
           <section
             id={PANEL_ID}
