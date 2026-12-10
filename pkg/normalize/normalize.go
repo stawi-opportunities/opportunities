@@ -13,6 +13,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/geocode"
 	"github.com/stawi-opportunities/opportunities/pkg/locale"
+	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
 	"github.com/stawi-opportunities/opportunities/pkg/publish"
 )
 
@@ -378,11 +379,19 @@ func ExternalToVariant(ext domain.ExternalOpportunity, sourceID string, country,
 	}
 
 	currency := domain.NormalizeCurrencyIn(ext.Currency, resolvedCountry)
-	remoteType := strings.ToLower(ext.AttrString("remote_type"))
+	remoteType := strings.ToLower(strings.TrimSpace(ext.AttrString("remote_type")))
 	if remoteType == "" && ext.Remote {
 		remoteType = "remote"
 	}
-	employmentType := strings.ToLower(ext.AttrString("employment_type"))
+	// A house help, cook or guard flagged remote is a source's mistake.
+	if remoteType == "remote" && opportunity.RemoteImplausible(defaultKind(ext.Kind), ext.Title, ext.Attributes) {
+		remoteType = ""
+	}
+	employmentType := domain.NormalizeEmploymentType(ext.AttrString("employment_type"))
+	// A future posting date is passed through as the source sent it: the
+	// catalog merge clamps it (ClampPostedAt) and must see that it did, so
+	// the stored date stays put (jobqueue Canonical.PostedAtClamped).
+	postedAt := ext.PostedAt
 
 	// 5. Compute SHA-256 content hash.
 	hash := contentHash(externalID, title, company, location, description)
@@ -528,10 +537,37 @@ func ExternalToVariant(ext domain.ExternalOpportunity, sourceID string, country,
 		RoleScope:        strings.ToLower(strings.TrimSpace(ext.AttrString("role_scope"))),
 		TeamSize:         strings.ToLower(strings.TrimSpace(ext.AttrString("team_size"))),
 		ReportsTo:        strings.TrimSpace(ext.AttrString("reports_to")),
-		PostedAt:         ext.PostedAt,
+		PostedAt:         postedAt,
 		ScrapedAt:        scrapedAt,
 		ContentHash:      hash,
 	}
+}
+
+// ClampPostedAt caps a posting date at the time the listing was read: a
+// listing cannot be posted after it was seen, and a future date (a board's
+// typo, a deadline in the wrong field) would sort it first for months. The
+// date is replaced by the read time, not dropped, so the listing keeps a
+// posting date. A zero read time (an old payload) uses the current time.
+// clamped reports whether the date was replaced.
+func ClampPostedAt(posted *time.Time, readAt time.Time) (_ *time.Time, clamped bool) {
+	if posted == nil {
+		return nil, false
+	}
+	if readAt.IsZero() {
+		readAt = time.Now()
+	}
+	if !posted.After(readAt) {
+		return posted, false
+	}
+	t := readAt.UTC()
+	return &t, true
+}
+
+func defaultKind(kind string) string {
+	if strings.TrimSpace(kind) == "" {
+		return "job"
+	}
+	return kind
 }
 
 // attrBool reads a boolean attribute. Accepts native bool plus the string

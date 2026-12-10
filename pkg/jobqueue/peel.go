@@ -314,7 +314,7 @@ func applyPeelPlan(tx *gorm.DB, canonicalID string, plan peelPlan) error {
 			description_raw = NULLIF(?,''),
 			attributes = (CASE WHEN ? = '' THEN attributes - 'how_to_apply_peel'
 			                   ELSE attributes || jsonb_build_object('how_to_apply_peel', ?::text) END)
-			             - (CASE WHEN ? THEN ARRAY['how_to_apply_peel_attempts','how_to_apply_peel_failed_at',
+			             - (CASE WHEN ? THEN ARRAY['how_to_apply_peel_attempts','how_to_apply_peel_failed_at','how_to_apply_peel_error',
 			                                   'how_to_apply_peel_unavailable_at','how_to_apply_peel_unavailable_count'] ELSE ARRAY[]::text[] END)
 			             || jsonb_build_object('description', ?::text)
 		WHERE canonical_id = ?`,

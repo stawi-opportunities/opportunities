@@ -135,12 +135,13 @@
     display: none !important;
   }
 
-  /* "Post a job" entry points: hidden until the posting probe answers
-     enabled for a signed-in user (html[data-post-job], postjob/probe.ts). */
+  /* "Post a job" entry points: shown under html[data-post-job], which
+     head.html sets for every visitor while the site opens posting and
+     postjob/probe.ts clears for a signed-in account that cannot post. */
   [data-post-job-link] {
     display: none !important;
   }
-  html[data-authed][data-post-job] [data-post-job-link] {
+  html[data-post-job] [data-post-job-link] {
     display: revert !important;
   }
   /* Paid job posts (prices, packs, adding days): hidden until the same

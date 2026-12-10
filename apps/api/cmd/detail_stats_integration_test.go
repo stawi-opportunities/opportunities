@@ -15,6 +15,7 @@ import (
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 
+	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
 	"github.com/stawi-opportunities/opportunities/tests/integration/testhelpers"
 )
 
@@ -53,6 +54,8 @@ func TestJobDetail_ServesOnlyLiveListings(t *testing.T) {
 		{slug: "hidden", issuer: "Acme", status: "active", hidden: true},
 		{slug: "expired", issuer: "Acme", status: "active", expired: true},
 		{slug: "closed", issuer: "Acme", status: "inactive"},
+		// Aged out by the retention rule (jobqueue.RetentionPolicy).
+		{slug: "aged", issuer: "Acme", status: jobqueue.StatusExpired},
 	})
 	h := jobByIDHandler(jm)
 	get := func(id string) *httptest.ResponseRecorder {
@@ -88,6 +91,7 @@ func TestJobDetail_ServesOnlyLiveListings(t *testing.T) {
 		{"expired", http.StatusGone, "gone"},
 		{"expired?include_closed=1", http.StatusGone, "gone"},
 		{"closed", http.StatusGone, "gone"},
+		{"aged", http.StatusGone, "gone"},
 	}
 	for _, c := range cases {
 		id, query, _ := strings.Cut(c.id, "?")
@@ -113,6 +117,7 @@ func TestStats_CountsEmployersOfLiveListings(t *testing.T) {
 		{slug: "c1", issuer: "Gamma", status: "active", hidden: true},
 		{slug: "d1", issuer: "Delta", status: "active", expired: true},
 		{slug: "e1", issuer: "Epsilon", status: "inactive"},
+		{slug: "f1", issuer: "Zeta", status: jobqueue.StatusExpired},
 		{slug: "n1", issuer: "", status: "active"},
 	})
 

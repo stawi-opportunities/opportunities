@@ -1,15 +1,37 @@
 ﻿import { useQuery } from '@tanstack/react-query';
 import { searchJobs } from '@/api/search';
-import { countryName } from '@/utils/listing';
 import { countryJobsHref } from '@/utils/countryPage';
 
-const FEATURED_COUNTRIES = [
-  { code: 'ke', name: 'Kenya', width: '100%' },
-  { code: 'ng', name: 'Nigeria', width: '82%' },
-  { code: 'za', name: 'South Africa', width: '74%' },
-  { code: 'ug', name: 'Uganda', width: '64%' },
-  { code: 'gh', name: 'Ghana', width: '42%' },
-];
+/**
+ * The home page's countries, in the order ui/layouts/index.html renders
+ * them before this island mounts. The strip always shows these African
+ * hubs: the live counts fill in beside them, and no country is swapped in
+ * or out (a global top five put the US and Germany here and dropped Uganda
+ * and Ghana the moment the island replaced the server markup).
+ */
+export const HOME_COUNTRIES = [
+  { code: 'KE', name: 'Kenya', width: '100%' },
+  { code: 'NG', name: 'Nigeria', width: '82%' },
+  { code: 'ZA', name: 'South Africa', width: '74%' },
+  { code: 'UG', name: 'Uganda', width: '64%' },
+  { code: 'GH', name: 'Ghana', width: '42%' },
+] as const;
+
+/**
+ * Live count per hub code, summing the spellings a facet may carry: the
+ * code in any case, or the country's name ("Kenya").
+ */
+export function countryCounts(facet: { key: string; count: number }[] | undefined) {
+  const out = new Map<string, number>();
+  for (const f of facet ?? []) {
+    const key = f.key.trim();
+    const hub = HOME_COUNTRIES.find(
+      (c) => c.code === key.toUpperCase() || c.name.toLowerCase() === key.toLowerCase()
+    );
+    if (hub) out.set(hub.code, (out.get(hub.code) ?? 0) + f.count);
+  }
+  return out;
+}
 
 export default function HomeCountries() {
   const q = useQuery({
@@ -19,21 +41,9 @@ export default function HomeCountries() {
     retry: 1,
   });
 
-  const merged = new Map<string, { code: string; name: string; count: number }>();
-  for (const f of q.data?.facets.country ?? []) {
-    const name = countryName(f.key);
-    const k = name.toLowerCase();
-    const cur = merged.get(k);
-    if (cur) cur.count += f.count;
-    else
-      merged.set(k, {
-        code: /^[A-Za-z]{2}$/.test(f.key) ? f.key.toUpperCase() : '',
-        name,
-        count: f.count,
-      });
-  }
-  const rows = [...merged.values()].sort((a, b) => b.count - a.count).slice(0, 5);
-  const max = rows[0]?.count ?? 1;
+  const counts = countryCounts(q.data?.facets.country);
+  const live = HOME_COUNTRIES.some((c) => (counts.get(c.code) ?? 0) > 0);
+  const max = Math.max(1, ...HOME_COUNTRIES.map((c) => counts.get(c.code) ?? 0));
   const total = q.data?.total;
 
   return (
@@ -43,34 +53,10 @@ export default function HomeCountries() {
           ? `${total.toLocaleString()} open jobs, checked this morning.`
           : 'Open jobs, checked every morning.'}
       </p>
-      {rows.length > 0 ? (
-        <ul className="mt-5 grid gap-3.5">
-          {rows.map((r) => (
-            <li
-              key={r.name}
-              className="grid min-h-[2.25rem] grid-cols-[6.5rem_minmax(0,1fr)_3.5rem] items-center gap-3 text-sm"
-            >
-              <a
-                href={r.code ? countryJobsHref(r.code) : '/jobs/'}
-                className="truncate font-semibold text-inverse-on underline-offset-[3px] hover:underline"
-              >
-                {r.name}
-              </a>
-              <span className="h-3 rounded-full bg-white/10" aria-hidden="true">
-                <span
-                  className="block h-full rounded-full bg-mint"
-                  style={{ width: `${Math.max(4, (r.count / max) * 100)}%` }}
-                />
-              </span>
-              <span className="text-right tabular-nums text-inverse-on">
-                {r.count.toLocaleString()}
-              </span>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <ul className="mt-5 grid gap-3.5">
-          {FEATURED_COUNTRIES.map((c) => (
+      <ul className="mt-5 grid gap-3.5">
+        {HOME_COUNTRIES.map((c) => {
+          const n = counts.get(c.code) ?? 0;
+          return (
             <li
               key={c.code}
               className="grid min-h-[2.25rem] grid-cols-[6.5rem_minmax(0,1fr)_3.5rem] items-center gap-3 text-sm"
@@ -82,13 +68,24 @@ export default function HomeCountries() {
                 {c.name}
               </a>
               <span className="h-3 rounded-full bg-white/10" aria-hidden="true">
-                <span className="block h-full rounded-full bg-mint" style={{ width: c.width }} />
+                <span
+                  className="block h-full rounded-full bg-mint"
+                  style={{
+                    width: live ? (n > 0 ? `${Math.max(4, (n / max) * 100)}%` : '0%') : c.width,
+                  }}
+                />
               </span>
-              <span className="text-right text-xs text-inverse-on-2">Explore</span>
+              {live && n > 0 ? (
+                <span className="text-right tabular-nums text-inverse-on">
+                  {n.toLocaleString()}
+                </span>
+              ) : (
+                <span className="text-right text-xs text-inverse-on-2">Explore</span>
+              )}
             </li>
-          ))}
-        </ul>
-      )}
+          );
+        })}
+      </ul>
     </div>
   );
 }

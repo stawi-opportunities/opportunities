@@ -2,7 +2,8 @@
 // normalisation learned to clean them: entity-escaped and shouted titles,
 // countries stored as names or missing, a board's placeholder country
 // (Andorra for "no location"), a board's
-// synthetic deadline (crawl day + 30), and job rows with no category.
+// synthetic deadline (crawl day + 30), job rows with no category, and
+// procurement notices stored as jobs.
 //
 // Run is an idempotent data fixture. The product setup Job runs it after
 // the schema migration, so every release repairs whatever older code left
@@ -34,6 +35,8 @@ type Report struct {
 	Categories int `json:"categories"`
 	Countries  int `json:"countries"`
 	Regions    int `json:"regions"`
+	// ProcurementNotices counts job rows hidden as procurement notices.
+	ProcurementNotices int `json:"procurement_notices"`
 }
 
 // Run applies every repair to the opportunities table of db.
@@ -65,6 +68,9 @@ func Run(ctx context.Context, db *gorm.DB) (Report, error) {
 	}
 	if rep.Deadlines, err = fixBoardDefaultDeadlines(db); err != nil {
 		return rep, fmt.Errorf("catalogfix: deadlines: %w", err)
+	}
+	if rep.ProcurementNotices, err = hideProcurementNotices(db); err != nil {
+		return rep, fmt.Errorf("catalogfix: procurement notices: %w", err)
 	}
 	return rep, nil
 }

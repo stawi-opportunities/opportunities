@@ -565,3 +565,63 @@ func TestSaveOnboarding_WorkDetails(t *testing.T) {
 		"a resubmit without answers keeps them")
 	require.Equal(t, 3, got.YearsExperience)
 }
+
+// ClaimCVNudge lets one claim through per 30 days, even for concurrent runs,
+// without touching updated_at (the "CV last updated" signal); ReleaseCVNudge
+// restores the previous stamp after a failed send; ListCVNudgeDue leaves out
+// the recently nudged.
+func TestClaimCVNudge_OncePerGapAndRelease(t *testing.T) {
+	e := newPassEnv(t)
+	c := e.seed("prof_nudge")
+	old := time.Now().UTC().Add(-90 * 24 * time.Hour)
+	e.exec(`UPDATE candidate_profiles SET updated_at=$2, status=$3 WHERE id=$1`, c.ID, old, domain.CandidateActive)
+	const gap = 30 * 24 * time.Hour
+	at := time.Now().UTC().Add(123 * time.Nanosecond)
+
+	due, err := e.repo.ListCVNudgeDue(e.ctx, at.Add(-60*24*time.Hour), at.Add(-gap), 10)
+	require.NoError(t, err)
+	require.Len(t, due, 1)
+
+	var wins int
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, ok, err := e.repo.ClaimCVNudge(e.ctx, c.ID, at, gap)
+			if err == nil && ok {
+				mu.Lock()
+				wins++
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	require.Equal(t, 1, wins, "one nudge per gap across concurrent runs")
+	row := e.row(c.ID)
+	require.NotNil(t, row.CVNudgedAt)
+	require.WithinDuration(t, old, row.UpdatedAt, time.Second, "the claim must not make the CV look updated")
+
+	due, err = e.repo.ListCVNudgeDue(e.ctx, at.Add(-60*24*time.Hour), at.Add(-gap), 10)
+	require.NoError(t, err)
+	require.Empty(t, due, "a nudged seeker is not listed again within the gap")
+
+	_, ok, err := e.repo.ClaimCVNudge(e.ctx, c.ID, at.Add(29*24*time.Hour), gap)
+	require.NoError(t, err)
+	require.False(t, ok, "within 30 days")
+
+	later := at.Add(31 * 24 * time.Hour)
+	prev, ok, err := e.repo.ClaimCVNudge(e.ctx, c.ID, later, gap)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.NotNil(t, prev)
+	require.WithinDuration(t, at, *prev, time.Microsecond)
+
+	require.NoError(t, e.repo.ReleaseCVNudge(e.ctx, c.ID, later, prev))
+	require.WithinDuration(t, at, *e.row(c.ID).CVNudgedAt, time.Microsecond)
+
+	_, ok, err = e.repo.ClaimCVNudge(e.ctx, "missing", at, gap)
+	require.NoError(t, err)
+	require.False(t, ok)
+}

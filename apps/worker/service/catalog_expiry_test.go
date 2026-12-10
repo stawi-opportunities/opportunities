@@ -108,3 +108,45 @@ func TestBackgroundLoops_IncludeExpiryWhenEnabled(t *testing.T) {
 	}
 	require.Equal(t, []string{"ingest-drain", "catalog-commands", "catalog-expiry"}, names)
 }
+
+type fakeRetentionStore struct {
+	calls   atomic.Int32
+	maxRows int
+	res     jobqueue.RetentionResult
+	err     error
+}
+
+func (f *fakeRetentionStore) ApplyRetention(_ context.Context, _ time.Time, maxRows int) (jobqueue.RetentionResult, error) {
+	f.calls.Add(1)
+	f.maxRows = maxRows
+	return f.res, f.err
+}
+
+// The age retention pass runs on every sweep, whatever the lineage expiry
+// mode: it is its own rule (LISTING_RETENTION_*).
+func TestCatalogExpiry_SweepAppliesAgeRetention(t *testing.T) {
+	cases := []struct {
+		name string
+		mode jobqueue.ReconcileMode
+		err  error
+	}{
+		{name: "lineage expiry enforcing", mode: jobqueue.ReconcileEnforce},
+		{name: "lineage expiry off", mode: jobqueue.ReconcileOff},
+		{name: "retention pass failing is logged", mode: jobqueue.ReconcileEnforce, err: errors.New("db down")},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			expiry := &fakeExpiryStore{}
+			retention := &fakeRetentionStore{res: jobqueue.RetentionResult{Expired: 3}, err: tc.err}
+			c := NewCatalogExpiry(expiry, jobqueue.ExpiryPolicy{Mode: tc.mode}, time.Hour).WithRetention(retention, 250)
+			c.Sweep(context.Background())
+			require.EqualValues(t, 1, retention.calls.Load())
+			require.Equal(t, 250, retention.maxRows)
+			if tc.mode == jobqueue.ReconcileOff {
+				require.Zero(t, expiry.calls.Load())
+			} else {
+				require.EqualValues(t, 1, expiry.calls.Load())
+			}
+		})
+	}
+}

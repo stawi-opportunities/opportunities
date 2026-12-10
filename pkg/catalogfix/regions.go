@@ -140,12 +140,12 @@ func fixRegionRow(db *gorm.DB, r regionRow) (bool, error) {
 		if res.RowsAffected != 1 {
 			// Rewritten since it was read: leave it (and the claim) to the
 			// next run.
-			return errRowMoved
+			return errRegionRowMoved
 		}
 		done = true
 		return nil
 	})
-	if errors.Is(err, errRowMoved) {
+	if errors.Is(err, errRegionRowMoved) {
 		return false, nil
 	}
 	return done, err
@@ -173,8 +173,8 @@ func withoutBuckets(text string) string {
 	return strings.Join(out, ", ")
 }
 
-// errRowMoved rolls back a claim whose row changed since it was read.
-var errRowMoved = errors.New("catalogfix: row changed since it was read")
+// errRegionRowMoved rolls back a claim whose row changed since it was read.
+var errRegionRowMoved = errors.New("catalogfix: row changed before its region was repaired")
 
 func patchJSON(patch map[string]any, drop []string) (string, string, error) {
 	rawPatch, err := json.Marshal(patch)
