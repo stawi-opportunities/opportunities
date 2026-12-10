@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { mount, type MountHandle } from '@stawi/profile';
-import { adminPanelURL, getConfig } from '@/utils/config';
+import { getConfig } from '@/utils/config';
+import { openAdminPanel, setAdminPanelTheme, watchAdminPanelHash } from '@/admin/admin-panel';
 import { authRuntime } from '@/auth/runtime';
 import { profileWidgetTokens, profileWidgetCSS } from '@/theme/profile-widget';
 import { relabelProfileSignIn } from '@/theme/profile-labels';
@@ -18,6 +19,13 @@ export function StawiAuth() {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const handleRef = useRef<MountHandle | null>(null);
   const { resolved: resolvedTheme } = useTheme();
+  const theme: 'light' | 'dark' = resolvedTheme === 'dark' ? 'dark' : 'light';
+  const themeRef = useRef(theme);
+  themeRef.current = theme;
+
+  // A #stawi-admin link (or a sign-in that returned to one) opens the panel.
+  useEffect(() => watchAdminPanelHash(() => themeRef.current), []);
+  useEffect(() => setAdminPanelTheme(theme), [theme]);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -41,9 +49,11 @@ export function StawiAuth() {
         theme: resolvedTheme === 'dark' ? 'dark' : 'light',
         tokens: profileWidgetTokens,
         css: profileWidgetCSS,
-        // The widget shows this link to owners and admins (token roles). The
-        // console's own gate refuses anyone who is not a Stawi CV operator.
-        adminPanelUrl: adminPanelURL(window.location.origin),
+        // "Admin settings" in the menu, for owners, admins and platform
+        // operators (token roles): opens the floating admin panel over this
+        // page. It takes the place of the menu link to /admin/, which is
+        // still served for the full operator console.
+        adminPanel: () => openAdminPanel(themeRef.current),
         // Fall back to Gravatar when the profile has no uploaded photo.
         gravatar: true,
         // No onLogout: the widget signs out with redirectToIdP, so the page

@@ -2,7 +2,12 @@ import { describe, expect, it, vi } from 'vitest';
 import { render } from '@testing-library/react';
 
 // @stawi/profile is an external package: capture what the site passes to it.
-type MountOpts = { onLogout?: () => void; runtime?: unknown; adminPanelUrl?: string };
+type MountOpts = {
+  onLogout?: () => void;
+  runtime?: unknown;
+  adminPanelUrl?: string;
+  adminPanel?: () => void;
+};
 const mounts: MountOpts[] = [];
 vi.mock('@stawi/profile', () => ({
   mount: (opts: MountOpts) => {
@@ -11,6 +16,12 @@ vi.mock('@stawi/profile', () => ({
   },
 }));
 vi.mock('@/auth/runtime', () => ({ authRuntime: () => ({ name: 'runtime' }) }));
+const openAdminPanel = vi.fn();
+vi.mock('@/admin/admin-panel', () => ({
+  openAdminPanel: (...a: unknown[]) => openAdminPanel(...a),
+  setAdminPanelTheme: () => undefined,
+  watchAdminPanelHash: () => () => undefined,
+}));
 vi.mock('@/providers/ThemeProvider', () => ({ useTheme: () => ({ resolved: 'light' }) }));
 
 import { StawiAuth } from '../StawiAuth';
@@ -29,12 +40,16 @@ describe('StawiAuth sign-out', () => {
   });
 });
 
-describe('StawiAuth admin link', () => {
-  // The widget shows the link only to owners and admins, and accepts only an
-  // absolute http(s) URL (a relative "/admin/" would be dropped).
-  it('passes the absolute URL of the admin console on this site', () => {
+describe('StawiAuth admin settings', () => {
+  // The widget shows "Admin settings" only to owners, admins and platform
+  // operators; clicking it opens the floating admin panel over the page.
+  it('passes adminPanel, which opens the panel in the site theme', () => {
     render(<StawiAuth />);
-    expect(mounts.at(-1)!.adminPanelUrl).toBe(`${window.location.origin}/admin/`);
-    expect(mounts.at(-1)!.adminPanelUrl).toMatch(/^https?:\/\/[^/]+\/admin\/$/);
+    const opts = mounts.at(-1)!;
+    expect(opts.adminPanel).toBeTypeOf('function');
+    // The menu item replaces the /admin/ link; the console is still served.
+    expect(opts.adminPanelUrl).toBeUndefined();
+    opts.adminPanel!();
+    expect(openAdminPanel).toHaveBeenCalledWith('light');
   });
 });
