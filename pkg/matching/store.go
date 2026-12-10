@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/lib/pq"
+
+	"github.com/stawi-opportunities/opportunities/pkg/geocode"
 )
 
 // Store owns reads and writes against candidate_matches.
@@ -802,6 +804,8 @@ LIMIT $` + fmt.Sprint(len(args))
 			); err != nil {
 				return fmt.Errorf("matching: scan opportunity feed: %w", err)
 			}
+			// Display form: a subdivision name, never a bucket or a bare code.
+			item.Region = geocode.RegionName(item.Country, item.City, item.Region)
 			if matchID.Valid {
 				item.MatchID = matchID.String
 			}

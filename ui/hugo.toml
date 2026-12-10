@@ -55,6 +55,13 @@ title = "Stawi CV"
   posthogApiKey      = ""
   posthogHost        = ""
 
+  # Job posting is open (ATS POSTS_ENABLED=true in production): the "Post a
+  # job" links in the header, footer and home show to every visitor, signed
+  # in or not. A signed-in account the ATS answers enabled=false for still
+  # has them hidden (ui/app/src/postjob/probe.ts). false hides them until a
+  # signed-in probe says yes. Override with HUGO_PARAMS_postingOpen.
+  postingOpen        = true
+
   # Free tier (owner decision, 2026-11-29): signed-in users who have not paid
   # land on the dashboard (never the paywall) and see a free shortlist. What
   # the free plan gets lives in data/free_tier.json, which the matching API

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"time"
 
@@ -33,6 +34,9 @@ type Store struct {
 	// reconcile is the source-reconciliation policy (WithReconcilePolicy);
 	// nil uses DefaultReconcilePolicy (enforce).
 	reconcile *ReconcilePolicy
+	// retention is the age retention policy (WithRetention); the zero
+	// policy expires nothing.
+	retention RetentionPolicy
 	// lineageNoSourceURL: the product database has no
 	// opportunity_sources.source_url yet (DetectLineageColumns).
 	lineageNoSourceURL bool
@@ -338,8 +342,12 @@ type Canonical struct {
 	Remote               bool
 	AmountMin, AmountMax float64
 	PostedAt, Deadline   *time.Time
-	SeenAt               time.Time
-	Attributes           map[string]any
+	// PostedAtClamped marks a PostedAt the ingest capped at the read time
+	// (the source said a future date): it is no real posting date, so it
+	// only ever moves a stored date back, never forward.
+	PostedAtClamped bool
+	SeenAt          time.Time
+	Attributes      map[string]any
 	// BoardDefaultDeadline marks a source that stamps a crawl-day + 30
 	// deadline on listings stating none (domain.StampsBoardDefaultDeadline):
 	// when this observation carries no deadline, a stored one matching that
@@ -532,6 +540,7 @@ func (s *Store) CompleteIngest(ctx context.Context, item Item, c Canonical) (Com
 		c.SeenAt = time.Now().UTC()
 	}
 	normalizeCountry(&c)
+	normalizeRegion(&c)
 	// Drop any leaked paywalled body from attributes before persist —
 	// attributes are returned on the public opportunities API.
 	if c.Attributes != nil {
@@ -550,6 +559,7 @@ func (s *Store) CompleteIngest(ctx context.Context, item Item, c Canonical) (Com
 	key := dedupeKey(c)
 	var canonicalID string
 	var embedCurrent, hiddenAfter bool
+	var postedAfter *time.Time
 	productWrite := func(tx *gorm.DB) error {
 		id, idErr := resolveIdentity(tx, c, key)
 		if idErr != nil {
@@ -563,6 +573,18 @@ func (s *Store) CompleteIngest(ctx context.Context, item Item, c Canonical) (Com
 		ePrior, err := loadEmbedPrior(tx, canonicalID, c.SourceID, c.ExternalID)
 		if err != nil {
 			return err
+		}
+		// The key and the embed job see the date the row will hold.
+		c.PostedAt = mergedPostedAt(c, ePrior.PostedAt)
+		postedAfter = c.PostedAt
+		if c.PostedAtClamped && c.PostedAt != nil && c.Attributes != nil {
+			// The attribute agrees with the column, not with today's read time.
+			out := maps.Clone(c.Attributes)
+			out["posted_at"] = c.PostedAt.UTC().Format(time.RFC3339)
+			c.Attributes = out
+			if attrs, err = json.Marshal(out); err != nil {
+				return fmt.Errorf("marshal attributes: %w", err)
+			}
 		}
 		embedCurrent = ePrior.current(FreshnessKey(c))
 		plan, override := planPeel(s.unpeeledMode(), prior, c.Description, c.HowToApply, contentHash)
@@ -589,6 +611,10 @@ func (s *Store) CompleteIngest(ctx context.Context, item Item, c Canonical) (Com
 		if c.BoardDefaultDeadline {
 			staleDeadline = staleDeadlineSQL
 		}
+		postedAtSQL := "COALESCE(EXCLUDED.posted_at,opportunities.posted_at)"
+		if c.PostedAtClamped {
+			postedAtSQL = "LEAST(opportunities.posted_at,EXCLUDED.posted_at)"
+		}
 		if err := tx.Exec(`INSERT INTO opportunities (
 			canonical_id, slug, kind, source_id, title, description, how_to_apply, issuing_entity,
 			country, region, city, remote, apply_url, posted_at, deadline, currency,
@@ -610,7 +636,7 @@ func (s *Store) CompleteIngest(ctx context.Context, item Item, c Canonical) (Com
 			region=`+keepDestination("location", "region", "CASE WHEN "+staleRegionSQL+" THEN NULL ELSE COALESCE(EXCLUDED.region,opportunities.region) END")+`,
 			city=`+keepDestination("location", "city", "COALESCE(EXCLUDED.city,opportunities.city)")+`, remote=EXCLUDED.remote,
 			apply_url=`+keepDestination("apply_url", "apply_url", "CASE WHEN "+ownsRowSQL+" THEN COALESCE(NULLIF(EXCLUDED.apply_url,''),opportunities.apply_url) ELSE COALESCE(NULLIF(opportunities.apply_url,''),EXCLUDED.apply_url) END")+`,
-			posted_at=COALESCE(EXCLUDED.posted_at,opportunities.posted_at),
+			posted_at=`+postedAtSQL+`,
 			deadline=`+keepDestination("deadline", "deadline", "CASE WHEN "+staleDeadline+" THEN NULL ELSE COALESCE(EXCLUDED.deadline,opportunities.deadline) END")+`,
 			currency=`+keepDestination("salary", "currency", "COALESCE(EXCLUDED.currency,opportunities.currency)")+`,
 			amount_min=`+keepDestination("salary", "amount_min", "CASE WHEN "+ownerStatesPaySQL+" THEN EXCLUDED.amount_min ELSE GREATEST(COALESCE(EXCLUDED.amount_min,0),COALESCE(opportunities.amount_min,0)) END")+`,
@@ -656,6 +682,17 @@ func (s *Store) CompleteIngest(ctx context.Context, item Item, c Canonical) (Com
 			Scan(&hiddenAfter).Error; err != nil {
 			return fmt.Errorf("refresh opportunity visibility: %w", err)
 		}
+		// The upsert made the listing active; the age retention rule decides
+		// whether it stays so. A sighting with a fresh posted date, or one
+		// within the re-confirmation window below the ceiling, keeps (or
+		// brings back) a listing; an old one expires again.
+		expired, err := expireIfStale(tx, s.retention, canonicalID, time.Now())
+		if err != nil {
+			return err
+		}
+		// An expired listing is not public: like a hidden one, it is neither
+		// embedded nor fanned out to candidates.
+		hiddenAfter = hiddenAfter || expired
 		return registerDedupeKey(tx, key, legacyDedupeKey(c, key), canonicalID, c.HardKey)
 	}
 
@@ -675,9 +712,9 @@ func (s *Store) CompleteIngest(ctx context.Context, item Item, c Canonical) (Com
 			return CompleteResult{}, err
 		}
 		if err := s.db(ctx, false).WithContext(ctx).Transaction(ackCrawl); err != nil {
-			return CompleteResult{CanonicalID: canonicalID, EmbeddingCurrent: embedCurrent, Hidden: hiddenAfter, Committed: true}, fmt.Errorf("product committed; crawl ack failed (safe to retry): %w", err)
+			return CompleteResult{CanonicalID: canonicalID, EmbeddingCurrent: embedCurrent, Hidden: hiddenAfter, Committed: true, PostedAt: postedAfter}, fmt.Errorf("product committed; crawl ack failed (safe to retry): %w", err)
 		}
-		return CompleteResult{CanonicalID: canonicalID, EmbeddingCurrent: embedCurrent, Hidden: hiddenAfter, Committed: true}, nil
+		return CompleteResult{CanonicalID: canonicalID, EmbeddingCurrent: embedCurrent, Hidden: hiddenAfter, Committed: true, PostedAt: postedAfter}, nil
 	}
 
 	err = s.db(ctx, false).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -689,7 +726,7 @@ func (s *Store) CompleteIngest(ctx context.Context, item Item, c Canonical) (Com
 	if err != nil {
 		return CompleteResult{CanonicalID: canonicalID}, err
 	}
-	return CompleteResult{CanonicalID: canonicalID, EmbeddingCurrent: embedCurrent, Hidden: hiddenAfter, Committed: true}, nil
+	return CompleteResult{CanonicalID: canonicalID, EmbeddingCurrent: embedCurrent, Hidden: hiddenAfter, Committed: true, PostedAt: postedAfter}, nil
 }
 
 // ReconcileSource marks listings not observed in a completed full crawl as

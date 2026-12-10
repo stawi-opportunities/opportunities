@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"math"
 
 	"connectrpc.com/connect/v2"
 
@@ -309,6 +310,19 @@ func (s *ConnectServer) ListMyApplications(ctx context.Context, req *atsv1.ListM
 		out = append(out, appDTOProto(a))
 	}
 	return &atsv1.ListMyApplicationsResponse{Applications: out, NextPageToken: next}, nil
+}
+
+// DeleteMyApplications withdraws and anonymises the caller's applications at
+// every employer (part of deleting their account).
+func (s *ConnectServer) DeleteMyApplications(ctx context.Context, _ *atsv1.DeleteMyApplicationsRequest) (*atsv1.DeleteMyApplicationsResponse, error) {
+	res, err := s.svc.DeleteMyApplications(ctx)
+	if err != nil {
+		return nil, mapConnectErr(ctx, err)
+	}
+	return &atsv1.DeleteMyApplicationsResponse{
+		Applications:       int32(min(res.Applications, math.MaxInt32)),       //nolint:gosec // bounded above
+		InterviewsCanceled: int32(min(res.InterviewsCanceled, math.MaxInt32)), //nolint:gosec // bounded above
+	}, nil
 }
 
 func (s *ConnectServer) ApplyToJob(ctx context.Context, req *atsv1.ApplyToJobRequest) (*atsv1.ApplyToJobResponse, error) {

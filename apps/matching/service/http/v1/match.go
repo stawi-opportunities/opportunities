@@ -74,7 +74,7 @@ type MatchDeps struct {
 	// RequireAuthCandidate when non-empty forces the query candidate_id to
 	// match the authenticated identity (prevents IDOR on the legacy route).
 	RequireAuthCandidate string
-	// WantsAlerts gates every-match notification (match_alerts). Digests cover summaries.
+	// WantsAlerts gates every-match notification (domain.MatchAlertsOn). Digests cover summaries.
 	WantsAlerts func(ctx context.Context, candidateID string) bool
 	// NotificationCli is the platform notification service client (profile-style).
 	NotificationCli notificationv1connect.NotificationServiceClient
@@ -289,7 +289,7 @@ func publishMatchesReady(ctx context.Context, deps MatchDeps, candidateID, batch
 		}
 	}
 	// The dispatcher decides by tier: a paid candidate's alert (only with
-	// match_alerts on), a free one's delayed teaser.
+	// match alerts on), a free one's delayed teaser.
 	if deps.Alerts == nil {
 		return
 	}

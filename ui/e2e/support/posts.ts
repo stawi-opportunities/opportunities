@@ -60,6 +60,8 @@ export type PostingSeed = {
   freePost?: boolean;
   /** Unused paid posts by length (GetPostingConfig.credits). */
   credits?: { days: number; count: number }[];
+  /** GetPostingConfig.paid_available (default true). */
+  paid?: boolean;
 };
 
 /** The server's posting prices (ui/data/plans.json "posting"). */
@@ -139,6 +141,7 @@ export function postingBackend(seed: PostingSeed = {}) {
             default_duration_days: 7,
             free_post_available: seed.freePost ?? true,
             free_post_days: 7,
+            paid_available: seed.paid ?? true,
             prices: POSTING_PRICES,
             credits: seed.credits ?? [],
             posts_per_day: 3,

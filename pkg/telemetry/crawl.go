@@ -17,10 +17,13 @@ var (
 	CrawlSilentLoss    metric.Int64Counter
 	SourceHealthEvents metric.Int64Counter
 	RetentionExpired   metric.Int64Counter
-	HowToApplyBacklog  metric.Int64Gauge
-	HowToApplyUnavail  metric.Int64Counter
-	PDFAdvertDocuments metric.Int64Counter
-	PDFAdvertPosts     metric.Int64Counter
+	// AgeRetentionChanged counts listings the age retention rule expired or
+	// revived (attribute change=expired|revived).
+	AgeRetentionChanged metric.Int64Counter
+	HowToApplyBacklog   metric.Int64Gauge
+	HowToApplyUnavail   metric.Int64Counter
+	PDFAdvertDocuments  metric.Int64Counter
+	PDFAdvertPosts      metric.Int64Counter
 )
 
 // InitCrawl registers the crawl-pipeline metrics. Called from Init().
@@ -57,6 +60,13 @@ func InitCrawl() error {
 
 	RetentionExpired, err = meter.Int64Counter("retention.jobs.expired",
 		metric.WithDescription("Opportunities hidden by the stale-job retention sweep"),
+	)
+	if err != nil {
+		return err
+	}
+
+	AgeRetentionChanged, err = meter.Int64Counter("retention.age.changed",
+		metric.WithDescription("Listings the age retention rule expired or revived (change attribute)"),
 	)
 	if err != nil {
 		return err
@@ -177,6 +187,20 @@ func RecordSourceHealthEvent(event string) {
 	}
 	SourceHealthEvents.Add(context.Background(), 1,
 		metric.WithAttributes(attribute.String("event", event)))
+}
+
+// RecordAgeRetention counts listings the age retention sweep expired and
+// revived.
+func RecordAgeRetention(expired, revived int64) {
+	if AgeRetentionChanged == nil {
+		return
+	}
+	if expired > 0 {
+		AgeRetentionChanged.Add(context.Background(), expired, metric.WithAttributes(attribute.String("change", "expired")))
+	}
+	if revived > 0 {
+		AgeRetentionChanged.Add(context.Background(), revived, metric.WithAttributes(attribute.String("change", "revived")))
+	}
 }
 
 // RecordRetentionExpired counts opportunities hidden by the stale-job

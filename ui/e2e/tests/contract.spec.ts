@@ -15,6 +15,9 @@ const SITE = 'https://stawicv.com';
 const EMPLOYMENT = new Set(['FULL_TIME', 'PART_TIME', 'CONTRACTOR', 'TEMPORARY', 'INTERN', 'VOLUNTEER', 'PER_DIEM', 'OTHER']);
 
 test.skip(({ viewport }) => (viewport?.width ?? 0) < 768, 'HTTP only: once per run');
+// The deployed site answers over the internet, and a sitemap test fetches
+// every page it lists: the local 30 s budget is too short there.
+if (LIVE) test.describe.configure({ timeout: 300_000 });
 
 const head = (html: string) => html.slice(0, html.indexOf('</head>'));
 const attr = (html: string, re: RegExp) => html.match(re)?.[1];
@@ -68,10 +71,16 @@ test.describe('sitemaps', () => {
   test('every page-sitemap URL and a sample of listings answer 200 with a self-canonical', async ({ request }) => {
     const { pages, listings } = await sitemapUrls(request);
     const sample = [...pages, ...listings.slice(0, 4)];
-    for (const u of sample) {
-      const { res, html } = await get(request, new URL(u).pathname);
-      expect(res.status(), u).toBe(200);
-      expect(canonicalOf(html), u).toBe(u);
+    // A few at a time: one by one, a live site's page list outlasts any
+    // sensible budget.
+    for (let i = 0; i < sample.length; i += 8) {
+      await Promise.all(
+        sample.slice(i, i + 8).map(async (u) => {
+          const { res, html } = await get(request, new URL(u).pathname);
+          expect(res.status(), u).toBe(200);
+          expect(canonicalOf(html), u).toBe(u);
+        })
+      );
     }
   });
 
@@ -80,6 +89,69 @@ test.describe('sitemaps', () => {
     expect((await request.get('/sitemaps/jobs/0.xml', { maxRedirects: 0 })).status()).toBe(404);
   });
 });
+
+/** The fields of the listing a job page embeds for the client that decide its JobPosting. */
+type Snapshot = {
+  title?: string;
+  issuing_entity?: string;
+  posted_at?: string;
+  apply_url?: string;
+  redistribution_forbidden?: boolean;
+  anchor_location?: { country?: string; region?: string; city?: string };
+  attributes?: Record<string, unknown>;
+};
+
+/** The listing a job page embeds for the client (the API record, sanitised). */
+function snapshotOf(html: string): Snapshot | null {
+  const m = html.match(/<script type="?application\/json"? id="?opportunity-snapshot"?>([\s\S]*?)<\/script>/);
+  return m ? (JSON.parse(m[1]!) as Snapshot) : null;
+}
+
+/**
+ * Whether Google's JobPosting rules let this listing carry one: a posting
+ * date, a title, a hiring organisation and a place, from a source whose terms
+ * allow it (functions/_lib/job-page.ts redistributionForbidden), and not a
+ * household's free post (no organisation to name). On real data some
+ * listings lack a posting date, so the JobPosting checks run on listings
+ * that qualify; a qualifying listing without one still fails. (Playwright
+ * cannot load the Functions' modules, so the rule is restated here.)
+ */
+function qualifiesForJobPosting(snap: Snapshot): boolean {
+  let host = '';
+  try {
+    host = snap.apply_url ? new URL(snap.apply_url).hostname.toLowerCase().replace(/\.$/, '') : '';
+  } catch {
+    host = '';
+  }
+  const forbidden =
+    snap.redistribution_forbidden === true ||
+    snap.attributes?.source_terms === 'no_redistribution' ||
+    host === 'himalayas.app' ||
+    host.endsWith('.himalayas.app');
+  const household = snap.attributes?.apply_channel === 'stawi_post' && snap.attributes?.poster === 'household';
+  const loc = snap.anchor_location ?? {};
+  return (
+    !!snap.posted_at &&
+    !Number.isNaN(Date.parse(snap.posted_at)) &&
+    !!snap.title?.trim() &&
+    !!snap.issuing_entity?.trim() &&
+    !!(loc.country?.trim() || loc.region?.trim() || loc.city?.trim()) &&
+    !forbidden &&
+    !household
+  );
+}
+
+/** The first `want` job pages (in sitemap order) whose listing qualifies for a JobPosting. */
+async function jobPostingPages(request: APIRequestContext, urls: string[], want: number) {
+  const out: { url: string; res: Awaited<ReturnType<typeof get>>['res']; html: string }[] = [];
+  for (const url of urls.slice(0, 60)) {
+    const { res, html } = await get(request, new URL(url).pathname);
+    const snap = res.status() === 200 ? snapshotOf(html) : null;
+    if (snap && qualifiesForJobPosting(snap)) out.push({ url, res, html });
+    if (out.length === want) break;
+  }
+  return out;
+}
 
 /** GET with the path sent byte for byte (like curl --path-as-is): no client-side dot-segment normalisation. */
 function rawGet(base: string, path: string): Promise<{ status: number; body: string; headers: Record<string, string | string[] | undefined> }> {
@@ -120,10 +192,12 @@ test.describe('dot segments sent raw', () => {
 test.describe('job pages without JavaScript', () => {
   test('head tags, JobPosting JSON-LD and the article are server-rendered', async ({ request }) => {
     const { listings } = await sitemapUrls(request);
-    const jobs = listings.filter((u) => u.includes('/jobs/')).slice(0, 3);
-    expect(jobs.length).toBeGreaterThan(0);
-    for (const url of jobs) {
-      const { res, html } = await get(request, new URL(url).pathname);
+    const jobUrls = listings.filter((u) => u.includes('/jobs/'));
+    const jobs = await jobPostingPages(request, jobUrls, 3);
+    // The fixture's jobs all qualify: locally, never fewer pages than before.
+    if (LIVE) expect(jobs.length).toBeGreaterThan(0);
+    else expect(jobs).toHaveLength(Math.min(3, jobUrls.length));
+    for (const { url, res, html } of jobs) {
       expect(res.status(), url).toBe(200);
       expect(res.headers()['content-type']).toContain('text/html');
       expect(res.headers()['cache-control']).toMatch(/max-age=\d+/);

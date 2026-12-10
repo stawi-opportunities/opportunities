@@ -13,6 +13,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/geocode"
 	"github.com/stawi-opportunities/opportunities/pkg/locale"
+	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
 	"github.com/stawi-opportunities/opportunities/pkg/publish"
 )
 
@@ -326,6 +327,10 @@ func ExternalToVariant(ext domain.ExternalOpportunity, sourceID string, country,
 	// text. Convert once to sanitized HTML so every display surface renders
 	// the same (no client markdown dialect).
 	description := sanitizeDescription(publish.DescriptionHTML(ext.Description))
+	// identityDescription is the description as identity has always hashed
+	// it, before ad and tracking scripts were stripped: stripping must not
+	// change a listing's content hash or hash-derived posting id.
+	identityDescription := sanitizeDescription(publish.IdentityHTML(ext.Description))
 	applyURL := strings.TrimSpace(ext.ApplyURL)
 	sourceURL := strings.TrimSpace(ext.SourceURL)
 	externalID := strings.TrimSpace(ext.ExternalID)
@@ -356,12 +361,18 @@ func ExternalToVariant(ext domain.ExternalOpportunity, sourceID string, country,
 		region = strings.TrimSpace(ext.AnchorLocation.Region)
 		city = strings.TrimSpace(ext.AnchorLocation.City)
 	}
+	// legacyRegion is the region a synthesized location text has always
+	// carried (the extracted value, else the country's labour-market
+	// bucket): identity only. The stored region is for display, so it is
+	// a subdivision name or nothing: never a bucket ("southern_africa") or
+	// a bare code ("09", "GP"), see geocode.RegionName.
 	legacyRegion := region
 	if region == "" {
-		region = DetectRegion(resolvedCountry)
 		legacyRegion = DetectRegion(legacyCountry)
 	}
-	if location == "" && (city != "" || legacyRegion != "" || legacyCountry != "") {
+	region = geocode.RegionName(resolvedCountry, city, region)
+	synthesized := location == "" && (city != "" || legacyRegion != "" || legacyCountry != "")
+	if synthesized {
 		parts := make([]string, 0, 3)
 		for _, p := range []string{city, legacyRegion, legacyCountry} {
 			if p != "" {
@@ -372,14 +383,22 @@ func ExternalToVariant(ext domain.ExternalOpportunity, sourceID string, country,
 	}
 
 	currency := domain.NormalizeCurrencyIn(ext.Currency, resolvedCountry)
-	remoteType := strings.ToLower(ext.AttrString("remote_type"))
+	remoteType := strings.ToLower(strings.TrimSpace(ext.AttrString("remote_type")))
 	if remoteType == "" && ext.Remote {
 		remoteType = "remote"
 	}
-	employmentType := strings.ToLower(ext.AttrString("employment_type"))
+	// A house help, cook or guard flagged remote is a source's mistake.
+	if remoteType == "remote" && opportunity.RemoteImplausible(defaultKind(ext.Kind), ext.Title, ext.Attributes) {
+		remoteType = ""
+	}
+	employmentType := domain.NormalizeEmploymentType(ext.AttrString("employment_type"))
+	// A future posting date is passed through as the source sent it: the
+	// catalog merge clamps it (ClampPostedAt) and must see that it did, so
+	// the stored date stays put (jobqueue Canonical.PostedAtClamped).
+	postedAt := ext.PostedAt
 
 	// 5. Compute SHA-256 content hash.
-	hash := contentHash(externalID, title, company, location, description)
+	hash := contentHash(externalID, title, company, location, identityDescription)
 
 	// 6. Stable external identity. Prefer board-provided IDs; when missing,
 	// use a canonical apply-URL identity (unique per posting) instead of a
@@ -399,6 +418,23 @@ func ExternalToVariant(ext domain.ExternalOpportunity, sourceID string, country,
 		postingKey = externalID + "|" + applyID
 	}
 	hardKey := domain.BuildHardKey(company, title, location, postingKey)
+
+	// 7a. The stored location text is for display (and the cross-source
+	// place): a synthesized one is rebuilt from the display region, after
+	// identity has been taken from the legacy form.
+	if synthesized {
+		displayCountry := resolvedCountry
+		if displayCountry == "" {
+			displayCountry = legacyCountry
+		}
+		parts := make([]string, 0, 3)
+		for _, p := range []string{city, region, displayCountry} {
+			if p != "" {
+				parts = append(parts, p)
+			}
+		}
+		location = strings.Join(parts, ", ")
+	}
 
 	// 7b. Display cleanup, after identity: entity-decoded, recased titles
 	// and employer names, and no board placeholders (Andorra for "no
@@ -505,10 +541,37 @@ func ExternalToVariant(ext domain.ExternalOpportunity, sourceID string, country,
 		RoleScope:        strings.ToLower(strings.TrimSpace(ext.AttrString("role_scope"))),
 		TeamSize:         strings.ToLower(strings.TrimSpace(ext.AttrString("team_size"))),
 		ReportsTo:        strings.TrimSpace(ext.AttrString("reports_to")),
-		PostedAt:         ext.PostedAt,
+		PostedAt:         postedAt,
 		ScrapedAt:        scrapedAt,
 		ContentHash:      hash,
 	}
+}
+
+// ClampPostedAt caps a posting date at the time the listing was read: a
+// listing cannot be posted after it was seen, and a future date (a board's
+// typo, a deadline in the wrong field) would sort it first for months. The
+// date is replaced by the read time, not dropped, so the listing keeps a
+// posting date. A zero read time (an old payload) uses the current time.
+// clamped reports whether the date was replaced.
+func ClampPostedAt(posted *time.Time, readAt time.Time) (_ *time.Time, clamped bool) {
+	if posted == nil {
+		return nil, false
+	}
+	if readAt.IsZero() {
+		readAt = time.Now()
+	}
+	if !posted.After(readAt) {
+		return posted, false
+	}
+	t := readAt.UTC()
+	return &t, true
+}
+
+func defaultKind(kind string) string {
+	if strings.TrimSpace(kind) == "" {
+		return "job"
+	}
+	return kind
 }
 
 // attrBool reads a boolean attribute. Accepts native bool plus the string

@@ -12,6 +12,8 @@ const EN = {
   'page.titlePaid': 'Post a job',
   'page.free': 'Your first post is free. No company name needed.',
   'page.paid': 'Pay once for each post. No monthly fee.',
+  'page.paidOff':
+    'You have used your free post, and paid posts are not available yet. You can still edit and close your posts below.',
   'page.unavailable.title': 'Posting jobs is coming soon',
   'page.unavailable.lead':
     'You will soon be able to post a job here. Until then you can browse jobs.',

@@ -176,11 +176,13 @@ func sendPassNotice(ctx context.Context, deps PassRemindersDeps, site, template 
 		Template:  template,
 		ProfileID: profileID,
 		Variables: map[string]any{
-			"candidate_id":  n.CandidateID,
-			"plan_name":     planName,
-			"access_until":  n.PeriodEnd.UTC().Format("2 January 2006"),
-			"renew_url":     RenewURL(site, plan),
-			"dashboard_url": site + "/dashboard/#billing",
+			"candidate_id":          n.CandidateID,
+			"plan_name":             planName,
+			"access_until":          n.PeriodEnd.UTC().Format("2 January 2006"),
+			"renew_url":             RenewURL(site, plan),
+			"dashboard_url":         site + "/dashboard/#billing",
+			notify.WAKeyPlanName:    notify.WAText(planName, notify.WAFallbackPlanName),
+			notify.WAKeyAccessUntil: notify.WADate(n.PeriodEnd),
 		},
 	})
 	if err != nil {
@@ -196,10 +198,9 @@ func RenewURL(site, plan string) string {
 	return strings.TrimRight(site, "/") + "/dashboard/?renew=" + url.QueryEscape(plan) + "#billing"
 }
 
-// RenewalPayReminder sends a billing subscription's "renewal due" email
-// with the renewal invoice's pay link, through the same template and
-// channel as the pass reminders (the template's pay_url branch). It is the
-// billing lifecycle consumer's RenewalReminder.
+// RenewalPayReminder sends a billing subscription's "renewal due" notice
+// with the renewal invoice's pay link (Templates.RenewalDueTemplate). It is
+// the billing lifecycle consumer's RenewalReminder.
 func RenewalPayReminder(send PassNoticeSender, templates notify.Templates, publicSiteURL string) billing.RenewalReminder {
 	site := strings.TrimRight(publicSiteURL, "/")
 	return func(ctx context.Context, n billing.RenewalNotice) error {
@@ -215,18 +216,24 @@ func RenewalPayReminder(send PassNoticeSender, templates notify.Templates, publi
 			planName = p.Name
 		}
 		vars := map[string]any{
-			"candidate_id":  n.CandidateID,
-			"plan_name":     planName,
-			"pay_url":       n.PayURL,
-			"renew_url":     n.PayURL,
-			"dashboard_url": site + "/dashboard/#billing",
-			"access_until":  "",
+			"candidate_id":          n.CandidateID,
+			"plan_name":             planName,
+			"pay_url":               n.PayURL,
+			"dashboard_url":         site + "/dashboard/#billing",
+			"access_until":          "",
+			notify.WAKeyPlanName:    notify.WAText(planName, notify.WAFallbackPlanName),
+			notify.WAKeyAccessUntil: notify.WADate(n.PeriodEnd),
 		}
 		if !n.PeriodEnd.IsZero() {
 			vars["access_until"] = n.PeriodEnd.UTC().Format("2 January 2006")
 		}
+		// The WhatsApp button rebuilds the pay link from the reference; without
+		// one the template cannot be sent and the notice goes by email.
+		if ref := strings.TrimSpace(n.CheckoutRef); ref != "" {
+			vars[notify.WAKeyCheckoutRef] = ref
+		}
 		if err := send(ctx, notify.Message{
-			Template:  templates.PassEndingSoonTemplate(),
+			Template:  templates.RenewalDueTemplate(),
 			ProfileID: profileID,
 			Variables: vars,
 		}); err != nil {

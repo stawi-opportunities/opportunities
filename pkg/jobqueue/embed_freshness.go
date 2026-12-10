@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"strconv"
+	"time"
 
 	"gorm.io/gorm"
 )
@@ -42,7 +43,8 @@ type CompleteResult struct {
 	// it the fan-out.
 	EmbeddingCurrent bool
 	// Hidden is the listing's visibility after this merge: a smoke-test
-	// listing, a moderator's takedown, or no active lineage. A hidden
+	// listing, a moderator's takedown, no active lineage, or expired by the
+	// age retention rule (RetentionPolicy). A hidden
 	// listing is neither embedded nor fanned out to candidates; it is
 	// embedded on the first observation after it becomes visible again.
 	Hidden bool
@@ -52,6 +54,10 @@ type CompleteResult struct {
 	// freshness key is only stored by a successful embed, so the next
 	// observation still sees the listing as stale.
 	Committed bool
+	// PostedAt is the listing's posting date after the merge as the embed
+	// job must carry it: the stored one when the observation's date was
+	// clamped (Canonical.PostedAtClamped) and later, else the observation's.
+	PostedAt *time.Time
 }
 
 // embedPrior is the state, before the merge, that decides EmbeddingCurrent.
@@ -62,6 +68,7 @@ type embedPrior struct {
 	Status       string
 	EmbeddedKey  *string
 	SourceActive *bool
+	PostedAt     *time.Time
 }
 
 // current reports whether an observation with the given FreshnessKey leaves
@@ -81,8 +88,9 @@ func loadEmbedPrior(tx *gorm.DB, canonicalID, sourceID, externalID string) (embe
 		Status       string
 		EmbeddedKey  *string
 		SourceActive *bool
+		PostedAt     *time.Time
 	}
-	if err := tx.Raw(`SELECT o.embedding IS NOT NULL AS has_embedding, o.hidden, o.status,
+	if err := tx.Raw(`SELECT o.embedding IS NOT NULL AS has_embedding, o.hidden, o.status, o.posted_at,
 			o.embedded_content_hash AS embedded_key, os.active AS source_active
 		FROM opportunities o
 		LEFT JOIN opportunity_sources os
@@ -95,5 +103,16 @@ func loadEmbedPrior(tx *gorm.DB, canonicalID, sourceID, externalID string) (embe
 	}
 	r := rows[0]
 	return embedPrior{Exists: true, HasEmbedding: r.HasEmbedding, Hidden: r.Hidden, Status: r.Status,
-		EmbeddedKey: r.EmbeddedKey, SourceActive: r.SourceActive}, nil
+		EmbeddedKey: r.EmbeddedKey, SourceActive: r.SourceActive, PostedAt: r.PostedAt}, nil
+}
+
+// mergedPostedAt is the posting date the merge stores: a clamped date
+// never moves a stored one forward (the upsert's LEAST), any other date
+// replaces it.
+func mergedPostedAt(c Canonical, stored *time.Time) *time.Time {
+	if c.PostedAtClamped && stored != nil && (c.PostedAt == nil || stored.Before(*c.PostedAt)) {
+		t := stored.UTC()
+		return &t
+	}
+	return c.PostedAt
 }
