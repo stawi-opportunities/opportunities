@@ -23,6 +23,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/stawi-opportunities/opportunities/pkg/attribution"
+	"github.com/stawi-opportunities/opportunities/pkg/geocode"
 	"github.com/stawi-opportunities/opportunities/pkg/roles"
 )
 
@@ -285,8 +286,9 @@ func scanJob(rows *sql.Rows, extra ...any) (job, error) {
 	j.HasHowToApply = hasHowToApply
 	j.IssuingEntity = issuer.String
 	j.Country = country.String
-	j.Region = region.String
 	j.City = city.String
+	// Display form: a subdivision name, never a bucket or a bare code.
+	j.Region = geocode.RegionName(j.Country, j.City, region.String)
 	j.Remote = remote.Bool
 	j.Currency = currency.String
 	j.AmountMin = amountMin.Float64

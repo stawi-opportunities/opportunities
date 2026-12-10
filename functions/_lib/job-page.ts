@@ -192,6 +192,25 @@ export function humanizePlace(value: string | undefined): string | undefined {
     .join(' ');
 }
 
+/** Labour-market bucket ids older ingest stored as a region (pkg/locale). */
+const GEO_BUCKETS = new Set(['east_africa', 'west_africa', 'southern_africa', 'north_africa', 'central_africa', 'north_america', 'latin_america', 'western_europe', 'northern_europe', 'southern_europe', 'eastern_europe', 'middle_east', 'south_asia', 'southeast_asia', 'east_asia', 'oceania', 'europe', 'americas', 'asia', 'africa', 'unknown']);
+
+/** A labour-market bucket ("southern_africa", "east-africa"): not a place. */
+function isGeoBucket(value: string): boolean {
+  return GEO_BUCKETS.has(value.trim().replace(/-/g, '_'));
+}
+
+/**
+ * A stored region that is no place to show: a labour-market bucket or a
+ * bare subdivision code ("09", "GP", "C", "ESYE21"; upper-case: "Oyo" is a
+ * name). The API names known
+ * codes; the rest mean nothing to a reader.
+ */
+function notARegion(value: string): boolean {
+  const v = value.trim();
+  return isGeoBucket(v) || /^[A-Z0-9]{1,3}$/.test(v) || (/^[A-Z0-9]{1,8}$/.test(v) && /\d/.test(v));
+}
+
 /** City, region, country with duplicates ("Kenya" region in KE) removed. */
 export function locationParts(snap: JobSnapshot): {
   city?: string;
@@ -202,8 +221,8 @@ export function locationParts(snap: JobSnapshot): {
   const loc = snap.anchor_location ?? {};
   const country = loc.country?.trim().toUpperCase() || undefined;
   const cName = country && /^[A-Z]{2}$/.test(country) ? countryName(country) : country;
-  const city = humanizePlace(loc.city);
-  let region = humanizePlace(loc.region);
+  const city = loc.city && !isGeoBucket(loc.city) ? humanizePlace(loc.city) : undefined;
+  let region = loc.region && !notARegion(loc.region) ? humanizePlace(loc.region) : undefined;
   if (region && (region.toUpperCase() === country || region.toLowerCase() === cName?.toLowerCase() || region === city)) {
     region = undefined;
   }

@@ -1,0 +1,44 @@
+{
+  "version": "1.0",
+  "name": "opportunities.posts.review-notices",
+  "description": "Every 2 minutes: address each held free job post to the moderators (POST_REVIEW_MODERATOR_CONTACT_IDS on matching), send the queued review notices through service-notification, and drop settled notices (sent after 30 days, failed after 180).",
+  "input": {},
+  "config": {},
+  "timeout": "5m",
+  "on_error": {
+    "action": "abort"
+  },
+  "steps": [
+    {
+      "id": "review_notices",
+      "type": "call",
+      "name": "Send queued post review notices",
+      "timeout": "4m",
+      "retry": {
+        "max_attempts": 2,
+        "backoff_strategy": "exponential",
+        "initial_backoff": "30s"
+      },
+      "call": {
+        "action": "http.request",
+        "input": {
+          "url": "http://opportunities-matching.${NAMESPACE}.svc/_admin/posts/review-notices/drain",
+          "method": "POST",
+          "auth": {"mode": "service"},
+          "headers": {
+            "Content-Type": "application/json"
+          },
+          "body": {}
+        },
+        "output_var": "review_notices_result"
+      }
+    }
+  ],
+  "schedules": [
+    {
+      "name": "opportunities.posts.review-notices.every-2m",
+      "cron_expr": "*/2 * * * *",
+      "timezone": "UTC"
+    }
+  ]
+}

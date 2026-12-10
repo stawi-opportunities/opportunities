@@ -41,6 +41,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
 	"github.com/stawi-opportunities/opportunities/pkg/optout"
 	"github.com/stawi-opportunities/opportunities/pkg/portfolio"
+	"github.com/stawi-opportunities/opportunities/pkg/postreview"
 	"github.com/stawi-opportunities/opportunities/pkg/repository"
 	"github.com/stawi-opportunities/opportunities/pkg/savedjobs"
 	"github.com/stawi-opportunities/opportunities/pkg/whatsappbot"
@@ -268,6 +269,7 @@ func applyGreenfield(ctx context.Context, g *gorm.DB, db *sql.DB) error {
 		&jobqueue.OpportunityDedupeKeyRecord{},
 		&jobqueue.OpportunitySourceRecord{},
 		&jobqueue.EmployerListingRecord{},
+		&postreview.NoticeRecord{},
 		&jobqueue.IngestEventRecord{},
 		&jobqueue.CatalogCommandRecord{},
 		&jobqueue.ClosedSourceParkRecord{},
@@ -290,6 +292,10 @@ func applyGreenfield(ctx context.Context, g *gorm.DB, db *sql.DB) error {
 	models = append(models, portfolio.Schema()...)
 	models = append(models, catalogfix.Schema()...)
 	if err := g.AutoMigrate(models...); err != nil {
+		return err
+	}
+	// The matching setup Job's held_at trigger (gorm cannot express it).
+	if err := jobqueue.EnsureHeldAt(g); err != nil {
 		return err
 	}
 

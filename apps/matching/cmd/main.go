@@ -73,6 +73,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
 	"github.com/stawi-opportunities/opportunities/pkg/outbound"
 	"github.com/stawi-opportunities/opportunities/pkg/placement"
+	"github.com/stawi-opportunities/opportunities/pkg/postreview"
 	"github.com/stawi-opportunities/opportunities/pkg/preferences"
 	"github.com/stawi-opportunities/opportunities/pkg/profilecontacts"
 	"github.com/stawi-opportunities/opportunities/pkg/queueurl"
@@ -87,9 +88,9 @@ import (
 
 // runCatalogFixture repairs catalog rows older ingest code left uncleaned
 // (entity and shouted titles, placeholder countries, board-default deadlines,
-// missing categories). It is an idempotent data fixture of the setup Job: a
-// failure is logged and does not hold back the release; the next setup Job
-// retries it.
+// missing categories, ad and tracking script text in descriptions). It is
+// an idempotent data fixture of the setup Job: a failure is logged and does
+// not hold back the release; the next setup Job retries it.
 func runCatalogFixture(ctx context.Context, dbFn func(context.Context, bool) *gorm.DB) {
 	fixCtx := migrate.SystemScope(ctx, "catalog data fixture")
 	rep, err := catalogfix.Run(fixCtx, dbFn(fixCtx, false))
@@ -100,8 +101,9 @@ func runCatalogFixture(ctx context.Context, dbFn func(context.Context, bool) *go
 	util.Log(ctx).WithField("titles", rep.Titles).WithField("locations", rep.Locations).
 		WithField("deadlines", rep.Deadlines).WithField("categories", rep.Categories).WithField("countries", rep.Countries).
 		WithField("title_employers", rep.TitleEmployers).
+		WithField("regions", rep.Regions).
 		WithField("procurement_notices", rep.ProcurementNotices).
-		WithField("mojibake", rep.Mojibake).
+		WithField("mojibake", rep.Mojibake).WithField("ad_scripts", rep.AdScripts).
 		Info("catalog data fixture complete")
 }
 
@@ -268,6 +270,32 @@ func main() {
 
 	if err := telemetry.Init(); err != nil {
 		log.WithError(err).Warn("candidates: telemetry init failed")
+	}
+	// Held-listing gauges, read from the catalog on each metric collection
+	// (an index-only read of the held listings, jobqueue.HeldQueueIndex).
+	if _, err := telemetry.RegisterHeldQueueGauges(func(ctx context.Context) ([]telemetry.HeldQueueReading, error) {
+		stats, err := jobqueue.HeldQueueStats(ctx, dbFn(ctx, true))
+		if err != nil {
+			return nil, err
+		}
+		out := make([]telemetry.HeldQueueReading, 0, len(stats))
+		for _, st := range stats {
+			out = append(out, telemetry.HeldQueueReading{Queue: st.Queue, Count: st.Count, Oldest: st.Oldest})
+		}
+		return out, nil
+	}, nil, jobqueue.HeldQueuePosts, jobqueue.HeldQueueCrawled); err != nil {
+		log.WithError(err).Warn("candidates: held queue gauges not registered")
+	}
+	// Review notice outbox gauges (pending, failed, oldest pending age),
+	// read the same way.
+	if _, err := telemetry.RegisterReviewNoticeGauges(func(ctx context.Context) (telemetry.ReviewNoticeReading, error) {
+		st, err := postreview.ReadStats(ctx, dbFn(ctx, true))
+		if err != nil {
+			return telemetry.ReviewNoticeReading{}, err
+		}
+		return telemetry.ReviewNoticeReading{Pending: st.Pending, Failed: st.Failed, OldestPending: st.OldestPending}, nil
+	}, nil); err != nil {
+		log.WithError(err).Warn("candidates: review notice gauges not registered")
 	}
 
 	// --- Archive (raw CV bytes ΓåÆ R2) ---
@@ -1459,6 +1487,19 @@ func main() {
 				return nudgeRematch(ctx, key)
 			},
 			ClearOldReasonText: feedbackStore.ClearOldReasonText,
+		})))
+	// Moderators are told of posts held for review: the notices the catalog
+	// worker queues are addressed to POST_REVIEW_MODERATOR_CONTACT_IDS and
+	// sent on each Trustage fire
+	// (definitions/trustage/posts-review-notices.json).
+	moderators := postreview.ContactIDs(cfg.PostReviewModeratorContactIDs)
+	if len(moderators) == 0 {
+		log.Warn("matching: POST_REVIEW_MODERATOR_CONTACT_IDS unset — held posts wait with no moderator told " +
+			"(their notices stay pending)")
+	}
+	mux.Handle("POST /_admin/posts/review-notices/drain",
+		httpmw.RequireAdmin(adminAuth, postreview.DrainHandler(&postreview.Sender{
+			DB: dbFn, Notify: notificationCli, SiteURL: cfg.PublicSiteURL, Moderators: moderators,
 		})))
 	mux.Handle("GET /_admin/matches/supply-gaps",
 		httpmw.RequireAdmin(adminAuth, adminv1.SupplyGapsHandler(adminv1.SupplyGapsDeps{

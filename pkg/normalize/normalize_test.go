@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
+	"github.com/stawi-opportunities/opportunities/pkg/publish"
 )
 
 func TestExternalToVariant_PreservesExplicitHowToApply(t *testing.T) {
@@ -355,5 +356,31 @@ func TestExternalToVariant_SplitsTitleAtEmployer(t *testing.T) {
 		if v.Title != "Farm Poultry Attendant" || v.Company != "Regal Bablo Farms" {
 			t.Fatalf("employer %q: got title %q company %q", employer, v.Title, v.Company)
 		}
+	}
+}
+
+// A description carrying a board's ad bootstrap is stored without it, while
+// the listing's identity (content hash, hash-derived external id, hard key)
+// stays what it was before the strip, so cleaning never forks a canonical.
+func TestExternalToVariant_StripsAdScriptsKeepingIdentity(t *testing.T) {
+	const ad = `(adsbygoogle = window.adsbygoogle || []).push({});`
+	ext := domain.ExternalOpportunity{
+		Title: "Cook", IssuingEntity: "Acme", LocationText: "Nairobi, Kenya",
+		Description: "<p>" + ad + "Cook needed in Nairobi.</p>",
+	}
+	scraped := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	v := ExternalToVariant(ext, "src", "KE", "board", "en", scraped)
+	if strings.Contains(v.Description, "adsbygoogle") {
+		t.Fatalf("stored description keeps the ad script: %q", v.Description)
+	}
+	if !strings.Contains(v.Description, "Cook needed in Nairobi.") {
+		t.Fatalf("stored description lost its text: %q", v.Description)
+	}
+	legacy := sanitizeDescription(publish.IdentityHTML(ext.Description))
+	if want := contentHash("", ext.Title, ext.IssuingEntity, ext.LocationText, legacy); v.ContentHash != want {
+		t.Fatalf("content hash changed by the strip: got %s want %s", v.ContentHash, want)
+	}
+	if v.ExternalID != v.ContentHash[:16] {
+		t.Fatalf("hash-derived external id: got %s", v.ExternalID)
 	}
 }

@@ -1,5 +1,6 @@
-{{/* A big, simple link tile. dict: href, title, sub */}}
-<li>
+{{/* A big, simple link tile. dict: href, title, sub, promo (a listing
+     kind: the tile shows only while that kind has live listings) */}}
+<li{{ with .promo }} data-kind-promo="{{ . }}"{{ end }}>
   <a href="{{ .href }}" class="group flex min-h-[72px] items-center justify-between gap-4 rounded-xl bg-surface-muted px-5 py-4 transition-colors hover:bg-brand-soft">
     <span>
       <span class="block text-lg font-semibold text-main group-hover:text-brand-ink">{{ .title }}</span>

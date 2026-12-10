@@ -160,6 +160,15 @@ func jobByIDHandler(jm JobsBackend) http.HandlerFunc {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		attrs := publicAttributes(j.Attributes)
+		// attributes.region shows what the column does (j.Region is the
+		// display form): never a bucket or a bare code.
+		if _, ok := attrs["region"]; ok {
+			if j.Region == "" {
+				delete(attrs, "region")
+			} else {
+				attrs["region"] = j.Region
+			}
+		}
 		// Ensure description is sanitized HTML for consistent client rendering
 		// (new rows stored as HTML; legacy markdown/plain converted at read).
 		// The public part only: never contacts or application instructions,
@@ -423,11 +432,18 @@ func jobStatsHandler(jm JobsBackend) http.HandlerFunc {
 			}
 			totalCompanies = n
 		}
+		// Live listings per kind: the site promotes a vertical (scholarships,
+		// tenders, funding, deals) only while it has some.
+		kinds := facets["kind"]
+		if kinds == nil {
+			kinds = map[string]int{}
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"total_jobs":      totalJobs,
 			"total_companies": totalCompanies,
 			"countries":       countries,
+			"kinds":           kinds,
 		})
 	}
 }
