@@ -156,7 +156,7 @@ func (c *CatalogExpiry) applyRetention(ctx context.Context) {
 	}
 	started := c.now()
 	res, err := c.retention.ApplyRetention(ctx, started, c.retentionMaxRows)
-	telemetry.RecordRetentionExpired(res.Expired)
+	telemetry.RecordAgeRetention(res.Expired, res.Revived)
 	log := util.Log(ctx).WithField("expired", res.Expired).WithField("revived", res.Revived).
 		WithField("capped", res.Capped).WithField("duration", time.Since(started).String())
 	if err != nil {

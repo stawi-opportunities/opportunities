@@ -70,6 +70,9 @@ func ExpireStaleListings(db *gorm.DB, p jobqueue.RetentionPolicy, now time.Time)
 					After:  map[string]any{"status": jobqueue.StatusExpired},
 					Reason: retentionReason(verdict, p),
 				})
+				// !ok: this backfill expired the row in an earlier run; a
+				// sighting has since revived it, and the worker's sweep (not
+				// this one-time backfill) expires it again if it ages out.
 				if err != nil || !ok {
 					return err
 				}

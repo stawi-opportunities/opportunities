@@ -172,7 +172,7 @@ func expireIfStale(tx *gorm.DB, p RetentionPolicy, id string, now time.Time) (bo
 		return false, nil
 	}
 	cond, args := p.ExpiredSQL("o", now.UTC())
-	res := tx.Exec(`UPDATE opportunities o SET status = ? WHERE o.canonical_id = ? AND o.status = ? AND `+cond,
+	res := tx.Exec(`UPDATE opportunities o SET status = ?, updated_at = now() WHERE o.canonical_id = ? AND o.status = ? AND `+cond,
 		append([]any{StatusExpired, id, StatusActive}, args...)...)
 	if res.Error != nil {
 		return false, fmt.Errorf("retention: expire listing: %w", res.Error)
@@ -197,6 +197,8 @@ const retentionBatch = 500
 // status current on every sighting; this pass catches listings that aged
 // past a limit with no sighting. At most maxRows rows change per pass
 // (0: no cap). Idempotent: a second pass at the same now changes nothing.
+// A disabled policy changes nothing, rather than reviving every expired
+// listing: a missing configuration must not undo the rule's work.
 func (s *Store) ApplyRetention(ctx context.Context, now time.Time, maxRows int) (RetentionResult, error) {
 	if s == nil || s.db == nil {
 		return RetentionResult{}, errors.New("jobqueue: database is not configured")
@@ -207,6 +209,9 @@ func (s *Store) ApplyRetention(ctx context.Context, now time.Time, maxRows int) 
 
 func applyRetention(db *gorm.DB, p RetentionPolicy, now time.Time, maxRows int) (RetentionResult, error) {
 	var res RetentionResult
+	if !p.Enabled() {
+		return res, nil
+	}
 	cond, args := p.ExpiredSQL("o", now)
 	step := func(from, to, where string) (int64, error) {
 		var total int64
@@ -220,12 +225,16 @@ func applyRetention(db *gorm.DB, p RetentionPolicy, now time.Time, maxRows int) 
 				}
 				limit = min(limit, left)
 			}
-			q := db.Exec(`UPDATE opportunities SET status = ?, updated_at = now()
-				WHERE status = ? AND canonical_id IN (
+			// The outer statement re-checks the rule on the row it updates:
+			// a sighting that re-confirmed the listing while this statement
+			// waited for its row lock wins (READ COMMITTED re-evaluates the
+			// outer WHERE on the new row version, not the subselect's).
+			q := db.Exec(`UPDATE opportunities o SET status = ?, updated_at = now()
+				WHERE o.status = ? AND `+where+` AND o.canonical_id IN (
 					SELECT o.canonical_id FROM opportunities o
 					WHERE o.status = ? AND `+where+`
 					ORDER BY o.canonical_id LIMIT ?)`,
-				append(append([]any{to, from, from}, args...), limit)...)
+				append(append(append(append([]any{to, from}, args...), from), args...), limit)...)
 			if q.Error != nil {
 				return total, q.Error
 			}
