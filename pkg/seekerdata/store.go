@@ -471,7 +471,9 @@ func (s *Store) AttachmentKeys(ctx context.Context, keys Keys) ([]string, error)
 	if len(all) == 0 {
 		return nil, nil
 	}
-	db := s.db(ctx, true)
+	// The primary: a file attached just before the delete must not be missed
+	// (Erase drops the rows on the primary).
+	db := s.db(ctx, false)
 	var out []string
 	apps := db.Model(&applications.ApplicationRecord{}).Select("application_id").Where("candidate_id IN ?", all)
 	if err := db.Model(&applications.AttachmentRecord{}).Where("application_id IN (?) AND r2_key <> ''", apps).

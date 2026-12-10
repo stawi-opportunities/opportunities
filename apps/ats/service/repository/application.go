@@ -230,7 +230,7 @@ func (r *applicationRepository) EraseCandidate(ctx context.Context, profileID st
 		for _, a := range apps {
 			placeholder := models.DeletedApplicantPrefix + a.ID
 			updates := map[string]any{
-				"profile_id": placeholder, "candidate_id": "", "cover_note": "", "consent_text": "", "consent_at": nil,
+				"profile_id": placeholder, "candidate_id": "", "cover_note": "", "consent_text": "", "consent_at": nil, "access_id": "",
 				"summary": "", "score": 0, "source_ref": "", "applicant_deleted_at": now,
 				"modified_at": now, "version": gorm.Expr("version + 1"),
 			}
@@ -263,9 +263,11 @@ func (r *applicationRepository) EraseCandidate(ctx context.Context, profileID st
 			if err := tx.Create(ev).Error; err != nil {
 				return fmt.Errorf("ats: record account deletion: %w", err)
 			}
+			// The candidate's own events (and this one: GenID stamps the
+			// caller's access id) carry no trace of their account.
 			if err := tx.Table(models.StageEvent{}.TableName()).
-				Where("application_id = ? AND actor_profile_id = ?", a.ID, profileID).
-				Update("actor_profile_id", placeholder).Error; err != nil {
+				Where("application_id = ? AND (actor_profile_id = ? OR id = ?)", a.ID, profileID, ev.ID).
+				Updates(map[string]any{"actor_profile_id": placeholder, "access_id": ""}).Error; err != nil {
 				return fmt.Errorf("ats: anonymise stage events: %w", err)
 			}
 			if err := tx.Table(models.HireOutcome{}.TableName()).

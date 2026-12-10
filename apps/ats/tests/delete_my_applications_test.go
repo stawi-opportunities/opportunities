@@ -75,6 +75,12 @@ func (s *WorkspaceSuite) TestDeleteMyApplications_AnonymisesAtEveryEmployer() {
 	// Alpha: another candidate's application.
 	theirs := apply(alpha, other, "Someone else")
 
+	var before int64
+	require.NoError(t, db.Model(&models.OutboxMessage{}).Where("payload_json LIKE ?", "%"+open.ID+"%").Count(&before).Error)
+	require.Positive(t, before, "the application's messages exist before the delete")
+	var otherBefore int64
+	require.NoError(t, db.Model(&models.OutboxMessage{}).Where("payload_json LIKE ?", "%"+theirs.ID+"%").Count(&otherBefore).Error)
+
 	res, err := srv.as(seeker, "").DeleteMyApplications(ctx, &atsv1.DeleteMyApplicationsRequest{})
 	require.NoError(t, err)
 	require.Equal(t, int32(2), res.GetApplications())
@@ -146,6 +152,12 @@ func (s *WorkspaceSuite) TestDeleteMyApplications_AnonymisesAtEveryEmployer() {
 	require.Zero(t, replies)
 	require.NoError(t, db.Unscoped().Model(&models.OutboxMessage{}).Where("payload_json LIKE ?", "%"+open.ID+"%").Count(&messages).Error)
 	require.Zero(t, messages)
+	var otherAfter int64
+	require.NoError(t, db.Model(&models.OutboxMessage{}).Where("payload_json LIKE ?", "%"+theirs.ID+"%").Count(&otherAfter).Error)
+	require.Equal(t, otherBefore, otherAfter, "another candidate's messages are kept")
+	var accessed int64
+	require.NoError(t, db.Model(&models.StageEvent{}).Where("application_id = ? AND access_id <> ''", open.ID).Count(&accessed).Error)
+	require.Zero(t, accessed)
 	var hire models.HireOutcome
 	require.NoError(t, db.Where("application_id = ?", hired.ID).First(&hire).Error)
 	require.Equal(t, models.DeletedApplicantPrefix+hired.ID, hire.ProfileID)
