@@ -277,7 +277,8 @@ func Message(row NoticeRecord, site string) (notify.Message, bool) {
 			template = notify.DefaultTemplatePostReviewRejected
 			reason := PublicReason(row.Reason)
 			vars["reason"] = reason
-			vars[notify.WAKeyReason] = notify.WAText(reason, notify.WAFallbackReason)
+			// The template adds its own full stop after {{2}}.
+			vars[notify.WAKeyReason] = notify.WAText(strings.TrimRight(strings.TrimSpace(reason), ".!"), notify.WAFallbackReason)
 		}
 		// No channel is named: the poster's own channel choice applies.
 		return notify.Message{

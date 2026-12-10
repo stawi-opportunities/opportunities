@@ -103,7 +103,7 @@ func TestMessage_PosterNoticeWhatsAppParams(t *testing.T) {
 		wantReason any
 	}{
 		{name: "rejected with a reason",
-			row:       postreview.NoticeRecord{ID: "a", Kind: postreview.KindRejected, ProfileID: "p", Title: "Cook\n(night)", Reason: "rejected: asks for a fee"},
+			row:       postreview.NoticeRecord{ID: "a", Kind: postreview.KindRejected, ProfileID: "p", Title: "Cook\n(night)", Reason: "rejected: asks for a fee."},
 			wantTitle: "Cook (night)", wantReason: "asks for a fee"},
 		{name: "rejected without a public reason",
 			row:       postreview.NoticeRecord{ID: "b", Kind: postreview.KindRejected, ProfileID: "p", Title: "Cook", Reason: "operator_removed"},
