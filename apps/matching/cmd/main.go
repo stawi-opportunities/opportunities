@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+
 	// Embed the IANA tz database: the chainguard/static runtime image ships no
 	// zoneinfo, and DIGEST_TIMEZONE would otherwise silently fall back to UTC.
 	_ "time/tzdata"
@@ -64,6 +65,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/extraction"
 	"github.com/stawi-opportunities/opportunities/pkg/freetier"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
+	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
 	"github.com/stawi-opportunities/opportunities/pkg/notify"
 	"github.com/stawi-opportunities/opportunities/pkg/oidcboot"
@@ -97,6 +99,24 @@ func runCatalogFixture(ctx context.Context, dbFn func(context.Context, bool) *go
 	util.Log(ctx).WithField("titles", rep.Titles).WithField("locations", rep.Locations).
 		WithField("deadlines", rep.Deadlines).WithField("categories", rep.Categories).WithField("countries", rep.Countries).
 		Info("catalog data fixture complete")
+}
+
+// runRetentionFixture expires, once and audited (catalog_repairs), the
+// live listings the age retention rule expires (LISTING_RETENTION_*): no
+// deadline, posted (else first seen) over the maximum age ago and not
+// re-confirmed by a crawl lately, or over the ceiling. The worker keeps the
+// rule current afterwards. Idempotent; a failure is logged and the next
+// setup Job retries it.
+func runRetentionFixture(ctx context.Context, dbFn func(context.Context, bool) *gorm.DB, p jobqueue.RetentionPolicy) {
+	fixCtx := migrate.SystemScope(ctx, "listing retention fixture")
+	n, err := catalogfix.ExpireStaleListings(dbFn(fixCtx, false).WithContext(fixCtx), p, time.Now())
+	if err != nil {
+		util.Log(ctx).WithError(err).WithField("expired", n).Error("listing retention fixture failed")
+		return
+	}
+	util.Log(ctx).WithField("expired", n).WithField("max_age", p.MaxAge.String()).
+		WithField("reconfirm_window", p.ReconfirmWindow.String()).WithField("ceiling", p.Ceiling.String()).
+		Info("listing retention fixture complete")
 }
 
 // runChatFixture removes what older job side-chat left in candidate data:
@@ -191,6 +211,7 @@ func main() {
 	})
 	svc.Setup().RegisterFunc(setup.NameBootstrap, func(sctx context.Context) error {
 		runCatalogFixture(sctx, dbFn)
+		runRetentionFixture(sctx, dbFn, cfg.Policy())
 		runChatFixture(sctx, dbFn)
 		// Ensure service-notification templates exist for this product.
 		// Requires NOTIFICATION_SERVICE_URI so TemplateSave can run against

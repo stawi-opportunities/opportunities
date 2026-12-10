@@ -42,7 +42,8 @@ type CompleteResult struct {
 	// it the fan-out.
 	EmbeddingCurrent bool
 	// Hidden is the listing's visibility after this merge: a smoke-test
-	// listing, a moderator's takedown, or no active lineage. A hidden
+	// listing, a moderator's takedown, no active lineage, or expired by the
+	// age retention rule (RetentionPolicy). A hidden
 	// listing is neither embedded nor fanned out to candidates; it is
 	// embedded on the first observation after it becomes visible again.
 	Hidden bool
