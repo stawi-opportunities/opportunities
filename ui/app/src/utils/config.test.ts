@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { adminPanelURL, parseCount, parseFlag, parseMethods } from './config';
+import { parseCount, parseFlag, parseMethods } from './config';
 
 describe('parseFlag (site-params booleans)', () => {
   it('accepts booleans and the strings HUGO_PARAMS_* produces', () => {
@@ -45,12 +45,5 @@ describe('parseMethods (site-params method keys)', () => {
     ['a number', 7, fallback],
   ])('%s', (_name, value, want) => {
     expect(parseMethods(value, fallback)).toEqual(want);
-  });
-});
-
-describe('adminPanelURL', () => {
-  it('is the absolute /admin/ URL on the site origin', () => {
-    expect(adminPanelURL('https://stawicv.com')).toBe('https://stawicv.com/admin/');
-    expect(adminPanelURL('http://127.0.0.1:8788')).toBe('http://127.0.0.1:8788/admin/');
   });
 });

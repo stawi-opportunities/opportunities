@@ -3,6 +3,9 @@
 // fragment for that path in sessionStorage and put it back after the callback.
 const KEY = 'stawi.login.returnHash';
 
+/** A dashboard section (#saved) or an admin panel section (#stawi-admin/payments). */
+const SECTION_HASH = /^#[\w-]+(?:\/[\w-]+)?$/;
+
 /** Remember `#hash` for the path of `returnTo` (no-op without a hash). */
 export function rememberReturnHash(returnTo: string): void {
   try {
@@ -27,7 +30,8 @@ export function withReturnHash(target: string): string {
     sessionStorage.removeItem(KEY);
     if (!raw || target.includes('#')) return target;
     const { path, hash } = JSON.parse(raw) as { path?: string; hash?: string };
-    if (path === target && typeof hash === 'string' && /^#[\w-]+$/.test(hash)) return target + hash;
+    if (path === target && typeof hash === 'string' && SECTION_HASH.test(hash))
+      return target + hash;
   } catch {
     /* ignore */
   }
@@ -44,7 +48,7 @@ export function returnToWithHash(returnTo: string): string {
     const raw = sessionStorage.getItem(KEY);
     if (!raw || returnTo.includes('#')) return returnTo;
     const { path, hash } = JSON.parse(raw) as { path?: string; hash?: string };
-    if (path === returnTo && typeof hash === 'string' && /^#[\w-]+$/.test(hash)) {
+    if (path === returnTo && typeof hash === 'string' && SECTION_HASH.test(hash)) {
       return returnTo + hash;
     }
   } catch {

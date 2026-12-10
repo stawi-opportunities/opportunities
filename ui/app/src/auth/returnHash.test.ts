@@ -17,6 +17,11 @@ describe('return hash across sign-in', () => {
     expect(withReturnHash('/dashboard/#matches')).toBe('/dashboard/#matches');
   });
 
+  it('keeps an admin panel section (#stawi-admin/<section>)', () => {
+    rememberReturnHash('/dashboard/#stawi-admin/payments');
+    expect(withReturnHash('/dashboard/')).toBe('/dashboard/#stawi-admin/payments');
+  });
+
   it('ignores odd fragments and clears on a plain return path', () => {
     rememberReturnHash('/dashboard/#a=b&c');
     expect(withReturnHash('/dashboard/')).toBe('/dashboard/');

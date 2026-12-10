@@ -2,6 +2,7 @@ import type { MountHandle } from '@stawi/admin';
 import { authRuntime } from '@/auth/runtime';
 import { getConfig } from '@/utils/config';
 import { profileWidgetTokens } from '@/theme/profile-widget';
+import { startLoginReturningTo } from '@/auth/startLogin';
 
 // The floating admin settings panel (@stawi/admin in panel mode): partition
 // details, members and roles, and the setup wizards services publish, over
@@ -52,14 +53,25 @@ export function setAdminPanelTheme(theme: 'light' | 'dark'): void {
 
 /**
  * Loads the panel when the URL carries its hash (a deep link, or the page a
- * sign-in returned to), for people allowed to use it. Once loaded, the
+ * sign-in returned to), for people allowed to use it; someone signed out is
+ * sent to sign in first and brought back to the link. Once loaded, the
  * widget follows the hash itself. Returns the cleanup.
  */
 export function watchAdminPanelHash(theme: () => 'light' | 'dark'): () => void {
+  let signInAsked = false;
   const check = async () => {
     if (panel || !ADMIN_HASH.test(window.location.hash)) return;
     const runtime = authRuntime();
-    if (runtime.getState() !== 'authenticated') return;
+    const state = runtime.getState();
+    if (state === 'unauthenticated' && !signInAsked) {
+      // Signed out on a panel link: sign in and come back to it (once per
+      // page, so a refused sign-in does not loop).
+      signInAsked = true;
+      const { pathname, search, hash } = window.location;
+      void startLoginReturningTo(() => runtime.ensureAuthenticated(), pathname + search + hash);
+      return;
+    }
+    if (state !== 'authenticated') return;
     const roles = await runtime.getRoles().catch(() => [] as string[]);
     if (!roles.some((r) => ADMIN_ROLES.includes(r))) return;
     loadPanel(theme()).catch((err: unknown) =>

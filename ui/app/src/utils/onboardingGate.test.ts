@@ -50,6 +50,8 @@ describe('exempt dashboard routes', () => {
   it.each([
     ['#settings', ''],
     ['#billing', ''],
+    ['#stawi-admin', ''],
+    ['#stawi-admin/payments', ''],
     ['', '?tab=subscription'],
     ['', '?billing=success'],
     ['', '?billing=pending&prompt_id=x'],
@@ -64,6 +66,7 @@ describe('exempt dashboard routes', () => {
     ['#matches', ''],
     ['#saved', ''],
     ['#cv', ''],
+    ['#stawi-administrator', ''],
     ['#matches', '?tab=subscription'],
   ])('%s%s is gated', (hash, search) => {
     expect(isOnboardingExemptDashboardRoute(hash, search)).toBe(false);

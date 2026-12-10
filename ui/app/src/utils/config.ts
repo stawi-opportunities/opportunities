@@ -120,16 +120,6 @@ export function parseCount(value: unknown, fallback: number): number {
   return Number.isInteger(n) && n >= 0 ? n : fallback;
 }
 
-/**
- * Absolute URL of the admin console (served by this site at /admin/). The
- * profile widget links to it for owners and admins; it accepts only an
- * absolute http(s) URL, so the site origin is used, which also keeps
- * staging and local builds on their own console.
- */
-export function adminPanelURL(origin: string): string {
-  return new URL('/admin/', origin).toString();
-}
-
 function stripEmpty<T extends object>(obj: T): Partial<T> {
   const out: Partial<T> = {};
   for (const [k, v] of Object.entries(obj) as [keyof T, unknown][]) {

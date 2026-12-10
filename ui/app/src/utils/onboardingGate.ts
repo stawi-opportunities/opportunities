@@ -48,12 +48,15 @@ export function onboardingRecentlyCompleted(now = Date.now()): boolean {
 
 /**
  * Dashboard routes an incomplete seeker may still open: Settings (account,
- * notifications, sign out, delete account) and the subscription tab, plus
+ * notifications, sign out, delete account), the admin settings panel
+ * (#stawi-admin) and the subscription tab, plus
  * checkout returns.
  */
 export function isOnboardingExemptDashboardRoute(hash: string, search: string): boolean {
   const h = hash.replace(/^#/, '').split('?')[0] ?? '';
   if (h === 'settings' || h === 'billing') return true;
+  // The admin settings panel (#stawi-admin[/<section>]) opens over any page.
+  if (h === 'stawi-admin' || h.startsWith('stawi-admin/')) return true;
   const params = new URLSearchParams(search);
   if (params.get('tab') === 'subscription' && (!h || h === 'settings')) return true;
   // Paying a pending checkout by card instead (hosted checkout hand-back).

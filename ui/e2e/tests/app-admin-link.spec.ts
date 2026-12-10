@@ -3,10 +3,11 @@ import { API } from '../support/mock';
 import { candidateState, signIn } from '../support/session';
 
 // The header's profile widget offers "Admin settings" to owners and admins
-// (token roles) and nothing of it to a seeker. The dashboard links people
-// who moderate posts to the /admin/ console ("Posts to review"). It opens the floating admin
+// (token roles) and nothing of it to a seeker. It opens the floating admin
 // panel (@stawi/admin in panel mode) over the page; a #stawi-admin link opens
-// it too. The /admin/ console is still served (admin.spec.ts).
+// it too. The /admin/ console is still served (admin.spec.ts): the dashboard
+// links owners, admins and moderators to its "Posts to review", and owners
+// and admins to the whole "Operator console".
 
 test.describe.configure({ timeout: 60_000 });
 test.use({ viewport: { width: 1280, height: 900 } });
@@ -120,12 +121,20 @@ test('an admin opens the admin settings panel from the profile menu', async ({ p
   await expect(page).toHaveURL(/\/dashboard\/$/);
 });
 
-for (const role of ['admin', 'moderator']) {
-  test(`a ${role} gets a Posts to review link to the /admin/ console`, async ({ page }) => {
+const CONSOLE_LINKS = [
+  { role: 'owner', who: 'an owner', console: true },
+  { role: 'admin', who: 'an admin', console: true },
+  { role: 'moderator', who: 'a moderator', console: false },
+];
+for (const { role, who, console } of CONSOLE_LINKS) {
+  test(`${who} gets Posts to review${console ? ' and the Operator console' : ' only'}`, async ({ page }) => {
     await signIn(page, candidateState({ roles: [role] }), '/dashboard/', '/dashboard/', routes);
-    const link = page.getByRole('link', { name: 'Posts to review' });
-    await expect(link).toBeVisible();
-    await expect(link).toHaveAttribute('href', '/admin/');
+    const review = page.getByRole('link', { name: 'Posts to review' });
+    await expect(review).toBeVisible();
+    await expect(review).toHaveAttribute('href', '/admin/jobs?review=posts');
+    const operator = page.getByRole('link', { name: 'Operator console' });
+    if (console) await expect(operator).toHaveAttribute('href', '/admin/');
+    else await expect(operator).toHaveCount(0);
   });
 }
 
@@ -153,6 +162,7 @@ test('a seeker gets no Admin settings and no panel', async ({ page }) => {
     await page.waitForTimeout(200);
   }
   await expect(page.getByRole('link', { name: 'Posts to review' })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Operator console' })).toHaveCount(0);
   await page.goto('/dashboard/#stawi-admin');
   await page.waitForTimeout(1000);
   await expect(panel(page)).toHaveCount(0);
