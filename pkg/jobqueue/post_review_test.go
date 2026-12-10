@@ -31,3 +31,25 @@ func TestHeldNoticeDue_OnlyWhenAListingBecomesHeld(t *testing.T) {
 		})
 	}
 }
+
+func TestPosterDecision_OnlyAModeratorsReleaseOrRejectionOfAHeldPost(t *testing.T) {
+	scam := HeldHiddenReason("asks for a fee")
+	cases := []struct {
+		name string
+		ch   VisibilityChange
+		want string
+	}{
+		{"held post released", VisibilityChange{Changed: true, PriorHidden: true, PriorReason: PostReviewHiddenReason}, "released"},
+		{"scam hold released", VisibilityChange{Changed: true, PriorHidden: true, PriorReason: scam}, "released"},
+		{"held post rejected", VisibilityChange{Changed: true, PriorHidden: true, PriorReason: PostReviewHiddenReason, Hidden: true, Reason: "rejected: fee"}, "rejected"},
+		{"concurrent or repeated request", VisibilityChange{Changed: false, PriorHidden: true, PriorReason: PostReviewHiddenReason}, ""},
+		{"live post taken down", VisibilityChange{Changed: true, Hidden: true, Reason: "operator_removed"}, ""},
+		{"removed post restored", VisibilityChange{Changed: true, PriorHidden: true, PriorReason: "operator_removed"}, ""},
+		{"hold reason rewritten to another hold", VisibilityChange{Changed: true, PriorHidden: true, PriorReason: PostReviewHiddenReason, Hidden: true, Reason: scam}, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, posterDecision(tc.ch))
+		})
+	}
+}

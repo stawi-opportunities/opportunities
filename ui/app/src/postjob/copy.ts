@@ -88,7 +88,8 @@ const EN = {
   'form.saving': 'Saving…',
   'form.cancel': 'Cancel',
   'form.fixErrors': 'Check the fields marked in red.',
-  'form.review': 'Every new job is checked by our team before it goes live. This is usually quick.',
+  'form.review':
+    'A moderator checks your first job, and some later ones, before they go live. If yours is checked, we will message you when it is live, or tell you why it was not approved.',
   'form.limits': 'You can post up to {day} jobs a day and keep {open} open at a time.',
 
   // What a post costs (prices come from the server)
@@ -150,7 +151,7 @@ const EN = {
   // Done
   'done.reviewTitle': 'Your job is in review',
   'done.reviewLead':
-    'We check new jobs to keep people safe. When it is live, people looking for this work can apply. Applicants will appear in Stawi CV Hire and we will let you know.',
+    'A moderator checks it before it goes live, to keep people safe. We will message you when it is live, or tell you why it was not approved. Once it is live, people looking for this work can apply, and applicants will appear in Stawi CV Hire.',
   'done.liveTitle': 'Your job is live',
   'done.liveLead':
     'People looking for this work can see it now and apply. Applicants will appear in Stawi CV Hire and we will let you know.',

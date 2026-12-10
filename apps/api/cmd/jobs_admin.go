@@ -395,16 +395,21 @@ func (a *jobsAdmin) handleDelete(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	res := a.db(r.Context(), false).WithContext(r.Context()).Exec(
-		`UPDATE opportunities SET hidden = true, hidden_reason = ?, updated_at = now() WHERE slug = ?`,
-		reason, slug,
-	)
-	if res.Error != nil {
-		writeError(w, http.StatusInternalServerError, "delete_failed", res.Error.Error())
-		return
-	}
-	if res.RowsAffected != 1 {
+	// The hide and, for a held free post (a moderator's "Reject"), the
+	// poster's notice commit together.
+	err := a.db(r.Context(), false).WithContext(r.Context()).Transaction(func(tx *gorm.DB) error {
+		ch, err := jobqueue.SetListingVisibilityDB(r.Context(), tx, slug, true, reason)
+		if err != nil {
+			return err
+		}
+		return jobqueue.NotifyPosterDB(r.Context(), tx, ch)
+	})
+	switch {
+	case errors.Is(err, jobqueue.ErrListingNotFound):
 		writeError(w, http.StatusNotFound, "not_found", "opportunity not found")
+		return
+	case err != nil:
+		writeError(w, http.StatusInternalServerError, "delete_failed", err.Error())
 		return
 	}
 	finish(map[string]any{"hidden": true, "reason": reason})
@@ -421,20 +426,18 @@ func (a *jobsAdmin) handleUnhide(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	// The release and, for an employer listing, its approval stamp (which
-	// also queues its embed) commit together.
-	var updated int
+	// The release, for an employer listing its approval stamp (which also
+	// queues its embed), and for a held free post the poster's notice
+	// commit together.
 	err := a.db(r.Context(), false).WithContext(r.Context()).Transaction(func(tx *gorm.DB) error {
-		var ids []string
-		if err := tx.Raw(`UPDATE opportunities SET hidden = false, hidden_reason = NULL, updated_at = now()
-			WHERE slug = ? RETURNING canonical_id`, slug).Scan(&ids).Error; err != nil {
+		ch, err := jobqueue.SetListingVisibilityDB(r.Context(), tx, slug, false, "")
+		if err != nil {
 			return err
 		}
-		updated = len(ids)
-		if updated != 1 {
-			return nil
+		if err := jobqueue.MarkEmployerListingApprovedDB(r.Context(), tx, ch.CanonicalID); err != nil {
+			return err
 		}
-		return jobqueue.MarkEmployerListingApprovedDB(r.Context(), tx, ids[0])
+		return jobqueue.NotifyPosterDB(r.Context(), tx, ch)
 	})
 	switch {
 	case isSmokeSourceVisible(err):
@@ -443,11 +446,11 @@ func (a *jobsAdmin) handleUnhide(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, jobqueue.ErrEmployerListingUnlisted):
 		writeError(w, http.StatusConflict, "employer_unlisted", "the employer has taken this listing down; it cannot be made visible")
 		return
+	case errors.Is(err, jobqueue.ErrListingNotFound):
+		writeError(w, http.StatusNotFound, "not_found", "opportunity not found")
+		return
 	case err != nil:
 		writeError(w, http.StatusInternalServerError, "unhide_failed", err.Error())
-		return
-	case updated != 1:
-		writeError(w, http.StatusNotFound, "not_found", "opportunity not found")
 		return
 	}
 	finish(map[string]any{"hidden": false})

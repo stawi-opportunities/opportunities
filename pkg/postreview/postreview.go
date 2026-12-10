@@ -1,15 +1,17 @@
 // Package postreview tells people about the review of free job posts: a
 // moderator when a post is held for review, so the queue at /admin/jobs
-// ("Posts to review") never waits unseen.
+// ("Posts to review") never waits unseen, and the poster when a moderator
+// releases or rejects it.
 //
 // Notices are rows of post_review_notices in the product database, written
 // in the same transaction as the change they report (the catalog worker
-// holding a post), so a notice exists exactly when its change committed. The
+// holding a post, the admin api releasing or rejecting it), so a notice
+// exists exactly when its change committed. The
 // matching service delivers them through service-notification
 // (DrainHandler, fired by the Trustage workflow posts-review-notices); the
 // row id is the notification id, so a retried send is a duplicate
 // service-notification drops. Moderators are addressed by profile-service
-// contact id only: this package never sends mail itself.
+// contact id, posters by profile id: this package never sends mail itself.
 package postreview
 
 import (
@@ -18,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -37,6 +40,10 @@ import (
 const (
 	// KindHeld tells a moderator a post waits for review.
 	KindHeld = "held"
+	// KindReleased tells the poster a moderator put their post up.
+	KindReleased = "released"
+	// KindRejected tells the poster a moderator rejected their post, and why.
+	KindRejected = "rejected"
 )
 
 // NoticeRecord is one queued notice (outbox row, delivered through
@@ -49,6 +56,8 @@ type NoticeRecord struct {
 	DedupeKey string `gorm:"type:text;not null;uniqueIndex"`
 	// ContactID is the moderator's profile-service contact (KindHeld).
 	ContactID string `gorm:"type:varchar(50);not null;default:''"`
+	// ProfileID is the poster's profile (KindReleased, KindRejected).
+	ProfileID string `gorm:"type:varchar(50);not null;default:''"`
 	Title     string `gorm:"type:text;not null;default:''"`
 	Slug      string `gorm:"type:text;not null;default:''"`
 	// Reason is the listing's hidden_reason when the notice was queued.
@@ -73,6 +82,8 @@ const (
 	retryCap      = 2 * time.Hour
 	settledKept   = 30 * 24 * time.Hour
 	heldReasonPfx = "held:"
+	// rejectedPfx starts the reason the admin "Reject" action stores.
+	rejectedPfx = "rejected:"
 )
 
 var outbox = leasedoutbox.Table{Name: NoticeRecord{}.TableName(), MaxAttempts: maxAttempts}
@@ -129,6 +140,60 @@ func EnqueueHeld(db *gorm.DB, h Held, moderators []string) error {
 	return nil
 }
 
+// Decision is a moderator's release or rejection of a held post.
+type Decision struct {
+	Kind      string // KindReleased or KindRejected
+	JobID     string
+	ProfileID string
+	Slug      string
+	Title     string
+	Reason    string
+}
+
+// EnqueueDecision queues the poster's notice of d (on db, the caller's
+// transaction). The caller queues it once per decision: only the request
+// whose conditional update moved the post out of its hold does.
+func EnqueueDecision(db *gorm.DB, d Decision) error {
+	if d.Kind != KindReleased && d.Kind != KindRejected {
+		return fmt.Errorf("postreview: unknown decision %q", d.Kind)
+	}
+	if strings.TrimSpace(d.ProfileID) == "" {
+		return nil
+	}
+	id := xid.New().String()
+	row := NoticeRecord{
+		ID: id, Kind: d.Kind, JobID: d.JobID, DedupeKey: d.Kind + "|" + d.JobID + "|" + id,
+		ProfileID: d.ProfileID, Title: d.Title, Slug: d.Slug, Reason: d.Reason, Status: leasedoutbox.Pending,
+	}
+	if err := db.Create(&row).Error; err != nil {
+		return fmt.Errorf("postreview: enqueue %s notice for %s: %w", d.Kind, d.JobID, err)
+	}
+	return nil
+}
+
+// PublicReason is the part of a moderator's hidden reason a poster is
+// shown: the text after "rejected:", nothing for an internal code
+// (operator_removed).
+func PublicReason(reason string) string {
+	reason = strings.TrimSpace(reason)
+	if rest, ok := strings.CutPrefix(reason, rejectedPfx); ok {
+		return strings.TrimSpace(rest)
+	}
+	if strings.HasPrefix(reason, "operator_") {
+		return ""
+	}
+	return reason
+}
+
+// JobURL is the public page of the listing with slug on site.
+func JobURL(site, slug string) string {
+	site = strings.TrimRight(site, "/")
+	if slug == "" {
+		return site + "/jobs/"
+	}
+	return site + "/jobs/" + url.PathEscape(slug) + "/"
+}
+
 // ReviewURL is the moderators' "Posts to review" queue on site.
 func ReviewURL(site string) string {
 	return strings.TrimRight(site, "/") + "/admin/jobs?review=posts"
@@ -153,6 +218,23 @@ func Message(row NoticeRecord, site string) (notify.Message, bool) {
 			},
 			Priority:    notificationv1.PRIORITY_HIGH,
 			PrioritySet: true,
+		}, true
+	case KindReleased, KindRejected:
+		if row.ProfileID == "" {
+			return notify.Message{}, false
+		}
+		vars := map[string]any{"job_title": row.Title}
+		template := notify.DefaultTemplatePostReviewReleased
+		if row.Kind == KindReleased {
+			vars["job_url"] = JobURL(site, row.Slug)
+		} else {
+			template = notify.DefaultTemplatePostReviewRejected
+			vars["reason"] = PublicReason(row.Reason)
+		}
+		// No channel is named: the poster's own channel choice applies.
+		return notify.Message{
+			ID: row.ID, Template: template, ProfileID: row.ProfileID, Variables: vars,
+			Priority: notificationv1.PRIORITY_HIGH, PrioritySet: true,
 		}, true
 	default:
 		return notify.Message{}, false

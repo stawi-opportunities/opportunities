@@ -57,3 +57,42 @@ func TestMessage_HeldNoticeWithoutContactIsNotSendable(t *testing.T) {
 	_, ok = postreview.Message(postreview.NoticeRecord{ID: "x", Kind: "unknown", ContactID: "c"}, "https://s.test")
 	require.False(t, ok)
 }
+
+func TestMessage_ReleasedNoticeTellsThePosterItIsLive(t *testing.T) {
+	row := postreview.NoticeRecord{ID: "r1", Kind: postreview.KindReleased, JobID: "job1", ProfileID: "poster-1",
+		Title: "Cook needed", Slug: "cook-needed-ab12"}
+	msg, ok := postreview.Message(row, "https://stawicv.test")
+	require.True(t, ok)
+	require.Equal(t, "r1", msg.ID)
+	require.Equal(t, notify.DefaultTemplatePostReviewReleased, msg.Template)
+	require.Equal(t, "poster-1", msg.ProfileID, "the poster is reached through their profile's contacts")
+	require.Empty(t, msg.ContactID)
+	require.Equal(t, "Cook needed", msg.Variables["job_title"])
+	require.Equal(t, "https://stawicv.test/jobs/cook-needed-ab12/", msg.Variables["job_url"])
+}
+
+func TestMessage_RejectedNoticeGivesThePosterTheReason(t *testing.T) {
+	cases := []struct{ stored, want string }{
+		{"rejected: asks applicants for a fee", "asks applicants for a fee"},
+		{"rejected:", ""},
+		{"operator_removed", ""},
+		{"duplicate post", "duplicate post"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.stored, func(t *testing.T) {
+			row := postreview.NoticeRecord{ID: "r2", Kind: postreview.KindRejected, ProfileID: "poster-2", Title: "Cook", Reason: tc.stored}
+			msg, ok := postreview.Message(row, "https://stawicv.test")
+			require.True(t, ok)
+			require.Equal(t, notify.DefaultTemplatePostReviewRejected, msg.Template)
+			require.Equal(t, "poster-2", msg.ProfileID)
+			require.Equal(t, tc.want, msg.Variables["reason"])
+		})
+	}
+}
+
+func TestMessage_PosterNoticeWithoutProfileIsNotSendable(t *testing.T) {
+	for _, kind := range []string{postreview.KindReleased, postreview.KindRejected} {
+		_, ok := postreview.Message(postreview.NoticeRecord{ID: "x", Kind: kind}, "https://s.test")
+		require.False(t, ok, kind)
+	}
+}

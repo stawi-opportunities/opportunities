@@ -156,3 +156,27 @@ func TestDrainHandler_UnconfiguredNotificationIsNotAFailure(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.JSONEq(t, `{"sent":0,"skipped":"notification not configured"}`, rec.Body.String())
 }
+
+func TestSender_DeliversPosterDecisionsByProfile(t *testing.T) {
+	capture, s, db := newSender(t)
+	require.NoError(t, postreview.EnqueueDecision(db, postreview.Decision{
+		Kind: postreview.KindReleased, JobID: "job-5", ProfileID: "poster-5", Slug: "cook-1", Title: "Cook",
+	}))
+	require.NoError(t, postreview.EnqueueDecision(db, postreview.Decision{
+		Kind: postreview.KindRejected, JobID: "job-6", ProfileID: "poster-6", Title: "Guard", Reason: "rejected: asks for a fee",
+	}))
+	require.NoError(t, postreview.EnqueueDecision(db, postreview.Decision{Kind: postreview.KindReleased, JobID: "job-7"}),
+		"a listing with no poster queues nothing")
+
+	n, err := s.Drain(context.Background(), 50)
+	require.NoError(t, err)
+	require.Equal(t, 2, n)
+	byProfile := map[string]*notificationv1.Notification{}
+	for _, m := range capture.take() {
+		byProfile[m.GetRecipient().GetProfileId()] = m
+	}
+	require.Equal(t, notify.DefaultTemplatePostReviewReleased, byProfile["poster-5"].GetTemplate())
+	require.Equal(t, "https://stawicv.test/jobs/cook-1/", byProfile["poster-5"].GetPayload().GetFields()["job_url"].GetStringValue())
+	require.Equal(t, notify.DefaultTemplatePostReviewRejected, byProfile["poster-6"].GetTemplate())
+	require.Equal(t, "asks for a fee", byProfile["poster-6"].GetPayload().GetFields()["reason"].GetStringValue())
+}
