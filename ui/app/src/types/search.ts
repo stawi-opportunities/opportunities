@@ -86,6 +86,8 @@ export interface StatsSummary {
   total_jobs: number;
   total_companies: number;
   countries: number;
+  /** Live listings per kind (job, scholarship, ...); an empty kind is absent. */
+  kinds?: Record<string, number>;
 }
 
 /** One category of GET /api/categories, across every listing type. */

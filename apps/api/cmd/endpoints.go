@@ -432,11 +432,18 @@ func jobStatsHandler(jm JobsBackend) http.HandlerFunc {
 			}
 			totalCompanies = n
 		}
+		// Live listings per kind: the site promotes a vertical (scholarships,
+		// tenders, funding, deals) only while it has some.
+		kinds := facets["kind"]
+		if kinds == nil {
+			kinds = map[string]int{}
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"total_jobs":      totalJobs,
 			"total_companies": totalCompanies,
 			"countries":       countries,
+			"kinds":           kinds,
 		})
 	}
 }

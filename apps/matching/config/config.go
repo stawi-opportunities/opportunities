@@ -267,6 +267,13 @@ type CandidatesConfig struct {
 	// consented talent (GET /_internal/talent*): the Stawi CV Hire ATS.
 	// The token must carry the internal role and this app's audience.
 	TalentServiceCallers string `env:"TALENT_SERVICE_CALLERS" envDefault:"service_ats"`
+	// PostReviewModeratorContactIDs are the profile-service contact ids of
+	// the moderators told when a post is held for review (comma-separated),
+	// read when the review notices are sent (pkg/postreview). They should
+	// be email contacts (a phone contact is sent an SMS, never WhatsApp).
+	// Empty tells no one: each hold waits, its notice pending, and the
+	// moderation_review_notices_oldest_pending_age_seconds gauge grows.
+	PostReviewModeratorContactIDs []string `env:"POST_REVIEW_MODERATOR_CONTACT_IDS" envSeparator:"," envDefault:""`
 
 	// Portfolio ("My work") photos live in PortfolioBucket — a dedicated
 	// private R2 bucket, never the CV archive — when it and the R2

@@ -440,7 +440,10 @@ export function categoryListings(slug, params) {
 }
 
 export function stats() {
-  return { total_jobs: JOBS.length, total_companies: 4, total_countries: 3 };
+  // kinds: live listings per type; the site promotes only the types listed.
+  const kinds = {};
+  for (const j of [...JOBS, ...OTHER_KINDS]) kinds[j.kind ?? 'job'] = (kinds[j.kind ?? 'job'] ?? 0) + 1;
+  return { total_jobs: JOBS.length, total_companies: 4, total_countries: 3, kinds };
 }
 
 export function latest() {

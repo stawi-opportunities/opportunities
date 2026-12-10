@@ -132,6 +132,18 @@ func (t Table) MarkFailed(db *gorm.DB, id, token string, retryAfter time.Duratio
 	return t.release(db, id, token, values)
 }
 
+// Defer returns a held row to pending, due after retryAfter, and gives back
+// the attempt its claim counted: the row was not tried (it waits for
+// something outside the delivery, e.g. configuration), so waiting never
+// uses up the attempt ceiling.
+func (t Table) Defer(db *gorm.DB, id, token string, retryAfter time.Duration) error {
+	return t.release(db, id, token, map[string]any{
+		"status":          Pending,
+		"attempts":        gorm.Expr("GREATEST(attempts - 1, 0)"),
+		"next_attempt_at": gorm.Expr("now() + make_interval(secs => ?)", seconds(retryAfter)),
+	})
+}
+
 // Backoff is the delay before the retry that follows attempts: about
 // base * 2^(attempts-1), capped at limit, with jitter so rows that failed
 // together (one peer outage) do not come due together. It waits at least

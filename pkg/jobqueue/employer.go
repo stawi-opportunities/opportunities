@@ -16,6 +16,7 @@ import (
 
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
+	"github.com/stawi-opportunities/opportunities/pkg/postreview"
 	"github.com/stawi-opportunities/opportunities/pkg/publish"
 )
 
@@ -102,6 +103,13 @@ func (s *Store) postTrustThreshold() int {
 		return DefaultPostTrustedAfterApprovals
 	}
 	return *s.postTrustedAfterApprovals
+}
+
+// heldNoticeDue: the listing has just become held (it was new, visible, or
+// hidden for another reason), so the moderators are told. A listing already
+// waiting for review is not announced again.
+func heldNoticeDue(cur *employerOpportunity, hidden bool, reason string) bool {
+	return hidden && isHeldReason(reason) && !cur.held()
 }
 
 // ErrInvalidEmployerListing means a message cannot be applied (bad ids).
@@ -222,6 +230,11 @@ func (s *Store) ApplyEmployerListing(ctx context.Context, l eventsv1.EmployerLis
 			}
 			if err := upsertEmployerListing(tx, l, cur, hidden, reason, deadline); err != nil {
 				return err
+			}
+			if heldNoticeDue(cur, hidden, reason) {
+				if err := enqueueHeldNotice(tx, l, cur, reason); err != nil {
+					return err
+				}
 			}
 			out.Visible = !hidden
 		} else if err := hideEmployerListing(tx, l); err != nil {
@@ -377,17 +390,34 @@ func employerAttributes(l eventsv1.EmployerListingV1) (attrs map[string]any, rep
 	return attrs, postAttributeKeys
 }
 
+// enqueueHeldNotice queues the notice that listing l (just upserted in tx)
+// has been held for review, keyed on the hold itself (its held_at), so a
+// redelivery of the hold, at any revision, queues nothing more.
+func enqueueHeldNotice(tx *gorm.DB, l eventsv1.EmployerListingV1, cur *employerOpportunity, reason string) error {
+	var row struct{ HeldAt *time.Time }
+	if err := tx.Raw(`SELECT held_at FROM opportunities WHERE canonical_id = ?`, l.JobID).Scan(&row).Error; err != nil {
+		return fmt.Errorf("read held_at: %w", err)
+	}
+	return postreview.EnqueueHeld(tx, postreview.Held{
+		JobID: l.JobID, HeldAt: row.HeldAt, Revision: l.Revision, Slug: employerSlug(l, cur), Title: l.Title, Reason: reason,
+	})
+}
+
+// employerSlug is the listing's slug: fixed when the listing is first
+// created (so a title edit does not move the public page).
+func employerSlug(l eventsv1.EmployerListingV1, cur *employerOpportunity) string {
+	if cur != nil {
+		return cur.Slug
+	}
+	return makeSlug("job", l.Title, l.EmployerName, l.JobID)
+}
+
 func upsertEmployerListing(tx *gorm.DB, l eventsv1.EmployerListingV1, cur *employerOpportunity, hidden bool, reason string,
 	deadline time.Time,
 ) error {
 	const kind = "job"
 	id := l.JobID
-	// The slug (and so the public URL) is fixed when the listing is first
-	// created; a title edit does not move the page.
-	slug := makeSlug(kind, l.Title, l.EmployerName, id)
-	if cur != nil {
-		slug = cur.Slug
-	}
+	slug := employerSlug(l, cur)
 	applyURL := strings.ReplaceAll(l.ApplyURLTemplate, "{slug}", slug)
 	posted := time.Now().UTC()
 	if t, err := time.Parse(time.RFC3339, l.PublishedAt); err == nil {
