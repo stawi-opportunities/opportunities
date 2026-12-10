@@ -39,7 +39,16 @@ const (
 	ActionEmploymentType = "opportunity.employment_type.normalise"
 	ActionRemote         = "opportunity.remote.clear"
 	ActionCountry        = "opportunity.country.fix"
+	// ActionCampaignDone marks a one-shot pass complete (resource
+	// "catalog_quality_campaign", the campaign ID).
+	ActionCampaignDone = "catalog_quality.campaign.complete"
 )
+
+// EmploymentTypeCampaign names the one-shot employment-type pass. Every
+// row is read once: ingest stores the key since #401, so once a run
+// completes with no failed row the pass is marked done (an audit row) and
+// later setup Jobs skip it. A new ID runs it again.
+const EmploymentTypeCampaign = "employment-type-keys-2026-12"
 
 // DefaultBatchSize bounds each read and each write transaction on the live
 // table.
@@ -294,8 +303,51 @@ type employmentRow struct {
 
 // fixEmploymentType stores the employment type, column and attribute, as
 // its key (domain.NormalizeEmploymentType), as ingest now does. Rows
-// already holding a known key are not read.
+// already holding a known key are not read, and the pass runs until one
+// run completes it (EmploymentTypeCampaign).
 func (b *Backfill) fixEmploymentType(ctx context.Context, failed *int) (int, error) {
+	done, err := b.campaignDone(ctx, EmploymentTypeCampaign)
+	if err != nil || done {
+		return 0, err
+	}
+	before := *failed
+	n, err := b.scanEmploymentType(ctx, failed)
+	if err != nil || *failed > before {
+		return n, err
+	}
+	return n, b.markCampaignDone(ctx, EmploymentTypeCampaign, n)
+}
+
+// campaignDone reports whether a one-shot pass has completed.
+func (b *Backfill) campaignDone(ctx context.Context, id string) (bool, error) {
+	var n int64
+	err := b.DB.WithContext(ctx).Model(&adminaudit.Entry{}).
+		Where("actor_id = ? AND action = ? AND resource_type = ? AND resource_id = ?",
+			Actor, ActionCampaignDone, "catalog_quality_campaign", id).
+		Count(&n).Error
+	if err != nil {
+		return false, fmt.Errorf("campaign %s: %w", id, err)
+	}
+	return n > 0, nil
+}
+
+// markCampaignDone records that a one-shot pass completed with no failed row.
+func (b *Backfill) markCampaignDone(ctx context.Context, id string, changed int) error {
+	entry, err := adminaudit.NewEntry(adminaudit.Change{
+		ActorID: Actor, Action: ActionCampaignDone, ResourceType: "catalog_quality_campaign", ResourceID: id,
+		After:  map[string]any{"changed": changed},
+		Reason: "one-shot pass completed with no failed row; later runs skip it",
+	})
+	if err != nil {
+		return err
+	}
+	if err := adminaudit.RecordTx(b.DB.WithContext(ctx), entry); err != nil {
+		return fmt.Errorf("campaign %s: mark done: %w", id, err)
+	}
+	return nil
+}
+
+func (b *Backfill) scanEmploymentType(ctx context.Context, failed *int) (int, error) {
 	keys := domain.EmploymentTypeKeys()
 	return scan(ctx, b, failed, `SELECT canonical_id, employment_type, attributes->>'employment_type' AS attr_employment
 		FROM opportunities

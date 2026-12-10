@@ -96,7 +96,8 @@ func load(t *testing.T, db *gorm.DB, id string) (storedRow, map[string]any) {
 func auditRows(t *testing.T, db *gorm.DB) []adminaudit.Entry {
 	t.Helper()
 	var out []adminaudit.Entry
-	require.NoError(t, db.Where("actor_id = ?", catalogquality.Actor).Order("resource_id, action").Find(&out).Error)
+	require.NoError(t, db.Where("actor_id = ? AND resource_type = ?", catalogquality.Actor, "opportunity").
+		Order("resource_id, action").Find(&out).Error)
 	return out
 }
 
@@ -249,11 +250,33 @@ func TestRun_FixesBadRowsAuditsAndIsANoOpOnRerun(t *testing.T) {
 	require.Error(t, db.Exec(`UPDATE admin_audit_log SET reason = 'x' WHERE actor_id = ?`, catalogquality.Actor).Error)
 	require.Error(t, db.Exec(`DELETE FROM admin_audit_log WHERE actor_id = ?`, catalogquality.Actor).Error)
 
+	// The employment-type pass completed with no failed row: it is marked
+	// done once.
+	require.Equal(t, 1, campaignMarks(t, db))
+
 	// A second run (the next setup Job) changes nothing and audits nothing.
 	rep, err = fix.Run(ctx)
 	require.NoError(t, err)
 	require.Equal(t, catalogquality.Report{}, rep)
 	require.Len(t, auditRows(t, db), 13)
+	require.Equal(t, 1, campaignMarks(t, db))
+
+	// The employment-type pass is one-shot: a later row in a board's
+	// spelling (none arrive since ingest stores the key) is not read again.
+	seed(t, db, []seedRow{{id: "emp-late", title: "Clerk", country: "KE", employment: "Full-Time", posted: past, firstSeen: firstSeen}})
+	rep, err = fix.Run(ctx)
+	require.NoError(t, err)
+	require.Zero(t, rep.EmploymentType)
+	r, _ = load(t, db, "emp-late")
+	require.Equal(t, "Full-Time", *r.EmploymentType)
+}
+
+func campaignMarks(t *testing.T, db *gorm.DB) int {
+	t.Helper()
+	var n int64
+	require.NoError(t, db.Model(&adminaudit.Entry{}).Where("actor_id = ? AND action = ? AND resource_id = ?",
+		catalogquality.Actor, catalogquality.ActionCampaignDone, catalogquality.EmploymentTypeCampaign).Count(&n).Error)
+	return int(n)
 }
 
 // A row changed by ingest between the read and the write is not
@@ -299,4 +322,15 @@ func TestRun_FailingRowDoesNotStopTheRest(t *testing.T) {
 	r, _ = load(t, db, "emp-bad")
 	require.Equal(t, "Full-Time", *r.EmploymentType)
 	require.Len(t, auditRows(t, db), 2)
+	require.Zero(t, campaignMarks(t, db), "a pass with a failed row is not done")
+
+	// Once the row can be written, the next run repairs it and completes
+	// the pass.
+	require.NoError(t, db.Exec(`DROP TRIGGER fail_emp_bad ON opportunities`).Error)
+	rep, err = fix.Run(ctx)
+	require.NoError(t, err)
+	require.Equal(t, catalogquality.Report{EmploymentType: 1}, rep)
+	r, _ = load(t, db, "emp-bad")
+	require.Equal(t, "full_time", *r.EmploymentType)
+	require.Equal(t, 1, campaignMarks(t, db))
 }

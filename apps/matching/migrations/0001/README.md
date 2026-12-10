@@ -16,8 +16,8 @@ append-only guard on `admin_audit_log`.
 
 `admin_audit_log` here holds the audit rows of the setup Job's catalog
 repairs (`pkg/catalogquality`, actor `system:catalog-quality-backfill`),
-written in the same transaction as the rows they change. The admin
-console's audit viewer reads the crawl database's `admin_audit_log`, so
-these rows are read here:
-`SELECT * FROM admin_audit_log WHERE actor_id = 'system:catalog-quality-backfill'`.
-No API role is granted on the product database. `tests/schema` pins the resulting schema.
+written in the same transaction as the rows they change, and the marker of
+each completed one-shot pass (action `catalog_quality.campaign.complete`).
+It is append-only like the crawl database's (the trigger above). The admin
+console's audit page (`GET /admin/audit`) lists this log together with the
+crawl database's, newest first. `tests/schema` pins the resulting schema.
