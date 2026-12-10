@@ -43,4 +43,16 @@ describe('home countries strip', () => {
     expect(names(html)).toEqual(['ke', 'ng', 'za', 'ug', 'gh']);
     expect(html.match(/Explore/g)).toHaveLength(5);
   });
+
+  it('sums code and name spellings; a hub with no jobs says Explore with no bar', () => {
+    const html = render([
+      { key: 'KE', count: 100 },
+      { key: 'ke', count: 5 },
+      { key: 'Kenya', count: 10 },
+      { key: 'NG', count: 50 },
+    ]);
+    expect(html).toContain('>115<');
+    expect(html.match(/Explore/g)).toHaveLength(3);
+    expect(html.match(/width:0%/g)).toHaveLength(3);
+  });
 });

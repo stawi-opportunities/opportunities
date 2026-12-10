@@ -16,12 +16,18 @@ export const HOME_COUNTRIES = [
   { code: 'GH', name: 'Ghana', width: '42%' },
 ] as const;
 
-/** Live count per country code (upper case), summing case variants. */
+/**
+ * Live count per hub code, summing the spellings a facet may carry: the
+ * code in any case, or the country's name ("Kenya").
+ */
 export function countryCounts(facet: { key: string; count: number }[] | undefined) {
   const out = new Map<string, number>();
   for (const f of facet ?? []) {
-    const code = f.key.trim().toUpperCase();
-    out.set(code, (out.get(code) ?? 0) + f.count);
+    const key = f.key.trim();
+    const hub = HOME_COUNTRIES.find(
+      (c) => c.code === key.toUpperCase() || c.name.toLowerCase() === key.toLowerCase()
+    );
+    if (hub) out.set(hub.code, (out.get(hub.code) ?? 0) + f.count);
   }
   return out;
 }
@@ -63,7 +69,9 @@ export default function HomeCountries() {
               <span className="h-3 rounded-full bg-white/10" aria-hidden="true">
                 <span
                   className="block h-full rounded-full bg-mint"
-                  style={{ width: live ? `${Math.max(4, (n / max) * 100)}%` : c.width }}
+                  style={{
+                    width: live ? (n > 0 ? `${Math.max(4, (n / max) * 100)}%` : '0%') : c.width,
+                  }}
                 />
               </span>
               {live && n > 0 ? (
