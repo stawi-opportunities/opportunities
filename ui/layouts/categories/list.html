@@ -12,12 +12,16 @@
     {{ end }}
   </ul>
 
-  <h2 class="mt-14 text-2xl">More than jobs</h2>
-  <ul class="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-    {{ range hugo.Data.kinds.kinds }}{{ if ne .kind "job" }}
-      {{ partial "tile-link.html" (dict "href" (printf "/%s/" .path) "title" .label "sub" .intro) }}
-    {{ end }}{{ end }}
-  </ul>
+  {{/* Listing types besides jobs, each only while it has live listings
+       (ui/app/src/liveKinds.ts). */}}
+  <div data-kind-promo="any">
+    <h2 class="mt-14 text-2xl">More than jobs</h2>
+    <ul class="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      {{ range hugo.Data.kinds.kinds }}{{ if ne .kind "job" }}
+        {{ partial "tile-link.html" (dict "href" (printf "/%s/" .path) "title" .label "sub" .intro "promo" .kind) }}
+      {{ end }}{{ end }}
+    </ul>
+  </div>
   {{/* Live categories with counts for every listing type (GET /api/categories). */}}
   {{ $slugs := slice }}{{ range where site.RegularPages "Section" "categories" }}{{ $slugs = $slugs | append (.Params.slug | default .File.ContentBaseName) }}{{ end }}
   <div id="mount-category-directory" data-pages="{{ delimit $slugs "," }}"></div>

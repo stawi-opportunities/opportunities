@@ -116,11 +116,13 @@
   </div>
 </section>
 
-<section class="container-page py-14 sm:py-20" aria-labelledby="more-h">
+{{/* Shown only while some listing type besides jobs has live listings
+     (ui/app/src/liveKinds.ts). */}}
+<section class="container-page py-14 sm:py-20" aria-labelledby="more-h" data-kind-promo="any">
   <h2 id="more-h" class="text-4xl"><span class="tone-light">More than</span> jobs.</h2>
   <ul class="mt-8 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
     {{ range hugo.Data.kinds.kinds }}{{ if ne .kind "job" }}
-      {{ partial "tile-link.html" (dict "href" (printf "/%s/" .path) "title" .label "sub" .intro) }}
+      {{ partial "tile-link.html" (dict "href" (printf "/%s/" .path) "title" .label "sub" .intro "promo" .kind) }}
     {{ end }}{{ end }}
   </ul>
 </section>

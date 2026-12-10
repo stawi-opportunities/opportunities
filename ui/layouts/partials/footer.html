@@ -16,10 +16,10 @@
         <ul class="mt-4 grid gap-2.5 text-sm">
           <li><a class="footer-link" href="/jobs/">All jobs</a></li>
           <li><a class="footer-link" href="/categories/">Categories</a></li>
-          <li><a class="footer-link" href="/scholarships/">Scholarships</a></li>
-          <li><a class="footer-link" href="/tenders/">Tenders</a></li>
-          <li><a class="footer-link" href="/funding/">Funding</a></li>
-          <li><a class="footer-link" href="/deals/">Deals</a></li>
+          {{- /* Each listing type only while it has live listings (ui/app/src/liveKinds.ts). */}}
+          {{- range hugo.Data.kinds.kinds }}{{ if ne .kind "job" }}
+          <li data-kind-promo="{{ .kind }}"><a class="footer-link" href="/{{ .path }}/">{{ .label }}</a></li>
+          {{- end }}{{ end }}
           <li><a class="footer-link" href="/search/">Search</a></li>
           <li><a class="footer-link" href="/l/">Jobs by country</a></li>
         </ul>
