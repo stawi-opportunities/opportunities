@@ -220,6 +220,12 @@ export interface NotificationPrefs {
   sms?: boolean;
   /** Read-only: the seeker has set the phone channels in Settings. */
   channels_chosen?: boolean;
+  /**
+   * Read-only: false while the channel cannot deliver yet (shown as coming
+   * soon; messages go to email). Absent means available.
+   */
+  whatsapp_available?: boolean;
+  sms_available?: boolean;
 }
 
 /**

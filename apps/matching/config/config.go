@@ -303,7 +303,14 @@ type CandidatesConfig struct {
 	// as on WhatsApp. Leave it empty until Meta approves stawi_free_match
 	// (docs/ops/whatsapp-owner-checklist.md 8.5): empty keeps the approved
 	// stawi_job_matches.
-	WhatsAppTemplateFreeTeaser      string `env:"WHATSAPP_TEMPLATE_FREE_TEASER" envDefault:""`
+	WhatsAppTemplateFreeTeaser string `env:"WHATSAPP_TEMPLATE_FREE_TEASER" envDefault:""`
+	// NotifyWhatsAppLive / NotifySMSLive say whether service-notification can
+	// deliver on WhatsApp (a live tx route) and SMS (a provider). A channel
+	// that is not live is never chosen: alerts go to the seeker's email, and
+	// Settings shows the toggle as coming soon. Set NOTIFY_WHATSAPP_LIVE from
+	// the same switch that turns the WhatsApp routes on.
+	NotifyWhatsAppLive              bool   `env:"NOTIFY_WHATSAPP_LIVE" envDefault:"false"`
+	NotifySMSLive                   bool   `env:"NOTIFY_SMS_LIVE" envDefault:"false"`
 	MessageTemplateWeeklyJobsDigest string `env:"MESSAGE_TEMPLATE_WEEKLY_JOBS_DIGEST" envDefault:"template.opportunities.weekly_jobs.digest"`
 	MessageTemplateCVStaleNudge     string `env:"MESSAGE_TEMPLATE_CV_STALE_NUDGE" envDefault:"template.opportunities.cv.stale_nudge"`
 	// MessageTemplateATSReport is the paid $2 CV ATS report email (HTML attachment).

@@ -556,6 +556,8 @@ export interface Strings {
   'settings.phoneNotChosen': string;
   'settings.phoneEmailOnly': string;
   'settings.comingSoon': string;
+  'settings.phoneComingSoon': string;
+  'settings.channelComingSoonHint': string;
   'settings.security': string;
   'settings.changePassword': string;
   'settings.currentPassword': string;
@@ -1237,6 +1239,9 @@ const en: Strings = {
   'settings.phoneEmailOnly':
     'Both are off, so we will reach you only by email. If you have no email on your account, we will not send you job messages.',
   'settings.comingSoon': 'Coming soon',
+  'settings.phoneComingSoon':
+    'Messages on your phone are coming soon. Until then we send your job alerts and updates to your email.',
+  'settings.channelComingSoonHint': 'Coming soon. We send these to your email for now.',
   'settings.security': 'Security',
   'settings.changePassword': 'Change password',
   'settings.currentPassword': 'Current password',

@@ -152,3 +152,56 @@ describe('SettingsNotifications — messages on your phone', () => {
     expect(screen.getByRole('switch', { name: 'SMS (text message)' })).toBeDisabled();
   });
 });
+
+describe('SettingsNotifications — phone channels not live yet', () => {
+  it('shows both phone channels as coming soon, off and locked, with email as the route', async () => {
+    vi.mocked(api.fetchNotificationPrefs).mockResolvedValue(
+      prefs({ whatsapp: true, sms: true, whatsapp_available: false, sms_available: false })
+    );
+    renderSettings();
+
+    expect(await screen.findByText(/Messages on your phone are coming soon/)).toBeInTheDocument();
+    const wa = screen.getByRole('switch', { name: 'WhatsApp' });
+    const sms = screen.getByRole('switch', { name: 'SMS (text message)' });
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Save preferences' })).toBeEnabled()
+    );
+    expect(wa).toHaveAttribute('aria-checked', 'false');
+    expect(sms).toHaveAttribute('aria-checked', 'false');
+    expect(wa).toBeDisabled();
+    expect(sms).toBeDisabled();
+    expect(wa).toHaveAccessibleDescription(/send these to your email/);
+    expect(screen.queryByText(/You have not chosen yet/)).not.toBeInTheDocument();
+  });
+
+  it('saves the email settings without recording a phone choice', async () => {
+    vi.mocked(api.fetchNotificationPrefs).mockResolvedValue(
+      prefs({ whatsapp_available: false, sms_available: false })
+    );
+    renderSettings();
+
+    const save = await screen.findByRole('button', { name: 'Save preferences' });
+    await waitFor(() => expect(save).toBeEnabled());
+    fireEvent.click(save);
+
+    await waitFor(() => expect(api.updateNotificationPrefs).toHaveBeenCalled());
+    const sent = vi.mocked(api.updateNotificationPrefs).mock.calls[0]![0];
+    expect(sent).not.toHaveProperty('whatsapp');
+    expect(sent).not.toHaveProperty('sms');
+  });
+
+  it('offers only the live channel when one is live', async () => {
+    vi.mocked(api.fetchNotificationPrefs).mockResolvedValue(
+      prefs({ whatsapp: true, sms: true, whatsapp_available: true, sms_available: false })
+    );
+    renderSettings();
+
+    const wa = await screen.findByRole('switch', { name: 'WhatsApp' });
+    await waitFor(() => expect(wa).toBeEnabled());
+    expect(wa).toHaveAttribute('aria-checked', 'true');
+    const sms = screen.getByRole('switch', { name: 'SMS (text message)' });
+    expect(sms).toBeDisabled();
+    expect(sms).toHaveAttribute('aria-checked', 'false');
+    expect(screen.queryByText(/Messages on your phone are coming soon/)).not.toBeInTheDocument();
+  });
+});

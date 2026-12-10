@@ -35,6 +35,12 @@ export function SettingsNotifications({ t }: { t: (k: StringKey, fallback?: stri
     staleTime: 60_000,
   });
 
+  // A channel the platform cannot deliver on yet is shown as coming soon:
+  // its messages go to email meanwhile.
+  const whatsappLive = prefsQuery.data?.whatsapp_available !== false;
+  const smsLive = prefsQuery.data?.sms_available !== false;
+  const anyPhoneLive = whatsappLive || smsLive;
+
   useEffect(() => {
     if (!prefsQuery.data || loaded) return;
     const d = prefsQuery.data;
@@ -140,26 +146,38 @@ export function SettingsNotifications({ t }: { t: (k: StringKey, fallback?: stri
           <legend className="px-1 text-sm font-semibold text-main">
             {t('settings.phoneMessages')}
           </legend>
-          <p className="text-xs text-secondary">{t('settings.phoneMessagesHint')}</p>
+          {anyPhoneLive ? (
+            <p className="text-xs text-secondary">{t('settings.phoneMessagesHint')}</p>
+          ) : (
+            <p
+              role="status"
+              className="rounded-md border border-muted bg-surface-muted px-3 py-2 text-xs text-main"
+            >
+              <span className="mr-2 inline-block rounded-full bg-brand/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-brand-ink">
+                {t('settings.comingSoon')}
+              </span>
+              {t('settings.phoneComingSoon')}
+            </p>
+          )}
           <SwitchRow
             label={t('settings.whatsapp')}
-            hint={t('settings.whatsappHint')}
-            checked={whatsapp}
+            hint={whatsappLive ? t('settings.whatsappHint') : t('settings.channelComingSoonHint')}
+            checked={whatsappLive && whatsapp}
             onChange={chooseWhatsapp}
-            disabled={!loaded}
+            disabled={!loaded || !whatsappLive}
           />
           <SwitchRow
             label={t('settings.sms')}
-            hint={t('settings.smsHint')}
-            checked={sms}
+            hint={smsLive ? t('settings.smsHint') : t('settings.channelComingSoonHint')}
+            checked={smsLive && sms}
             onChange={chooseSms}
-            disabled={!loaded}
+            disabled={!loaded || !smsLive}
           />
-          {!channelsChosen && (
+          {anyPhoneLive && !channelsChosen && (
             <p className="text-xs text-secondary">{t('settings.phoneNotChosen')}</p>
           )}
           <div role="status">
-            {channelsChosen && !whatsapp && !sms && (
+            {anyPhoneLive && channelsChosen && !whatsapp && !sms && (
               <p className="rounded-md bg-surface-muted px-3 py-2 text-xs text-main">
                 {t('settings.phoneEmailOnly')}
               </p>
