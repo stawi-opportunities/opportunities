@@ -52,11 +52,22 @@ export function onboardingRecentlyCompleted(now = Date.now()): boolean {
  * (#stawi-admin) and the subscription tab, plus
  * checkout returns.
  */
-export function isOnboardingExemptDashboardRoute(hash: string, search: string): boolean {
+/** Token roles that may open the admin settings panel. */
+const ADMIN_PANEL_ROLES = ['owner', 'admin', 'internal'];
+
+export function isOnboardingExemptDashboardRoute(
+  hash: string,
+  search: string,
+  /** The session's token roles, when known; the admin panel is exempt only for its roles. */
+  roles?: readonly string[]
+): boolean {
   const h = hash.replace(/^#/, '').split('?')[0] ?? '';
   if (h === 'settings' || h === 'billing') return true;
-  // The admin settings panel (#stawi-admin[/<section>]) opens over any page.
-  if (h === 'stawi-admin' || h.startsWith('stawi-admin/')) return true;
+  // The admin settings panel (#stawi-admin[/<section>]) opens over any page,
+  // for those allowed to use it. Without roles to go on, it stays open.
+  if (h === 'stawi-admin' || h.startsWith('stawi-admin/')) {
+    return !roles || roles.some((r) => ADMIN_PANEL_ROLES.includes(r));
+  }
   const params = new URLSearchParams(search);
   if (params.get('tab') === 'subscription' && (!h || h === 'settings')) return true;
   // Paying a pending checkout by card instead (hosted checkout hand-back).

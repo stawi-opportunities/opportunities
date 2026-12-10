@@ -13,8 +13,8 @@
     "postinstall": "node ../scripts/prune-stray-go.cjs"
   },
   "dependencies": {
-    "@stawi/admin": "https://github.com/stawi-dev/widgets.js/releases/download/v1.9.1/stawi-admin-1.9.1.tgz",
-    "@stawi/auth-runtime": "1.9.1",
+    "@stawi/admin": "https://github.com/stawi-dev/widgets.js/releases/download/v1.10.0/stawi-admin-1.10.0.tgz",
+    "@stawi/auth-runtime": "1.10.0",
     "@tanstack/react-query": "^5.60.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",

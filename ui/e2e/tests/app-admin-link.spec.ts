@@ -1,5 +1,5 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
-import { API } from '../support/mock';
+import { API, ISSUER, mockBackends } from '../support/mock';
 import { candidateState, signIn } from '../support/session';
 
 // The header's profile widget offers "Admin settings" to owners and admins
@@ -166,6 +166,31 @@ test('a seeker gets no Admin settings and no panel', async ({ page }) => {
   await page.goto('/dashboard/#stawi-admin');
   await page.waitForTimeout(1000);
   await expect(panel(page)).toHaveCount(0);
+});
+
+test.describe('signed-out panel link', () => {
+  test.describe.configure({ mode: 'serial' });
+  test('starts sign-in exactly once, back to the dashboard panel; Back from sign-in does not loop', async ({ page }) => {
+    await mockBackends(page);
+    const auths: URL[] = [];
+    page.on('request', (r) => {
+      const u = new URL(r.url());
+      if (u.origin === ISSUER && u.pathname === '/oauth2/auth') auths.push(u);
+    });
+    await page.goto('/jobs/?q=nurse#stawi-admin');
+    await page.waitForURL((u) => u.origin === ISSUER, { timeout: 20_000 });
+    expect(auths).toHaveLength(1);
+
+    // Back from the sign-in page reloads the page (its URL was swapped to the
+    // return target as sign-in started): no second sign-in.
+    await page.goBack({ waitUntil: 'load' });
+    await expect(page).toHaveURL(/^http:\/\/(127\.0\.0\.1|localhost)[^#]*#stawi-admin$/);
+    await page.waitForTimeout(1500);
+    expect(auths).toHaveLength(1);
+    // Sign-in will come back to the dashboard with the panel's hash.
+    const back = await page.evaluate(() => sessionStorage.getItem('stawi.login.returnHash'));
+    expect(JSON.parse(back ?? '{}')).toEqual({ path: '/dashboard/', hash: '#stawi-admin' });
+  });
 });
 
 // Review screenshots: ADMIN_PANEL_SHOTS=<dir> npx playwright test app-admin-link

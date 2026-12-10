@@ -51,27 +51,57 @@ export function setAdminPanelTheme(theme: 'light' | 'dark'): void {
   document.querySelector('[data-stawi-admin]')?.setAttribute('data-theme', theme);
 }
 
+/** sessionStorage: the panel link (path + hash) we already sent to sign-in. */
+export const SIGN_IN_ASKED_KEY = 'stawi.admin.signInAsked';
+
+/** Links (path + hash) already sent to sign-in. */
+function readMarker(): string[] {
+  try {
+    const v: unknown = JSON.parse(sessionStorage.getItem(SIGN_IN_ASKED_KEY) ?? '[]');
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeMarker(links: string[] | null): void {
+  try {
+    if (links === null) sessionStorage.removeItem(SIGN_IN_ASKED_KEY);
+    else sessionStorage.setItem(SIGN_IN_ASKED_KEY, JSON.stringify(links));
+  } catch {
+    /* storage blocked: at worst sign-in is offered again on a reload */
+  }
+}
+
 /**
  * Loads the panel when the URL carries its hash (a deep link, or the page a
- * sign-in returned to), for people allowed to use it; someone signed out is
- * sent to sign in first and brought back to the link. Once loaded, the
- * widget follows the hash itself. Returns the cleanup.
+ * sign-in returned to), for people allowed to use it. Someone signed out is
+ * sent to sign in first and comes back to the dashboard with the panel open.
+ * Once loaded, the widget follows the hash itself. Returns the cleanup.
  */
 export function watchAdminPanelHash(theme: () => 'light' | 'dark'): () => void {
-  let signInAsked = false;
   const check = async () => {
     if (panel || !ADMIN_HASH.test(window.location.hash)) return;
     const runtime = authRuntime();
     const state = runtime.getState();
-    if (state === 'unauthenticated' && !signInAsked) {
-      // Signed out on a panel link: sign in and come back to it (once per
-      // page, so a refused sign-in does not loop).
-      signInAsked = true;
+    if (state === 'unauthenticated') {
+      // Signed out on a panel link: sign in and come back to it. Asked once
+      // per link, across reloads too (Back from the sign-in page reloads
+      // this one), so a refused sign-in never loops.
       const { pathname, search, hash } = window.location;
-      void startLoginReturningTo(() => runtime.ensureAuthenticated(), pathname + search + hash);
+      const link = pathname + search + hash;
+      // The dashboard is where the panel is restored after sign-in; other
+      // pages lose their hash on the way back.
+      const returnTo = `/dashboard/${hash}`;
+      if (readMarker().includes(link)) return;
+      // Sign-in leaves this page with its URL already swapped to returnTo,
+      // so Back from the sign-in page comes back as either one.
+      writeMarker([link, returnTo]);
+      void startLoginReturningTo(() => runtime.ensureAuthenticated(), returnTo);
       return;
     }
     if (state !== 'authenticated') return;
+    writeMarker(null);
     const roles = await runtime.getRoles().catch(() => [] as string[]);
     if (!roles.some((r) => ADMIN_ROLES.includes(r))) return;
     loadPanel(theme()).catch((err: unknown) =>
@@ -80,9 +110,10 @@ export function watchAdminPanelHash(theme: () => 'light' | 'dark'): () => void {
   };
   const onHash = () => void check();
   window.addEventListener('hashchange', onHash);
-  // On a fresh page the session may still be loading: check again once it is.
+  // On a fresh page the session is still loading: check again once it has
+  // settled either way.
   const offAuth = authRuntime().onAuthStateChange((s) => {
-    if (s === 'authenticated') void check();
+    if (s === 'authenticated' || s === 'unauthenticated') void check();
   });
   void check();
   return () => {

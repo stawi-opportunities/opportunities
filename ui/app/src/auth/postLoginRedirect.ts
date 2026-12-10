@@ -71,7 +71,9 @@ export function resolvePostLoginPath(
   returnTo: string | null | undefined,
   subscriptionStatus: SubscriptionStatus,
   freeTierDashboard?: boolean,
-  onboardingDone?: boolean | null
+  onboardingDone?: boolean | null,
+  /** The session's token roles, when known (the admin panel's onboarding exemption). */
+  roles?: readonly string[]
 ): string {
   const dest = sanitizeReturnTo(returnTo);
 
@@ -92,7 +94,7 @@ export function resolvePostLoginPath(
   if (onboardingDone === false) {
     const [pathAndQuery = '', hash = ''] = dest.split('#');
     const [path = '', query = ''] = pathAndQuery.split('?');
-    if (path.startsWith('/dashboard') && isOnboardingExemptDashboardRoute(hash, query)) {
+    if (path.startsWith('/dashboard') && isOnboardingExemptDashboardRoute(hash, query, roles)) {
       return dest;
     }
     return onboardingPathFor(isContentReturnPath(dest) ? dest : null);

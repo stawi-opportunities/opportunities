@@ -89,12 +89,17 @@ async function runCompletion(): Promise<CompletionResult> {
     }
 
     const sub = await fetchMeSubscription();
+    // Roles decide whether an admin panel link skips onboarding.
+    const roles = await Promise.resolve()
+      .then(() => rt.getRoles())
+      .catch(() => undefined);
     const target = withReturnHash(
       resolvePostLoginPath(
         returnToWithHash(returnTo),
         sub.status,
         undefined,
-        onboardingComplete(sub)
+        onboardingComplete(sub),
+        roles
       )
     );
     window.location.replace(target);

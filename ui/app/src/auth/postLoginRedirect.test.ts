@@ -149,3 +149,16 @@ describe('resolvePostLoginPath: posting a job', () => {
     expect(resolvePostLoginPath('/post-jobs-elsewhere/', 'none')).not.toBe('/post-jobs-elsewhere/');
   });
 });
+
+describe('resolvePostLoginPath: admin panel links before onboarding is done', () => {
+  const link = '/dashboard/#stawi-admin/payments';
+  it('lets an owner or admin open the panel', () => {
+    expect(resolvePostLoginPath(link, 'none', undefined, false, ['admin'])).toBe(link);
+  });
+  it('sends anyone else to onboarding', () => {
+    expect(resolvePostLoginPath(link, 'none', undefined, false, ['member'])).toBe('/onboarding/');
+  });
+  it('keeps the link when the roles are unknown', () => {
+    expect(resolvePostLoginPath(link, 'none', undefined, false)).toBe(link);
+  });
+});

@@ -28,7 +28,12 @@ vi.mock('@/auth/startLogin', () => ({
     startLoginReturningTo(login, to),
 }));
 
-import { __resetAdminPanelForTests, openAdminPanel, watchAdminPanelHash } from './admin-panel';
+import {
+  SIGN_IN_ASKED_KEY,
+  __resetAdminPanelForTests,
+  openAdminPanel,
+  watchAdminPanelHash,
+} from './admin-panel';
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
@@ -38,6 +43,7 @@ describe('admin panel', () => {
     mount.mockClear();
     handle.open.mockClear();
     startLoginReturningTo.mockClear();
+    sessionStorage.clear();
     roles = ['owner'];
     state = 'authenticated';
     history.replaceState(null, '', '/');
@@ -106,13 +112,14 @@ describe('admin panel', () => {
     expect(authListener).toBeUndefined();
   });
 
-  it('sends someone signed out on a panel link to sign in and back to it, once', async () => {
+  it('sends someone signed out on a panel link to sign in, back to the dashboard panel', async () => {
     state = 'unauthenticated';
     history.replaceState(null, '', '/jobs/?q=nurse#stawi-admin/payments');
     const stop = watchAdminPanelHash(() => 'light');
     await flush();
     expect(startLoginReturningTo).toHaveBeenCalledTimes(1);
-    expect(startLoginReturningTo.mock.calls[0]![1]).toBe('/jobs/?q=nurse#stawi-admin/payments');
+    // Off the dashboard the hash would be lost: come back to the dashboard.
+    expect(startLoginReturningTo.mock.calls[0]![1]).toBe('/dashboard/#stawi-admin/payments');
     // The login it starts is the runtime's.
     await startLoginReturningTo.mock.calls[0]![0]();
     expect(ensureAuthenticated).toHaveBeenCalled();
@@ -120,6 +127,55 @@ describe('admin panel', () => {
     await flush();
     expect(startLoginReturningTo).toHaveBeenCalledTimes(1);
     expect(mount).not.toHaveBeenCalled();
+    stop();
+  });
+
+  it('starts sign-in once the session settles as signed out, and only once', async () => {
+    state = 'initializing';
+    history.replaceState(null, '', '/jobs/?q=nurse#stawi-admin');
+    const stop = watchAdminPanelHash(() => 'light');
+    await flush();
+    expect(startLoginReturningTo).not.toHaveBeenCalled();
+    state = 'unauthenticated';
+    authListener?.('unauthenticated');
+    await flush();
+    expect(startLoginReturningTo).toHaveBeenCalledTimes(1);
+    authListener?.('unauthenticated');
+    await flush();
+    expect(startLoginReturningTo).toHaveBeenCalledTimes(1);
+    stop();
+    // Back from sign-in lands on the swapped URL (the return target): no
+    // second sign-in there either.
+    history.replaceState(null, '', '/dashboard/#stawi-admin');
+    const back = watchAdminPanelHash(() => 'light');
+    await flush();
+    expect(startLoginReturningTo).toHaveBeenCalledTimes(1);
+    back();
+  });
+
+  it('does not ask again after a reload of the same link (Back from sign-in)', async () => {
+    state = 'unauthenticated';
+    history.replaceState(null, '', '/jobs/?q=nurse#stawi-admin');
+    sessionStorage.setItem(SIGN_IN_ASKED_KEY, JSON.stringify(['/jobs/?q=nurse#stawi-admin']));
+    const stop = watchAdminPanelHash(() => 'light');
+    await flush();
+    expect(startLoginReturningTo).not.toHaveBeenCalled();
+    stop();
+    // A different panel link is a new request.
+    history.replaceState(null, '', '/jobs/?q=nurse#stawi-admin/payments');
+    const again = watchAdminPanelHash(() => 'light');
+    await flush();
+    expect(startLoginReturningTo).toHaveBeenCalledTimes(1);
+    again();
+  });
+
+  it('forgets the request once signed in', async () => {
+    sessionStorage.setItem(SIGN_IN_ASKED_KEY, JSON.stringify(['/dashboard/#stawi-admin']));
+    history.replaceState(null, '', '/dashboard/#stawi-admin');
+    const stop = watchAdminPanelHash(() => 'light');
+    await flush();
+    expect(sessionStorage.getItem(SIGN_IN_ASKED_KEY)).toBeNull();
+    expect(mount).toHaveBeenCalledTimes(1);
     stop();
   });
 

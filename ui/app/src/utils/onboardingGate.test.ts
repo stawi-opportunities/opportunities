@@ -73,6 +73,18 @@ describe('exempt dashboard routes', () => {
   });
 });
 
+describe('isOnboardingExemptDashboardRoute with roles', () => {
+  it('keeps the admin panel open to its roles and gates everyone else', () => {
+    for (const role of ['owner', 'admin', 'internal']) {
+      expect(isOnboardingExemptDashboardRoute('#stawi-admin/payments', '', [role])).toBe(true);
+    }
+    expect(isOnboardingExemptDashboardRoute('#stawi-admin', '', ['member'])).toBe(false);
+    expect(isOnboardingExemptDashboardRoute('#stawi-admin', '', [])).toBe(false);
+    // Other exemptions do not depend on roles.
+    expect(isOnboardingExemptDashboardRoute('#settings', '', [])).toBe(true);
+  });
+});
+
 describe('onboardingPathFor', () => {
   it('carries a real destination as ?next=, nothing for app homes', () => {
     expect(onboardingPathFor('/jobs/nurse-abc/')).toBe('/onboarding/?next=%2Fjobs%2Fnurse-abc%2F');
