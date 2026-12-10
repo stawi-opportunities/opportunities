@@ -45,9 +45,10 @@ const (
 )
 
 // EmploymentTypeCampaign names the one-shot employment-type pass. Every
-// row is read once: ingest stores the key since #401, so once a run
-// completes with no failed row the pass is marked done (an audit row) and
-// later setup Jobs skip it. A new ID runs it again.
+// row is read until a run finds nothing left to change (no change, no
+// failed or skipped row): ingest stores the key since #401, so the pass is
+// then marked done (an audit row) and later setup Jobs skip it. A new ID
+// runs it again.
 const EmploymentTypeCampaign = "employment-type-keys-2026-12"
 
 // DefaultBatchSize bounds each read and each write transaction on the live
@@ -72,7 +73,13 @@ type Report struct {
 	Remote         int `json:"remote"`
 	Country        int `json:"country"`
 	Failed         int `json:"failed"`
+	// Skipped is the rows that changed between the read and the write (an
+	// ingest meanwhile), left for the next run.
+	Skipped int `json:"skipped"`
 }
+
+// tally counts, across the repairs of one run, the rows not repaired.
+type tally struct{ failed, skipped int }
 
 // Total is the number of rows changed.
 func (r Report) Total() int { return r.PostedAt + r.EmploymentType + r.Remote + r.Country }
@@ -97,23 +104,25 @@ type change struct {
 // does not stop the others, and their errors are joined.
 func (b *Backfill) Run(ctx context.Context) (Report, error) {
 	var rep Report
+	var t tally
 	var errs []error
 	for _, r := range []struct {
 		name  string
 		count *int
-		run   func(context.Context, *int) (int, error)
+		run   func(context.Context, *tally) (int, error)
 	}{
 		{"posted_at", &rep.PostedAt, b.fixPostedAt},
 		{"employment_type", &rep.EmploymentType, b.fixEmploymentType},
 		{"remote", &rep.Remote, b.fixRemote},
 		{"country", &rep.Country, b.fixCountry},
 	} {
-		n, err := r.run(ctx, &rep.Failed)
+		n, err := r.run(ctx, &t)
 		*r.count = n
 		if err != nil {
 			errs = append(errs, fmt.Errorf("catalog quality: %s: %w", r.name, err))
 		}
 	}
+	rep.Failed, rep.Skipped = t.failed, t.skipped
 	return rep, errors.Join(errs...)
 }
 
@@ -133,7 +142,7 @@ func (b *Backfill) now() time.Time {
 
 // scan reads the candidates of one repair in keyset batches (canonical_id
 // order) and applies the changes plan returns for each batch.
-func scan[T any](ctx context.Context, b *Backfill, failed *int, query string, args []any,
+func scan[T any](ctx context.Context, b *Backfill, t *tally, query string, args []any,
 	id func(T) string, plan func(T) *change,
 ) (int, error) {
 	db := b.DB.WithContext(ctx)
@@ -154,52 +163,61 @@ func scan[T any](ctx context.Context, b *Backfill, failed *int, query string, ar
 				changes = append(changes, c)
 			}
 		}
-		n, bad, err := apply(ctx, db, changes)
+		n, bad, skipped, err := apply(ctx, db, changes)
 		changed += n
-		*failed += bad
+		t.failed += bad
+		t.skipped += skipped
 		if err != nil {
 			return changed, err
 		}
 	}
 }
 
-// apply writes one batch of changes, each with its audit row under its own
-// savepoint, in one transaction. A row whose value changed since it was read
-// (an ingest meanwhile) is skipped; a row whose write fails is rolled back
-// to its savepoint, logged and counted. The next run sees both again.
-func apply(ctx context.Context, db *gorm.DB, changes []*change) (applied, failed int, err error) {
-	if len(changes) == 0 {
-		return 0, 0, nil
-	}
-	err = db.Transaction(func(tx *gorm.DB) error {
-		applied, failed = 0, 0
-		for _, c := range changes {
-			if err := tx.SavePoint("catalog_quality_row").Error; err != nil {
-				return err
-			}
-			ok, err := applyOne(tx, c)
-			if err != nil {
-				if rbErr := tx.RollbackTo("catalog_quality_row").Error; rbErr != nil {
-					return errors.Join(err, rbErr)
+// writeChunk bounds the rows (savepoints) one write transaction holds, so
+// a transaction stays within Postgres's per-backend subtransaction cache.
+const writeChunk = 50
+
+// apply writes changes, each with its audit row under its own savepoint, in
+// short transactions of at most writeChunk rows. A row whose value changed
+// since it was read (an ingest meanwhile) is skipped; a row whose write
+// fails is rolled back to its savepoint, logged and counted. The next run
+// sees both again.
+func apply(ctx context.Context, db *gorm.DB, changes []*change) (applied, failed, skipped int, err error) {
+	for start := 0; start < len(changes); start += writeChunk {
+		chunk := changes[start:min(start+writeChunk, len(changes))]
+		var a, f, sk int
+		err = db.Transaction(func(tx *gorm.DB) error {
+			a, f, sk = 0, 0, 0
+			for _, c := range chunk {
+				if err := tx.SavePoint("catalog_quality_row").Error; err != nil {
+					return err
 				}
-				util.Log(ctx).WithError(err).WithField("canonical_id", c.id).WithField("action", c.action).
-					Warn("catalog quality: row not repaired; left for the next run")
-				failed++
-				continue
+				ok, err := applyOne(tx, c)
+				if err != nil {
+					if rbErr := tx.RollbackTo("catalog_quality_row").Error; rbErr != nil {
+						return errors.Join(err, rbErr)
+					}
+					util.Log(ctx).WithError(err).WithField("canonical_id", c.id).WithField("action", c.action).
+						Warn("catalog quality: row not repaired; left for the next run")
+					f++
+					continue
+				}
+				if !ok {
+					util.Log(ctx).WithField("canonical_id", c.id).WithField("action", c.action).
+						Debug("catalog quality: row changed since read; left for the next run")
+					sk++
+					continue
+				}
+				a++
 			}
-			if !ok {
-				util.Log(ctx).WithField("canonical_id", c.id).WithField("action", c.action).
-					Debug("catalog quality: row changed since read; left for the next run")
-				continue
-			}
-			applied++
+			return nil
+		})
+		if err != nil {
+			return applied, failed, skipped, err
 		}
-		return nil
-	})
-	if err != nil {
-		return 0, 0, err
+		applied, failed, skipped = applied+a, failed+f, skipped+sk
 	}
-	return applied, failed, nil
+	return applied, failed, skipped, nil
 }
 
 // applyOne writes one change and its audit row.
@@ -266,9 +284,9 @@ type postedRow struct {
 // fixPostedAt replaces a future posting date with the listing's first
 // sighting (now when that is itself ahead): the date it was first read,
 // the bound the ingest now applies (normalize.ClampPostedAt).
-func (b *Backfill) fixPostedAt(ctx context.Context, failed *int) (int, error) {
+func (b *Backfill) fixPostedAt(ctx context.Context, t *tally) (int, error) {
 	now := b.now()
-	return scan(ctx, b, failed, `SELECT canonical_id, posted_at, first_seen_at, attributes->>'posted_at' AS attr_posted
+	return scan(ctx, b, t, `SELECT canonical_id, posted_at, first_seen_at, attributes->>'posted_at' AS attr_posted
 		FROM opportunities
 		WHERE canonical_id > ? AND posted_at > ?
 		ORDER BY canonical_id LIMIT ?`, []any{now},
@@ -282,16 +300,21 @@ func (b *Backfill) fixPostedAt(ctx context.Context, failed *int) (int, error) {
 			if !clamped {
 				return nil
 			}
-			return &change{
+			c := &change{
 				id: r.CanonicalID, action: ActionPostedAt,
 				reason: fmt.Sprintf("posted_at %s is in the future; replaced by the first sighting %s",
 					r.PostedAt.UTC().Format(time.RFC3339), to.Format(time.RFC3339)),
 				set: "posted_at = ?", setArgs: []any{*to},
 				where: "posted_at = ? AND attributes->>'posted_at' IS NOT DISTINCT FROM ?", whereArgs: []any{r.PostedAt, r.AttrPosted},
-				patch:  map[string]any{"posted_at": to.Format(time.RFC3339)},
 				before: map[string]any{"posted_at": r.PostedAt.UTC(), "attributes.posted_at": deref(r.AttrPosted)},
-				after:  map[string]any{"posted_at": *to, "attributes.posted_at": to.Format(time.RFC3339)},
+				after:  map[string]any{"posted_at": *to, "attributes.posted_at": deref(r.AttrPosted)},
 			}
+			// The attribute is corrected where the row has one; none is added.
+			if r.AttrPosted != nil {
+				c.patch = map[string]any{"posted_at": to.Format(time.RFC3339)}
+				c.after["attributes.posted_at"] = to.Format(time.RFC3339)
+			}
+			return c
 		})
 }
 
@@ -305,17 +328,21 @@ type employmentRow struct {
 // its key (domain.NormalizeEmploymentType), as ingest now does. Rows
 // already holding a known key are not read, and the pass runs until one
 // run completes it (EmploymentTypeCampaign).
-func (b *Backfill) fixEmploymentType(ctx context.Context, failed *int) (int, error) {
+func (b *Backfill) fixEmploymentType(ctx context.Context, t *tally) (int, error) {
 	done, err := b.campaignDone(ctx, EmploymentTypeCampaign)
 	if err != nil || done {
 		return 0, err
 	}
-	before := *failed
-	n, err := b.scanEmploymentType(ctx, failed)
-	if err != nil || *failed > before {
+	before := *t
+	n, err := b.scanEmploymentType(ctx, t)
+	// Done only after a run that found nothing left to change: the first
+	// run repairs, the next clean one closes the pass. A row written in a
+	// board's spelling meanwhile (an older crawler or worker still rolling
+	// out) is then caught by a run before the marker.
+	if err != nil || n > 0 || *t != before {
 		return n, err
 	}
-	return n, b.markCampaignDone(ctx, EmploymentTypeCampaign, n)
+	return n, b.markCampaignDone(ctx, EmploymentTypeCampaign)
 }
 
 // campaignDone reports whether a one-shot pass has completed.
@@ -331,12 +358,11 @@ func (b *Backfill) campaignDone(ctx context.Context, id string) (bool, error) {
 	return n > 0, nil
 }
 
-// markCampaignDone records that a one-shot pass completed with no failed row.
-func (b *Backfill) markCampaignDone(ctx context.Context, id string, changed int) error {
+// markCampaignDone records that a one-shot pass found nothing left to change.
+func (b *Backfill) markCampaignDone(ctx context.Context, id string) error {
 	entry, err := adminaudit.NewEntry(adminaudit.Change{
 		ActorID: Actor, Action: ActionCampaignDone, ResourceType: "catalog_quality_campaign", ResourceID: id,
-		After:  map[string]any{"changed": changed},
-		Reason: "one-shot pass completed with no failed row; later runs skip it",
+		Reason: "one-shot pass found nothing left to change; later runs skip it",
 	})
 	if err != nil {
 		return err
@@ -347,9 +373,9 @@ func (b *Backfill) markCampaignDone(ctx context.Context, id string, changed int)
 	return nil
 }
 
-func (b *Backfill) scanEmploymentType(ctx context.Context, failed *int) (int, error) {
+func (b *Backfill) scanEmploymentType(ctx context.Context, t *tally) (int, error) {
 	keys := domain.EmploymentTypeKeys()
-	return scan(ctx, b, failed, `SELECT canonical_id, employment_type, attributes->>'employment_type' AS attr_employment
+	return scan(ctx, b, t, `SELECT canonical_id, employment_type, attributes->>'employment_type' AS attr_employment
 		FROM opportunities
 		WHERE canonical_id > ?
 		  AND ((employment_type <> '' AND employment_type NOT IN ?)
@@ -398,8 +424,8 @@ type remoteRow struct {
 // now does: the remote column, a "remote" remote_type and a "remote"
 // geo_scope (column and attribute). Listings whose title or location text
 // names remote work are not read.
-func (b *Backfill) fixRemote(ctx context.Context, failed *int) (int, error) {
-	return scan(ctx, b, failed, `SELECT canonical_id, kind, title, remote, geo_scope,
+func (b *Backfill) fixRemote(ctx context.Context, t *tally) (int, error) {
+	return scan(ctx, b, t, `SELECT canonical_id, kind, title, remote, geo_scope,
 			attributes->>'remote_type' AS remote_type, attributes->>'geo_scope' AS attr_geo,
 			attributes->>'occupation' AS occupation, attributes->>'location_text' AS location_text
 		FROM opportunities
@@ -430,8 +456,9 @@ func (b *Backfill) fixRemote(ctx context.Context, failed *int) (int, error) {
 				reason: fmt.Sprintf("%q is an on-site occupation and neither its title nor its location says remote; remote flag cleared", r.Title),
 				set:    "remote = false, geo_scope = NULLIF(?, '')", setArgs: []any{newGeo},
 				where: `title = ? AND remote = ? AND geo_scope IS NOT DISTINCT FROM ?
-					AND attributes->>'remote_type' IS NOT DISTINCT FROM ? AND attributes->>'geo_scope' IS NOT DISTINCT FROM ?`,
-				whereArgs: []any{r.Title, r.Remote, r.GeoScope, r.RemoteType, r.AttrGeo},
+					AND attributes->>'remote_type' IS NOT DISTINCT FROM ? AND attributes->>'geo_scope' IS NOT DISTINCT FROM ?
+					AND attributes->>'occupation' IS NOT DISTINCT FROM ? AND attributes->>'location_text' IS NOT DISTINCT FROM ?`,
+				whereArgs: []any{r.Title, r.Remote, r.GeoScope, r.RemoteType, r.AttrGeo, r.Occupation, r.LocationText},
 				patch:     map[string]any{},
 			}
 			if newRT != rt {
@@ -462,8 +489,8 @@ type countryRow struct {
 // exceptionally reserved "AC", an unassigned "XX"), as ingest now does
 // (normalize.ResolveCountry). Country names and other forms are
 // catalogfix's.
-func (b *Backfill) fixCountry(ctx context.Context, failed *int) (int, error) {
-	return scan(ctx, b, failed, `SELECT canonical_id, country, attributes->>'country' AS attr_country, city, region,
+func (b *Backfill) fixCountry(ctx context.Context, t *tally) (int, error) {
+	return scan(ctx, b, t, `SELECT canonical_id, country, attributes->>'country' AS attr_country, city, region,
 			attributes->>'location_text' AS location_text
 		FROM opportunities
 		WHERE canonical_id > ? AND length(btrim(country)) = 2 AND country NOT IN ?
@@ -471,16 +498,19 @@ func (b *Backfill) fixCountry(ctx context.Context, failed *int) (int, error) {
 		func(r countryRow) string { return r.CanonicalID },
 		func(r countryRow) *change {
 			anchor := &domain.Location{Country: r.Country, City: deref(r.City), Region: deref(r.Region)}
-			code := normalize.ResolveCountry(anchor, deref(r.LocationText), "")
+			// A valid code the attribute still holds is evidence too.
+			code := normalize.ResolveCountry(anchor, deref(r.LocationText), deref(r.AttrCountry))
 			if code == r.Country {
 				return nil
 			}
 			c := &change{
 				id: r.CanonicalID, action: ActionCountry,
 				set: "country = NULLIF(?, '')", setArgs: []any{code},
-				where: "country = ? AND attributes->>'country' IS NOT DISTINCT FROM ?", whereArgs: []any{r.Country, r.AttrCountry},
-				before: map[string]any{"country": r.Country, "attributes.country": raw(r.AttrCountry)},
-				after:  map[string]any{"country": code, "attributes.country": code},
+				where: `country = ? AND attributes->>'country' IS NOT DISTINCT FROM ? AND city IS NOT DISTINCT FROM ?
+					AND region IS NOT DISTINCT FROM ? AND attributes->>'location_text' IS NOT DISTINCT FROM ?`,
+				whereArgs: []any{r.Country, r.AttrCountry, r.City, r.Region, r.LocationText},
+				before:    map[string]any{"country": r.Country, "attributes.country": raw(r.AttrCountry)},
+				after:     map[string]any{"country": code, "attributes.country": code},
 			}
 			if code != "" {
 				c.reason = fmt.Sprintf("country %q is not a stored ISO 3166-1 code; %q", r.Country, code)

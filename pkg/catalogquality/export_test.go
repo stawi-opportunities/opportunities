@@ -10,7 +10,7 @@ import (
 // plans for a row it read with employment_type = read (and no attribute),
 // so a test can stage a row that changed since the read.
 func ApplyEmploymentChange(ctx context.Context, db *gorm.DB, id, read, to string) (int, error) {
-	n, _, err := apply(ctx, db, []*change{{
+	n, _, _, err := apply(ctx, db, []*change{{
 		id: id, action: ActionEmploymentType, reason: "test",
 		set: "employment_type = NULLIF(?, '')", setArgs: []any{to},
 		where:     "employment_type IS NOT DISTINCT FROM ? AND attributes->>'employment_type' IS NOT DISTINCT FROM ?",

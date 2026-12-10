@@ -5,6 +5,7 @@ package catalogquality_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"runtime"
 	"testing"
@@ -159,6 +160,9 @@ func TestRun_FixesBadRowsAuditsAndIsANoOpOnRerun(t *testing.T) {
 			attrs: map[string]any{"country": "AC"}},
 		{id: "uk", title: "Teacher", country: "UK", posted: past, firstSeen: firstSeen},
 		{id: "uk-lower", title: "Teacher", country: "uk", posted: past, firstSeen: firstSeen},
+		// The column holds no country but the attribute a valid one.
+		{id: "xx-attr", title: "Teacher", country: "XX", posted: past, firstSeen: firstSeen,
+			attrs: map[string]any{"country": "KE"}},
 		// Already clean.
 		{id: "clean", title: "Nurse", country: "KE", employment: "part_time", posted: past, firstSeen: firstSeen,
 			attrs: map[string]any{"employment_type": "part_time"}},
@@ -167,13 +171,14 @@ func TestRun_FixesBadRowsAuditsAndIsANoOpOnRerun(t *testing.T) {
 	fix := &catalogquality.Backfill{DB: db, BatchSize: 2, Now: func() time.Time { return now }}
 	rep, err := fix.Run(ctx)
 	require.NoError(t, err)
-	require.Equal(t, catalogquality.Report{PostedAt: 2, EmploymentType: 5, Remote: 2, Country: 4}, rep)
+	require.Equal(t, catalogquality.Report{PostedAt: 2, EmploymentType: 5, Remote: 2, Country: 5}, rep)
 
 	r, attrs := load(t, db, "future")
 	require.True(t, firstSeen.Equal(r.PostedAt.UTC()), "posted_at %s", r.PostedAt)
 	require.Equal(t, firstSeen.Format(time.RFC3339), attrs["posted_at"])
-	r, _ = load(t, db, "future-seen-ahead")
+	r, attrs = load(t, db, "future-seen-ahead")
 	require.True(t, now.Equal(r.PostedAt.UTC()), "posted_at %s", r.PostedAt)
+	require.NotContains(t, attrs, "posted_at", "no attribute is added where the row had none")
 
 	for id, want := range map[string]string{"emp-a": "full_time", "emp-b": "full_time", "emp-c": "contract",
 		"emp-d": "full_time", "emp-e": "part_time"} {
@@ -206,9 +211,12 @@ func TestRun_FixesBadRowsAuditsAndIsANoOpOnRerun(t *testing.T) {
 		r, _ = load(t, db, id)
 		require.Equal(t, "GB", *r.Country, id)
 	}
+	r, attrs = load(t, db, "xx-attr")
+	require.Equal(t, "KE", *r.Country, "the attribute's valid code is kept")
+	require.Equal(t, "KE", attrs["country"])
 
 	audits := auditRows(t, db)
-	require.Len(t, audits, 13, "one audit row per changed row")
+	require.Len(t, audits, 14, "one audit row per changed row")
 	for _, a := range audits {
 		require.Equal(t, "opportunity", a.ResourceType)
 		require.NotEmpty(t, a.Reason)
@@ -250,16 +258,21 @@ func TestRun_FixesBadRowsAuditsAndIsANoOpOnRerun(t *testing.T) {
 	require.Error(t, db.Exec(`UPDATE admin_audit_log SET reason = 'x' WHERE actor_id = ?`, catalogquality.Actor).Error)
 	require.Error(t, db.Exec(`DELETE FROM admin_audit_log WHERE actor_id = ?`, catalogquality.Actor).Error)
 
-	// The employment-type pass completed with no failed row: it is marked
-	// done once.
-	require.Equal(t, 1, campaignMarks(t, db))
+	// The employment-type pass changed rows: not done until a run finds
+	// nothing left.
+	require.Zero(t, campaignMarks(t, db))
 
-	// A second run (the next setup Job) changes nothing and audits nothing.
+	// A second run (the next setup Job) changes nothing and audits nothing
+	// but closes the employment-type pass.
 	rep, err = fix.Run(ctx)
 	require.NoError(t, err)
 	require.Equal(t, catalogquality.Report{}, rep)
-	require.Len(t, auditRows(t, db), 13)
+	require.Len(t, auditRows(t, db), 14)
 	require.Equal(t, 1, campaignMarks(t, db))
+	rep, err = fix.Run(ctx)
+	require.NoError(t, err)
+	require.Equal(t, catalogquality.Report{}, rep)
+	require.Equal(t, 1, campaignMarks(t, db), "marked once")
 
 	// The employment-type pass is one-shot: a later row in a board's
 	// spelling (none arrive since ingest stores the key) is not read again.
@@ -332,5 +345,30 @@ func TestRun_FailingRowDoesNotStopTheRest(t *testing.T) {
 	require.Equal(t, catalogquality.Report{EmploymentType: 1}, rep)
 	r, _ = load(t, db, "emp-bad")
 	require.Equal(t, "full_time", *r.EmploymentType)
+	require.Zero(t, campaignMarks(t, db), "a run that changed rows does not close the pass")
+	_, err = fix.Run(ctx)
+	require.NoError(t, err)
 	require.Equal(t, 1, campaignMarks(t, db))
+}
+
+// A batch larger than one write transaction is written in several, every
+// row repaired and audited once.
+func TestRun_BatchSpansSeveralWriteTransactions(t *testing.T) {
+	ctx, db := setupJobDB(t)
+	at := time.Date(2026, 12, 1, 6, 0, 0, 0, time.UTC)
+	rows := make([]seedRow, 0, 120)
+	for i := range 120 {
+		rows = append(rows, seedRow{id: fmt.Sprintf("emp-%03d", i), title: "Clerk", country: "KE",
+			employment: "Full-Time", posted: at, firstSeen: at})
+	}
+	seed(t, db, rows)
+
+	fix := &catalogquality.Backfill{DB: db, BatchSize: 500, Now: func() time.Time { return at.Add(time.Hour) }}
+	rep, err := fix.Run(ctx)
+	require.NoError(t, err)
+	require.Equal(t, catalogquality.Report{EmploymentType: 120}, rep)
+	require.Len(t, auditRows(t, db), 120)
+	var left int64
+	require.NoError(t, db.Raw(`SELECT count(*) FROM opportunities WHERE employment_type <> 'full_time'`).Scan(&left).Error)
+	require.Zero(t, left)
 }

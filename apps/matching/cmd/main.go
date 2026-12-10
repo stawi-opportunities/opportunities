@@ -119,9 +119,14 @@ func runCatalogQualityBackfill(ctx context.Context, cfg *candidatesconfig.Candid
 		log.WithError(err).WithField("changed_before_failure", rep.Total()).Error("catalog quality backfill failed")
 		return
 	}
-	log.WithField("posted_at", rep.PostedAt).WithField("employment_type", rep.EmploymentType).
+	entry := log.WithField("posted_at", rep.PostedAt).WithField("employment_type", rep.EmploymentType).
 		WithField("remote", rep.Remote).WithField("country", rep.Country).WithField("failed", rep.Failed).
-		Info("catalog quality backfill complete")
+		WithField("skipped", rep.Skipped)
+	if rep.Failed > 0 {
+		entry.Warn("catalog quality backfill complete with rows not repaired; the next setup run retries them")
+		return
+	}
+	entry.Info("catalog quality backfill complete")
 }
 
 // runChatFixture removes what older job side-chat left in candidate data:
