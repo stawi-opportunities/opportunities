@@ -244,6 +244,10 @@ WHERE `+domain.CandidateKeyWhere,
 		"attachment_filename":    "stawicv-ats-report.html",
 		"prompt_id":              promptID,
 	}
+	// No score, no WhatsApp template: service-notification sends the email.
+	if score := notify.WANumber(float64(overall.OverallScore)); score != "" {
+		vars[notify.WAKeyScore] = score
+	}
 	if limited {
 		vars["locked_count"] = locked
 	} else {

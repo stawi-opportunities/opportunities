@@ -7,6 +7,9 @@ import (
 	"os"
 	"strings"
 	"time"
+	// The image may ship no zoneinfo: interview times are shown to seekers in
+	// their country's zone (notify.LocalSlot).
+	_ "time/tzdata"
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"

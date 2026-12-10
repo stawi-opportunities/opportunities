@@ -7,11 +7,11 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 )
 
-// InactiveRepo is the narrow interface the stale lister depends on.
-// Satisfied by *repository.CandidateRepository after Task 17 adds the
-// ListInactiveSince method.
+// InactiveRepo is the candidate store the CV nudge reads and claims.
+// *repository.CandidateRepository implements it.
 type InactiveRepo interface {
-	ListInactiveSince(ctx context.Context, cutoff time.Time, limit int) ([]*domain.CandidateProfile, error)
+	ListCVNudgeDue(ctx context.Context, staleBefore, nudgedBefore time.Time, limit int) ([]*domain.CandidateProfile, error)
+	CVNudgeClaimer
 }
 
 // RepoStaleLister adapts an InactiveRepo to the StaleLister interface
@@ -29,10 +29,11 @@ func NewRepoStaleLister(repo InactiveRepo, limit int) *RepoStaleLister {
 	return &RepoStaleLister{repo: repo, limit: limit}
 }
 
-// ListStale maps repository rows to the StaleCandidate shape used by
-// CVStaleNudgeHandler. LastUploadAt is the profile's durable updated_at.
-func (l *RepoStaleLister) ListStale(ctx context.Context, asOf time.Time) ([]StaleCandidate, error) {
-	rows, err := l.repo.ListInactiveSince(ctx, asOf, l.limit)
+// ListStale lists candidates whose CV is older than asOf and who were not
+// nudged within CVNudgeGap of now. LastUploadAt is the profile's durable
+// updated_at.
+func (l *RepoStaleLister) ListStale(ctx context.Context, asOf, now time.Time) ([]StaleCandidate, error) {
+	rows, err := l.repo.ListCVNudgeDue(ctx, asOf, now.Add(-CVNudgeGap), l.limit)
 	if err != nil {
 		return nil, err
 	}
@@ -44,4 +45,14 @@ func (l *RepoStaleLister) ListStale(ctx context.Context, asOf time.Time) ([]Stal
 		})
 	}
 	return out, nil
+}
+
+// ClaimCVNudge claims the candidate's nudge (see CVNudgeClaimer).
+func (l *RepoStaleLister) ClaimCVNudge(ctx context.Context, candidateID string, at time.Time, gap time.Duration) (*time.Time, bool, error) {
+	return l.repo.ClaimCVNudge(ctx, candidateID, at, gap)
+}
+
+// ReleaseCVNudge releases a claim whose nudge was not sent.
+func (l *RepoStaleLister) ReleaseCVNudge(ctx context.Context, candidateID string, at time.Time, prev *time.Time) error {
+	return l.repo.ReleaseCVNudge(ctx, candidateID, at, prev)
 }

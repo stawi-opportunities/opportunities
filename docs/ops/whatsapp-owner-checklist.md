@@ -13,7 +13,7 @@ What users get once it is on:
   free-tier delay); the assistant's "Job alerts" turns that same setting on or off. The
   matching service addresses the seeker's profile and names no channel:
   service-notification picks it from the contact. A seeker reached by phone gets the alert
-  on WhatsApp as the approved template `stawi_job_matches` ("N new job matches"); one
+  on WhatsApp as the approved template `stawi_job_matches` ("new job matches (N)"); one
   reached by email gets the email. `STOP` / `ACHA` stops all WhatsApp messages from the
   platform to that number (service-notification's opt-out; their match alert setting is
   unchanged, so they still get alerts on another contact, e.g. email); `START` / `ENDELEA`
@@ -100,8 +100,10 @@ Messages people send to the "Stawi" number are not answered (it only sends codes
 ## 8. Message templates (submit for approval)
 
 Replies to someone who wrote to us in the last 24 hours need no template. Everything we send
-first — sign-in codes, new-applicant notices, match alerts, job post reminders — must be an approved template,
-and there is no SMS to fall back to. Submit all four in WhatsApp Manager → **Message
+first — sign-in codes, new-applicant notices, match alerts, job post reminders — must be an approved template.
+There is no SMS to fall back to: a message WhatsApp cannot deliver goes to the person's email
+address if their profile has one, and is otherwise recorded as undeliverable. Submit 8.1 to 8.5
+before launch and 8.6 onwards when you are ready, in WhatsApp Manager → **Message
 templates** → **Create template** (or by API with the system-user token after merge), each in
 **English (`en`) only**. Do not add a Swahili (`sw`) version: the templates are English only
 for now, and the services always request the `en` template, Swahili-speaking contacts
@@ -146,7 +148,7 @@ this template, so it must be approved before WhatsApp routes are switched on (st
 |---|---|
 | Category | Utility |
 | Header | none |
-| Body | `Hi! You have {{1}} new job matches on Stawi CV.` |
+| Body | `Hi! You have new job matches on Stawi CV ({{1}}).` |
 | Sample for {{1}} | `3` |
 | Footer | `Reply STOP to stop these messages` |
 | Button | Visit website — `See my matches`, static URL `https://stawicv.com/dashboard/#matches` |
@@ -198,6 +200,158 @@ local Starter price as `{{1}}`..`{{3}}`.
 
 "2 days" is the free-tier alert delay (`ui/data/free_tier.json` `alertDelayHours` 48); if that
 changes, submit a new version of this template.
+
+### 8.6 onwards — account, CV and application notices (from the "Stawi CV" number)
+
+These templates carry the notices a seeker gets about their account, CV and applications.
+Each one is **off until you switch it on**: once Meta approves a template, set its variable
+below on matching (`envs/prod` for the matching app, the same place as
+`WHATSAPP_TEMPLATE_FREE_TEASER`) and re-run the matching setup Job. Until then the notice still
+goes out: to a seeker with an email address by email; to a phone-only seeker on WhatsApp as
+plain text, which Meta only delivers within 24 hours of their last message to us (outside it
+service-notification sends it by email if the profile has one, and otherwise records the
+message as undeliverable). Submit them in English (`en`) only, with the names and `{{n}}`
+order exactly as below. Every parameter is always filled (the services send a fallback such
+as "Starter", "soon", "An employer" or "your area" when the data is missing).
+
+| Template | Set on matching once approved |
+|---|---|
+| `stawi_renewal_due` | `WHATSAPP_TEMPLATE_RENEWAL_DUE=stawi_renewal_due` |
+| `stawi_pass_ending` | `WHATSAPP_TEMPLATE_PASS_ENDING=stawi_pass_ending` |
+| `stawi_pass_ended` | `WHATSAPP_TEMPLATE_PASS_ENDED=stawi_pass_ended` |
+| `stawi_ats_report` | `WHATSAPP_TEMPLATE_ATS_REPORT=stawi_ats_report` |
+| `stawi_cv_update` | `WHATSAPP_TEMPLATE_CV_UPDATE=stawi_cv_update` |
+| `stawi_interview_invite` | `WHATSAPP_TEMPLATE_INTERVIEW_INVITE=stawi_interview_invite` |
+| `stawi_interview_booked` | `WHATSAPP_TEMPLATE_INTERVIEW_BOOKED=stawi_interview_booked` |
+| `stawi_application_update` | `WHATSAPP_TEMPLATE_APPLICATION_UPDATE=stawi_application_update` |
+| `stawi_new_jobs` | `WHATSAPP_TEMPLATE_NEW_JOBS=stawi_new_jobs` (used only while `WEEKLY_JOBS_DIGEST_ENABLED=true`) |
+
+#### 8.6 `stawi_renewal_due` — a monthly renewal could not be charged
+
+Sent as `template.opportunities.renewal.due` when a subscription's renewal is due and no saved
+payment method could pay it.
+
+| Field | English (`en`) |
+|---|---|
+| Category | Utility |
+| Header | none |
+| Body | `Your Stawi CV {{1}} plan renews on {{2}}, and we could not take the payment automatically. Pay now to keep your matches and apply details.` |
+| Sample for {{1}} | `Starter` |
+| Sample for {{2}} | `29 December 2026` |
+| Footer | none |
+| Button | Visit website — `Pay now`, **dynamic** URL `https://pay.stawi.org/c/{{1}}`, sample `sess_d7gi6lkpf2t67dlsqre0` (the checkout reference) |
+
+#### 8.7 `stawi_pass_ending` — a one-month pass ends in 3 days
+
+Sent as `template.opportunities.pass.ending_soon`.
+
+| Field | English (`en`) |
+|---|---|
+| Category | Utility |
+| Header | none |
+| Body | `Your Stawi CV {{1}} pass ends on {{2}}. Passes do not renew on their own and you will not be charged. Buy another month to keep your matches and apply details.` |
+| Sample for {{1}} | `Starter` |
+| Sample for {{2}} | `29 December 2026` |
+| Footer | none |
+| Button | Visit website — `Buy another month`, static URL `https://stawicv.com/dashboard/#billing` |
+
+#### 8.8 `stawi_pass_ended` — a pass has ended
+
+Sent as `template.opportunities.pass.ended`.
+
+| Field | English (`en`) |
+|---|---|
+| Category | Utility |
+| Header | none |
+| Body | `Your Stawi CV {{1}} pass ended on {{2}} and your account is back on the free plan. Buy another month to get your full matches and apply details back.` |
+| Sample for {{1}} | `Starter` |
+| Sample for {{2}} | `29 December 2026` |
+| Footer | none |
+| Button | Visit website — `Buy another month`, static URL `https://stawicv.com/dashboard/#billing` |
+
+#### 8.9 `stawi_ats_report` — the paid ATS report is ready
+
+Sent as `template.opportunities.cv.ats_report`. A report without a score is sent by email only.
+
+| Field | English (`en`) |
+|---|---|
+| Category | Utility |
+| Header | none |
+| Body | `Your Stawi CV ATS report is ready. Your CV scored {{1}} out of 100. Open it to see what to improve.` |
+| Sample for {{1}} | `72` |
+| Footer | none |
+| Button | Visit website — `Open my report`, static URL `https://stawicv.com/dashboard/#cv` |
+
+#### 8.10 `stawi_cv_update` — the CV has not been updated for a long time
+
+Sent as `template.opportunities.cv.stale_nudge`, at most once every 30 days per seeker.
+
+| Field | English (`en`) |
+|---|---|
+| Category | Utility (accept Marketing if Meta re-categorises it) |
+| Header | none |
+| Body | `Your CV on Stawi CV was last updated about {{1}} days ago. An up-to-date CV gets you stronger job matches.` |
+| Sample for {{1}} | `75` |
+| Footer | none |
+| Button | Visit website — `Update my CV`, static URL `https://stawicv.com/dashboard/#preferences` |
+
+#### 8.11 `stawi_interview_invite` — an employer wants to interview the seeker
+
+Sent as `template.opportunities.ats.interview.proposed`.
+
+| Field | English (`en`) |
+|---|---|
+| Category | Utility |
+| Header | none |
+| Body | `{{1}} would like to interview you for {{2}}. Choose a time that suits you.` |
+| Sample for {{1}} | `Mama Oliech Restaurant` |
+| Sample for {{2}} | `Cook` |
+| Footer | `Never pay an employer to get a job.` |
+| Button | Visit website — `Choose a time`, static URL `https://stawicv.com/ats/interviews/` |
+
+#### 8.12 `stawi_interview_booked` — an interview is booked
+
+Sent as `template.opportunities.ats.interview.scheduled`. `{{2}}` is the time in the seeker's
+zone (their country's, from the job's location), e.g. `Mon 15 Dec 2026, 10:00 EAT`.
+
+| Field | English (`en`) |
+|---|---|
+| Category | Utility |
+| Header | none |
+| Body | `Your interview for {{1}} is booked for {{2}}.` |
+| Sample for {{1}} | `Cook` |
+| Sample for {{2}} | `Mon 15 Dec 2026, 10:00 EAT` |
+| Footer | none |
+| Button | Visit website — `See details`, static URL `https://stawicv.com/ats/interviews/` |
+
+#### 8.13 `stawi_application_update` — an application changed
+
+Sent as `template.opportunities.ats.application.updated` (received, not taken forward, hired).
+
+| Field | English (`en`) |
+|---|---|
+| Category | Utility |
+| Header | none |
+| Body | `There is an update on your application for {{1}} at {{2}}. Open your applications on Stawi CV to see it.` |
+| Sample for {{1}} | `Watchman` |
+| Sample for {{2}} | `Acme Security` |
+| Footer | none |
+| Button | Visit website — `My applications`, static URL `https://stawicv.com/dashboard/#applications` |
+
+#### 8.14 `stawi_new_jobs` — weekly new jobs (free seekers)
+
+Sent as `template.opportunities.weekly_jobs.digest`, only while the weekly digest is switched on
+(`WEEKLY_JOBS_DIGEST_ENABLED=true` on matching).
+
+| Field | English (`en`) |
+|---|---|
+| Category | Marketing (Meta will treat a weekly digest as marketing) |
+| Header | none |
+| Body | `{{1}} new jobs this week in {{2}} on Stawi CV. See which ones fit your CV.` |
+| Sample for {{1}} | `12` |
+| Sample for {{2}} | `Kenya` |
+| Footer | `Reply STOP to stop these messages` |
+| Button | Visit website — `See jobs`, static URL `https://stawicv.com/dashboard/` |
 
 ## 9. Secrets (done 2026-12-03)
 

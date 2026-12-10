@@ -367,6 +367,18 @@ func main() {
 		PassEnded:        cfg.MessageTemplatePassEnded,
 
 		WhatsAppFreeTeaser: cfg.WhatsAppTemplateFreeTeaser,
+
+		RenewalDue:                cfg.MessageTemplateRenewalDue,
+		WhatsAppRenewalDue:        cfg.WhatsAppTemplateRenewalDue,
+		WhatsAppPassEnding:        cfg.WhatsAppTemplatePassEnding,
+		WhatsAppPassEnded:         cfg.WhatsAppTemplatePassEnded,
+		WhatsAppATSReport:         cfg.WhatsAppTemplateATSReport,
+		WhatsAppCVUpdate:          cfg.WhatsAppTemplateCVUpdate,
+		WhatsAppInterviewInvite:   cfg.WhatsAppTemplateInterviewInvite,
+		WhatsAppInterviewBooked:   cfg.WhatsAppTemplateInterviewBooked,
+		WhatsAppApplicationUpdate: cfg.WhatsAppTemplateApplicationUpdate,
+		WhatsAppNewJobs:           cfg.WhatsAppTemplateNewJobs,
+		WeeklyJobsDigestEnabled:   cfg.WeeklyJobsDigestEnabled,
 	}
 	// Send asks for a recipient's language only where these templates
 	// have text in it (English otherwise); the catalog says which.
@@ -1404,6 +1416,7 @@ func main() {
 		httpmw.RequireAdmin(adminAuth, adminv1.CVStaleNudgeHandler(adminv1.CVStaleNudgeDeps{
 			Svc:             svc,
 			Lister:          staleLister,
+			Claimer:         staleLister,
 			StaleAfter:      60 * 24 * time.Hour,
 			NotificationCli: notificationCli,
 			Templates:       notifyTemplates,
@@ -2019,5 +2032,17 @@ func notifyTemplatesFromConfig(cfg *candidatesconfig.CandidatesConfig) notify.Te
 		PostExpiring:   cfg.MessageTemplatePostExpiring,
 
 		WhatsAppFreeTeaser: cfg.WhatsAppTemplateFreeTeaser,
+
+		RenewalDue:                cfg.MessageTemplateRenewalDue,
+		WhatsAppRenewalDue:        cfg.WhatsAppTemplateRenewalDue,
+		WhatsAppPassEnding:        cfg.WhatsAppTemplatePassEnding,
+		WhatsAppPassEnded:         cfg.WhatsAppTemplatePassEnded,
+		WhatsAppATSReport:         cfg.WhatsAppTemplateATSReport,
+		WhatsAppCVUpdate:          cfg.WhatsAppTemplateCVUpdate,
+		WhatsAppInterviewInvite:   cfg.WhatsAppTemplateInterviewInvite,
+		WhatsAppInterviewBooked:   cfg.WhatsAppTemplateInterviewBooked,
+		WhatsAppApplicationUpdate: cfg.WhatsAppTemplateApplicationUpdate,
+		WhatsAppNewJobs:           cfg.WhatsAppTemplateNewJobs,
+		WeeklyJobsDigestEnabled:   cfg.WeeklyJobsDigestEnabled,
 	}
 }
