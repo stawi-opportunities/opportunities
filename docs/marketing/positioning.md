@@ -52,7 +52,7 @@ What the research and the market say (sources at the end):
 | Every listing names who offers it and links to the real application | Yes (title, description, issuer and apply URL required) | `pkg/opportunity/verify.go`, `pkg/crawlaccept/accept.go` |
 | Scam handling | Partial: user flags; 3 open flags hide a listing; admin triage. **No automatic scam classifier.** | `apps/api/cmd/flags_admin.go`, `pkg/domain/flag.go` |
 | Matches jobs to the CV, 70% fit floor | Yes; on request (refresh, rematch) only for subscribers, new listings in the background for everyone | `pkg/matching/free_shortlist.go`, `invoke.go`, `apps/matching/service/http/me/v1/handlers.go` |
-| Free: top 3 matches in full, plus a count of the rest **capped at 6** | Yes, server-enforced | `ui/data/free_tier.json`, `pkg/freetier` |
+| Free: search every job yourself; no free shortlist (visibleMatches 0), only a count of background matches **capped at 6** | Yes, server-enforced | `ui/data/free_tier.json`, `pkg/freetier` |
 | Free: no match alerts or digests; at most one strong match (fit >= 85%) per 48 h, 48 h after it was found, with the count of more strong matches; 10 saved jobs; no fit score, no apply URL | Yes, server-enforced | `apps/matching/service/alerts/alerts.go`, `me_saved_jobs.go`, `me_opportunities.go` |
 | Paid: every match, fit score, how-to-apply text, alerts with the best 2 new matches (fit >= 85%, nothing sent when none qualify; opt-in), digests twice daily/daily/weekly (same cap), unlimited saves | Yes | `me_apply.go`, `alerts.go`, `pkg/matching/receipts.go`, `pkg/matching/digest_schedule.go` |
 | Plans on sale | Starter only, a one-month pass with no automatic renewal (Managed retired from sale 2026-11-29) | `pkg/billing/catalog.go` `OfferedPlans` |
@@ -75,7 +75,7 @@ the limit.
 
 | Pain | Free shows it is solved (limited) | Paid gives the full relief |
 |---|---|---|
-| Not knowing which jobs fit | Your top 3 matches in full, scored against your CV, and "N more matches are waiting" | Starter: every match above 70%, each with a fit score |
+| Not knowing which jobs fit | One very strong match every 2 days, and "N more matches are waiting" | Starter: every match above 70%, each with a fit score |
 | No time to search daily | One strong match at most every 2 days, 2 days after members | Your best 2 matches the moment they appear (opt-in) and a digest twice daily, daily or weekly |
 | Missing deadlines | Closing date and days left on every listing; closed adverts removed | Alerts the day a match appears, not 2 days later, while the advert is still open |
 | Unclear how to apply | Apply button to the employer's page | How to apply: the email steps, contacts and portal notes pulled out of the advert |
@@ -128,7 +128,8 @@ Africa".
 | Are the jobs real? | From established job boards and employer sites, not forwarded chats; named employer and real apply link required; closed adverts removed; flag anything that asks for money. No check catches every fake (honest). |
 | Will anyone ask me to pay for a job? | Not through Stawi CV, and a real employer never will. |
 | Price | US$10 is one month of every match; US$2 for the ATS report, once, no plan. Prices in USD; the bank converts. |
-| Do you apply for me? | No; you apply on the employer's site, so you control every application. |
+| Do you apply for me? | No; you apply yourself: on Stawi CV for jobs employers post here, on the employer's site for the rest. |
+| Can employers post jobs? | Yes, self-serve at /post-job/: first post free for 7 days, paid posts where paid posting is open. Job posts never show contacts; applicants are never asked for money. |
 
 ## 7. Calls to action per page
 

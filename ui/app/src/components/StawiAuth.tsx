@@ -3,6 +3,7 @@ import { mount, type MountHandle } from '@stawi/profile';
 import { getConfig } from '@/utils/config';
 import { authRuntime } from '@/auth/runtime';
 import { profileWidgetTokens, profileWidgetCSS } from '@/theme/profile-widget';
+import { relabelProfileSignIn } from '@/theme/profile-labels';
 import { useTheme } from '@/providers/ThemeProvider';
 
 /**
@@ -28,6 +29,7 @@ export function StawiAuth() {
     host.replaceChildren();
 
     const cfg = getConfig();
+    let stopRelabel: () => void = () => undefined;
     try {
       handleRef.current = mount({
         target: host,
@@ -49,11 +51,13 @@ export function StawiAuth() {
           console.error('[stawi/profile] onError:', err);
         },
       });
+      stopRelabel = relabelProfileSignIn(host);
     } catch (err) {
       console.error('[stawi/profile] mount failed:', err);
     }
 
     return () => {
+      stopRelabel();
       handleRef.current?.unmount();
       handleRef.current = null;
     };

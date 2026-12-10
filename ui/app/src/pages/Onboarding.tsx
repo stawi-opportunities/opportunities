@@ -465,8 +465,8 @@ export default function Onboarding() {
         <div className="well mx-auto max-w-md text-center">
           <h1 className="text-3xl">Create your free profile</h1>
           <p className="mt-3 text-secondary">
-            Sign in, tell us the job you want, and get a shortlist that fits. It takes about a
-            minute.
+            Sign in and tell us the job you want, so we can email you very strong matches. It takes
+            about a minute.
           </p>
           <Button className="mt-6" size="lg" loading={loginBusy} onClick={() => void onSignIn()}>
             {loginBusy ? 'Signing in…' : 'Sign in to start'}

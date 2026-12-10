@@ -6,8 +6,8 @@
 <section id="home-hero" class="block-inset block-brand mt-1.5" aria-labelledby="hero-h">
   <div class="container-page grid gap-10 py-8 sm:py-10 lg:grid-cols-[1.25fr_1fr] lg:items-end lg:gap-16 lg:py-12">
     <div>
-      <h1 id="hero-h" class="text-5xl text-white sm:text-6xl"><span class="tone-light tone-mint">Jobs that fit your CV,</span><br>without the search.</h1>
-      <p class="mt-5 max-w-xl text-lg text-white sm:text-xl">{{ $brand.name }} gathers jobs from job boards and employers across Kenya, Nigeria, Ghana, Uganda, South Africa and beyond, removes the duplicates and closed adverts, and shows you the ones that fit.</p>
+      <h1 id="hero-h" class="text-5xl text-white sm:text-6xl"><span class="tone-light tone-mint">Every job across Africa,</span><br>in one search.</h1>
+      <p class="mt-5 max-w-xl text-lg text-white sm:text-xl">{{ $brand.name }} gathers jobs from job boards and employers across Kenya, Nigeria, Ghana, Uganda, South Africa and beyond, removes the duplicates and closed adverts, so you search them all in one place. On Starter, your best matches come to you.</p>
       <form action="/search/" method="get" role="search" aria-label="Find jobs" class="search-bar search-bar-on-brand mt-8 max-w-2xl">
         <div class="search-field"><label for="home-q">What work?</label><input id="home-q" type="search" name="q" placeholder="Accountant, nurse, driver" autocomplete="off" enterkeyhint="search"></div>
         <div class="search-field"><label for="home-l">Where?</label><input id="home-l" type="text" name="l" placeholder="Town or country"></div>
@@ -84,7 +84,7 @@
   <ul class="mt-8 grid gap-3 sm:grid-cols-2 lg:grid-cols-4" role="list">
     <li class="rounded-xl bg-surface-muted px-5 py-5"><h3 class="text-lg font-semibold text-main">One list, not fifty groups</h3><p class="mt-1 text-sm text-secondary">Jobs from job boards and employer sites in one place, with duplicates merged.</p></li>
     <li class="rounded-xl bg-surface-muted px-5 py-5"><h3 class="text-lg font-semibold text-main">No closed adverts</h3><p class="mt-1 text-sm text-secondary">Listings that close or disappear from their source are taken down. Closing dates up front.</p></li>
-    <li class="rounded-xl bg-surface-muted px-5 py-5"><h3 class="text-lg font-semibold text-main">A named employer, every time</h3><p class="mt-1 text-sm text-secondary">You apply on the employer's site or the board that posted it, and never pay us to apply. <a class="link" href="/guides/fake-job-scams/">Spot a fake job</a></p></li>
+    <li class="rounded-xl bg-surface-muted px-5 py-5"><h3 class="text-lg font-semibold text-main">A named employer, every time</h3><p class="mt-1 text-sm text-secondary">You apply on {{ $brand.name }} for jobs posted here, or on the employer's site or the board that posted it, and never pay to apply. <a class="link" href="/guides/fake-job-scams/">Spot a fake job</a></p></li>
     <li class="rounded-xl bg-surface-muted px-5 py-5"><h3 class="text-lg font-semibold text-main">Know why your CV is rejected</h3><p class="mt-1 text-sm text-secondary">The US${{ hugo.Data.plans.atsReport.price }} ATS report shows how screening software reads your CV and what to fix first. <a class="link" href="/guides/ats-friendly-cv/">CV guide</a></p></li>
   </ul>
 </section>
@@ -126,8 +126,8 @@
   <div class="container-page flex flex-col items-start justify-between gap-6 py-12 sm:py-16 md:flex-row md:items-center">
     <div>
       <h2 id="hire-h" class="text-4xl">Hiring?</h2>
-      <p class="mt-3 max-w-xl text-lg">Post a job, review applicants and book interviews in {{ $brand.hireName }}. Free while in beta.</p>
-      <p class="mt-3 max-w-xl text-lg" data-post-job-link>Need a house help, a cook or a watchman? <a href="/post-job/" class="font-semibold underline underline-offset-[3px]">Post a job</a> and get applicants from people near you. Your first post is free for {{ hugo.Data.plans.posting.freePostDays }} days.</p>
+      <p class="mt-3 max-w-xl text-lg">Post a job, review applicants and book interviews in {{ $brand.hireName }}. Your first job post is free for {{ hugo.Data.plans.posting.freePostDays }} days. Job posts never show your contacts, and applicants are never asked for money.</p>
+      <p class="mt-3 max-w-xl text-lg" data-post-job-link>Need a house help, a cook or a watchman? <a href="/post-job/" class="font-semibold underline underline-offset-[3px]">Post a job</a> and get applicants from people near you.</p>
     </div>
     <a href="/ats/" class="btn-light btn-lg shrink-0">Post a job</a>
   </div>

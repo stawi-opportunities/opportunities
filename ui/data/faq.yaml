@@ -11,9 +11,9 @@ categories:
       - q: "What is {brand}?"
         a: "{brand} is a job board for Africa that does the searching for you. It collects jobs from job boards and employer sites in Kenya, Nigeria, Ghana, Uganda, South Africa and more, removes duplicates and closed adverts, and matches the jobs to the work you want. It also lists scholarships, tenders, funding calls and deals."
       - q: "Is {brand} free?"
-        a: "Browsing, searching and applying are free, always. On the free plan you search for jobs yourself, and when we find a very strong match for you we send you that one, {alertDelayDays} days after members get it. Starter sends you your best 2 matches the moment they appear, with the fit score and how-to-apply details."
+        a: "Browsing, searching and applying are free, always. On the free plan you search every job yourself, and at most once every {alertDelayDays} days we send you one very strong match, {alertDelayDays} days after members get it. Starter sends you your best 2 matches the moment they appear, each with its fit score and how-to-apply details."
       - q: "Do I need an account to search?"
-        a: "No. Anyone can browse and search. You need a free account to apply through {brand} and to save jobs, and a Starter plan to get your matches."
+        a: "No. Anyone can browse and search. You need a free account to apply through {brand}, to save jobs and to get one very strong match every {alertDelayDays} days. Starter sends your best 2 matches the moment they appear."
       - q: "How do I get matches?"
         a: "Sign in and say what work you want: the role, the towns, your pay floor and remote, hybrid or on-site. A CV (PDF or Word) helps but is not needed. On Starter your matches appear on your dashboard within minutes; turn on match alerts to get your best 2 the moment they appear."
 
@@ -52,18 +52,20 @@ categories:
       - q: "Can I get a refund for a job post?"
         a: "Yes, the same 14-day money-back guarantee applies. When we refund a job post payment, a post it put up comes off the board, days it added to a post are taken off again, and any unused posts from a pack are cancelled. Your applicants stay in your list. Read the [refund policy](/refunds/)."
       - q: "Do you apply to jobs for me?"
-        a: "No. You apply yourself, on the employer's site or the board that published the job, so you control every application."
+        a: "No. You apply yourself, so you control every application: on {brand} for jobs employers post here, and on the employer's site or the board that published the job for the rest."
 
   - category: "Trust and safety"
     questions:
       - q: "Are the jobs real?"
         a: "{brand} collects jobs from established job boards and employer sites, not from forwarded chat messages. A listing needs a named employer and a link to where the application really happens, and listings that close or disappear from their source are taken down. No check catches every fake, so read [how to spot a fake job offer](/guides/fake-job-scams/)."
       - q: "Will anyone ask me to pay for a job?"
-        a: "Not through {brand}, and a real employer never will. If any listing asks you for an application, training or processing fee, do not pay. Use \"Flag this listing\" on the job page; listings flagged by several people are hidden while we check them."
+        a: "Not through {brand}, and a real employer never will. {brand} never asks applicants for money, and employers who post here may not either. If any listing asks you for an application, training or processing fee, do not pay. Use \"Flag this listing\" on the job page; listings flagged by several people are hidden while we check them."
       - q: "Where do I apply?"
-        a: "On the employer's site or the job board that published the advert. {brand} sends you there; it does not collect applications for other employers."
+        a: "It depends on who published the job. Jobs that employers post on {brand} you apply to on {brand}: sign in and send your application from the job page. Jobs we collect from other job boards and employer sites you apply to on the employer's site or the board that published the advert; {brand} sends you there."
       - q: "Can employers post jobs?"
-        a: "Employers can manage hiring in {brand}'s sister product, Stawi Hire. Write to us to get access."
+        a: "Yes. Anyone hiring can [post a job](/post-job/), from an office role to a house help, a cook or a watchman. Your first job post is free for {freePostDays} days; more posts are paid, where paid posting is open (see the [pricing page](/pricing/)). Applicants apply on {brand}, and you review them in Stawi Hire."
+      - q: "Why does a posted job not show a phone number or email?"
+        a: "Job posts on {brand} never show the employer's contacts. You apply through {brand}, and the employer reaches you from there. This keeps employers' phones free of spam and keeps applicants safe from people posing as employers."
 
   - category: "Account and privacy"
     questions:

@@ -18,6 +18,8 @@ export interface Brand {
   parentName: string;
   parentUrl: string;
   supportEmail: string;
+  /** Support WhatsApp number (international form) for /contact/; '' hides it. */
+  supportWhatsApp: string;
   /** WhatsApp group invite for signed-in users (updates and support); '' hides it. */
   whatsappGroupUrl: string;
   /** Wordmark image (light and dark backgrounds) and the leaf mark (favicon, small spaces). */

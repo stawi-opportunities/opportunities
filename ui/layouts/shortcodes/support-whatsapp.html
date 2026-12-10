@@ -1,0 +1,4 @@
+{{- /* The support WhatsApp line: rendered only once brand.supportWhatsApp is set. */ -}}
+{{- with hugo.Data.brand.supportWhatsApp -}}
+<p>On WhatsApp, message <a href="https://wa.me/{{ replaceRE `[^0-9]` "" . }}">{{ . }}</a>.</p>
+{{- end -}}

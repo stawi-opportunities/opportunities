@@ -6,7 +6,7 @@ date: 2026-11-29
 weight: 10
 cta:
   title: "Search jobs that link to the real employer"
-  text: "Every listing on {brand} names the employer and sends you to apply on the employer's site or the board that published it. You never pay to apply."
+  text: "Every listing on {brand} names the employer. You apply on {brand} for jobs posted here, or on the employer's site or the board that published it. You never pay to apply."
   label: "Browse open jobs"
   href: "/jobs/"
   secondaryLabel: "Get matched to your CV"
@@ -90,8 +90,10 @@ pay or travel.
 from forwarded WhatsApp or Telegram messages. A listing appears only with a
 named employer and a link to where the application really happens, duplicates
 are merged, and listings that close or disappear from their source are taken
-down. You apply on the employer's site or the original board, and you never
-pay {brand} to apply for a job.
+down. Jobs posted on {brand} never show the employer's contacts: you apply on
+{brand}. For the rest you apply on the employer's site or the original board.
+You never pay {brand} to apply for a job, and {brand} never asks applicants for
+money.
 
 No check catches every fake. Every job page has a "Flag this listing" link: if a listing
 asks you for money, flag it as a scam. Listings that several people flag are

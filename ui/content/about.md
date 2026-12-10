@@ -27,17 +27,20 @@ CV you send is filtered out by software before anyone reads it.
 - **Explains your CV**: the ATS report shows how screening software reads
   your CV and what to fix first.
 
-Browsing, searching and applying are free. A paid plan unlocks every match,
-instant alerts and how-to-apply details; see [pricing](/pricing/).
+Browsing, searching and applying are free, and a free account gets one very
+strong match every 2 days. Starter sends your best 2 matches the moment they
+appear and shows every match above 70% fit on your dashboard, each with its
+fit score and how-to-apply details; see [pricing](/pricing/).
 
 ## What we don't do
 
-We don't apply to jobs on your behalf, and we don't take applications for
-other employers. Every listing sends you to the employer's own site or the
+We don't apply to jobs on your behalf. Jobs that employers post on
+{{< brand >}} you apply to here, and those posts never show the employer's
+contacts. Every other listing sends you to the employer's own site or the
 board that published it, so you control what you send and when. We never
-charge you to apply for a job.
+charge you to apply for a job, and we never ask applicants for money.
 
 ## Contact
 
 Questions, partnerships or a listing that looks wrong: write to
-{{< support-email >}}.
+{{< support-email >}}, or see the [contact page](/contact/).
