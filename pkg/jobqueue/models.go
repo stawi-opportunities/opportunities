@@ -64,12 +64,16 @@ type OpportunityRecord struct {
 	Currency       *string    `gorm:"type:text"`
 	AmountMin      *float64
 	AmountMax      *float64
-	EmploymentType *string   `gorm:"type:text;index:opportunities_employment_type_idx,where:hidden=false AND status='active' AND employment_type IS NOT NULL"`
-	Seniority      *string   `gorm:"type:text;index:opportunities_seniority_idx,where:hidden=false AND status='active' AND seniority IS NOT NULL"`
-	GeoScope       *string   `gorm:"type:text;index:opportunities_geo_scope_idx,where:hidden=false AND status='active' AND geo_scope IS NOT NULL"`
-	Status         string    `gorm:"type:text;not null;default:active;index"`
-	FirstSeenAt    time.Time `gorm:"not null;default:now();index:opportunities_peel_backlog_v2_idx,priority:2,sort:desc;index:opportunities_sitemap_idx,priority:5"`
-	LastSeenAt     time.Time `gorm:"not null;default:now();index;index:opportunities_active_recent_idx,sort:desc,where:hidden=false AND status='active';index:opportunities_kind_country_idx,priority:3,sort:desc"`
+	EmploymentType *string `gorm:"type:text;index:opportunities_employment_type_idx,where:hidden=false AND status='active' AND employment_type IS NOT NULL"`
+	Seniority      *string `gorm:"type:text;index:opportunities_seniority_idx,where:hidden=false AND status='active' AND seniority IS NOT NULL"`
+	GeoScope       *string `gorm:"type:text;index:opportunities_geo_scope_idx,where:hidden=false AND status='active' AND geo_scope IS NOT NULL"`
+	// Status is active, or expired by the age retention rule
+	// (RetentionPolicy: recomputed on every sighting and by each expiry
+	// sweep). Public reads serve only active rows; the detail endpoint
+	// answers 410 for any other status.
+	Status      string    `gorm:"type:text;not null;default:active;index"`
+	FirstSeenAt time.Time `gorm:"not null;default:now();index:opportunities_peel_backlog_v2_idx,priority:2,sort:desc;index:opportunities_sitemap_idx,priority:5"`
+	LastSeenAt  time.Time `gorm:"not null;default:now();index;index:opportunities_active_recent_idx,sort:desc,where:hidden=false AND status='active';index:opportunities_kind_country_idx,priority:3,sort:desc"`
 	// Attributes carries the peel marker; opportunities_peel_backlog_v2_idx serves
 	// howtoapply.FetchBatch, whose predicate (backlogPredicate) it repeats.
 	Attributes json.RawMessage `gorm:"type:jsonb;not null;default:'{}';index:opportunities_peel_backlog_v2_idx,priority:1,expression:(COALESCE(attributes->>'how_to_apply_peel'\\,'') = 'stale') DESC,where:hidden=false AND status='active' AND COALESCE(attributes->>'how_to_apply_peel'\\,'') <> 'failed' AND (description_raw IS NOT NULL OR (COALESCE(attributes->>'how_to_apply_peel'\\,'') = '' AND (how_to_apply IS NULL OR btrim(how_to_apply)='')) OR (attributes->>'how_to_apply_peel' IN ('ok'\\,'none') AND COALESCE(attributes->>'how_to_apply_peel_src'\\,'') <> '' AND attributes->>'how_to_apply_peel_src' NOT LIKE 'v2:%'))"`

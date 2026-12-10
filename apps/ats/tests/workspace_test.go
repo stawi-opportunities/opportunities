@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"buf.build/gen/go/antinvestor/profile/connectrpc/go/v2/profile/v1/profilev1connect"
 	profilev1 "buf.build/gen/go/antinvestor/profile/protocolbuffers/go/profile/v1"
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
@@ -668,22 +667,30 @@ func (s *WorkspaceSuite) TestSweepAbandonedWorkspaces() {
 	require.EqualValues(t, 1, left, "a create still in progress is left alone")
 }
 
-// The invite link is a credential: once the invitation email is delivered,
-// the stored outbox payload no longer holds it.
-func (s *WorkspaceSuite) TestInvite_LinkRedactedFromOutboxAfterDelivery() {
+// The invitation goes to the invitee's profile-service contact (looked up,
+// or created, by email with the ATS's service credentials), never to the
+// bare address service-notification ignores. The invite link is a
+// credential: once the email is delivered, the stored outbox payload no
+// longer holds it.
+func (s *WorkspaceSuite) TestInvite_SentToTheInviteesContactAndLinkRedacted() {
 	t := s.T()
 	fake, cli := newFakeNotification(t)
 	ctx, deps := s.CreateServiceWithNotify(t, cli)
+	profile := &FakeProfile{}
 	owner := "red-" + util.IDString()
 	ws, _, err := deps.Svc.CreateWorkspace(CandidateContext(ctx, owner), "Redact Co")
 	require.NoError(t, err)
 	bound := business.WithWorkspace(ClaimsContext(ctx, ws.DataTenantID, ws.DataPartitionID, owner), ws, models.RoleOwner)
-	res, err := deps.Svc.InviteMember(bound, "new@example.com", models.RoleRecruiter)
+	invitee := "new-" + strings.ToLower(util.IDString()) + "@example.com"
+	res, err := deps.Svc.InviteMember(bound, invitee, models.RoleRecruiter)
 	require.NoError(t, err)
 
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	go (&business.OutboxWorker{Outbox: deps.Outbox, Notify: cli, Interval: 5 * time.Millisecond, RetryBase: time.Millisecond}).Run(runCtx)
+	go (&business.OutboxWorker{
+		Outbox: deps.Outbox, Notify: cli, Interval: 5 * time.Millisecond, RetryBase: time.Millisecond,
+		Contacts: business.ProfileContacts{Client: profile.Client(t, ATSServiceToken())},
+	}).Run(runCtx)
 	pool := deps.Frame.DatastoreManager().GetPool(ctx, datastore.DefaultPoolName)
 	var row models.OutboxMessage
 	require.Eventually(t, func() bool {
@@ -693,16 +700,80 @@ func (s *WorkspaceSuite) TestInvite_LinkRedactedFromOutboxAfterDelivery() {
 	}, 10*time.Second, 20*time.Millisecond)
 	require.NotContains(t, row.PayloadJSON, "invite_url")
 	require.NotContains(t, row.PayloadJSON, res.URL)
-	require.Contains(t, row.PayloadJSON, "new@example.com", "only the link is removed")
+	require.Contains(t, row.PayloadJSON, invitee, "only the link is removed")
+
+	contactID := profile.ContactID(invitee)
+	require.NotEmpty(t, contactID, "the invitee's contact was looked up or created")
 	fake.mu.Lock()
 	defer fake.mu.Unlock()
 	var delivered bool
 	for _, n := range fake.got {
-		if n.GetPayload().AsMap()["invite_url"] == res.URL {
-			delivered = true
+		if n.GetPayload().AsMap()["invite_url"] != res.URL {
+			continue
 		}
+		delivered = true
+		require.Equal(t, contactID, n.GetRecipient().GetContactId(), "sent to the invitee's contact")
+		require.Empty(t, n.GetRecipient().GetDetail(), "never to a bare address")
+		require.Empty(t, n.GetRecipient().GetProfileId(), "no profile is created for the invitee")
 	}
 	require.True(t, delivered, "the email carried the link")
+	for _, tok := range profile.Tokens() {
+		require.Equal(t, "Bearer "+ATSServiceToken(), tok)
+	}
+}
+
+// An invite whose contact cannot be resolved is not sent, and not marked
+// sent: it stays in the outbox, retried, until service-profile answers.
+func (s *WorkspaceSuite) TestInvite_WaitsUntilTheContactResolves() {
+	t := s.T()
+	fake, cli := newFakeNotification(t)
+	ctx, deps := s.CreateServiceWithNotify(t, cli)
+	profile := &FakeProfile{Fail: true}
+	owner := "wait-" + util.IDString()
+	ws, _, err := deps.Svc.CreateWorkspace(CandidateContext(ctx, owner), "Wait Co")
+	require.NoError(t, err)
+	bound := business.WithWorkspace(ClaimsContext(ctx, ws.DataTenantID, ws.DataPartitionID, owner), ws, models.RoleOwner)
+	invitee := "wait-" + strings.ToLower(util.IDString()) + "@example.com"
+	res, err := deps.Svc.InviteMember(bound, invitee, models.RoleRecruiter)
+	require.NoError(t, err)
+	pool := deps.Frame.DatastoreManager().GetPool(ctx, datastore.DefaultPoolName)
+	read := func() models.OutboxMessage {
+		var row models.OutboxMessage
+		require.NoError(t, pool.DB(repository.SystemScope(ctx, "test"), true).
+			Where("kind = ? AND idempotency_key = ?", models.OutboxKindWorkspaceInvite, "workspace.invite:"+res.Invite.ID).
+			First(&row).Error)
+		return row
+	}
+	sentTo := func() int {
+		fake.mu.Lock()
+		defer fake.mu.Unlock()
+		n := 0
+		for _, got := range fake.got {
+			if got.GetPayload().AsMap()["invite_url"] == res.URL {
+				n++
+			}
+		}
+		return n
+	}
+
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go (&business.OutboxWorker{
+		// A retry base well above the poll keeps the row short of the
+		// attempt limit while the test watches it.
+		Outbox: deps.Outbox, Notify: cli, Interval: 5 * time.Millisecond, RetryBase: 50 * time.Millisecond,
+		Contacts: business.ProfileContacts{Client: profile.Client(t, ATSServiceToken())},
+	}).Run(runCtx)
+	require.Eventually(t, func() bool { return read().Attempts >= 2 }, 10*time.Second, 10*time.Millisecond,
+		"the failed lookup is retried")
+	row := read()
+	require.NotEqual(t, models.OutboxSent, row.Status, "never marked sent without a contact")
+	require.NotEqual(t, models.OutboxFailed, row.Status, "still to be retried")
+	require.Zero(t, sentTo(), "nothing reached service-notification")
+
+	profile.SetFail(false)
+	require.Eventually(t, func() bool { return read().Status == models.OutboxSent }, 10*time.Second, 10*time.Millisecond)
+	require.Equal(t, 1, sentTo())
 }
 
 // An invite and its email intent are one write: if the email row cannot be
@@ -749,19 +820,24 @@ func (s *WorkspaceSuite) TestInvite_LinkRedactedWhenDeliveryFailsForGood() {
 		return row
 	}
 	sys := repository.SystemScope(ctx, "test")
+	// The suites share the outbox: other tests leave invites pending (one
+	// whose contact never resolved is retried), so claim them all.
+	const claimAll = 200
 
 	// 1. The last attempt's MarkFailed.
 	a := mk()
 	require.NoError(t, db().Table(models.OutboxMessage{}.TableName()).Where("id = ?", a.ID).Update("attempts", 7).Error)
-	claimed, err := deps.Outbox.Claim(sys, 50, time.Minute)
-	require.NoError(t, err)
 	var held *models.OutboxMessage
-	for _, c := range claimed {
-		if c.ID == a.ID {
-			held = c
+	for i := 0; i < 50 && held == nil; i++ {
+		claimed, err := deps.Outbox.Claim(sys, claimAll, time.Minute)
+		require.NoError(t, err)
+		for _, c := range claimed {
+			if c.ID == a.ID {
+				held = c
+			}
 		}
 	}
-	require.NotNil(t, held)
+	require.NotNil(t, held, "row %+v", read(a.ID))
 	require.NoError(t, deps.Outbox.MarkFailed(sys, held.ID, held.ClaimToken, time.Millisecond))
 	row := read(a.ID)
 	require.Equal(t, models.OutboxFailed, row.Status)
@@ -773,7 +849,7 @@ func (s *WorkspaceSuite) TestInvite_LinkRedactedWhenDeliveryFailsForGood() {
 	require.NoError(t, db().Table(models.OutboxMessage{}.TableName()).Where("id = ?", b.ID).
 		Updates(map[string]any{"status": models.OutboxSending, "attempts": 8, "claim_token": "dead",
 			"lease_until": time.Now().Add(-time.Minute)}).Error)
-	_, err = deps.Outbox.Claim(sys, 50, time.Minute)
+	_, err := deps.Outbox.Claim(sys, claimAll, time.Minute)
 	require.NoError(t, err)
 	row = read(b.ID)
 	require.Equal(t, models.OutboxFailed, row.Status)
@@ -781,7 +857,7 @@ func (s *WorkspaceSuite) TestInvite_LinkRedactedWhenDeliveryFailsForGood() {
 
 	// A retryable failure keeps the link (the email is still to be sent).
 	c := mk()
-	claimed, err = deps.Outbox.Claim(sys, 50, time.Minute)
+	claimed, err := deps.Outbox.Claim(sys, claimAll, time.Minute)
 	require.NoError(t, err)
 	for _, m := range claimed {
 		if m.ID == c.ID {
@@ -791,58 +867,40 @@ func (s *WorkspaceSuite) TestInvite_LinkRedactedWhenDeliveryFailsForGood() {
 	require.Contains(t, read(c.ID).PayloadJSON, "invite_url")
 }
 
-// selfOnlyProfile is service-profile as deployed: every profile is homed in
-// the platform root, visible only to its own subject (by their token); a
-// service account asking from the Stawi CV partition gets NotFound; and
-// contacts come back with verification hidden.
-type selfOnlyProfile struct {
-	profilev1connect.UnimplementedProfileServiceHandler
-	emails map[string]struct{ contactID, email string } // by bearer token
-}
-
-func (f *selfOnlyProfile) GetById(ctx context.Context, req *profilev1.GetByIdRequest) (*profilev1.GetByIdResponse, error) {
-	info, _ := connect.CallInfoForServerContext(ctx)
-	who, ok := f.emails[strings.TrimPrefix(info.RequestHeader().Get("Authorization"), "Bearer ")]
-	if !ok || info.RequestHeader().Get("X-Partition-Id") != "" {
-		return nil, connect.NewError(connect.CodeNotFound, "profile not found")
-	}
-	typ := profilev1.ContactType_EMAIL
-	if strings.HasPrefix(who.email, "+") {
-		typ = profilev1.ContactType_MSISDN
-	}
-	return &profilev1.GetByIdResponse{Data: &profilev1.ProfileObject{Id: req.GetId(), Contacts: []*profilev1.ContactObject{
-		{Id: who.contactID, Type: typ, Detail: who.email},
-	}}}, nil
-}
-
 // Production regression: a new employer signed in by email OTP (profile
-// homed in the platform root) can create a workspace, and an invitee can
-// accept, with the verified-email check reading their own profile.
+// homed in the platform root, app token without the profile audience) can
+// create a workspace, and an invitee can accept, with the verified-email
+// check reading their own profile with the ATS's service credentials.
 func (s *WorkspaceSuite) TestOwnProfileEmails_CreateAndAccept() {
 	t := s.T()
 	ctx, deps := s.CreateServiceInMode(t, nil, tenancy.ModeHybrid)
-	fake := &selfOnlyProfile{emails: map[string]struct{ contactID, email string }{
-		"owner-jwt": {"c-owner", "Owner@Example.com"},
-		"mate-jwt":  {"c-mate", "mate@example.com"},
-		"other-jwt": {"c-other", "other@example.com"},
-		"phone-jwt": {"c-phone", "+254700000000"},
+	owner, mate, other := "own-"+util.IDString(), "mate-"+util.IDString(), "oth-"+util.IDString()
+	phoneUser := "ph-" + util.IDString()
+	contact := func(id, detail string) *profilev1.ProfileObject {
+		typ := profilev1.ContactType_EMAIL
+		if strings.HasPrefix(detail, "+") {
+			typ = profilev1.ContactType_MSISDN
+		}
+		return &profilev1.ProfileObject{Contacts: []*profilev1.ContactObject{{Id: id, Type: typ, Detail: detail}}}
+	}
+	fake := &FakeProfile{Profiles: map[string]*profilev1.ProfileObject{
+		owner:     contact("c-owner", "Owner@Example.com"),
+		mate:      contact("c-mate", "mate@example.com"),
+		other:     contact("c-other", "other@example.com"),
+		phoneUser: contact("c-phone", "+254700000000"),
 	}}
-	server := connect.NewServer()
-	profilev1connect.RegisterProfileServiceHandler(server, fake)
-	mux := http.NewServeMux()
-	connecthttp.Mount(mux, server)
-	srv := httptest.NewServer(mux)
-	t.Cleanup(srv.Close)
-	deps.Svc.Emails = business.ProfileEmails{Client: profilev1connect.NewProfileServiceClient(
-		connect.NewClient(connecthttp.NewTransport(srv.Client(), srv.URL)))}
+	for id, p := range fake.Profiles {
+		p.Id = id
+	}
+	deps.Svc.Emails = business.ProfileEmails{Client: fake.Client(t, ATSServiceToken())}
 
-	as := func(profile, contactID, jwt string) context.Context {
+	// Each person signs in with the Stawi CV app token: no profile audience.
+	as := func(profile, contactID string) context.Context {
 		c := &security.AuthenticationClaims{TenantID: "stawicv-tenant", PartitionID: "stawicv-partition", ContactID: contactID}
 		c.Subject = profile
-		return security.JwtToContext(c.ClaimsToContext(ctx), jwt)
+		return security.JwtToContext(c.ClaimsToContext(ctx), AppToken(profile))
 	}
-	owner, mate, other := "own-"+util.IDString(), "mate-"+util.IDString(), "oth-"+util.IDString()
-	ws, created, err := deps.Svc.CreateWorkspace(as(owner, "c-owner", "owner-jwt"), "Root Homed Ltd")
+	ws, created, err := deps.Svc.CreateWorkspace(as(owner, "c-owner"), "Root Homed Ltd")
 	require.NoError(t, err, "the sign-in email is verified: the workspace is created")
 	require.True(t, created)
 
@@ -853,28 +911,31 @@ func (s *WorkspaceSuite) TestOwnProfileEmails_CreateAndAccept() {
 	require.NoError(t, err)
 	token := u.Query().Get("token")
 
-	_, _, err = deps.Svc.AcceptInvite(as(other, "c-other", "other-jwt"), token)
+	_, _, err = deps.Svc.AcceptInvite(as(other, "c-other"), token)
 	require.ErrorIs(t, err, models.ErrForbidden, "another person's verified email does not match")
-	got, role, err := deps.Svc.AcceptInvite(as(mate, "c-mate", "mate-jwt"), token)
+	got, role, err := deps.Svc.AcceptInvite(as(mate, "c-mate"), token)
 	require.NoError(t, err, "the invitee's sign-in email matches the invite")
 	require.Equal(t, ws.ID, got.ID)
 	require.Equal(t, models.RoleRecruiter, role)
 
 	// A phone-code sign-in proves a real person: it may create a workspace,
 	// but cannot accept an email invite.
-	phoneUser := "ph-" + util.IDString()
-	_, created, err = deps.Svc.CreateWorkspace(as(phoneUser, "c-phone", "phone-jwt"), "Phone Signed Ltd")
+	_, created, err = deps.Svc.CreateWorkspace(as(phoneUser, "c-phone"), "Phone Signed Ltd")
 	require.NoError(t, err, "a verified phone sign-in may create a workspace")
 	require.True(t, created)
 	res2, err := deps.Svc.InviteMember(bound, "phone-user@example.com", models.RoleInterviewer)
 	require.NoError(t, err)
 	u2, err := url.Parse(res2.URL)
 	require.NoError(t, err)
-	_, _, err = deps.Svc.AcceptInvite(as(phoneUser, "c-phone", "phone-jwt"), u2.Query().Get("token"))
+	_, _, err = deps.Svc.AcceptInvite(as(phoneUser, "c-phone"), u2.Query().Get("token"))
 	require.ErrorIs(t, err, models.ErrForbidden, "an invite needs the invited email")
 	require.Contains(t, err.Error(), "sign in with the email the invite was sent to")
 
-	// No caller token: an error, never "no verified email".
-	_, _, err = deps.Svc.CreateWorkspace(ClaimsContext(ctx, "stawicv-tenant", "stawicv-partition", "x-"+util.IDString()), "Tokenless")
+	// A profile service-profile cannot find: an error, never "no verified email".
+	_, _, err = deps.Svc.CreateWorkspace(as("x-"+util.IDString(), "c-x"), "Unknown Ltd")
 	require.ErrorIs(t, err, models.ErrUnavailable)
+
+	for _, a := range fake.Auth {
+		require.Equal(t, "Bearer "+ATSServiceToken(), a, "every read carries the ATS's service token")
+	}
 }

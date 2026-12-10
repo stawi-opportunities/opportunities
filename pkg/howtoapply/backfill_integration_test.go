@@ -153,6 +153,9 @@ func TestBackfill_FailingRowsDoNotBlockTheQueue(t *testing.T) {
 	res, err := howtoapply.Run(ctx, db, peeler, howtoapply.BackfillOptions{Limit: 3})
 	require.NoError(t, err)
 	require.Equal(t, 3, res.Failed)
+	var reason string
+	require.NoError(t, db.QueryRow(`SELECT COALESCE(attributes->>'how_to_apply_peel_error','') FROM opportunities WHERE canonical_id='bad-0'`).Scan(&reason))
+	require.Equal(t, "model_error", reason, "the failure reason is kept on the row")
 
 	res, err = howtoapply.Run(ctx, db, peeler, howtoapply.BackfillOptions{Limit: 3})
 	require.NoError(t, err)
@@ -550,6 +553,9 @@ func TestBackfill_RepeatedlyUnavailableRowCountsAsAFailure(t *testing.T) {
 	require.Equal(t, "failed", mark)
 	require.Equal(t, "1", attempts)
 	require.NotEqual(t, placeholder, desc)
+	var reason string
+	require.NoError(t, db.QueryRow(`SELECT COALESCE(attributes->>'how_to_apply_peel_error','') FROM opportunities WHERE canonical_id='flaky'`).Scan(&reason))
+	require.Equal(t, "unavailable", reason)
 }
 
 // The force / dry-run batch also stops at the first unavailable result.

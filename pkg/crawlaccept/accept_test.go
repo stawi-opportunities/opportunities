@@ -364,3 +364,49 @@ func TestAccept_DropsTheReservedDestinationAttribute(t *testing.T) {
 	require.NotContains(t, res.Accepted.Attributes, crawlaccept.ReservedDestinationAttr)
 	require.Equal(t, "senior", res.Accepted.Attributes["seniority"], "other attributes are kept")
 }
+
+// A procurement notice is an organisation buying, not hiring: from any
+// source, a "job" titled like one is rejected; a tender source keeps it.
+func TestAccept_RejectsProcurementNoticesAsJobs(t *testing.T) {
+	t.Parallel()
+	reg := jobRegistry(t)
+	desc := "A long enough description of this opportunity for the verify gate to accept it fully."
+	deadline := time.Now().UTC().AddDate(0, 1, 0)
+	cases := []struct {
+		name       string
+		sourceKind string
+		oppKind    string
+		title      string
+		rejected   bool
+	}{
+		{"reliefweb RFQ posted as a job", "job", "job", "Request for Quotations: Premises Insurance Service for ILO Offices in Iraq", true},
+		{"kind from the source", "job", "", "RFP: Endline evaluation of the WASH programme", true},
+		{"invitation to bid", "job", "job", "Invitation to Bid - Construction of boreholes", true},
+		{"expression of interest", "job", "job", "Expression of Interest: Roster of translators", true},
+		{"call for proposals", "job", "job", "Call for Proposals – Youth livelihoods grants", true},
+		{"a job about tenders", "job", "job", "RFP Writer", false},
+		{"procurement officer", "job", "job", "Procurement Officer (Tenders and RFQs)", false},
+		{"a tender source keeps its notices", "tender", "tender", "Request for Quotation: Supply of ICT equipment", false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			src := testSource()
+			src.Kinds = []string{c.sourceKind}
+			res := crawlaccept.Accept(crawlaccept.Input{Opp: domain.ExternalOpportunity{
+				Kind: c.oppKind, Title: c.title, IssuingEntity: "ILO", Description: desc,
+				ApplyURL: "https://reliefweb.int/job/1", Deadline: &deadline,
+				AnchorLocation: &domain.Location{Country: "IQ"},
+			}, Source: src, Kinds: reg})
+			if !c.rejected {
+				require.Nil(t, res.Rejected, "%+v", res.Rejected)
+				require.Equal(t, c.sourceKind, res.Accepted.Kind)
+				return
+			}
+			require.Nil(t, res.Accepted)
+			require.NotNil(t, res.Rejected)
+			require.Equal(t, crawlaccept.ReasonProcurementNotice, res.Rejected.Reason)
+			require.Equal(t, "job", res.Rejected.Kind)
+			require.Equal(t, c.title, res.Rejected.Title)
+		})
+	}
+}

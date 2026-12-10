@@ -101,3 +101,51 @@ func TestInferCountry_SeveralCountriesGiveNone(t *testing.T) {
 		}
 	}
 }
+
+// Exceptionally reserved codes (AC Ascension, CP Clipperton, DG Diego
+// Garcia, EA Ceuta and Melilla, IC Canary Islands, TA Tristan da Cunha) and
+// codes ISO deleted (AN, CS, FQ, NT, PC, SU, YU) are not countries a listing
+// is in: a stored "AC" is a mis-parse (Acre, an abbreviation), never
+// Ascension Island. Their territories resolve to the country they belong to.
+func TestCountryCode_RejectsReservedAndDeletedCodes(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{"AC", ""}, {"ac", ""}, {"CP", ""}, {"DG", ""}, {"EA", ""}, {"IC", ""}, {"TA", ""},
+		{"AN", ""}, {"CS", ""}, {"FQ", ""}, {"NT", ""}, {"PC", ""}, {"SU", ""}, {"YU", ""},
+		{"XX", ""}, {"", ""},
+		// Kosovo's user-assigned code is the one boards and CLDR use.
+		{"XK", "XK"},
+		{"Canary Islands", "ES"},
+		{"Ceuta and Melilla", "ES"},
+		{"Ascension Island", "SH"},
+		{"Tristan da Cunha", "SH"},
+		{"Diego Garcia", "IO"},
+		{"Clipperton Island", "FR"},
+	}
+	for _, c := range cases {
+		t.Run(c.in, func(t *testing.T) {
+			if got := CountryCode(c.in); got != c.want {
+				t.Errorf("CountryCode(%q) = %q, want %q", c.in, got, c.want)
+			}
+		})
+	}
+}
+
+func TestValidCountryCodes_ExcludesReservedAndDeletedCodes(t *testing.T) {
+	valid := map[string]bool{}
+	for _, c := range ValidCountryCodes() {
+		valid[c] = true
+	}
+	for _, c := range []string{"AC", "CP", "DG", "EA", "IC", "TA", "AN", "CS", "FQ", "NT", "PC", "SU", "YU"} {
+		if valid[c] {
+			t.Errorf("ValidCountryCodes() holds %s", c)
+		}
+	}
+	for _, c := range []string{"KE", "NG", "ZA", "SA", "QA", "SH", "IO", "XK"} {
+		if !valid[c] {
+			t.Errorf("ValidCountryCodes() lacks %s", c)
+		}
+	}
+	if n := len(valid); n != 250 {
+		t.Errorf("ValidCountryCodes() has %d codes, want the 249 ISO 3166-1 codes plus XK", n)
+	}
+}

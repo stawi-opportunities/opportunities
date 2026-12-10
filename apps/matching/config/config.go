@@ -5,12 +5,18 @@ import (
 	"time"
 
 	fconfig "github.com/pitabwire/frame/v3/config"
+	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
 )
 
 // CandidatesConfig embeds Frame's ConfigurationDefault and adds
 // candidate-service-specific settings.
 type CandidatesConfig struct {
 	fconfig.ConfigurationDefault
+
+	// Age retention (LISTING_RETENTION_*): the setup Job's one-time
+	// backfill expires the listings the rule expires (catalogfix.
+	// ExpireStaleListings). Keep it equal to the worker's.
+	jobqueue.RetentionConfig
 
 	// Cloudflare R2 — one account token authorised on all three
 	// product-opportunities buckets. Matching uses the archive
@@ -313,6 +319,25 @@ type CandidatesConfig struct {
 	// (docs/ops/whatsapp-owner-checklist.md 8.5): empty keeps the approved
 	// stawi_job_matches.
 	WhatsAppTemplateFreeTeaser string `env:"WHATSAPP_TEMPLATE_FREE_TEASER" envDefault:""`
+	// WhatsAppTemplate* name the Meta template each notification is sent as
+	// on WhatsApp. Leave each empty until Meta approves it
+	// (docs/ops/whatsapp-owner-checklist.md 8.6 onwards), then set it and
+	// re-run the matching setup Job. While empty, the notification goes out
+	// on WhatsApp as free-form text and service-notification falls back to
+	// the seeker's email address when Meta refuses it.
+	WhatsAppTemplateRenewalDue        string `env:"WHATSAPP_TEMPLATE_RENEWAL_DUE" envDefault:""`
+	WhatsAppTemplatePassEnding        string `env:"WHATSAPP_TEMPLATE_PASS_ENDING" envDefault:""`
+	WhatsAppTemplatePassEnded         string `env:"WHATSAPP_TEMPLATE_PASS_ENDED" envDefault:""`
+	WhatsAppTemplateATSReport         string `env:"WHATSAPP_TEMPLATE_ATS_REPORT" envDefault:""`
+	WhatsAppTemplateCVUpdate          string `env:"WHATSAPP_TEMPLATE_CV_UPDATE" envDefault:""`
+	WhatsAppTemplateInterviewInvite   string `env:"WHATSAPP_TEMPLATE_INTERVIEW_INVITE" envDefault:""`
+	WhatsAppTemplateInterviewBooked   string `env:"WHATSAPP_TEMPLATE_INTERVIEW_BOOKED" envDefault:""`
+	WhatsAppTemplateApplicationUpdate string `env:"WHATSAPP_TEMPLATE_APPLICATION_UPDATE" envDefault:""`
+	// WhatsAppTemplateNewJobs applies only while WEEKLY_JOBS_DIGEST_ENABLED.
+	WhatsAppTemplateNewJobs string `env:"WHATSAPP_TEMPLATE_NEW_JOBS" envDefault:""`
+	// MessageTemplateRenewalDue is a monthly subscription's "renewal due,
+	// pay now" notice (the pass reminders' sibling with the pay link).
+	MessageTemplateRenewalDue string `env:"MESSAGE_TEMPLATE_RENEWAL_DUE" envDefault:"template.opportunities.renewal.due"`
 	// NotifyWhatsAppLive / NotifySMSLive say whether service-notification can
 	// deliver on WhatsApp (a live tx route) and SMS (a provider). A channel
 	// that is not live is never chosen: alerts go to the seeker's email, and

@@ -784,17 +784,59 @@ func (r *CandidateRepository) ListUnpaidWithProfile(ctx context.Context, limit i
 	return out, err
 }
 
-// ListInactiveSince returns active candidates whose `updated_at` is
-// older than cutoff, up to limit rows. Used by the daily stale-nudge
-// cron as a proxy for "no recent activity".
-func (r *CandidateRepository) ListInactiveSince(ctx context.Context, cutoff time.Time, limit int) ([]*domain.CandidateProfile, error) {
+// ListCVNudgeDue returns active candidates whose updated_at is older than
+// staleBefore and who were not nudged to update their CV since
+// nudgedBefore, oldest first, up to limit rows. Excluding the recently
+// nudged keeps them from filling every run's batch.
+func (r *CandidateRepository) ListCVNudgeDue(ctx context.Context, staleBefore, nudgedBefore time.Time, limit int) ([]*domain.CandidateProfile, error) {
 	var out []*domain.CandidateProfile
 	err := r.db(ctx, true).
-		Where("status = ? AND updated_at < ?", domain.CandidateActive, cutoff).
+		Where("status = ? AND updated_at < ?", domain.CandidateActive, staleBefore).
+		Where("cv_nudged_at IS NULL OR cv_nudged_at <= ?", dbTime(nudgedBefore)).
 		Order("updated_at ASC").
 		Limit(limit).
 		Find(&out).Error
-	return out, err
+	if err != nil {
+		return nil, fmt.Errorf("repository: list cv nudges due: %w", err)
+	}
+	return out, nil
+}
+
+// ClaimCVNudge stamps cv_nudged_at = at before the nudge is sent, unless the
+// candidate was nudged less than gap before at: of concurrent or repeated
+// runs only one claims it. prev is the stamp it replaced, for
+// ReleaseCVNudge. updated_at is left alone: it is the "CV last updated"
+// signal the nudge is about.
+func (r *CandidateRepository) ClaimCVNudge(ctx context.Context, candidateID string, at time.Time, gap time.Duration) (prev *time.Time, claimed bool, err error) {
+	var row domain.CandidateProfile
+	res := r.db(ctx, false).Select("id", "cv_nudged_at").Where("id = ?", candidateID).Limit(1).Find(&row)
+	if res.Error != nil {
+		return nil, false, fmt.Errorf("repository: read cv nudge %s: %w", candidateID, res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return nil, false, nil
+	}
+	upd := r.db(ctx, false).Model(&domain.CandidateProfile{}).
+		Where("id = ? AND (cv_nudged_at IS NULL OR cv_nudged_at <= ?)", candidateID, dbTime(at).Add(-gap)).
+		UpdateColumn("cv_nudged_at", dbTime(at))
+	if upd.Error != nil {
+		return nil, false, fmt.Errorf("repository: claim cv nudge %s: %w", candidateID, upd.Error)
+	}
+	if upd.RowsAffected != 1 {
+		return nil, false, nil
+	}
+	return row.CVNudgedAt, true, nil
+}
+
+// ReleaseCVNudge undoes a ClaimCVNudge whose send failed, restoring prev,
+// unless a later claim has replaced the stamp.
+func (r *CandidateRepository) ReleaseCVNudge(ctx context.Context, candidateID string, at time.Time, prev *time.Time) error {
+	if err := r.db(ctx, false).Model(&domain.CandidateProfile{}).
+		Where("id = ? AND cv_nudged_at = ?", candidateID, dbTime(at)).
+		UpdateColumn("cv_nudged_at", prev).Error; err != nil {
+		return fmt.Errorf("repository: release cv nudge %s: %w", candidateID, err)
+	}
+	return nil
 }
 
 // GetOnboardingDraft returns the candidate's persisted wizard draft as

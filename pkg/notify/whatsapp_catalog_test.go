@@ -37,7 +37,7 @@ func TestMatchAlertTemplatesNameTheMetaTemplate(t *testing.T) {
 		require.NoError(t, err, d.Name)
 		var b strings.Builder
 		require.NoError(t, tmpl.Execute(&b, map[string]any{"count": float64(3), "dashboard_url": "https://site.test/dashboard/#matches"}))
-		require.Contains(t, b.String(), "You have 3 new job matches", d.Name)
+		require.Contains(t, b.String(), "You have new job matches on Stawi CV (3).", d.Name)
 		require.Contains(t, b.String(), "https://site.test/dashboard/#matches", d.Name)
 	}
 	for name, seen := range want {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 
@@ -26,6 +27,10 @@ type RenewalNotice struct {
 	PeriodEnd time.Time
 	// PayURL is the hosted checkout page of the renewal invoice.
 	PayURL string
+	// CheckoutRef is the checkout session's reference: PayURL is
+	// https://pay.stawi.org/c/{CheckoutRef}, which a WhatsApp template's
+	// dynamic URL button rebuilds from it.
+	CheckoutRef string
 }
 
 // RenewalLedger records a renewal checkout. *Store implements it.
@@ -377,11 +382,23 @@ func (h *LifecycleHandler) paymentFailed(ctx context.Context, evt LifecycleEvent
 		PlanCode:    plan,
 		PeriodEnd:   periodEndFromData(evt.Data),
 		PayURL:      pay.PageURL,
+		CheckoutRef: checkoutRef(pay.PageURL, pay.SessionRef),
 	}); err != nil {
 		return release(fmt.Errorf("billing lifecycle: send renewal reminder: %w", err))
 	}
 	log.Info("billing lifecycle: renewal reminder with pay link sent")
 	return nil
+}
+
+// checkoutRef is the reference a hosted checkout page URL ends with
+// (/c/{ref}), or sessionRef when the URL has another shape.
+func checkoutRef(pageURL, sessionRef string) string {
+	if u, err := url.Parse(pageURL); err == nil {
+		if ref, ok := strings.CutPrefix(u.Path, "/c/"); ok && ref != "" && !strings.Contains(ref, "/") {
+			return ref
+		}
+	}
+	return strings.TrimSpace(sessionRef)
 }
 
 // permanentLedgerError reports whether the ledger rejected the row itself

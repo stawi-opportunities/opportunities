@@ -98,6 +98,15 @@ func freeTeaserWhatsApp(cfg Templates) map[string]any {
 	}}
 }
 
+// weeklyJobsWhatsApp is extra.whatsapp of the free weekly new-jobs digest,
+// only while the digest is switched on (WEEKLY_JOBS_DIGEST_ENABLED).
+func weeklyJobsWhatsApp(cfg Templates) map[string]any {
+	if !cfg.WeeklyJobsDigestEnabled {
+		return nil
+	}
+	return whatsAppTemplate(cfg.WhatsAppNewJobs, []string{WAKeyCount, WAKeyCountry})
+}
+
 // whatsAppTemplateLanguages maps every notification language to the one
 // language the Meta templates are approved in: English. A Swahili recipient
 // is sent the en template; service-notification falls back to "language"
@@ -109,8 +118,9 @@ func whatsAppTemplateLanguages() map[string]any {
 
 // matchesWhatsAppBody is the "whatsapp" body of the match alert templates: the
 // text of MetaTemplateMatches, which is what a WhatsApp recipient reads. It is
-// also their "sms" body, for a seeker who chose SMS over WhatsApp.
-const matchesWhatsAppBody = "Hi! You have {{with index . \"count\"}}{{printf \"%.0f\" .}} {{end}}new job matches on " + brand.Name + ". See them: {{.dashboard_url}}"
+// also their "sms" body, for a seeker who chose SMS over WhatsApp. The count
+// is in brackets so one match reads correctly too.
+const matchesWhatsAppBody = "Hi! You have new job matches on " + brand.Name + "{{with index . \"count\"}} ({{printf \"%.0f\" .}}){{end}}. See them: {{.dashboard_url}}"
 
 // freeTeaserWhatsAppBody is the "whatsapp" body of the free teaser, read by a
 // recipient inside the 24-hour window; outside it the Meta template is sent.
@@ -203,6 +213,7 @@ func catalog(cfg Templates) []Definition {
 			Name:         cfg.WeeklyJobs(),
 			LanguageCode: "en",
 			Description:  "Unpaid re-engagement: sample of new jobs (not personalised match scores).",
+			Extra:        weeklyJobsWhatsApp(cfg),
 			Data: map[string]string{
 				"subject": "New jobs this week{{if .country}} in {{.country}}{{end}}. See which fit your CV",
 				"html": `<!DOCTYPE html>
@@ -227,7 +238,8 @@ func catalog(cfg Templates) []Definition {
 		{
 			Name:         cfg.CVStale(),
 			LanguageCode: "en",
-			Description:  "Nudge when CV has not been updated for a long period.",
+			Description:  "Nudge when CV has not been updated for a long period (at most one per seeker every 30 days).",
+			Extra:        whatsAppTemplate(cfg.WhatsAppCVUpdate, []string{WAKeyDays}),
 			Data: map[string]string{
 				"subject": "Is your CV up to date? An old CV gets weaker matches",
 				"html": `<!DOCTYPE html>
@@ -243,6 +255,7 @@ func catalog(cfg Templates) []Definition {
 			Name:         cfg.ATSReportEmail(),
 			LanguageCode: "en",
 			Description:  "One-time paid CV ATS report delivery.",
+			Extra:        whatsAppTemplate(cfg.WhatsAppATSReport, []string{WAKeyScore}),
 			Data: map[string]string{
 				"subject": "Your " + brand.Name + " ATS report (score {{if .overall_score}}{{printf \"%.0f\" .overall_score}}{{end}})",
 				"html": `<!DOCTYPE html>
@@ -261,23 +274,25 @@ func catalog(cfg Templates) []Definition {
 		{
 			Name:         cfg.ATSInterviewScheduledTemplate(),
 			LanguageCode: "en",
-			Description:  "ATS: candidate interview booked (sent by the ATS app; variables job_title, slot_start, slot_end, book_url, ics).",
+			Description:  "ATS: candidate interview booked (sent by the ATS app; variables job_title, slot_start, slot_end, slot_local, book_url, ics).",
+			Extra:        whatsAppTemplate(cfg.WhatsAppInterviewBooked, []string{WAKeyJobTitle, WAKeySlotLocal}),
 			Data: map[string]string{
 				"subject": "Interview scheduled{{if .job_title}}: {{.job_title}}{{end}}",
 				"html": `<!DOCTYPE html>
 <html><body style="font-family:system-ui,sans-serif;line-height:1.5;color:#0f172a">
   <p>Your interview{{if .job_title}} for <strong>{{.job_title}}</strong>{{end}} is booked.</p>
-  {{if .slot_start}}<p>When: {{.slot_start}}{{if .slot_end}} to {{.slot_end}}{{end}}</p>{{end}}
+  {{if .slot_local}}<p>When: {{.slot_local}}</p>{{else if .slot_start}}<p>When: {{.slot_start}}{{if .slot_end}} to {{.slot_end}}{{end}}</p>{{end}}
   {{if .book_url}}<p><a href="{{.book_url}}" style="display:inline-block;padding:10px 16px;background:#219c3f;color:#fff;text-decoration:none;border-radius:8px">View or reschedule</a></p>{{end}}
   <p style="font-size:12px;color:#94a3b8">` + brand.Name + ` · A calendar invite is attached when your email client supports it.</p>
 </body></html>`,
-				"text": "Your interview{{if .job_title}} for {{.job_title}}{{end}} is booked.\n{{if .slot_start}}When: {{.slot_start}}{{if .slot_end}} to {{.slot_end}}{{end}}\n{{end}}{{if .book_url}}Details: {{.book_url}}\n{{end}}",
+				"text": "Your interview{{if .job_title}} for {{.job_title}}{{end}} is booked.\n{{if .slot_local}}When: {{.slot_local}}\n{{else if .slot_start}}When: {{.slot_start}}{{if .slot_end}} to {{.slot_end}}{{end}}\n{{end}}{{if .book_url}}Details: {{.book_url}}\n{{end}}",
 			},
 		},
 		{
 			Name:         cfg.ATSInterviewProposedTemplate(),
 			LanguageCode: "en",
 			Description:  "ATS: an employer proposed an interview; the candidate picks a time (variables job_title, employer_name, duration_min, book_url).",
+			Extra:        whatsAppTemplate(cfg.WhatsAppInterviewInvite, []string{WAKeyEmployerName, WAKeyJobTitle}),
 			Data: map[string]string{
 				"subject": "Pick a time for your interview{{if .job_title}}: {{.job_title}}{{end}}",
 				"html": `<!DOCTYPE html>
@@ -317,30 +332,42 @@ func catalog(cfg Templates) []Definition {
 		{
 			Name:         cfg.PassEndingSoonTemplate(),
 			LanguageCode: "en",
-			Description:  "Paid plan renewal notice. With pay_url: a monthly subscription's renewal is due and could not be charged automatically (pay link). Without: a one-month pass ends in 3 days (passes do not renew). Variables plan_name, access_until, renew_url, pay_url, dashboard_url.",
+			Description:  "A one-month pass ends in 3 days (passes do not renew). Variables plan_name, access_until, renew_url, dashboard_url.",
+			Extra:        whatsAppTemplate(cfg.WhatsAppPassEnding, []string{WAKeyPlanName, WAKeyAccessUntil}),
 			Data: map[string]string{
-				"subject": "{{if .pay_url}}Your {{if .plan_name}}{{.plan_name}} {{end}}renewal is due{{else}}Your {{if .plan_name}}{{.plan_name}} {{end}}pass ends on {{.access_until}}{{end}}",
+				"subject": "Your {{if .plan_name}}{{.plan_name}} {{end}}pass ends on {{.access_until}}",
 				"html": `<!DOCTYPE html>
 <html><body style="font-family:system-ui,sans-serif;line-height:1.5;color:#0f172a">
-{{if .pay_url}}
-  <p>Your {{if .plan_name}}<strong>{{.plan_name}}</strong> {{end}}plan renews every month{{if .access_until}}, and the next month starts on <strong>{{.access_until}}</strong>{{end}}.</p>
-  <p>We could not take this month's payment automatically. Pay it to keep your matches and apply details.</p>
-  <p><a href="{{.pay_url}}" style="display:inline-block;padding:10px 16px;background:#219c3f;color:#fff;text-decoration:none;border-radius:8px">Pay for this month</a></p>
-  <p style="font-size:12px;color:#94a3b8">` + brand.Name + ` · Don't want to renew? Cancel the renewal under Billing on your <a href="{{.dashboard_url}}">dashboard</a>.</p>
-{{else}}
   <p>Your {{if .plan_name}}<strong>{{.plan_name}}</strong> {{end}}pass ends on <strong>{{.access_until}}</strong>.</p>
   <p>Passes do not renew automatically and you will not be charged. To keep your matches and apply details after that date, buy another month — it starts when this one ends.</p>
   <p><a href="{{.renew_url}}" style="display:inline-block;padding:10px 16px;background:#219c3f;color:#fff;text-decoration:none;border-radius:8px">Renew for another month</a></p>
   <p style="font-size:12px;color:#94a3b8">` + brand.Name + ` · Turn these reminders off under Billing on your <a href="{{.dashboard_url}}">dashboard</a>.</p>
-{{end}}
 </body></html>`,
-				"text": "{{if .pay_url}}Your {{if .plan_name}}{{.plan_name}} {{end}}plan renews every month. We could not take this month's payment automatically.\nPay for this month: {{.pay_url}}\nCancel the renewal under Billing on your dashboard: {{.dashboard_url}}\n{{else}}Your {{if .plan_name}}{{.plan_name}} {{end}}pass ends on {{.access_until}}. Passes do not renew automatically and you will not be charged.\nRenew for another month: {{.renew_url}}\n{{end}}",
+				"text": "Your {{if .plan_name}}{{.plan_name}} {{end}}pass ends on {{.access_until}}. Passes do not renew automatically and you will not be charged.\nRenew for another month: {{.renew_url}}\n",
+			},
+		},
+		{
+			Name:         cfg.RenewalDueTemplate(),
+			LanguageCode: "en",
+			Description:  "A monthly subscription's renewal is due and could not be charged automatically: pay link. Variables plan_name, access_until, pay_url, checkout_ref, dashboard_url.",
+			Extra:        whatsAppTemplate(cfg.WhatsAppRenewalDue, []string{WAKeyPlanName, WAKeyAccessUntil}, WAKeyCheckoutRef),
+			Data: map[string]string{
+				"subject": "Your {{if .plan_name}}{{.plan_name}} {{end}}renewal is due",
+				"html": `<!DOCTYPE html>
+<html><body style="font-family:system-ui,sans-serif;line-height:1.5;color:#0f172a">
+  <p>Your {{if .plan_name}}<strong>{{.plan_name}}</strong> {{end}}plan renews every month{{if .access_until}}, and the next month starts on <strong>{{.access_until}}</strong>{{end}}.</p>
+  <p>We could not take this month's payment automatically. Pay it to keep your matches and apply details.</p>
+  <p><a href="{{.pay_url}}" style="display:inline-block;padding:10px 16px;background:#219c3f;color:#fff;text-decoration:none;border-radius:8px">Pay for this month</a></p>
+  <p style="font-size:12px;color:#94a3b8">` + brand.Name + ` · Don't want to renew? Cancel the renewal under Billing on your <a href="{{.dashboard_url}}">dashboard</a>.</p>
+</body></html>`,
+				"text": "Your {{if .plan_name}}{{.plan_name}} {{end}}plan renews every month. We could not take this month's payment automatically.\nPay for this month: {{.pay_url}}\nCancel the renewal under Billing on your dashboard: {{.dashboard_url}}\n",
 			},
 		},
 		{
 			Name:         cfg.PassEndedTemplate(),
 			LanguageCode: "en",
 			Description:  "Paid pass has ended; variables plan_name, access_until, renew_url, dashboard_url.",
+			Extra:        whatsAppTemplate(cfg.WhatsAppPassEnded, []string{WAKeyPlanName, WAKeyAccessUntil}),
 			Data: map[string]string{
 				"subject": "Your {{if .plan_name}}{{.plan_name}} {{end}}pass has ended",
 				"html": `<!DOCTYPE html>
@@ -357,6 +384,7 @@ func catalog(cfg Templates) []Definition {
 			Name:         cfg.ATSApplicationUpdatedTemplate(),
 			LanguageCode: "en",
 			Description:  "ATS: a candidate's application changed (variables status: received|rejected|hired, job_title, employer_name, applications_url).",
+			Extra:        whatsAppTemplate(cfg.WhatsAppApplicationUpdate, []string{WAKeyJobTitle, WAKeyEmployerName}),
 			Data: map[string]string{
 				"subject": "{{if eq .status \"received\"}}Application received{{else if eq .status \"hired\"}}Congratulations{{else}}Update on your application{{end}}{{if .job_title}}: {{.job_title}}{{end}}",
 				"html": `<!DOCTYPE html>
