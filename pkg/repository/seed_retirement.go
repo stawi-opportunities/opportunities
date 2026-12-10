@@ -111,3 +111,14 @@ func (r *SeedRetirementRepository) ResumeRetired(ctx context.Context, id string,
 	}
 	return res.RowsAffected == 1, nil
 }
+
+// PausedBy reports whether a seed retirement paused the (type, base_url)
+// source (a seed_retirements record with paused set).
+func (r *SeedRetirementRepository) PausedBy(ctx context.Context, t domain.SourceType, baseURL string) (bool, error) {
+	var n int64
+	if err := r.db(ctx, true).Model(&SeedRetirement{}).
+		Where("source_type = ? AND base_url = ? AND paused = ?", t, baseURL, true).Count(&n).Error; err != nil {
+		return false, fmt.Errorf("seed retirements of %s %s: %w", t, baseURL, err)
+	}
+	return n > 0, nil
+}

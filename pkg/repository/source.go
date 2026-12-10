@@ -529,15 +529,16 @@ func (r *SourceRepository) EnableSource(ctx context.Context, id string) error {
 
 // ResumeAutoPaused resumes a source the crawler paused on its own, with the
 // same change as EnableSource, and sets when it is next due. Compare-and-set:
-// only a source still paused, not stopped (last_stopped_by empty) and not
-// waiting for a discovery review changes, so a concurrent operator decision
-// is never overwritten. Reports whether the row changed.
-func (r *SourceRepository) ResumeAutoPaused(ctx context.Context, id string, nextCrawlAt time.Time) (bool, error) {
+// only a source still paused, not stopped (last_stopped_by empty), not
+// waiting for a discovery review and unchanged since the caller read it
+// (updated_at = listedAt) changes, so a concurrent operator decision is
+// never overwritten. Reports whether the row changed.
+func (r *SourceRepository) ResumeAutoPaused(ctx context.Context, id string, listedAt, nextCrawlAt time.Time) (bool, error) {
 	fields := resumeFields()
 	fields["next_crawl_at"] = nextCrawlAt
 	res := r.db(ctx, false).Model(&domain.Source{}).
-		Where("id = ? AND status = ? AND last_stopped_by = ? AND discovery_review <> ?",
-			id, domain.SourcePaused, "", domain.DiscoveryReviewPending).
+		Where("id = ? AND status = ? AND last_stopped_by = ? AND discovery_review <> ? AND updated_at = ?",
+			id, domain.SourcePaused, "", domain.DiscoveryReviewPending, listedAt).
 		Updates(fields)
 	if res.Error != nil {
 		return false, fmt.Errorf("resume auto-paused source %s: %w", id, res.Error)

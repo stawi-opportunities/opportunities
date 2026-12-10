@@ -47,6 +47,7 @@ const (
 const (
 	SkipAlreadyRecovered = "already_recovered"
 	SkipSeededPaused     = "seeded_paused_for_review"
+	SkipSeedRetired      = "seed_retired"
 	SkipOperatorPaused   = "operator_paused"
 	SkipOptedOut         = "opted_out"
 	SkipOtherCause       = "other_cause"
@@ -125,6 +126,7 @@ func (a *AutoPauseRecovery) Run(ctx context.Context) (AutoPauseRecoveryReport, e
 	sources := repository.NewSourceRepository(db)
 	crawls := repository.NewCrawlRepository(db)
 	audit := adminaudit.NewRepository(db)
+	retirements := repository.NewSeedRetirementRepository(db)
 
 	optOuts, err := loadOptOuts(ctx, db)
 	if err != nil {
@@ -138,7 +140,7 @@ func (a *AutoPauseRecovery) Run(ctx context.Context) (AutoPauseRecoveryReport, e
 
 	var eligible []recoveryCandidate
 	for _, src := range paused {
-		reason, cause, err := a.classify(ctx, src, crawls, audit, optOuts)
+		reason, cause, err := a.classify(ctx, src, crawls, audit, retirements, optOuts)
 		if err != nil {
 			return rep, err
 		}
@@ -171,7 +173,8 @@ func (a *AutoPauseRecovery) Run(ctx context.Context) (AutoPauseRecoveryReport, e
 // classify returns why src stays paused (skip reason), or its pause cause.
 func (a *AutoPauseRecovery) classify(
 	ctx context.Context, src *domain.Source,
-	crawls *repository.CrawlRepository, audit *adminaudit.Repository, optOuts crawlpolicy.OptOutList,
+	crawls *repository.CrawlRepository, audit *adminaudit.Repository,
+	retirements *repository.SeedRetirementRepository, optOuts crawlpolicy.OptOutList,
 ) (skip, cause string, err error) {
 	done, err := audit.List(ctx, adminaudit.Filter{
 		ActorID: AutoPauseRecoveryActor, ResourceType: "source", ResourceID: src.ID, Limit: 1,
@@ -184,6 +187,15 @@ func (a *AutoPauseRecovery) classify(
 	}
 	if _, ok := a.PausedSeeds[seeds.SeedKey{Type: src.Type, BaseURL: src.BaseURL}]; ok {
 		return SkipSeededPaused, "", nil
+	}
+	// A seed retirement paused it (the marker in last_stopped_by is cleared
+	// by any later status bookkeeping, the record is not).
+	retired, err := retirements.PausedBy(ctx, src.Type, src.BaseURL)
+	if err != nil {
+		return "", "", err
+	}
+	if retired {
+		return SkipSeedRetired, "", nil
 	}
 	held, err := operatorHeld(ctx, audit, src.ID)
 	if err != nil {
@@ -249,7 +261,8 @@ func operatorHeld(ctx context.Context, audit *adminaudit.Repository, id string) 
 		return false, err
 	}
 	for _, e := range entries { // newest first
-		if e.ActorID == AutoPauseRecoveryActor || len(e.After) == 0 {
+		// An intent row carries a planned change, not one that happened.
+		if e.ActorID == AutoPauseRecoveryActor || e.Phase == adminaudit.PhaseIntent || len(e.After) == 0 {
 			continue
 		}
 		var after adminaudit.SourceView
@@ -269,7 +282,7 @@ func (a *AutoPauseRecovery) resume(
 	resumed := false
 	err := db(ctx, false).Transaction(func(tx *gorm.DB) error {
 		tctx := repository.WithTx(ctx, tx)
-		ok, err := sources.ResumeAutoPaused(tctx, c.src.ID, next)
+		ok, err := sources.ResumeAutoPaused(tctx, c.src.ID, c.src.UpdatedAt, next)
 		if err != nil || !ok {
 			return err
 		}

@@ -120,6 +120,15 @@ func TestAutoPauseRecovery_ResumesOnlyCrawlerPausesWithAGoneCause(t *testing.T) 
 			return s
 		}()},
 	}
+	// A seed retirement paused this one; a later failure update cleared the
+	// seed-retire marker, the seed_retirements record stays.
+	fixtures = append(fixtures, recoveryFixture{name: "seed retirement, marker cleared",
+		src:  autoPaused(domain.SourceSitemap, "https://retired.example.test", 5),
+		jobs: []domain.CrawlJob{failedJob("robots_unreachable", "robots.txt unreachable")}})
+	// Only an intent row (a planned change) says paused: not an operator pause.
+	fixtures = append(fixtures, recoveryFixture{name: "operator intent row only", wantCause: CauseRobotsUnreachable,
+		src:  autoPaused(domain.SourceSitemap, "https://intent.example.test", 5),
+		jobs: []domain.CrawlJob{failedJob("robots_unreachable", "robots.txt unreachable")}})
 	// An operator resumed this one before; the crawler paused it again later
 	// (robots): the latest operator change left it active, so it recovers.
 	fixtures = append(fixtures, recoveryFixture{name: "operator resumed earlier, crawler paused later",
@@ -152,6 +161,12 @@ func TestAutoPauseRecovery_ResumesOnlyCrawlerPausesWithAGoneCause(t *testing.T) 
 				ResourceType: "source", ResourceID: f.src.ID, After: adminaudit.SourceSnapshot(&after)}))
 		}
 	}
+	require.NoError(t, g.Create(&repository.SeedRetirement{RetirementID: "test-2026-12", SourceType: string(domain.SourceSitemap),
+		BaseURL: "https://retired.example.test", Paused: true, AppliedAt: base}).Error)
+	intentAfter := domain.Source{Type: domain.SourceSitemap, BaseURL: "https://intent.example.test", Status: domain.SourcePaused}
+	require.NoError(t, audit.Record(ctx, adminaudit.Change{ActorID: "operator-1", Action: "source.crawl_limits",
+		ResourceType: "source", ResourceID: ids["operator intent row only"], After: adminaudit.SourceSnapshot(&intentAfter),
+		Phase: adminaudit.PhaseIntent}))
 	optEntry, err := optout.NewEntry("domain", "optedout.example.test", "the site asked", base, "owner")
 	require.NoError(t, err)
 	require.NoError(t, optout.NewRepository(db).Create(ctx, optEntry))
@@ -170,7 +185,7 @@ func TestAutoPauseRecovery_ResumesOnlyCrawlerPausesWithAGoneCause(t *testing.T) 
 	rep, err := recovery.Run(ctx)
 	require.NoError(t, err)
 	require.Equal(t, map[string]int{
-		CauseRobotsUnreachable:      4,
+		CauseRobotsUnreachable:      5,
 		CauseConnectorNotRegistered: 1,
 		CauseDNSResolverFailure:     1,
 	}, rep.Resumed)
@@ -179,8 +194,9 @@ func TestAutoPauseRecovery_ResumesOnlyCrawlerPausesWithAGoneCause(t *testing.T) 
 		SkipOperatorPaused: 1,
 		SkipOptedOut:       1,
 		SkipSeededPaused:   1,
+		SkipSeedRetired:    1,
 	}, rep.Skipped)
-	require.Equal(t, 17, rep.Candidates, "stopped, discovery-pending and active sources are not candidates")
+	require.Equal(t, 19, rep.Candidates, "stopped, discovery-pending and active sources are not candidates")
 
 	var nextCrawls []time.Time
 	hostSlot := map[string][]time.Time{}
@@ -221,7 +237,7 @@ func TestAutoPauseRecovery_ResumesOnlyCrawlerPausesWithAGoneCause(t *testing.T) 
 	// Staggered: every resumed source is due at its own slot, Spacing apart,
 	// and two sources of one host are not next to each other.
 	sort.Slice(nextCrawls, func(i, j int) bool { return nextCrawls[i].Before(nextCrawls[j]) })
-	require.Len(t, nextCrawls, 6)
+	require.Len(t, nextCrawls, 7)
 	for i := 1; i < len(nextCrawls); i++ {
 		require.Equal(t, recovery.Spacing, nextCrawls[i].Sub(nextCrawls[i-1]))
 	}
