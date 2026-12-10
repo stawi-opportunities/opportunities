@@ -29,6 +29,7 @@ func TestRun_SplitsTitleAtEmployerOnceAndAudited(t *testing.T) {
 		{id: "none", kind: "job", country: "KE", title: "Montessori Teacher at Little Angels School"},
 		{id: "real", kind: "job", country: "KE", title: "Nurse at Ward 4", issuer: "Kenyatta National Hospital"},
 		{id: "phrase", kind: "job", country: "KE", title: "Work at home data entry"},
+		{id: "town", kind: "job", country: "KE", title: "Driver at Nairobi"},
 	})
 
 	rep, err := catalogfix.Run(ctx, g)
@@ -45,6 +46,9 @@ func TestRun_SplitsTitleAtEmployerOnceAndAudited(t *testing.T) {
 	require.Equal(t, "Nurse at Ward 4", s.Title, "a listing with its own employer is left alone")
 	require.Equal(t, "Kenyatta National Hospital", s.Issuer)
 	require.Equal(t, "Work at home data entry", load(t, ctx, db, "phrase").Title)
+	s = load(t, ctx, db, "town")
+	require.Equal(t, "Driver at Nairobi", s.Title, "a town is not an employer")
+	require.Empty(t, s.Issuer)
 
 	var slug string
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT slug FROM opportunities WHERE canonical_id = 'same'`).Scan(&slug))

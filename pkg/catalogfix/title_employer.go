@@ -23,8 +23,8 @@ type titleEmployerState struct {
 // is missing or is the title again (domain.SplitTitleEmployer), as ingest
 // now does. Each change is claimed in the repair log in the transaction that
 // makes it, and the update only applies to a row still holding the title it
-// read, so a re-run, a concurrent setup Job or a re-crawl in between changes
-// nothing twice. Slugs are kept: published URLs stay valid.
+// read (title and employer), so a re-run, a concurrent setup Job or a
+// re-crawl in between changes nothing twice. Slugs are kept: published URLs stay valid.
 func fixTitleEmployers(db *gorm.DB) (int, error) {
 	changed, after := 0, ""
 	for {
@@ -63,8 +63,8 @@ func fixTitleEmployers(db *gorm.DB) (int, error) {
 				}
 				res := tx.Exec(`UPDATE opportunities
 					SET title = ?, issuing_entity = ?, updated_at = now()
-					WHERE canonical_id = ? AND title = ?`,
-					title, employer, r.CanonicalID, r.Title)
+					WHERE canonical_id = ? AND title = ? AND issuing_entity IS NOT DISTINCT FROM ?`,
+					title, employer, r.CanonicalID, r.Title, r.IssuingEntity)
 				if res.Error != nil {
 					return res.Error
 				}
