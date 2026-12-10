@@ -425,9 +425,10 @@ export function buildGroups(
     if (fixed[g.key] !== undefined) continue;
     const raw = (facets?.[g.key as keyof Facets] as FacetEntry[] | undefined) ?? [];
     const merged = new Map<string, { value: string; label: string; count: number; best: number }>();
+    const normOf = (v: string) => (g.key === 'country' ? countryName(v).toLowerCase() : enumKey(v));
     for (const f of raw) {
       if (!f.key) continue;
-      const norm = g.key === 'country' ? countryName(f.key).toLowerCase() : enumKey(f.key);
+      const norm = normOf(f.key);
       const label = g.option(f.key);
       const cur = merged.get(norm);
       if (!cur) merged.set(norm, { value: f.key, label, count: f.count, best: f.count });
@@ -443,8 +444,18 @@ export function buildGroups(
     const options = [...merged.values()]
       .filter((o) => o.count > 0)
       .sort(g.key === 'country' ? africaFirst : (a, b) => b.count - a.count);
-    if (selected && !options.some((o) => o.value === selected)) {
-      options.unshift({ value: selected, label: g.option(selected), count: 0, best: 0 });
+    if (selected) {
+      // The selected option leads its group (never hidden under "more"),
+      // matched by the same key the spellings merge on.
+      const i = options.findIndex(
+        (o) => o.value === selected || normOf(o.value) === normOf(selected)
+      );
+      const [cur] = i >= 0 ? options.splice(i, 1) : [];
+      options.unshift(
+        cur
+          ? { ...cur, value: selected }
+          : { value: selected, label: g.option(selected), count: 0, best: 0 }
+      );
     }
     if (options.length) out.push({ key: g.key, label: g.label, options });
   }

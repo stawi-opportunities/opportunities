@@ -76,4 +76,18 @@ describe('facet groups', () => {
     const groups = buildGroups(facets({ category: [{ key: 'security', count: 3 }] }), state(), {});
     expect(groups[0]?.options[0]?.label).toBe('Security & Guarding');
   });
+
+  it('puts the selected option first even when it ranks past the first 12, spelled as selected', () => {
+    const many = Array.from({ length: 20 }, (_, i) => ({ key: `cat-${i}`, count: 100 - i }));
+    const groups = buildGroups(
+      facets({ category: many, employment_type: [{ key: 'full_time', count: 9 }] }),
+      state({ category: 'cat-17', employment_type: 'Full-Time' }),
+      {}
+    );
+    const cat = groups.find((g) => g.key === 'category')!;
+    expect(cat.options[0]).toMatchObject({ value: 'cat-17', count: 83 });
+    expect(cat.options).toHaveLength(20);
+    const types = groups.find((g) => g.key === 'employment_type')!;
+    expect(types.options).toEqual([expect.objectContaining({ value: 'Full-Time', count: 9 })]);
+  });
 });
