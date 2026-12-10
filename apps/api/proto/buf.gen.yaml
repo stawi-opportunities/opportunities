@@ -1,0 +1,22 @@
+version: v2
+managed:
+  enabled: true
+  disable:
+    # protovalidate's own go_package is its BSR module (as Frame's validator imports).
+    - module: buf.build/bufbuild/protovalidate
+  override:
+    - file_option: go_package_prefix
+      value: github.com/stawi-opportunities/opportunities/apps/api/gen
+    # Match the module already used by this monorepo (avoids dual registration).
+    - file_option: go_package
+      module: buf.build/antinvestor/common
+      value: buf.build/gen/go/antinvestor/common/protocolbuffers/go/common/v1;commonv1
+plugins:
+  - remote: buf.build/protocolbuffers/go
+    out: ../gen
+    opt:
+      - paths=source_relative
+  - remote: buf.build/connectrpc/go:v2.0.0
+    out: ../gen
+    opt:
+      - paths=source_relative

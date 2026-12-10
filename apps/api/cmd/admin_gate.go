@@ -71,7 +71,15 @@ type adminAuthz struct {
 	tenantID      string
 	partitionID   string
 	checker       operatorChecker
+	// moderationChecker is the moderation_manage check on the operator
+	// tenancy (owners, admins and moderators), used only by requireModerator.
+	moderationChecker operatorChecker
 }
+
+// moderationPermission is the permission requireModerator checks. Tenancy
+// binds it to the owner, admin and moderator roles (OpportunitiesAdminService
+// in apps/api/proto).
+const moderationPermission = "moderation_manage"
 
 // adminGate is configured once in main, before any route is registered
 // (configureAdminGate). Its zero value refuses every request.
@@ -141,6 +149,7 @@ func configureAdminGate(ctx context.Context, sec security.Manager, authzCfg auth
 			return errors.New("admin gate: ADMIN_KETO_NAMESPACE is set but no Keto authorizer is configured")
 		}
 		g.checker = ketoOperatorCheck{authz: authz, namespace: ns, object: obj, permission: perm}
+		g.moderationChecker = ketoOperatorCheck{authz: authz, namespace: ns, object: obj, permission: moderationPermission}
 		util.Log(ctx).WithField("namespace", ns).WithField("object", obj).WithField("permission", perm).
 			Info("admin gate: crawl-operator Keto check enabled")
 	}
@@ -179,6 +188,33 @@ func (g adminAuthz) verifiedClaims(r *http.Request) (*http.Request, *security.Au
 // unreachable: fail closed, never open). On success the request carries the
 // operator id and the change reason for the audit log.
 func (g adminAuthz) admit(w http.ResponseWriter, r *http.Request) (*http.Request, bool) {
+	return g.admitWith(w, r, adminRoles, g.checker, "owner or admin role required", "crawl-operator permission check not configured")
+}
+
+// admitModerator is admit for the held-post review routes only: a moderator
+// (or an owner or admin) of the operator tenancy whose profile holds
+// moderation_manage there in Keto. The tenancy is the caller's own: the token
+// must be issued for the operator tenancy, so the checked object is the
+// tenant_id/partition_id of the verified claims.
+func (g adminAuthz) admitModerator(w http.ResponseWriter, r *http.Request) (*http.Request, bool) {
+	return g.admitWith(w, r, moderatorRoles, g.moderationChecker, "owner, admin or moderator role required", "moderation permission check not configured")
+}
+
+var (
+	adminRoles     = []string{"admin", "owner"}
+	moderatorRoles = []string{"admin", "owner", "moderator"}
+)
+
+func hasAnyRole(have, want []string) bool {
+	for _, r := range want {
+		if containsRole(have, r) {
+			return true
+		}
+	}
+	return false
+}
+
+func (g adminAuthz) admitWith(w http.ResponseWriter, r *http.Request, roles []string, checker operatorChecker, roleMsg, noCheckMsg string) (*http.Request, bool) {
 	if !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
 		writeError(w, http.StatusUnauthorized, "unauthorized", "missing Bearer token")
 		return r, false
@@ -188,8 +224,8 @@ func (g adminAuthz) admit(w http.ResponseWriter, r *http.Request) (*http.Request
 		writeError(w, http.StatusUnauthorized, "unauthorized", "invalid Bearer token")
 		return r, false
 	}
-	if !containsRole(claims.Roles, "admin") && !containsRole(claims.Roles, "owner") {
-		writeError(w, http.StatusForbidden, "forbidden", "owner or admin role required")
+	if !hasAnyRole(claims.Roles, roles) {
+		writeError(w, http.StatusForbidden, "forbidden", roleMsg)
 		return r, false
 	}
 	profileID := claims.GetProfileID()
@@ -202,12 +238,12 @@ func (g adminAuthz) admit(w http.ResponseWriter, r *http.Request) (*http.Request
 		writeError(w, http.StatusForbidden, "forbidden", "owner or admin of the operator tenancy required")
 		return r, false
 	}
-	if g.checker == nil {
-		writeError(w, http.StatusForbidden, "forbidden", "crawl-operator permission check not configured")
+	if checker == nil {
+		writeError(w, http.StatusForbidden, "forbidden", noCheckMsg)
 		return r, false
 	}
 	{
-		switch err := g.checker.Check(r.Context(), profileID); {
+		switch err := checker.Check(r.Context(), profileID); {
 		case err == nil:
 		case errors.Is(err, errOperatorDenied):
 			writeError(w, http.StatusForbidden, "forbidden", "admin permission required")
@@ -284,6 +320,19 @@ func changeReason(r *http.Request) (string, error) {
 	r.Body = io.NopCloser(bytes.NewReader(raw))
 	r.ContentLength = int64(len(raw))
 	return reason, nil
+}
+
+// requireModerator wraps the held-post review routes (listing held posts,
+// releasing or rejecting one): moderators pass as well as owners and admins.
+// Every other admin route stays behind requireAdmin.
+func requireModerator(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		r, ok := adminGate.admitModerator(w, r)
+		if !ok {
+			return
+		}
+		h(w, r)
+	}
 }
 
 // adminActor is the operator's profile id from the verified JWT (the audit

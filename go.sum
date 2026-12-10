@@ -2,8 +2,8 @@ buf.build/gen/go/antinvestor/billing/connectrpc/go/v2 v2.0.2-20261204080717-be07
 buf.build/gen/go/antinvestor/billing/connectrpc/go/v2 v2.0.2-20261204080717-be07fda6c469.1/go.mod h1:2Lhl/F0ZQfJcqmw2wJsNpnrUt/Ggpx18Xvxz6jo38x4=
 buf.build/gen/go/antinvestor/billing/protocolbuffers/go v1.36.12-20261204080717-be07fda6c469.2 h1:QxmDS06iaGL2TdofWwSSlzuhEvjhZ3umaaEJyyqP3lA=
 buf.build/gen/go/antinvestor/billing/protocolbuffers/go v1.36.12-20261204080717-be07fda6c469.2/go.mod h1:zt7ymIkD1xHZv2KIF8WKoZUl7cuyLwPopAtu1Jj707I=
-buf.build/gen/go/antinvestor/common/protocolbuffers/go v1.36.12-20260509050709-3f270876dbf3.2 h1:Rzgdz5lQyym2xREfmEpybYF3U7W29Rhr64YBRv1GTTQ=
-buf.build/gen/go/antinvestor/common/protocolbuffers/go v1.36.12-20260509050709-3f270876dbf3.2/go.mod h1:lW0aq7sAW/QoJH7VBLMaadXYY6xFyIVW7dy4olw654M=
+buf.build/gen/go/antinvestor/common/protocolbuffers/go v1.36.12-20261210100503-02f350e6fec5.2 h1:w9XAo4QZGHUnbJ9fIq54s0FquxfaOxJS0blClNmKg1k=
+buf.build/gen/go/antinvestor/common/protocolbuffers/go v1.36.12-20261210100503-02f350e6fec5.2/go.mod h1:UzteZEqir1uD1cix3XzytL5gpxg240MmuPFdoGKi0Es=
 buf.build/gen/go/antinvestor/files/connectrpc/go/v2 v2.0.2-20260831171628-44ac946cc1ed.1 h1:x8bH8W4HREqcFzXlvQb6iSQmfQdzRTY3nmG+vXle4oA=
 buf.build/gen/go/antinvestor/files/connectrpc/go/v2 v2.0.2-20260831171628-44ac946cc1ed.1/go.mod h1:gZYz5af+z2i3QpFZkOCYbo3LmK8Sdj79CVc7eclWdk4=
 buf.build/gen/go/antinvestor/files/protocolbuffers/go v1.36.12-20260831171628-44ac946cc1ed.2 h1:qi0gxAqjoJ/uNQh/V1sGenoKTpzlgZv6KRNSR6aJMHc=
@@ -24,8 +24,8 @@ buf.build/gen/go/antinvestor/tenancy/connectrpc/go/v2 v2.0.2-20260831112830-2b22
 buf.build/gen/go/antinvestor/tenancy/connectrpc/go/v2 v2.0.2-20260831112830-2b2240b00a45.1/go.mod h1:ZmBFNJ2xUBuzIw5J5cxEQ1GfKzZ1N2KmvdduosTBzyI=
 buf.build/gen/go/antinvestor/tenancy/protocolbuffers/go v1.36.12-20260831112830-2b2240b00a45.2 h1:FkhRDhJmx8bPnd1cBFPqOPJH+wfLBpF4l7jKLxk7CTM=
 buf.build/gen/go/antinvestor/tenancy/protocolbuffers/go v1.36.12-20260831112830-2b2240b00a45.2/go.mod h1:5DsjC54b7ZffU8zur+BEHGtqamGxaGBTJ6zpe89Xnos=
-buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go v1.36.12-20260825204119-511051f7f437.2 h1:NbnlmV26O7oZ1iM5tsCI+GEx+3ZSdrhvnKQ/eWSrLiY=
-buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go v1.36.12-20260825204119-511051f7f437.2/go.mod h1:TCt1lluMFnctISJXvkIQ4x3ABrPuUKCWKyjKdkJNBpw=
+buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go v1.36.12-20261204210525-474a40234d2e.2 h1:9T4vYNf3ELQigBJinwuONI93AksdDBEA2PxnsjbDCOU=
+buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go v1.36.12-20261204210525-474a40234d2e.2/go.mod h1:TCt1lluMFnctISJXvkIQ4x3ABrPuUKCWKyjKdkJNBpw=
 buf.build/gen/go/gnostic/gnostic/protocolbuffers/go v1.36.12-20230414000709-087bc8072ce4.2 h1:ZXEI+qE54FRhRcNAJOpvwU6CLLTgF4Etr87l3qECkcI=
 buf.build/gen/go/gnostic/gnostic/protocolbuffers/go v1.36.12-20230414000709-087bc8072ce4.2/go.mod h1:Y6uGzulgNTMSJafTYzhV2xKPPiUnSoE1AStyVM9mBbI=
 buf.build/go/protovalidate v1.4.1 h1:G/AHf1EKrY9E0gXXxkPavEppwZe/7oAVq4rBbSWu0hQ=
@@ -87,8 +87,8 @@ github.com/antchfx/xmlquery v1.5.1/go.mod h1:bVqnl7TaDXSReKINrhZz+2E/PbCu2tUahb+
 github.com/antchfx/xpath v1.3.6/go.mod h1:i54GszH55fYfBmoZXapTHN8T8tkcHfRgLyVwwqzXNcs=
 github.com/antchfx/xpath v1.3.8 h1:RQlkLaJDKk1Ew1H6CUPUTKM+IQxm+6HTyOgcrfqOU9c=
 github.com/antchfx/xpath v1.3.8/go.mod h1:i54GszH55fYfBmoZXapTHN8T8tkcHfRgLyVwwqzXNcs=
-github.com/antinvestor/common/v3 v3.0.2 h1:8iUxgjReK+oyx7NFC8wJRAPzyO0tDwJVF0Azd17yy54=
-github.com/antinvestor/common/v3 v3.0.2/go.mod h1:YmeYmQGJET2/eKVR57jCHyRRKXy4GdiiHu7XC3tlPJ8=
+github.com/antinvestor/common/v3 v3.1.0 h1:ylL0s3QfP2v3cX8meVN4Dqi7lNa61XrJ5FsX0R2Frog=
+github.com/antinvestor/common/v3 v3.1.0/go.mod h1:YmeYmQGJET2/eKVR57jCHyRRKXy4GdiiHu7XC3tlPJ8=
 github.com/antinvestor/service-trustage v0.6.5 h1:sZ+gojfVGQat7CWju3i5ZuOK/5gbZnpMV8SzJ8xfDBk=
 github.com/antinvestor/service-trustage v0.6.5/go.mod h1:b8oEFyoNDA1JUvLUulbvqrqCGm9GdI5faJaftIJ5v84=
 github.com/antithesishq/antithesis-sdk-go v0.9.0-default-no-op h1:TfLnk/It42eZEgaWL/e+xBKBAhX9ru4mRn2+0Xeukmc=
@@ -364,8 +364,8 @@ github.com/pandatix/go-abnf v0.5.5 h1:EXex5KkRQx4Dm6GnpAcQnIMBs9KiK0uf8p/wq+4t9P
 github.com/pandatix/go-abnf v0.5.5/go.mod h1:AE0KD3/VNoCjGzc1gqetRKshbI4SYErXQ/8kPenR5mc=
 github.com/panjf2000/ants/v2 v2.12.1 h1:BWvU2wHpyXWxhhNXsGB6JXLCNbshyLd1QxvoAmZnu10=
 github.com/panjf2000/ants/v2 v2.12.1/go.mod h1:tSQuaNQ6r6NRhPt+IZVUevvDyFMTs+eS4ztZc52uJTY=
-github.com/pitabwire/frame/v3 v3.0.8 h1:O4VX2bWwE99wCcymtARA21WwTcmFbsYqrYisXHsJ/0U=
-github.com/pitabwire/frame/v3 v3.0.8/go.mod h1:mV2gshoDN66uhQCnMlPA3PNDzHVNcnfWkbeY1y19TMA=
+github.com/pitabwire/frame/v3 v3.0.9 h1:Rh9fXPqzxuNL72hi24w8f1XLIDWTN6DnGvXt7e2iEEE=
+github.com/pitabwire/frame/v3 v3.0.9/go.mod h1:mV2gshoDN66uhQCnMlPA3PNDzHVNcnfWkbeY1y19TMA=
 github.com/pitabwire/natspubsub v0.8.6 h1:eM/5ZvzUABH7pEsYulzyEtTG+9mHvbaF9TLYrPRrR8U=
 github.com/pitabwire/natspubsub v0.8.6/go.mod h1:0PwXI18GL7f35S7UYdc94si45Awax9VeetgVn3TJOTk=
 github.com/pitabwire/util v0.9.1 h1:V8Ag8TNGXoLztuTCbItj67MmQSS+ObEPzQipUCo2NKY=

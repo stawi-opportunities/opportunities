@@ -6,7 +6,7 @@ APP_DIRS := apps/crawler apps/api apps/worker apps/frontier-worker apps/matching
 HUGO_VERSION := 0.160.1
 HUGO_BIN     := $(CURDIR)/bin/hugo
 
-.PHONY: deps build test test-integration run-crawler run-api run-worker run-ats run-calendar test-calendar gen-calendar \
+.PHONY: deps build test test-integration run-crawler run-api run-worker run-ats run-calendar test-calendar gen-calendar gen-api \
         crawl-once infra-up infra-down \
         ui-deps ui-build ui-dev ui-ats-dev ui-e2e ui-visual ui-visual-update ui-lighthouse ui-design-check \
         opportunity-kinds-link eval-matching eval-matching-snapshot
@@ -79,6 +79,12 @@ gen-calendar:
 # Regenerate Connect + protobuf for ATS (requires buf CLI).
 gen-ats:
 	cd apps/ats/proto && buf generate
+
+# Regenerate the api's OpportunitiesAdminService and its Keto OPL class
+# (opl/opportunities; ship it to deployment.manifests keto namespaces.ts).
+gen-api:
+	cd apps/api/proto && buf generate
+	cd apps/api/proto && buf build -o /dev/stdout | go run github.com/antinvestor/common/tools/generate-opl@c7f55e3 ../../../opl/opportunities
 
 # One-shot structured crawl into job_ingest_queue (worker drains to opportunities).
 # Examples:

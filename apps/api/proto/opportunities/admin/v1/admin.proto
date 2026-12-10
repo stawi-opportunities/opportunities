@@ -1,0 +1,147 @@
+syntax = "proto3";
+
+package opportunities.admin.v1;
+
+import "buf/validate/validate.proto";
+import "common/v1/admin.proto";
+import "common/v1/permissions.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/stawi-opportunities/opportunities/apps/api/gen/opportunities/admin/v1;adminv1";
+
+// OpportunitiesAdminService is the Stawi CV moderation settings API (Connect),
+// served by the opportunities api. Every call is scoped to the caller's own
+// partition (tenant_id/partition_id of the verified token).
+//
+// The namespace service_opportunities is owned by the api's service account
+// (opportunities_api) and registered with tenancy by the api's setup Job.
+// crawl_operate is the crawl-operator permission the /admin/* gate checks; it
+// stays owner and admin only, exactly as production had it.
+service OpportunitiesAdminService {
+  option (common.v1.service_permissions) = {
+    namespace: "service_opportunities"
+    permissions: [
+      "crawl_operate",
+      "moderation_manage"
+    ]
+    role_bindings: [
+      {
+        role: ROLE_OWNER
+        permissions: [
+          "crawl_operate",
+          "moderation_manage"
+        ]
+      },
+      {
+        role: ROLE_ADMIN
+        permissions: [
+          "crawl_operate",
+          "moderation_manage"
+        ]
+      },
+      {
+        // Moderators review held posts and manage who is alerted, nothing else.
+        role: ROLE_MODERATOR
+        permissions: ["moderation_manage"]
+      }
+    ]
+  };
+
+  option (common.v1.admin_manifest) = {
+    schema_version: 1
+    service: "service_opportunities"
+    audience_path: "/opportunities"
+    wizards: [
+      {
+        id: "stawi_cv"
+        title: "Stawi CV moderation"
+        scope: PARTITION
+        check: {
+          procedure: "/opportunities.admin.v1.OpportunitiesAdminService/CheckModerationSetup"
+          label: "Check moderation setup"
+        }
+        steps: [
+          {
+            id: "alert_contacts"
+            title: "Alert contacts"
+            load: {
+              procedure: "/opportunities.admin.v1.OpportunitiesAdminService/ListAlertContacts"
+              label: "Load alert contacts"
+            }
+            save: {
+              procedure: "/opportunities.admin.v1.OpportunitiesAdminService/SetAlertContacts"
+              label: "Save alert contacts"
+            }
+            fields: [
+              {
+                path: "contactIds"
+                type: CONTACT
+                help: "People told when a post is held for review. Add moderators themselves under Users & roles with the moderator role."
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  };
+
+  // ListAlertContacts returns the contacts alerted about held posts in the
+  // caller's partition.
+  rpc ListAlertContacts(ListAlertContactsRequest) returns (ListAlertContactsResponse) {
+    option (common.v1.method_permissions) = {
+      permissions: ["moderation_manage"]
+    };
+  }
+
+  // SetAlertContacts replaces the partition's alert contacts with the given
+  // list. Idempotent: the same list leaves the same rows.
+  rpc SetAlertContacts(SetAlertContactsRequest) returns (SetAlertContactsResponse) {
+    option (common.v1.method_permissions) = {
+      permissions: ["moderation_manage"]
+    };
+  }
+
+  // CheckModerationSetup is the stawi_cv wizard's check: COMPLETE when the
+  // partition has someone who can moderate (owner, admin or moderator) and at
+  // least one alert contact.
+  rpc CheckModerationSetup(CheckModerationSetupRequest) returns (common.v1.ProbeResult) {
+    option (common.v1.method_permissions) = {
+      permissions: ["moderation_manage"]
+    };
+  }
+}
+
+message AlertContact {
+  string contact_id = 1;
+  string label = 2;
+  google.protobuf.Timestamp created_at = 3;
+}
+
+message ListAlertContactsRequest {}
+
+message ListAlertContactsResponse {
+  repeated AlertContact contacts = 1;
+  // The same contacts' ids, in the shape SetAlertContacts takes.
+  repeated string contact_ids = 2;
+}
+
+message SetAlertContactsRequest {
+  repeated string contact_ids = 1 [(buf.validate.field).repeated = {
+    max_items: 50
+    unique: true
+    items: {
+      string: {
+        min_len: 1
+        max_len: 64
+        pattern: "^[0-9A-Za-z_-]+$"
+      }
+    }
+  }];
+}
+
+message SetAlertContactsResponse {
+  repeated AlertContact contacts = 1;
+  repeated string contact_ids = 2;
+}
+
+message CheckModerationSetupRequest {}

@@ -16,6 +16,17 @@ import (
 // processes (crawler, worker, frontier-worker, matching consumers) and by
 // raw SQL. A tenanted model here would hide its rows from those paths, so it
 // needs a SystemPrincipal scope on every such path before it may be added.
+//
+// tenantedByDesign lists the partition-owned models that are tenanted on
+// purpose, each with the scope every claimless reader uses.
+var tenantedByDesign = map[string]string{
+	// A partition's moderation alert contacts: written by the api under the
+	// caller's claims; the held-post alert drain reads them with
+	// moderation.AlertContactRepository.ContactIDsFor under matching's
+	// migrate.SystemScope.
+	"*moderation.AlertContact": "api claims; matching migrate.SystemScope",
+}
+
 func TestSharedCatalogModelsAreNotTenanted(t *testing.T) {
 	sets := map[string][]any{
 		"crawl":   repository.Models(),
@@ -24,6 +35,9 @@ func TestSharedCatalogModelsAreNotTenanted(t *testing.T) {
 	for name, models := range sets {
 		for _, m := range models {
 			t.Run(fmt.Sprintf("%s/%T", name, m), func(t *testing.T) {
+				if _, ok := tenantedByDesign[fmt.Sprintf("%T", m)]; ok {
+					return
+				}
 				if _, ok := m.(tenancy.Tenanted); ok {
 					t.Fatalf("%T is tenanted: Frame would install a fail-closed RLS policy on its table", m)
 				}
