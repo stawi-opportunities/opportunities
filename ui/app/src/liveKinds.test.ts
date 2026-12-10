@@ -19,8 +19,8 @@ describe('live listing types', () => {
   it('names the kinds with listings, and "any" when one is not jobs', () => {
     expect(liveKinds({ job: 48000, scholarship: 0, tender: 3 })).toEqual(['job', 'tender', 'any']);
     expect(liveKinds({ job: 48000, deal: 0 })).toEqual(['job']);
-    expect(liveKinds(undefined)).toEqual([]);
-    expect(liveKinds({ 'x"]': 1 })).toEqual([]);
+    expect(liveKinds({})).toEqual([]);
+    expect(liveKinds({ 'x"]': 1, internship: 4 })).toEqual([]);
   });
 
   it('asks the API, marks the page and remembers the answer', async () => {
@@ -58,5 +58,11 @@ describe('live listing types', () => {
     const fetch = vi.fn();
     await syncLiveKinds(fetch, 1000);
     expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('an answer without counts (an older API) is no answer', async () => {
+    await syncLiveKinds(() => Promise.resolve(undefined), 1000);
+    expect(attr()).toBeNull();
+    expect(localStorage.getItem(LIVE_KINDS_KEY)).toBeNull();
   });
 });

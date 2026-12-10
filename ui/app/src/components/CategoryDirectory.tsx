@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { listCategories } from '@/api/search';
 import type { CategoryEntry } from '@/types/search';
 import { KINDS } from '@design/kinds';
+import { pageLiveKinds } from '@/liveKinds';
 
 /**
  * Live categories for every listing type (GET /api/categories), with how
@@ -27,11 +28,14 @@ export default function CategoryDirectory() {
         .sort((a, b) => b.n - a.n),
     }))
     .filter((g) => g.items.length > 0);
-  // A listing type is offered only while it has live listings (jobs always).
+  // A listing type is offered only while it has live listings (jobs always):
+  // as the page was marked (liveKinds.ts), else from the counts loaded here.
+  const marked = pageLiveKinds();
   const listed = new Set(
-    (q.data?.categories ?? []).flatMap((c) =>
-      KINDS.filter((k) => countFor(c, k.kind) > 0).map((k) => k.kind)
-    )
+    marked ??
+      (q.data?.categories ?? []).flatMap((c) =>
+        KINDS.filter((k) => countFor(c, k.kind) > 0).map((k) => k.kind)
+      )
   );
   const kindChips = KINDS.filter((k) => k.kind === 'job' || k.kind === only || listed.has(k.kind));
 

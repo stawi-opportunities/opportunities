@@ -1,4 +1,5 @@
 import { statsSummary } from '@/api/search';
+import { KINDS } from '@design/kinds';
 
 /**
  * Which listing types (scholarships, tenders, funding, deals) have live
@@ -32,12 +33,22 @@ function read(now: number): string[] | null {
  * Kinds with at least one live listing, from GET /api/stats kinds, plus
  * "any" when one of them is not jobs (the "More than jobs" sections).
  */
-export function liveKinds(counts: Record<string, number> | undefined): string[] {
-  const kinds = Object.entries(counts ?? {})
-    .filter(([k, n]) => /^[a-z_]+$/.test(k) && n > 0)
+export function liveKinds(counts: Record<string, number>): string[] {
+  const kinds = Object.entries(counts)
+    .filter(([k, n]) => KNOWN.has(k) && n > 0)
     .map(([k]) => k)
     .sort();
   return kinds.some((k) => k !== 'job') ? [...kinds, 'any'] : kinds;
+}
+
+/** The listing types the site has pages (and CSS reveal rules) for. */
+const KNOWN = new Set<string>(KINDS.map((k) => k.kind));
+
+/** The live kinds the page was marked with, or null before an answer. */
+export function pageLiveKinds(): string[] | null {
+  if (typeof document === 'undefined') return null;
+  const v = document.documentElement.getAttribute(LIVE_KINDS_ATTR);
+  return v === null ? null : v.split(' ').filter(Boolean);
 }
 
 export function applyLiveKinds(kinds: string[]) {
@@ -61,7 +72,10 @@ export async function syncLiveKinds(
     return;
   }
   try {
-    const kinds = liveKinds(await fetchCounts());
+    const counts = await fetchCounts();
+    // An API without the counts (older deploy, cached body) is no answer.
+    if (!counts) return;
+    const kinds = liveKinds(counts);
     applyLiveKinds(kinds);
     try {
       localStorage.setItem(LIVE_KINDS_KEY, JSON.stringify({ kinds, at: now } satisfies Cached));
