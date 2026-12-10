@@ -342,7 +342,7 @@ func main() {
 		if platClients != nil && platClients.Profile != nil {
 			profiles = platClients.Profile
 		}
-		notificationCli = notify.WithMessageChannels(cli,
+		notificationCli = notify.WithMessageChannels(cli, phoneChannelsFromConfig(&cfg),
 			func(ctx context.Context, profileID string) (notify.ChannelPrefs, error) {
 				return notify.MessageChannels(ctx, sqlDB, profileID)
 			},
@@ -387,12 +387,8 @@ func main() {
 		if sqlDB == nil || candidateID == "" {
 			return false
 		}
-		var alerts bool
-		err := sqlDB.QueryRowContext(ctx,
-			`SELECT COALESCE(match_alerts, false) FROM candidate_profiles WHERE `+domain.CandidateKeyWhere+` `+domain.CandidateKeyPick,
-			candidateID,
-		).Scan(&alerts)
-		return err == nil && alerts
+		on, err := candidatestore.WantsMatchAlerts(ctx, sqlDB, candidateID)
+		return err == nil && on
 	}
 	entitlementsFor := func(ctx context.Context, candidateID string) billing.Entitlements {
 		if sqlDB == nil || candidateID == "" {
@@ -1190,16 +1186,21 @@ func main() {
 		log.Fatal("billing: payment gateway enabled but BILLING_WEBHOOK_SECRET is empty ΓÇö refusing to start (the activation webhook would be unauthenticated)")
 	}
 
-	// Payment currency + message language on the caller's own profile
-	// (service-profile, read and written with the caller's token). Without
-	// PROFILE_SERVICE_URI prices follow the country only and
-	// /me/preferences answers 503.
+	// Payment currency + message language on the caller's own profile,
+	// read and written with matching's own service-account credentials (a
+	// seeker token lacks the profile audience) on a short-timeout client:
+	// the read sits on the checkout path. Without PROFILE_SERVICE_URI prices
+	// follow the country only and /me/preferences answers 503.
 	var prefs httpv1.CurrencyPreference
-	prefStore := preferences.NewStore(ctx, cfg.ProfileServiceURI)
+	prefStore, prefErr := preferences.NewServiceStore(ctx, &cfg, cfg.ProfileServiceURI)
+	switch {
+	case prefErr != nil:
+		log.WithError(prefErr).Warn("preferences: profile client unavailable — prices follow the country only")
+	case prefStore == nil:
+		log.Info("preferences: PROFILE_SERVICE_URI unset — prices follow the country only")
+	}
 	if prefStore != nil {
 		prefs = prefStore
-	} else {
-		log.Info("preferences: PROFILE_SERVICE_URI unset — prices follow the country only")
 	}
 	var prefHandlerStore httpv1.PreferenceStore
 	if prefStore != nil {
@@ -1487,6 +1488,7 @@ func main() {
 		}
 		extDeps := &meV1.Deps{
 			DB:               sqlDB,
+			PhoneChannels:    phoneChannelsFromConfig(&cfg),
 			Matches:          matching.NewStore(sqlDB),
 			MatchEvents:      matching.NewEventLog(sqlDB),
 			Rules:            matching.NewRulesStore(sqlDB),
@@ -1571,6 +1573,20 @@ func main() {
 	}
 	if platformFiles != nil {
 		accountSvc.CVFiles = &placement.FilesObjects{Store: platformFiles}
+	}
+	if bucket := strings.TrimSpace(cfg.R2AttachmentsBucket); bucket != "" {
+		blobs, berr := applications.NewR2BlobStore(applications.R2BlobConfig{
+			AccountID: cfg.R2AccountID, AccessKeyID: cfg.R2AccessKeyID, SecretAccessKey: cfg.R2SecretAccessKey, Bucket: bucket,
+		})
+		if berr != nil {
+			log.WithError(berr).Fatal("account: attachments store")
+		}
+		accountSvc.Attachments = blobs
+	}
+	if ats := account.NewATSApplications(ctx, strings.TrimSpace(cfg.ATSServiceURI)); ats != nil {
+		accountSvc.OnSite = ats
+	} else {
+		log.Warn("account: ATS_SERVICE_URI unset; account delete is refused (applications to employers would be left)")
 	}
 	httpv1.AccountRoutes{Seeker: authMW}.Register(mux, accountSvc)
 
@@ -1992,6 +2008,12 @@ func ensureNotificationTemplates(ctx context.Context, cfg *candidatesconfig.Cand
 	log.WithField("templates", notify.RequiredTemplateNamesFor(tpls)).
 		WithField("synced", len(notify.SyncCatalog(tpls))).
 		Info("setup: notification templates synced")
+}
+
+// phoneChannelsFromConfig is which phone channels service-notification can
+// deliver on.
+func phoneChannelsFromConfig(cfg *candidatesconfig.CandidatesConfig) notify.PhoneChannels {
+	return notify.PhoneChannels{WhatsApp: cfg.NotifyWhatsAppLive, SMS: cfg.NotifySMSLive}
 }
 
 // notifyTemplatesFromConfig is the product's template names (config

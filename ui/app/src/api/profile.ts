@@ -208,7 +208,13 @@ export type DigestCadence = 'twice_daily' | 'daily' | 'weekly' | 'off';
 
 export interface NotificationPrefs {
   email_digest: DigestCadence;
-  match_alerts: boolean;
+  /**
+   * Instant match alerts as they are in effect: on for a subscriber until
+   * they turn them off. A PUT that leaves it out keeps it; one that sends it
+   * records a choice when it differs from this value (or the seeker chose
+   * before).
+   */
+  match_alerts?: boolean;
   weekly_summary: boolean;
   marketing_emails: boolean;
   /**
@@ -220,6 +226,12 @@ export interface NotificationPrefs {
   sms?: boolean;
   /** Read-only: the seeker has set the phone channels in Settings. */
   channels_chosen?: boolean;
+  /**
+   * Read-only: false while the channel cannot deliver yet (shown as coming
+   * soon; messages go to email). Absent means available.
+   */
+  whatsapp_available?: boolean;
+  sms_available?: boolean;
 }
 
 /**

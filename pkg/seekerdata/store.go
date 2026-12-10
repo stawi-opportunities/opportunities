@@ -463,6 +463,26 @@ func (s *Store) exportApplications(db *gorm.DB, all []string, lim Limits, out *D
 	return nil
 }
 
+// AttachmentKeys are the stored object keys of every file the seeker
+// attached to an application they track (soft-deleted ones included), so
+// the account delete can remove the files before Erase drops the rows.
+func (s *Store) AttachmentKeys(ctx context.Context, keys Keys) ([]string, error) {
+	all := keys.All()
+	if len(all) == 0 {
+		return nil, nil
+	}
+	// The primary: a file attached just before the delete must not be missed
+	// (Erase drops the rows on the primary).
+	db := s.db(ctx, false)
+	var out []string
+	apps := db.Model(&applications.ApplicationRecord{}).Select("application_id").Where("candidate_id IN ?", all)
+	if err := db.Model(&applications.AttachmentRecord{}).Where("application_id IN (?) AND r2_key <> ''", apps).
+		Order("r2_key").Distinct().Pluck("r2_key", &out).Error; err != nil {
+		return nil, fmt.Errorf("seekerdata: attachment keys: %w", err)
+	}
+	return out, nil
+}
+
 // titles names the saved listings still in the catalog.
 func (s *Store) titles(db *gorm.DB, saved []savedjobs.Record) (map[string]string, error) {
 	out := map[string]string{}
