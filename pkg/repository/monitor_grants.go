@@ -50,6 +50,19 @@ func applyMonitorGrants(ctx context.Context, db *gorm.DB) error {
 		}
 		return fmt.Errorf("grant %s: %w", MonitorRole, err)
 	}
+	// A role holding a privilege on the tables without the grant option
+	// gets only a server WARNING ("no privileges were granted"), not an
+	// error: check what the role holds.
+	var granted bool
+	if err := db.Raw(`SELECT has_column_privilege(?, 'public.job_ingest_queue', 'status', 'SELECT')
+			AND has_column_privilege(?, 'public.catalog_commands', 'status', 'SELECT')`, MonitorRole, MonitorRole).
+		Scan(&granted).Error; err != nil {
+		return fmt.Errorf("check %s grant: %w", MonitorRole, err)
+	}
+	if !granted {
+		log.Warn("crawl migrate: the monitor role still cannot read the queue status columns; the dead-item alerts cannot read them")
+		return nil
+	}
 	log.Info("crawl migrate: monitor role status grants applied")
 	return nil
 }

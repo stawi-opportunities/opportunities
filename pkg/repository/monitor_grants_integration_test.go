@@ -68,6 +68,7 @@ func TestMigrate_MonitorRoleReadsQueueStatusOnly(t *testing.T) {
 	}
 	// The exporter's query shape: it runs as a member of pg_monitor.
 	require.NoError(t, db.Exec(`CREATE ROLE monitor_probe NOLOGIN IN ROLE pg_monitor`).Error)
+	t.Cleanup(func() { db.Exec(`DROP ROLE IF EXISTS monitor_probe`) })
 	require.NoError(t, db.Connection(func(tx *gorm.DB) error {
 		defer tx.Session(&gorm.Session{NewDB: true}).Exec(`RESET ROLE`)
 		require.NoError(t, tx.Exec(`SET ROLE monitor_probe`).Error)
@@ -100,14 +101,33 @@ func TestApplyMonitorGrants_InsufficientPrivilegeIsAWarning(t *testing.T) {
 	db := svc.DatastoreManager().GetPool(ctx, datastore.DefaultPoolName).DB(ctx, false)
 	require.NoError(t, repository.Migrate(ctx, svc.DatastoreManager(), cfg.GetDatabaseMigrationPath()))
 	require.NoError(t, db.Exec(`REVOKE SELECT (status) ON job_ingest_queue, catalog_commands FROM pg_monitor`).Error)
-	require.NoError(t, db.Exec(`CREATE ROLE not_owner NOLOGIN`).Error)
-
-	require.NoError(t, db.Connection(func(tx *gorm.DB) error {
-		defer tx.Session(&gorm.Session{NewDB: true}).Exec(`RESET ROLE`)
-		require.NoError(t, tx.Exec(`SET ROLE not_owner`).Error)
-		return repository.ApplyMonitorGrantsDB(ctx, tx.Session(&gorm.Session{NewDB: true}))
-	}))
-	var ok bool
-	require.NoError(t, db.Raw(`SELECT has_column_privilege('pg_monitor', 'public.job_ingest_queue', 'status', 'SELECT')`).Scan(&ok).Error)
-	require.False(t, ok, "nothing granted")
+	cases := []struct {
+		name  string
+		grant string // what the setup role holds on the queues
+	}{
+		// No privilege at all: the GRANT fails with 42501.
+		{"no privilege", ""},
+		// A privilege without the grant option: the GRANT only warns.
+		{"select without grant option", `GRANT SELECT ON job_ingest_queue, catalog_commands TO not_owner`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.NoError(t, db.Exec(`CREATE ROLE not_owner NOLOGIN`).Error)
+			t.Cleanup(func() {
+				db.Exec(`REVOKE ALL ON job_ingest_queue, catalog_commands FROM not_owner`)
+				db.Exec(`DROP ROLE IF EXISTS not_owner`)
+			})
+			if tc.grant != "" {
+				require.NoError(t, db.Exec(tc.grant).Error)
+			}
+			require.NoError(t, db.Connection(func(tx *gorm.DB) error {
+				defer tx.Session(&gorm.Session{NewDB: true}).Exec(`RESET ROLE`)
+				require.NoError(t, tx.Exec(`SET ROLE not_owner`).Error)
+				return repository.ApplyMonitorGrantsDB(ctx, tx.Session(&gorm.Session{NewDB: true}))
+			}))
+			var ok bool
+			require.NoError(t, db.Raw(`SELECT has_column_privilege('pg_monitor', 'public.job_ingest_queue', 'status', 'SELECT')`).Scan(&ok).Error)
+			require.False(t, ok, "nothing granted")
+		})
+	}
 }
