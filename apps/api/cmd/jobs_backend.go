@@ -987,10 +987,14 @@ func (p *jobsPostgres) SearchPage(ctx context.Context, r searchRequest) (searchP
 		// A filtered or searched list counts its own matches, so every
 		// option it offers leads somewhere.
 		g.Go(func() error {
+			var ferr error
 			if needsMatchFacets(r) {
-				out.Facets, _ = p.matchFacets(gctx, db, r)
+				out.Facets, ferr = p.matchFacets(gctx, db, r)
 			} else {
-				out.Facets, _ = p.FacetsFor(gctx, filterKind(r.Filter))
+				out.Facets, ferr = p.FacetsFor(gctx, filterKind(r.Filter))
+			}
+			if ferr != nil && gctx.Err() == nil {
+				util.Log(ctx).WithError(ferr).Warn("postgres: search facets failed; serving none")
 			}
 			return nil
 		})
@@ -1189,7 +1193,9 @@ func postgresWhere(filter []map[string]any) (string, []any) {
 		if eq, ok := clause["equals"].(map[string]any); ok {
 			for col, raw := range eq {
 				if s, isStr := raw.(string); col == "employment_type" && isStr {
-					// Every spelling of the type, as the facet merged them.
+					// Every spelling of the type, as the facet merged them. The
+					// worker stores the type lower-cased, so the plain column
+					// (and its partial index) is compared.
 					if forms := employmentTypeStoredForms(s); len(forms) > 0 {
 						ph := make([]string, len(forms))
 						for i, f := range forms {
