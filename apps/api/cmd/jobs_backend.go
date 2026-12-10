@@ -308,7 +308,8 @@ func scanJob(rows *sql.Rows, extra ...any) (job, error) {
 			delete(attrs, "how_to_apply")
 			j.Attributes = attrs
 			if v, ok := attrs["employment_type"].(string); ok {
-				j.EmploymentType = v
+				// The facet's key, so a card's type is the one it filters by.
+				j.EmploymentType, _ = canonicalEmploymentType(v)
 			}
 			if v, ok := attrs["seniority"].(string); ok {
 				j.Seniority = v
@@ -542,29 +543,34 @@ func (p *jobsPostgres) Facets(ctx context.Context) (map[string]map[string]int, e
 // kinds when kind is empty), one GROUP BY per family, plus the category
 // facet from attributes.categories. The GROUP BYs run concurrently, at most
 // facetParallelism at a time, and the result is cached per kind when an
-// aggregate cache is wired: facets depend on the kind alone, never on the
-// query text or the other filters.
+// aggregate cache is wired. These are the facets of an unfiltered list;
+// matchFacets counts a filtered or searched one.
 func (p *jobsPostgres) FacetsFor(ctx context.Context, kind string) (map[string]map[string]int, error) {
-	if p.aggs == nil {
-		return p.loadFacets(ctx, kind)
+	load := func(ctx context.Context) (map[string]map[string]int, error) {
+		args := []any{defaultSince()}
+		where := ` AND last_seen_at >= $1`
+		if kind != "" {
+			args = append(args, kind)
+			where += ` AND kind = $2`
+		}
+		return p.loadFacets(ctx, kind, func(string) (string, []any) { return where, args })
 	}
-	return cachedAggregate(ctx, p.aggs, p.aggs.facets, kind, func(ctx context.Context) (map[string]map[string]int, error) {
-		return p.loadFacets(ctx, kind)
-	})
+	if p.aggs == nil {
+		return load(ctx)
+	}
+	return cachedAggregate(ctx, p.aggs, p.aggs.facets, kind, load)
 }
 
-func (p *jobsPostgres) loadFacets(ctx context.Context, kind string) (map[string]map[string]int, error) {
+// facetScope returns the WHERE fragment (appended to activePred()) and its
+// arguments that one facet family counts over.
+type facetScope func(family string) (string, []any)
+
+func (p *jobsPostgres) loadFacets(ctx context.Context, kind string, scope facetScope) (map[string]map[string]int, error) {
 	db, err := p.sqlDB(ctx, true)
 	if err != nil {
 		return nil, err
 	}
-	args := []any{defaultSince()}
-	kindPred := ""
-	if kind != "" {
-		args = append(args, kind)
-		kindPred = ` AND kind = $2`
-	}
-	scan := func(ctx context.Context, name, q string) (map[string]int, error) {
+	scan := func(ctx context.Context, name, q string, args []any) (map[string]int, error) {
 		rows, err := db.QueryContext(ctx, q, args...)
 		if err != nil {
 			return nil, fmt.Errorf("postgres: facet %s: %w", name, err)
@@ -584,7 +590,10 @@ func (p *jobsPostgres) loadFacets(ctx context.Context, kind string) (map[string]
 		return buckets, rows.Err()
 	}
 
-	type facetQuery struct{ name, sql string }
+	type facetQuery struct {
+		name, sql string
+		args      []any
+	}
 	queries := make([]facetQuery, 0, len(facetFamilies))
 	out := map[string]map[string]int{}
 	for _, f := range facetFamilies {
@@ -592,15 +601,15 @@ func (p *jobsPostgres) loadFacets(ctx context.Context, kind string) (map[string]
 			out[f.name] = map[string]int{}
 			continue
 		}
+		where, args := scope(f.name)
 		queries = append(queries, facetQuery{f.name, `SELECT ` + f.expr + ` AS bucket, count(*)
 		      FROM opportunities
-		      WHERE ` + activePred() + kindPred + `
-		        AND last_seen_at >= $1
+		      WHERE ` + activePred() + where + `
 		        AND ` + f.expr + ` IS NOT NULL
 		        AND ` + f.expr + ` <> ''
 		      GROUP BY bucket
 		      ORDER BY count(*) DESC
-		      LIMIT 200`})
+		      LIMIT 200`, args})
 	}
 	results := make([]map[string]int, len(queries))
 	var cats map[string]int
@@ -608,22 +617,22 @@ func (p *jobsPostgres) loadFacets(ctx context.Context, kind string) (map[string]
 	g.SetLimit(facetParallelism)
 	for i, fq := range queries {
 		g.Go(func() error {
-			buckets, err := scan(gctx, fq.name, fq.sql)
+			buckets, err := scan(gctx, fq.name, fq.sql, fq.args)
 			results[i] = buckets
 			return err
 		})
 	}
+	catWhere, catArgs := scope("categories")
 	g.Go(func() error {
 		var err error
 		cats, err = scan(gctx, "categories", `SELECT lower(c) AS bucket, count(*)
-		      FROM opportunities o,
-		           jsonb_array_elements_text(COALESCE(o.attributes->'categories', '[]'::jsonb)) c
-		      WHERE `+activePred()+kindPred+`
-		        AND o.last_seen_at >= $1
+		      FROM opportunities,
+		           jsonb_array_elements_text(COALESCE(opportunities.attributes->'categories', '[]'::jsonb)) c
+		      WHERE `+activePred()+catWhere+`
 		        AND btrim(c) <> ''
 		      GROUP BY bucket
 		      ORDER BY count(*) DESC
-		      LIMIT 200`)
+		      LIMIT 200`, catArgs)
 		if err != nil {
 			// Non-fatal: rows whose categories are not a string array still
 			// serve the other facets.
@@ -638,6 +647,7 @@ func (p *jobsPostgres) loadFacets(ctx context.Context, kind string) (map[string]
 	for i, fq := range queries {
 		out[fq.name] = results[i]
 	}
+	out["employment_type"] = foldEmploymentTypeBuckets(out["employment_type"])
 	out["categories"] = cats
 	return out, nil
 }
@@ -974,8 +984,14 @@ func (p *jobsPostgres) SearchPage(ctx context.Context, r searchRequest) (searchP
 		// Facets describe the kind the caller filtered to, so a
 		// scholarship search shows scholarship categories and fields of
 		// study. Best-effort: a failed facet read leaves them empty.
+		// A filtered or searched list counts its own matches, so every
+		// option it offers leads somewhere.
 		g.Go(func() error {
-			out.Facets, _ = p.FacetsFor(gctx, filterKind(r.Filter))
+			if needsMatchFacets(r) {
+				out.Facets, _ = p.matchFacets(gctx, db, r)
+			} else {
+				out.Facets, _ = p.FacetsFor(gctx, filterKind(r.Filter))
+			}
 			return nil
 		})
 	}
@@ -1172,6 +1188,18 @@ func postgresWhere(filter []map[string]any) (string, []any) {
 	for _, clause := range filter {
 		if eq, ok := clause["equals"].(map[string]any); ok {
 			for col, raw := range eq {
+				if s, isStr := raw.(string); col == "employment_type" && isStr {
+					// Every spelling of the type, as the facet merged them.
+					if forms := employmentTypeStoredForms(s); len(forms) > 0 {
+						ph := make([]string, len(forms))
+						for i, f := range forms {
+							args = append(args, f)
+							ph[i] = "$" + intToStr(len(args))
+						}
+						b.WriteString(" AND employment_type IN (" + strings.Join(ph, ", ") + ")")
+						continue
+					}
+				}
 				colExpr, colArg, ok := translateEquals(col, raw, len(args)+1)
 				if !ok {
 					continue
