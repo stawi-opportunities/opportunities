@@ -94,7 +94,15 @@ func Run(ctx context.Context, dbManager datastore.Manager, migrationPath string)
 	if err := jobqueue.EnsureHeldAt(pool.DB(SystemScope(ctx, "held_at trigger"), false)); err != nil {
 		return fmt.Errorf("matching migrate: %w", err)
 	}
-	return buildIndexesConcurrently(pool.DB(SystemScope(ctx, "build indexes concurrently"), false))
+	if err := buildIndexesConcurrently(pool.DB(SystemScope(ctx, "build indexes concurrently"), false)); err != nil {
+		return err
+	}
+	// After the held index exists, so each batch reads it, not the catalog.
+	bctx := SystemScope(ctx, "held_at backfill")
+	if err := jobqueue.BackfillHeldAt(bctx, pool.DB(bctx, false)); err != nil {
+		return fmt.Errorf("matching migrate: %w", err)
+	}
+	return nil
 }
 
 // boundedColumns are columns added to large, busy tables before AutoMigrate

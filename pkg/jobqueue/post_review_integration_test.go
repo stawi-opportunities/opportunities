@@ -278,11 +278,32 @@ func TestHeldAtTrigger_FollowsTheHold(t *testing.T) {
 	require.NoError(t, d.product.Exec(`UPDATE opportunities SET hidden_reason = 'held: legacy', held_at = NULL WHERE canonical_id = ?`, l.JobID).Error)
 	require.NoError(t, d.product.Exec(`ALTER TABLE opportunities ENABLE TRIGGER opportunities_held_at`).Error)
 	require.NoError(t, jobqueue.EnsureHeldAt(d.product))
+	require.NoError(t, jobqueue.BackfillHeldAt(d.ctx, d.product))
 	var created time.Time
 	require.NoError(t, d.product.Raw(`SELECT created_at FROM opportunities WHERE canonical_id = ?`, l.JobID).Scan(&created).Error)
 	backfilled := d.heldAt(t, l.JobID)
 	require.NotNil(t, backfilled)
 	require.WithinDuration(t, created, *backfilled, time.Microsecond)
 	require.NoError(t, jobqueue.EnsureHeldAt(d.product), "re-applying is a no-op")
+	require.NoError(t, jobqueue.BackfillHeldAt(d.ctx, d.product))
 	require.Equal(t, backfilled, d.heldAt(t, l.JobID))
+}
+
+// The backfill runs in bounded statements until every legacy hold has a
+// held_at, however many there are.
+func TestBackfillHeldAt_FillsEveryHoldInBatches(t *testing.T) {
+	d := newReviewDB(t)
+	n := jobqueue.HeldAtBackfillBatch*2 + 7
+	require.NoError(t, d.product.Exec(`ALTER TABLE opportunities DISABLE TRIGGER opportunities_held_at`).Error)
+	require.NoError(t, d.product.Exec(`INSERT INTO opportunities (canonical_id, slug, kind, source_id, title, apply_url, hidden, hidden_reason, created_at)
+		SELECT 'legacy-' || g, 'legacy-' || g, 'job', 'board', 't', 'https://x.test', true, 'held: legacy', now() - g * interval '1 minute'
+		FROM generate_series(1, ?) g`, n).Error)
+	require.NoError(t, d.product.Exec(`ALTER TABLE opportunities ENABLE TRIGGER opportunities_held_at`).Error)
+
+	require.NoError(t, jobqueue.BackfillHeldAt(d.ctx, d.product))
+	var missing, wrong int64
+	require.NoError(t, d.product.Raw(`SELECT count(*) FROM opportunities WHERE canonical_id LIKE 'legacy-%' AND held_at IS NULL`).Scan(&missing).Error)
+	require.NoError(t, d.product.Raw(`SELECT count(*) FROM opportunities WHERE canonical_id LIKE 'legacy-%' AND held_at <> created_at`).Scan(&wrong).Error)
+	require.Zero(t, missing)
+	require.Zero(t, wrong)
 }

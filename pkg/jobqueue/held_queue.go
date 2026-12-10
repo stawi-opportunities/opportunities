@@ -33,15 +33,9 @@ const HeldQueueIndexDDL = `CREATE INDEX CONCURRENTLY IF NOT EXISTS ` + HeldQueue
 // created_at), dropped by the matching setup Job.
 const SupersededHeldQueueIndex = "opportunities_held_idx"
 
-// HeldAtDDL keeps opportunities.held_at (OpportunityRecord.HeldAt): a
-// trigger function and its trigger, each statement idempotent. gorm cannot
-// express a trigger, so the matching setup Job applies them after
-// AutoMigrate (EnsureHeldAt). A row that turns held gets now(); one that
-// stays held keeps its time (or, before it had one, the time written with
-// the update, which is how HeldAtBackfillSQL fills existing holds); one
-// that is not held has none. The trigger fires only when a write names
-// hidden, hidden_reason or held_at, the only columns that change it.
-var HeldAtDDL = []string{`CREATE OR REPLACE FUNCTION opportunities_held_at() RETURNS trigger AS $body$
+// heldAtFunctionDDL is the trigger function. Replacing a function takes no
+// lock on the table.
+const heldAtFunctionDDL = `CREATE OR REPLACE FUNCTION opportunities_held_at() RETURNS trigger AS $body$
 BEGIN
 	IF NEW.hidden AND NEW.hidden_reason LIKE 'held:%' THEN
 		IF TG_OP = 'UPDATE' AND OLD.hidden AND OLD.hidden_reason LIKE 'held:%' THEN
@@ -54,36 +48,83 @@ BEGIN
 	END IF;
 	RETURN NEW;
 END;
-$body$ LANGUAGE plpgsql`,
-	`CREATE OR REPLACE TRIGGER opportunities_held_at
+$body$ LANGUAGE plpgsql`
+
+// heldAtTriggerName is the trigger on opportunities.
+const heldAtTriggerName = "opportunities_held_at"
+
+// heldAtTriggerDDL creates the trigger. Creating a trigger locks the table
+// against writes, so EnsureHeldAt creates it only when it is missing (OR
+// REPLACE: a concurrent setup Job that created it first is no error).
+const heldAtTriggerDDL = `CREATE OR REPLACE TRIGGER ` + heldAtTriggerName + `
 	BEFORE INSERT OR UPDATE OF hidden, hidden_reason, held_at ON opportunities
-	FOR EACH ROW EXECUTE FUNCTION opportunities_held_at()`,
-}
+	FOR EACH ROW EXECUTE FUNCTION opportunities_held_at()`
 
-// HeldAtBackfillSQL gives the listings held before held_at existed their
-// creation time (a post is held when it is created). Idempotent.
-const HeldAtBackfillSQL = `UPDATE opportunities SET held_at = created_at WHERE ` + heldPredicate + ` AND held_at IS NULL`
+// HeldAtBackfillBatch bounds one backfill statement.
+const HeldAtBackfillBatch = 500
 
-// EnsureHeldAt applies HeldAtDDL and HeldAtBackfillSQL to the product
-// database, in one transaction that gives up after 5s waiting for the
-// opportunities table lock (so a busy table fails the setup Job, to be
-// retried, instead of queueing every write behind it). Setup only (and
-// test databases built by AutoMigrate).
+// heldAtBackfillSQL gives up to HeldAtBackfillBatch listings held before
+// held_at existed their creation time (a post is held when it is created).
+// The subquery matches HeldQueueIndex (held rows with a NULL held_at), so
+// after the index build it reads the index, not the catalog. Idempotent.
+const heldAtBackfillSQL = `UPDATE opportunities SET held_at = created_at WHERE canonical_id IN (
+	SELECT canonical_id FROM opportunities WHERE ` + heldPredicate + ` AND held_at IS NULL LIMIT ?)`
+
+// EnsureHeldAt keeps opportunities.held_at (OpportunityRecord.HeldAt) with
+// a trigger, which gorm cannot express: a row that turns held gets now();
+// one that stays held keeps its time (or, before it had one, the time
+// written with the update, which is how BackfillHeldAt fills existing
+// holds); one that is not held has none. The trigger fires only when a
+// write names hidden, hidden_reason or held_at, the only columns that
+// change it.
+//
+// The function is replaced on every run (no table lock). The trigger is
+// created only when missing, in its own short transaction that gives up
+// after 5s waiting for the table lock (a busy table fails the setup Job,
+// to be retried, instead of queueing every write behind it). Setup only
+// (and test databases built by AutoMigrate).
 func EnsureHeldAt(db *gorm.DB) error {
+	if err := db.Exec(heldAtFunctionDDL).Error; err != nil {
+		return fmt.Errorf("held_at: trigger function: %w", err)
+	}
+	var exists bool
+	if err := db.Raw(`SELECT EXISTS (SELECT 1 FROM pg_trigger
+		WHERE tgname = ? AND tgrelid = 'opportunities'::regclass AND NOT tgisinternal)`, heldAtTriggerName).
+		Scan(&exists).Error; err != nil {
+		return fmt.Errorf("held_at: look up trigger: %w", err)
+	}
+	if exists {
+		return nil
+	}
 	return db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Exec(`SET LOCAL lock_timeout = '5s'`).Error; err != nil {
 			return fmt.Errorf("held_at: lock timeout: %w", err)
 		}
-		for _, ddl := range HeldAtDDL {
-			if err := tx.Exec(ddl).Error; err != nil {
-				return fmt.Errorf("held_at: trigger: %w", err)
-			}
-		}
-		if err := tx.Exec(HeldAtBackfillSQL).Error; err != nil {
-			return fmt.Errorf("held_at: backfill: %w", err)
+		if err := tx.Exec(heldAtTriggerDDL).Error; err != nil {
+			return fmt.Errorf("held_at: trigger: %w", err)
 		}
 		return nil
 	})
+}
+
+// BackfillHeldAt fills held_at on listings held before it existed, in
+// statements of HeldAtBackfillBatch rows, each its own short transaction,
+// so no lock on the catalog is held for the whole pass. Run it after the
+// trigger (EnsureHeldAt) and HeldQueueIndex exist. Idempotent.
+func BackfillHeldAt(ctx context.Context, db *gorm.DB) error {
+	db = db.WithContext(ctx)
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		res := db.Exec(heldAtBackfillSQL, HeldAtBackfillBatch)
+		if res.Error != nil {
+			return fmt.Errorf("held_at: backfill: %w", res.Error)
+		}
+		if res.RowsAffected < HeldAtBackfillBatch {
+			return nil
+		}
+	}
 }
 
 // HeldQueueStat is one held queue: how many listings wait in it and when
