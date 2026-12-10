@@ -7,16 +7,16 @@ import (
 	"os"
 	"strings"
 	"time"
-
-	"connectrpc.com/connect/v2"
-	"connectrpc.com/connect/v2/connecthttp"
-	frameclient "github.com/pitabwire/frame/v3/client"
+	// The image may ship no zoneinfo: interview times are shown to seekers in
+	// their country's zone (notify.LocalSlot).
+	_ "time/tzdata"
 
 	"buf.build/gen/go/antinvestor/notification/connectrpc/go/v2/notification/v1/notificationv1connect"
 	"buf.build/gen/go/antinvestor/profile/connectrpc/go/v2/profile/v1/profilev1connect"
 	"buf.build/gen/go/antinvestor/tenancy/connectrpc/go/v2/tenancy/v1/tenancyv1connect"
 	apis "github.com/antinvestor/common/v3"
 	"github.com/antinvestor/common/v3/connection"
+	"github.com/antinvestor/common/v3/connection/options"
 	"github.com/antinvestor/common/v3/servicecatalog"
 	"github.com/pitabwire/frame/v3"
 	"github.com/pitabwire/frame/v3/datastore"
@@ -570,8 +570,8 @@ func workspaceRegistry(cfg *atsconfig.Config) (repository.Registry, error) {
 	return reg, nil
 }
 
-// setupProfileEmails dials service-profile for an invitee's verified
-// emails. Required with JWT; without it (dev) invites cannot be accepted.
+// setupProfileEmails dials service-profile for the caller's verified
+// contacts. Required with JWT; without it (dev) invites cannot be accepted.
 func setupProfileEmails(ctx context.Context, cfg *atsconfig.Config) (business.EmailVerifier, error) {
 	if cfg.ProfileServiceURI == "" {
 		if cfg.AuthRequireJWT {
@@ -580,12 +580,37 @@ func setupProfileEmails(ctx context.Context, cfg *atsconfig.Config) (business.Em
 		util.Log(ctx).Warn("ats: PROFILE_SERVICE_URI unset — invites cannot be accepted")
 		return nil, nil
 	}
-	// The caller's own token reads the caller's own profile (see
-	// business.ProfileEmails): no service-account credentials, no tenancy
-	// headers on this client.
-	httpClient := frameclient.NewHTTPClient(ctx, frameclient.WithHTTPTimeout(15*time.Second), frameclient.WithHTTPNoAuth())
-	cli := profilev1connect.NewProfileServiceClient(connect.NewClient(connecthttp.NewTransport(httpClient, cfg.ProfileServiceURI)))
+	cli, err := newProfileClient(ctx, cfg, cfg.ProfileServiceURI)
+	if err != nil {
+		return nil, err
+	}
 	return business.ProfileEmails{Client: cli}, nil
+}
+
+// newProfileClient dials service-profile at uri with this service's own
+// credentials (authCfg's OAuth2 settings: the profile audience and its
+// service_profile grant). A caller's app token has no profile audience, so
+// it is never forwarded (see business.ProfileEmails).
+func newProfileClient(ctx context.Context, authCfg any, uri string) (profilev1connect.ProfileServiceClient, error) {
+	cli, err := connection.NewServiceClient(ctx, authCfg, apis.ServiceTarget{
+		Endpoint:  uri,
+		ServiceID: servicecatalog.ServiceProfile,
+	}, profilev1connect.NewProfileServiceClient, httpTimeout(profileTimeout))
+	if err != nil {
+		return nil, fmt.Errorf("ats: profile client: %w", err)
+	}
+	return cli, nil
+}
+
+// profileTimeout bounds one service-profile call; the verified-contact read
+// sits on workspace creation, invite acceptance and posting.
+const profileTimeout = 15 * time.Second
+
+// httpTimeout sets a service client's HTTP timeout at construction.
+type httpTimeout time.Duration
+
+func (t httpTimeout) Apply(o *apis.DialSettings) {
+	o.HTTPDialOpts = append(o.HTTPDialOpts, options.WithHTTPTimeout(time.Duration(t)))
 }
 
 // atsTemplates is the ATS's message template names (config overrides

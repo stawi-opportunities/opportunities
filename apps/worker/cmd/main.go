@@ -98,10 +98,14 @@ func main() {
 	store = store.WithIngestLease(cfg.PostgresLease).
 		WithUnpeeledModeFunc(unpeeledModeFunc(settings)).
 		WithReconcilePolicyFunc(reconcilePolicyFunc(settings)).
-		WithPostTrustedAfterApprovals(cfg.PostsTrustedAfterApprovals)
+		WithPostTrustedAfterApprovals(cfg.PostsTrustedAfterApprovals).
+		WithRetention(cfg.Policy())
 	util.Log(ctx).WithField("how_to_apply_unpeeled_mode", settings.String(crawlsettings.KeyHowToApplyUnpeeledMode)).
 		WithField("reconcile_mode", settings.String(crawlsettings.KeyReconcileMode)).
 		WithField("retention_expire_mode", settings.String(crawlsettings.KeyExpiryMode)).
+		WithField("listing_retention_max_age", cfg.ListingRetentionMaxAge.String()).
+		WithField("listing_retention_reconfirm_window", cfg.ListingRetentionReconfirmWindow.String()).
+		WithField("listing_retention_ceiling", cfg.ListingRetentionCeiling.String()).
 		Info("worker: catalog policies (live from crawl settings)")
 	processor := workersvc.NewPostgresProcessor(store, "",
 		cfg.PostgresBatchSize, cfg.PostgresConcurrency, cfg.PostgresPollInterval,
@@ -146,7 +150,8 @@ func main() {
 		reembed = workersvc.NewReembedder(store, ex, cfg.ReembedBatch, cfg.ReembedInterval)
 	}
 	expiry := workersvc.NewCatalogExpiry(store, expiryPolicyFunc(settings)(), settings.Duration(crawlsettings.KeyExpiryInterval)).
-		WithRuntime(expiryPolicyFunc(settings), func() time.Duration { return settings.Duration(crawlsettings.KeyExpiryInterval) })
+		WithRuntime(expiryPolicyFunc(settings), func() time.Duration { return settings.Duration(crawlsettings.KeyExpiryInterval) }).
+		WithRetention(store, cfg.ListingRetentionMaxRows)
 	loops := append(workersvc.BackgroundLoops(processor, commands, expiry, reembed),
 		background.Loop{Name: "crawl-settings", Run: settings.Run})
 	var initOpts []frame.Option

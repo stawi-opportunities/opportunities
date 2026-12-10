@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/url"
 	"strings"
 	"time"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/models"
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/repository"
+	"github.com/stawi-opportunities/opportunities/pkg/locale"
 	"github.com/stawi-opportunities/opportunities/pkg/notify"
 )
 
@@ -151,6 +153,9 @@ func (n NotificationNotifier) EnqueueInterviewScheduled(
 	}
 	if job != nil {
 		payload["employer_name"] = job.EmployerName
+		// The seeker's country, for showing them the time in its zone: the
+		// job's (seekers apply to local work); the ATS holds no seeker zone.
+		payload["country"] = locale.LocationCountry(job.Location)
 	}
 	if interview.SlotStart != nil {
 		payload["slot_start"] = interview.SlotStart.UTC().Format(time.RFC3339)
@@ -377,7 +382,7 @@ func proposedMessage(template, id string, payload map[string]any) notify.Message
 		ID:        id,
 		Template:  notify.OrDefault(template, notify.DefaultTemplateATSInterviewProposed),
 		ProfileID: profileID,
-		Variables: payload,
+		Variables: withWhatsAppParams(payload),
 	}
 }
 
@@ -405,7 +410,7 @@ func applicationMessage(template, id string, payload map[string]any) notify.Mess
 		ID:        id,
 		Template:  notify.OrDefault(template, notify.DefaultTemplateATSApplicationUpdated),
 		ProfileID: profileID,
-		Variables: payload,
+		Variables: withWhatsAppParams(payload),
 	}
 }
 
@@ -419,8 +424,29 @@ func interviewMessage(template, id string, payload map[string]any) notify.Messag
 		ID:        id,
 		Template:  notify.OrDefault(template, notify.DefaultTemplateATSInterviewScheduled),
 		ProfileID: profileID,
-		Variables: payload,
+		Variables: withWhatsAppParams(payload),
 	}
+}
+
+// withWhatsAppParams is payload (an outbox row's, so older rows too) plus
+// the WhatsApp template parameters, none empty: Meta rejects an empty one.
+// slot_local is the booked time as the seeker reads it ("Mon 15 Dec 2026,
+// 10:00 EAT"), in their zone (seeker_timezone) or else their country's.
+func withWhatsAppParams(payload map[string]any) map[string]any {
+	out := maps.Clone(payload)
+	if out == nil {
+		out = map[string]any{}
+	}
+	str := func(key string) string {
+		v, _ := payload[key].(string)
+		return v
+	}
+	out[notify.WAKeyJobTitle] = notify.WAText(str("job_title"), notify.WAFallbackJobTitle)
+	out[notify.WAKeyEmployerName] = notify.WAText(str("employer_name"), notify.WAFallbackEmployer)
+	if start, err := time.Parse(time.RFC3339, str("slot_start")); err == nil {
+		out[notify.WAKeySlotLocal] = notify.LocalSlot(start, str("seeker_timezone"), str("country"))
+	}
+	return out
 }
 
 // HeuristicAI produces useful text without an LLM key (still production-usable).
