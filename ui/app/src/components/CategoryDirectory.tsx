@@ -2,6 +2,8 @@ import { useQuery } from '@tanstack/react-query';
 import { listCategories } from '@/api/search';
 import type { CategoryEntry } from '@/types/search';
 import { KINDS } from '@design/kinds';
+import { pageLiveKinds } from '@/liveKinds';
+import { categoryLabel } from '@/utils/format';
 
 /**
  * Live categories for every listing type (GET /api/categories), with how
@@ -27,6 +29,16 @@ export default function CategoryDirectory() {
         .sort((a, b) => b.n - a.n),
     }))
     .filter((g) => g.items.length > 0);
+  // A listing type is offered only while it has live listings (jobs always):
+  // as the page was marked (liveKinds.ts), else from the counts loaded here.
+  const marked = pageLiveKinds();
+  const listed = new Set(
+    marked ??
+      (q.data?.categories ?? []).flatMap((c) =>
+        KINDS.filter((k) => countFor(c, k.kind) > 0).map((k) => k.kind)
+      )
+  );
+  const kindChips = KINDS.filter((k) => k.kind === 'job' || k.kind === only || listed.has(k.kind));
 
   return (
     <div className="mt-14" data-testid="category-directory">
@@ -34,7 +46,7 @@ export default function CategoryDirectory() {
         <a className="chip" href="/categories/" aria-current={!only ? 'page' : undefined}>
           All types
         </a>
-        {KINDS.map((k) => (
+        {kindChips.map((k) => (
           <a
             key={k.kind}
             className="chip"
@@ -58,7 +70,7 @@ export default function CategoryDirectory() {
               {items.map(({ c, n }) => (
                 <li key={c.key}>
                   <a className="chip" href={hrefFor(c.key, meta.kind)}>
-                    {c.label || c.key}
+                    {meta.kind === 'job' ? categoryLabel(c.key) : c.label || c.key}
                     <span className="text-secondary">
                       {n.toLocaleString()}{' '}
                       <span className="sr-only">

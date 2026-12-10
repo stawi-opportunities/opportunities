@@ -86,6 +86,11 @@ export function isAfricanCountry(code: string): boolean {
   return AFRICAN.has(code);
 }
 
+/** True for the ISO-2 code of an African country. */
+export function isAfricanCountry(code: string): boolean {
+  return AFRICAN.has(code.toUpperCase());
+}
+
 /** Every ISO 3166-1 alpha-2 country outside Africa (names from the browser). */
 const OTHER_CODES = (
   'AD AE AF AG AI AL AM AQ AR AS AT AU AW AX AZ BA BB BD BE BG BH BL BM BN BO BQ BR BS BT BV ' +

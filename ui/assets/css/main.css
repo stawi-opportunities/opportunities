@@ -135,12 +135,35 @@
     display: none !important;
   }
 
-  /* "Post a job" entry points: hidden until the posting probe answers
-     enabled for a signed-in user (html[data-post-job], postjob/probe.ts). */
+  /* Listing types besides jobs (data/kinds.json) are promoted only while
+     they have live listings: html[data-live-kinds] names them, plus "any"
+     (ui/app/src/liveKinds.ts, set before first paint by head.html). */
+  [data-kind-promo] {
+    display: none !important;
+  }
+  html[data-live-kinds~='any'] [data-kind-promo='any'],
+  html[data-live-kinds~='scholarship'] [data-kind-promo='scholarship'],
+  html[data-live-kinds~='tender'] [data-kind-promo='tender'],
+  html[data-live-kinds~='funding'] [data-kind-promo='funding'],
+  html[data-live-kinds~='deal'] [data-kind-promo='deal'] {
+    display: revert !important;
+  }
+
+  /* "Post a job" entry points: shown under html[data-post-job], which
+     head.html sets for every visitor while the site opens posting and
+     postjob/probe.ts clears for a signed-in account that cannot post. */
   [data-post-job-link] {
     display: none !important;
   }
-  html[data-authed][data-post-job] [data-post-job-link] {
+  html[data-post-job] [data-post-job-link] {
+    display: revert !important;
+  }
+  /* Paid job posts (prices, packs, adding days): hidden until the same
+     probe answers paidAvailable (html[data-post-paid]). */
+  [data-post-paid-only] {
+    display: none !important;
+  }
+  html[data-authed][data-post-job][data-post-paid] [data-post-paid-only] {
     display: revert !important;
   }
 

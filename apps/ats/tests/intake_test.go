@@ -262,12 +262,16 @@ func (s *PostSuite) TestIntake_DraftExpires() {
 	require.Equal(t, int64(1), n)
 }
 
-// The reply goes to the sender's number on its channel, and once it is
-// delivered the stored outbox row no longer holds the link (a credential).
-func (s *PostSuite) TestIntake_ReplyDeliveredAndLinkRedacted() {
+// The reply goes to the sender's profile-service contact (looked up, or
+// created, by their number with the ATS's service credentials) on the
+// channel their message came in on, never to the bare number
+// service-notification ignores. Once it is delivered the stored outbox row
+// no longer holds the link (a credential).
+func (s *PostSuite) TestIntake_ReplySentToTheSendersContactAndLinkRedacted() {
 	t := s.T()
 	fake, cli := newFakeNotification(t)
 	ctx, deps := s.CreateServiceWithNotify(t, cli)
+	profile := &FakeProfile{}
 	phone := "+250788123456"
 	require.NoError(t, deps.Svc.HandleInbound(ctx, business.InboundMessage{
 		ID: util.IDString(), From: phone, Channel: "whatsapp",
@@ -275,7 +279,10 @@ func (s *PostSuite) TestIntake_ReplyDeliveredAndLinkRedacted() {
 	}))
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	go (&business.OutboxWorker{Outbox: deps.Outbox, Notify: cli, Interval: 5 * time.Millisecond, RetryBase: time.Millisecond}).Run(runCtx)
+	go (&business.OutboxWorker{
+		Outbox: deps.Outbox, Notify: cli, Interval: 5 * time.Millisecond, RetryBase: time.Millisecond,
+		Contacts: business.ProfileContacts{Client: profile.Client(t, ATSServiceToken())},
+	}).Run(runCtx)
 	pool := deps.Frame.DatastoreManager().GetPool(ctx, datastore.DefaultPoolName)
 	var row models.OutboxMessage
 	require.Eventually(t, func() bool {
@@ -285,16 +292,26 @@ func (s *PostSuite) TestIntake_ReplyDeliveredAndLinkRedacted() {
 	}, 10*time.Second, 20*time.Millisecond)
 	require.NotContains(t, row.PayloadJSON, "draft=")
 	require.NotContains(t, row.PayloadJSON, `"link":`)
+
+	contactID := profile.ContactID(phone)
+	require.NotEmpty(t, contactID, "the sender's contact was looked up or created")
 	fake.mu.Lock()
 	defer fake.mu.Unlock()
 	var delivered bool
 	for _, n := range fake.got {
-		if n.GetRecipient().GetDetail() == phone && n.GetType() == "whatsapp" &&
-			strings.Contains(n.GetPayload().AsMap()["link"].(string), "/post-job/?draft=") {
-			delivered = true
+		link, _ := n.GetPayload().AsMap()["link"].(string)
+		if n.GetRecipient().GetContactId() != contactID || !strings.Contains(link, "/post-job/?draft=") {
+			continue
 		}
+		delivered = true
+		require.Equal(t, "whatsapp", n.GetType(), "on the channel the message came in on")
+		require.Empty(t, n.GetRecipient().GetDetail(), "never to the bare number")
+		require.Empty(t, n.GetRecipient().GetProfileId(), "no profile is created for the sender")
 	}
-	require.True(t, delivered, "the reply carried the link to the sender's number on WhatsApp")
+	require.True(t, delivered, "the reply carried the link to the sender's contact")
+	for _, tok := range profile.Tokens() {
+		require.Equal(t, "Bearer "+ATSServiceToken(), tok)
+	}
 }
 
 func inboundFromContact(id, contactID, text string) []byte {

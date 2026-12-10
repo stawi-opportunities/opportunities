@@ -5,12 +5,18 @@ import (
 	"time"
 
 	fconfig "github.com/pitabwire/frame/v3/config"
+	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
 )
 
 // CandidatesConfig embeds Frame's ConfigurationDefault and adds
 // candidate-service-specific settings.
 type CandidatesConfig struct {
 	fconfig.ConfigurationDefault
+
+	// Age retention (LISTING_RETENTION_*): the setup Job's one-time
+	// backfill expires the listings the rule expires (catalogfix.
+	// ExpireStaleListings). Keep it equal to the worker's.
+	jobqueue.RetentionConfig
 
 	// Cloudflare R2 — one account token authorised on all three
 	// product-opportunities buckets. Matching uses the archive
@@ -20,6 +26,10 @@ type CandidatesConfig struct {
 	R2SecretAccessKey string `env:"R2_SECRET_ACCESS_KEY" envDefault:""`
 	R2Endpoint        string `env:"R2_ENDPOINT"          envDefault:""`
 	R2ArchiveBucket   string `env:"R2_ARCHIVE_BUCKET"    envDefault:"product-opportunities-archive"`
+	// R2AttachmentsBucket is the applications app's attachments bucket: the
+	// account delete removes a seeker's attachment files from it. Unset: a
+	// delete is refused while the seeker has attachment files.
+	R2AttachmentsBucket string `env:"R2_ATTACHMENTS_BUCKET" envDefault:""`
 
 	// AI inference back-end (OpenAI-compatible).
 	// InferenceProvider: nvidia | google | custom (see pkg/extraction).
@@ -198,6 +208,13 @@ type CandidatesConfig struct {
 	// email. Off: free seekers get no automatic matching or digests, only
 	// the single delayed match teaser (owner decision 2026-12-09).
 	WeeklyJobsDigestEnabled bool `env:"WEEKLY_JOBS_DIGEST_ENABLED" envDefault:"false"`
+
+	// CatalogQualityBackfillEnabled runs, in the setup Job, the audited
+	// repair of catalog rows stored before ingest cleaned them (future
+	// posted_at, employment-type spellings, a remote flag on on-site
+	// occupations, country codes that are no country): see catalogquality.
+	// A repaired row no longer matches, so later runs change nothing.
+	CatalogQualityBackfillEnabled bool `env:"CATALOG_QUALITY_BACKFILL_ENABLED" envDefault:"true"`
 	// Semantic-first reverse-KNN knobs (MatchInvoke / GapFill).
 	// MATCHING_SEMANTIC_RECALL: HNSW neighbour count (default 250).
 	// MATCHING_SEMANTIC_MAX_DISTANCE: cosine distance ceiling 0–2 (default 0.90).
@@ -250,6 +267,13 @@ type CandidatesConfig struct {
 	// consented talent (GET /_internal/talent*): the Stawi CV Hire ATS.
 	// The token must carry the internal role and this app's audience.
 	TalentServiceCallers string `env:"TALENT_SERVICE_CALLERS" envDefault:"service_ats"`
+	// PostReviewModeratorContactIDs are the profile-service contact ids of
+	// the moderators told when a post is held for review (comma-separated),
+	// read when the review notices are sent (pkg/postreview). They should
+	// be email contacts (a phone contact is sent an SMS, never WhatsApp).
+	// Empty tells no one: each hold waits, its notice pending, and the
+	// moderation_review_notices_oldest_pending_age_seconds gauge grows.
+	PostReviewModeratorContactIDs []string `env:"POST_REVIEW_MODERATOR_CONTACT_IDS" envSeparator:"," envDefault:""`
 
 	// Portfolio ("My work") photos live in PortfolioBucket — a dedicated
 	// private R2 bucket, never the CV archive — when it and the R2
@@ -281,6 +305,11 @@ type CandidatesConfig struct {
 	// When set, CV-discovered emails/phones are Ensure'd onto the profile
 	// (canonical contact store for checkout, notify, login). Empty skips sync.
 	ProfileServiceURI string `env:"PROFILE_SERVICE_URI" envDefault:""`
+	// ATSServiceURI is the Stawi CV Hire ATS (opportunities-ats). The account
+	// delete withdraws and anonymises the seeker's applications to employers
+	// there, and the export lists them, with the seeker's own token (no
+	// service credentials). Unset: account delete is refused.
+	ATSServiceURI string `env:"ATS_SERVICE_URI" envDefault:""`
 	// NotificationServiceURI is service-notification. Candidate-facing
 	// messages use NotificationService.Send (same client setup as profile).
 	NotificationServiceURI string `env:"NOTIFICATION_SERVICE_URI" envDefault:""`
@@ -303,7 +332,33 @@ type CandidatesConfig struct {
 	// as on WhatsApp. Leave it empty until Meta approves stawi_free_match
 	// (docs/ops/whatsapp-owner-checklist.md 8.5): empty keeps the approved
 	// stawi_job_matches.
-	WhatsAppTemplateFreeTeaser      string `env:"WHATSAPP_TEMPLATE_FREE_TEASER" envDefault:""`
+	WhatsAppTemplateFreeTeaser string `env:"WHATSAPP_TEMPLATE_FREE_TEASER" envDefault:""`
+	// WhatsAppTemplate* name the Meta template each notification is sent as
+	// on WhatsApp. Leave each empty until Meta approves it
+	// (docs/ops/whatsapp-owner-checklist.md 8.6 onwards), then set it and
+	// re-run the matching setup Job. While empty, the notification goes out
+	// on WhatsApp as free-form text and service-notification falls back to
+	// the seeker's email address when Meta refuses it.
+	WhatsAppTemplateRenewalDue        string `env:"WHATSAPP_TEMPLATE_RENEWAL_DUE" envDefault:""`
+	WhatsAppTemplatePassEnding        string `env:"WHATSAPP_TEMPLATE_PASS_ENDING" envDefault:""`
+	WhatsAppTemplatePassEnded         string `env:"WHATSAPP_TEMPLATE_PASS_ENDED" envDefault:""`
+	WhatsAppTemplateATSReport         string `env:"WHATSAPP_TEMPLATE_ATS_REPORT" envDefault:""`
+	WhatsAppTemplateCVUpdate          string `env:"WHATSAPP_TEMPLATE_CV_UPDATE" envDefault:""`
+	WhatsAppTemplateInterviewInvite   string `env:"WHATSAPP_TEMPLATE_INTERVIEW_INVITE" envDefault:""`
+	WhatsAppTemplateInterviewBooked   string `env:"WHATSAPP_TEMPLATE_INTERVIEW_BOOKED" envDefault:""`
+	WhatsAppTemplateApplicationUpdate string `env:"WHATSAPP_TEMPLATE_APPLICATION_UPDATE" envDefault:""`
+	// WhatsAppTemplateNewJobs applies only while WEEKLY_JOBS_DIGEST_ENABLED.
+	WhatsAppTemplateNewJobs string `env:"WHATSAPP_TEMPLATE_NEW_JOBS" envDefault:""`
+	// MessageTemplateRenewalDue is a monthly subscription's "renewal due,
+	// pay now" notice (the pass reminders' sibling with the pay link).
+	MessageTemplateRenewalDue string `env:"MESSAGE_TEMPLATE_RENEWAL_DUE" envDefault:"template.opportunities.renewal.due"`
+	// NotifyWhatsAppLive / NotifySMSLive say whether service-notification can
+	// deliver on WhatsApp (a live tx route) and SMS (a provider). A channel
+	// that is not live is never chosen: alerts go to the seeker's email, and
+	// Settings shows the toggle as coming soon. Set NOTIFY_WHATSAPP_LIVE from
+	// the same switch that turns the WhatsApp routes on.
+	NotifyWhatsAppLive              bool   `env:"NOTIFY_WHATSAPP_LIVE" envDefault:"false"`
+	NotifySMSLive                   bool   `env:"NOTIFY_SMS_LIVE" envDefault:"false"`
 	MessageTemplateWeeklyJobsDigest string `env:"MESSAGE_TEMPLATE_WEEKLY_JOBS_DIGEST" envDefault:"template.opportunities.weekly_jobs.digest"`
 	MessageTemplateCVStaleNudge     string `env:"MESSAGE_TEMPLATE_CV_STALE_NUDGE" envDefault:"template.opportunities.cv.stale_nudge"`
 	// MessageTemplateATSReport is the paid $2 CV ATS report email (HTML attachment).

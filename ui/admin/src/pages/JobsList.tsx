@@ -64,7 +64,12 @@ export function JobsList() {
       queryClient.invalidateQueries({ queryKey: ["admin-jobs"] });
       queryClient.invalidateQueries({ queryKey: ["admin-job"] });
     },
-    onError: (e: Error) => toast(adminErrorText(e), { type: "error" }),
+    onError: (e: Error) => {
+      toast(adminErrorText(e), { type: "error" });
+      // A conflict means the post changed under us: show its current state.
+      queryClient.invalidateQueries({ queryKey: ["admin-jobs"] });
+      queryClient.invalidateQueries({ queryKey: ["admin-job"] });
+    },
   });
 
   const unhideMut = useMutation({
@@ -76,7 +81,12 @@ export function JobsList() {
       queryClient.invalidateQueries({ queryKey: ["admin-jobs"] });
       queryClient.invalidateQueries({ queryKey: ["admin-job"] });
     },
-    onError: (e: Error) => toast(adminErrorText(e), { type: "error" }),
+    onError: (e: Error) => {
+      toast(adminErrorText(e), { type: "error" });
+      // A conflict means the post changed under us: show its current state.
+      queryClient.invalidateQueries({ queryKey: ["admin-jobs"] });
+      queryClient.invalidateQueries({ queryKey: ["admin-job"] });
+    },
   });
 
   const clearFieldMut = useMutation({

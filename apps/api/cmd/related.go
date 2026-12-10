@@ -34,6 +34,12 @@ const (
 	// listing has no (or only a generic) category: the category guard cannot
 	// vouch for it, so the vectors alone must be closer.
 	relatedUncategorisedMargin = 0.05
+	// relatedSameCategoryMargin lowers the floor for a listing of exactly the
+	// source's category found by the category probe: the category vouches
+	// for the work, the vectors need only not contradict it. Lower, and the
+	// production-pool precision test (TestRelatedQuality) loses the
+	// software fields to listings that merely share a category label.
+	relatedSameCategoryMargin = 0.15
 )
 
 type relatedOptions struct {
@@ -105,6 +111,9 @@ func relatedHandler(jm JobsBackend, opts ...relatedOption) http.HandlerFunc {
 			NeighbourFetch: fetch,
 			// Over-fetch: near-identical postings collapse.
 			CompanyLimit: min(companyLimit*3, relatedMaxCompanyLimit*3),
+			// Over-fetch: duplicates, the same employer and the per-employer
+			// cap thin it.
+			CategoryFetch: min(limit*2, relatedMaxLimit*2),
 		})
 		if err != nil {
 			writeUpstreamError(req.Context(), w, "query", err)
@@ -193,45 +202,92 @@ func similarityOf(dist float64) float64 {
 	return math.Max(0, math.Min(1, 1-dist))
 }
 
-// rankRelated turns nearest neighbours into the similar list. A neighbour is
-// dropped when it:
-//   - is under the similarity floor (higher for a pair the category guard
-//     cannot vouch for),
+// rankRelated turns the candidates (nearest neighbours by embedding, and the
+// category probe's listings of the same kind and category) into the similar
+// list. A candidate is dropped when it:
+//   - is under the similarity floor: higher for a pair the category guard
+//     cannot vouch for, lower (relatedSameCategoryMargin) for a
+//     category-probe row of exactly the source's category, which is kept
+//     even without a vector to measure,
 //   - sits in an incompatible category (see categoryCompat),
 //   - is the same employer: employers' boilerplate dominates the embedding of
 //     their listings (a company's accountant and designer score 0.99), so
 //     those belong in the same-employer list instead,
-//   - repeats a closer posting of the same title at the same employer.
+//   - repeats a closer posting of the same title at the same employer,
+//   - would be a third listing from one other employer: a listing posted
+//     with another organisation's template (a cook on an NGO's board) sits
+//     next to all of that organisation's listings.
 //
-// The rest are re-ranked by cosine similarity plus small boosts for the same
-// category, seniority and place, and cut to limit. The reported similarity is
-// the raw cosine similarity, not the boosted score.
+// The rest are ranked by tier (relatedTier: same category and country, same
+// category elsewhere, then what the category cannot vouch for, those sharing
+// a word of the occupation first), within a tier by cosine similarity plus
+// small boosts for the same category, seniority and place (a row without a
+// vector after the measured ones), and cut to limit. The reported
+// similarity is the raw cosine similarity, not the boosted score, and is
+// absent for a row without a vector.
 func rankRelated(src job, neighbours []relatedNeighbour, floor float64, limit int) []relatedItem {
 	type scored struct {
-		job   job
-		sim   float64
-		score float64
+		job      job
+		sim      float64
+		measured bool
+		tier     int
+		score    float64
 	}
 	srcKey := domain.EmployerKey(src.IssuingEntity)
 	sameEmployerMatters := srcKey != "" && !domain.PlaceholderEmployer(srcKey)
 	srcKeys := map[string]struct{}{src.Slug: {}, src.CanonicalID: {}}
-	seen := map[string]struct{}{}
-	dup := map[string]struct{}{}
-	// Closest first, so a duplicate collapses onto the closest posting.
-	ordered := append([]relatedNeighbour(nil), neighbours...)
-	sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].Distance < ordered[j].Distance })
 
-	cands := make([]scored, 0, len(ordered))
-	for _, n := range ordered {
-		sim := similarityOf(n.Distance)
+	// One candidate per canonical: a listing both probes found keeps the
+	// category probe's standing and the neighbour's distance.
+	merged := make([]relatedNeighbour, 0, len(neighbours))
+	at := map[string]int{}
+	for _, n := range neighbours {
+		if i, ok := at[n.Job.CanonicalID]; ok && n.Job.CanonicalID != "" {
+			m := &merged[i]
+			m.ByCategory = m.ByCategory || n.ByCategory
+			if m.NoDistance && !n.NoDistance {
+				m.Distance, m.NoDistance = n.Distance, false
+			}
+			continue
+		}
+		at[n.Job.CanonicalID] = len(merged)
+		merged = append(merged, n)
+	}
+	// Closest first (unmeasured last), so a duplicate collapses onto the
+	// closest posting.
+	sort.SliceStable(merged, func(i, j int) bool {
+		if merged[i].NoDistance != merged[j].NoDistance {
+			return !merged[i].NoDistance
+		}
+		return merged[i].Distance < merged[j].Distance
+	})
+
+	dup := map[string]struct{}{}
+	cands := make([]scored, 0, len(merged))
+	for _, n := range merged {
 		j := n.Job
 		compatible, vouched := categoryCompat(src.Category, j.Category)
-		need := floor
-		if !vouched {
-			need += relatedUncategorisedMargin
-		}
-		if sim < need || !compatible {
+		if !compatible {
 			continue
+		}
+		sim := 0.0
+		if !n.NoDistance {
+			sim = similarityOf(n.Distance)
+		}
+		switch {
+		case n.ByCategory && sameCategory(src.Category, j.Category):
+			// The category vouches: a lower floor, and none without a vector.
+			if !n.NoDistance && sim < floor-relatedSameCategoryMargin {
+				continue
+			}
+		default:
+			need := floor
+			if !vouched {
+				need += relatedUncategorisedMargin
+			}
+			if n.NoDistance || sim < need {
+				continue
+			}
 		}
 		if _, ok := srcKeys[j.Slug]; ok {
 			continue
@@ -239,10 +295,6 @@ func rankRelated(src job, neighbours []relatedNeighbour, floor float64, limit in
 		if _, ok := srcKeys[j.CanonicalID]; ok {
 			continue
 		}
-		if _, ok := seen[j.CanonicalID]; ok {
-			continue
-		}
-		seen[j.CanonicalID] = struct{}{}
 		key := domain.EmployerKey(j.IssuingEntity)
 		if sameEmployerMatters && key == srcKey {
 			continue
@@ -252,18 +304,127 @@ func rankRelated(src job, neighbours []relatedNeighbour, floor float64, limit in
 			continue
 		}
 		dup[dk] = struct{}{}
-		cands = append(cands, scored{job: j, sim: sim, score: sim + relatedBoost(src, j)})
+		cands = append(cands, scored{
+			job: j, sim: sim, measured: !n.NoDistance,
+			tier:  relatedTier(src, j, vouched),
+			score: sim + relatedBoost(src, j),
+		})
 	}
-	sort.SliceStable(cands, func(i, j int) bool { return cands[i].score > cands[j].score })
-	if len(cands) > limit {
-		cands = cands[:limit]
-	}
-	out := make([]relatedItem, 0, len(cands))
+	sort.SliceStable(cands, func(i, j int) bool {
+		a, b := cands[i], cands[j]
+		if a.tier != b.tier {
+			return a.tier < b.tier
+		}
+		if a.measured != b.measured {
+			return a.measured
+		}
+		return a.score > b.score
+	})
+	perEmployer := map[string]int{}
+	out := make([]relatedItem, 0, min(limit, len(cands)))
 	for _, c := range cands {
-		s := math.Round(c.sim*1000) / 1000
-		out = append(out, relatedItem{searchResult: toSearchResult(c.job, nil), Similarity: &s})
+		if len(out) >= limit {
+			break
+		}
+		if key := domain.EmployerKey(c.job.IssuingEntity); key != "" && !domain.PlaceholderEmployer(key) {
+			if perEmployer[key] >= relatedPerEmployer {
+				continue
+			}
+			perEmployer[key]++
+		}
+		item := relatedItem{searchResult: toSearchResult(c.job, nil)}
+		if c.measured {
+			s := math.Round(c.sim*1000) / 1000
+			item.Similarity = &s
+		}
+		out = append(out, item)
 	}
 	return out
+}
+
+// sameCategory: both have the same specific category (not merely the same
+// cluster): what the category probe vouches for without a similarity floor.
+func sameCategory(a, b string) bool {
+	a, b = strings.ToLower(strings.TrimSpace(a)), strings.ToLower(strings.TrimSpace(b))
+	if _, generic := genericCategories[a]; generic {
+		return false
+	}
+	return a == b
+}
+
+// relatedPerEmployer is the most listings of any one other employer the
+// similar list shows.
+const relatedPerEmployer = 2
+
+// Similar-list tiers, best first.
+const (
+	tierCategoryHere = iota // same category (cluster), same country (or both remote)
+	tierCategory            // same category, elsewhere
+	tierOccupation          // category cannot vouch, a word of the occupation shared
+	tierOther               // category cannot vouch
+)
+
+// relatedTier places a compatible candidate: what the work is and where it
+// is come before how close the vectors are.
+func relatedTier(src, c job, vouched bool) int {
+	switch {
+	case vouched && samePlace(src, c):
+		return tierCategoryHere
+	case vouched:
+		return tierCategory
+	case occupationOverlap(src.Title, c.Title):
+		return tierOccupation
+	default:
+		return tierOther
+	}
+}
+
+// samePlace: both in the same (known) country, or both remote.
+func samePlace(a, b job) bool {
+	if ca := strings.TrimSpace(a.Country); ca != "" && strings.EqualFold(ca, strings.TrimSpace(b.Country)) {
+		return true
+	}
+	return a.Remote && b.Remote
+}
+
+// occupationStop are title words that say how senior or what kind of
+// contract, not what the work is.
+var occupationStop = map[string]struct{}{
+	"the": {}, "and": {}, "for": {}, "with": {}, "remote": {}, "full": {}, "time": {}, "part": {},
+	"contract": {}, "junior": {}, "senior": {}, "mid": {}, "level": {}, "head": {}, "lead": {},
+	"chief": {}, "principal": {}, "assistant": {}, "deputy": {}, "trainee": {}, "intern": {},
+	"graduate": {}, "experienced": {}, "staff": {}, "general": {}, "urgent": {}, "needed": {},
+	"wanted": {}, "vacancy": {}, "job": {}, "jobs": {}, "temporary": {}, "permanent": {},
+}
+
+// occupationWords are a title's words that name the work: letters only,
+// three or more, without seniority and contract words, a plural folded.
+func occupationWords(title string) map[string]struct{} {
+	out := map[string]struct{}{}
+	for _, w := range strings.FieldsFunc(strings.ToLower(title), func(r rune) bool { return !unicode.IsLetter(r) }) {
+		if len([]rune(w)) < 3 {
+			continue
+		}
+		if _, stop := occupationStop[w]; stop {
+			continue
+		}
+		if len(w) > 4 && strings.HasSuffix(w, "s") && !strings.HasSuffix(w, "ss") {
+			w = strings.TrimSuffix(w, "s")
+		}
+		out[w] = struct{}{}
+	}
+	return out
+}
+
+// occupationOverlap: the two titles share a word of the occupation.
+func occupationOverlap(a, b string) bool {
+	wa := occupationWords(a)
+	for w := range occupationWords(b) {
+		if _, ok := wa[w]; ok {
+			return true
+		}
+	}
+	return false
 }
 
 // categoryCluster groups functional categories that are close enough to

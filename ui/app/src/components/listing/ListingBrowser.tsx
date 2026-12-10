@@ -10,6 +10,7 @@ import { EmptyState, ErrorState, SkeletonRows } from '@/components/ui/States';
 import { employmentTypeLabel, enumKey, remoteTypeLabel, seniorityLabel } from '@/utils/labels';
 import { categoryLabel } from '@/utils/format';
 import { countryName } from '@/utils/listing';
+import { isAfricanCountry } from '@/constants/countries';
 import { KINDS, kindMeta, type KindMeta } from '@design/kinds';
 import { useIsland, type IslandEnv } from '@/ssr/island';
 import { ExternalBoardLinks } from '@/components/external/ExternalBoardLinks';
@@ -437,9 +438,10 @@ export function buildGroups(
     if (fixed[g.key] !== undefined) continue;
     const raw = (facets?.[g.key as keyof Facets] as FacetEntry[] | undefined) ?? [];
     const merged = new Map<string, { value: string; label: string; count: number; best: number }>();
+    const normOf = (v: string) => (g.key === 'country' ? countryName(v).toLowerCase() : enumKey(v));
     for (const f of raw) {
       if (!f.key) continue;
-      const norm = g.key === 'country' ? countryName(f.key).toLowerCase() : enumKey(f.key);
+      const norm = normOf(f.key);
       const label = g.option(f.key);
       const cur = merged.get(norm);
       if (!cur) merged.set(norm, { value: f.key, label, count: f.count, best: f.count });
@@ -452,14 +454,43 @@ export function buildGroups(
       }
     }
     const selected = state.filters[g.key];
-    const options = [...merged.values()].sort((a, b) => b.count - a.count);
-    if (selected && !options.some((o) => o.value === selected)) {
-      options.unshift({ value: selected, label: g.option(selected), count: 0, best: 0 });
+    const options = [...merged.values()]
+      .filter((o) => o.count > 0)
+      .sort(g.key === 'country' ? africaFirst : (a, b) => b.count - a.count);
+    if (selected) {
+      // The selected option leads its group (never hidden under "more"),
+      // matched by the same key the spellings merge on.
+      const i = options.findIndex(
+        (o) => o.value === selected || normOf(o.value) === normOf(selected)
+      );
+      const [cur] = i >= 0 ? options.splice(i, 1) : [];
+      options.unshift(
+        cur
+          ? { ...cur, value: selected }
+          : { value: selected, label: g.option(selected), count: 0, best: 0 }
+      );
     }
     if (options.length) out.push({ key: g.key, label: g.label, options });
   }
   return out;
 }
+
+/** Countries the facet always lists first, in this order, when they have listings. */
+export const PINNED_COUNTRIES = ['KE', 'UG', 'TZ', 'RW', 'NG', 'GH', 'ZA', 'ET'];
+
+/** African countries first (the pinned ones in order, then by count), then the rest by count. */
+function africaFirst(a: { value: string; count: number }, b: { value: string; count: number }) {
+  const rank = (code: string) => {
+    const c = code.toUpperCase();
+    const pin = PINNED_COUNTRIES.indexOf(c);
+    if (pin >= 0) return pin;
+    return isAfricanCountry(c) ? PINNED_COUNTRIES.length : PINNED_COUNTRIES.length + 1;
+  };
+  return rank(a.value) - rank(b.value) || b.count - a.count;
+}
+
+/** Options shown before "More": the rest stay one click away. */
+const VISIBLE_OPTIONS = 12;
 
 function FilterGroups({
   groups,
@@ -475,50 +506,61 @@ function FilterGroups({
 }) {
   if (!groups.length)
     return <p className="text-sm text-secondary">No filters for these results.</p>;
+  const chip = (g: Group) =>
+    function FilterChip(o: Group['options'][number]) {
+      const on = state.filters[g.key] === o.value;
+      return (
+        <a
+          key={o.value}
+          href={hrefFor(g.key, on ? undefined : o.value)}
+          className="chip"
+          aria-current={on ? 'true' : undefined}
+          onClick={(e) => {
+            e.preventDefault();
+            onChange(g.key, on ? undefined : o.value);
+          }}
+        >
+          {on && (
+            <svg
+              className="h-3.5 w-3.5"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="3"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="m5 12 4.5 4.5L19 7" />
+            </svg>
+          )}
+          {o.label}
+          {o.count > 0 && (
+            <span className={on ? 'opacity-80' : 'text-secondary'}>{o.count.toLocaleString()}</span>
+          )}
+          {on && <span className="sr-only"> (selected)</span>}
+        </a>
+      );
+    };
   return (
     <div className="flex flex-col gap-6">
       {groups.map((g) => (
         <fieldset key={g.key}>
           <legend className="text-sm font-semibold text-main">{g.label}</legend>
           <div className="mt-3 flex flex-wrap gap-2">
-            {g.options.slice(0, 12).map((o) => {
-              const on = state.filters[g.key] === o.value;
-              return (
-                <a
-                  key={o.value}
-                  href={hrefFor(g.key, on ? undefined : o.value)}
-                  className="chip"
-                  aria-current={on ? 'true' : undefined}
-                  onClick={(e) => {
-                    e.preventDefault();
-                    onChange(g.key, on ? undefined : o.value);
-                  }}
-                >
-                  {on && (
-                    <svg
-                      className="h-3.5 w-3.5"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="3"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      aria-hidden="true"
-                    >
-                      <path d="m5 12 4.5 4.5L19 7" />
-                    </svg>
-                  )}
-                  {o.label}
-                  {o.count > 0 && (
-                    <span className={on ? 'opacity-80' : 'text-secondary'}>
-                      {o.count.toLocaleString()}
-                    </span>
-                  )}
-                  {on && <span className="sr-only"> (selected)</span>}
-                </a>
-              );
-            })}
+            {g.options.slice(0, VISIBLE_OPTIONS).map(chip(g))}
           </div>
+          {g.options.length > VISIBLE_OPTIONS && (
+            <details className="mt-2">
+              <summary className="link cursor-pointer text-sm">
+                {g.options.length - VISIBLE_OPTIONS} more
+                <span className="sr-only"> {g.label.toLowerCase()} options</span>
+              </summary>
+              <div className="mt-3 flex flex-wrap gap-2">
+                {g.options.slice(VISIBLE_OPTIONS).map(chip(g))}
+              </div>
+            </details>
+          )}
         </fieldset>
       ))}
     </div>

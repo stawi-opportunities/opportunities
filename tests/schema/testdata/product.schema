@@ -1,3 +1,13 @@
+col admin_audit_log.action character varying(64) not null
+col admin_audit_log.actor_id character varying(64) not null
+col admin_audit_log.after jsonb
+col admin_audit_log.before jsonb
+col admin_audit_log.created_at timestamp with time zone not null default now()
+col admin_audit_log.id character varying(20) not null
+col admin_audit_log.phase character varying(16) not null default ''::character varying
+col admin_audit_log.reason text not null default ''::text
+col admin_audit_log.resource_id character varying(128) not null default ''::character varying
+col admin_audit_log.resource_type character varying(32) not null
 col application_attachments.application_id text not null
 col application_attachments.attachment_id text not null
 col application_attachments.bytes bigint not null
@@ -32,15 +42,32 @@ col application_reminders.status text not null
 col application_reminders.updated_at timestamp with time zone not null default now()
 col applications.application_id text not null
 col applications.candidate_id text not null
+col applications.channel text
 col applications.created_at timestamp with time zone not null default now()
 col applications.current_stage text
 col applications.last_event_id text
 col applications.match_id text not null
 col applications.metadata jsonb not null default '{}'::jsonb
 col applications.opportunity_id text not null
+col applications.seeker_stage text
 col applications.status text not null
 col applications.submitted_at timestamp with time zone
 col applications.updated_at timestamp with time zone not null default now()
+col billing_lifecycle_receipts.candidate_id text not null default ''::text
+col billing_lifecycle_receipts.created_at timestamp with time zone not null default now()
+col billing_lifecycle_receipts.event text not null
+col billing_lifecycle_receipts.invoice_id text not null default ''::text
+col billing_lifecycle_receipts.key text not null
+col billing_lifecycle_receipts.subscription_id text not null default ''::text
+col billing_plan_bindings.amount_cents bigint not null
+col billing_plan_bindings.billing_plan_id text not null
+col billing_plan_bindings.catalog_id text not null
+col billing_plan_bindings.catalog_version_id text not null
+col billing_plan_bindings.created_at timestamp with time zone not null default now()
+col billing_plan_bindings.currency text not null
+col billing_plan_bindings.current boolean not null default false
+col billing_plan_bindings.plan_code text not null
+col billing_plan_bindings.spec_hash text not null
 col candidate_applications.apply_url text
 col candidate_applications.candidate_id character varying(20) not null
 col candidate_applications.canonical_job_id character varying(20) not null
@@ -61,20 +88,40 @@ col candidate_checkouts.activation_claimed_at timestamp with time zone
 col candidate_checkouts.activation_error text not null default ''::text
 col candidate_checkouts.activation_outcome text not null default ''::text
 col candidate_checkouts.amount_cents bigint not null default 0
+col candidate_checkouts.billing_invoice_id text not null default ''::text
+col candidate_checkouts.billing_session_ref text not null default ''::text
+col candidate_checkouts.billing_subscription_id text not null default ''::text
 col candidate_checkouts.candidate_id text not null
 col candidate_checkouts.country text not null default ''::text
 col candidate_checkouts.created_at timestamp with time zone not null default now()
 col candidate_checkouts.currency text not null default ''::text
 col candidate_checkouts.error text not null default ''::text
+col candidate_checkouts.kind text not null default ''::text
 col candidate_checkouts.next_activation_at timestamp with time zone
 col candidate_checkouts.paid_at timestamp with time zone
+col candidate_checkouts.paid_period_end timestamp with time zone
+col candidate_checkouts.partial_refund_seen text not null default ''::text
 col candidate_checkouts.plan_id text not null
 col candidate_checkouts.prompt_id text not null
 col candidate_checkouts.redirect_url text not null default ''::text
+col candidate_checkouts.refund_applied_at timestamp with time zone
+col candidate_checkouts.refund_cancelled_at timestamp with time zone
+col candidate_checkouts.refund_checked_at timestamp with time zone
+col candidate_checkouts.refund_state text not null default ''::text
+col candidate_checkouts.refunded_amount text not null default ''::text
 col candidate_checkouts.route text not null default ''::text
 col candidate_checkouts.status text not null default 'pending'::text
 col candidate_checkouts.subscription_id text not null default ''::text
 col candidate_checkouts.updated_at timestamp with time zone not null default now()
+col candidate_cv_fixes.candidate_id text not null
+col candidate_cv_fixes.created_at timestamp with time zone not null default now()
+col candidate_cv_fixes.cv_version bigint not null default 0
+col candidate_cv_fixes.deleted_at timestamp with time zone
+col candidate_cv_fixes.fix_count bigint not null default 0
+col candidate_cv_fixes.fixes jsonb not null default '[]'::jsonb
+col candidate_cv_fixes.id character varying(20) not null
+col candidate_cv_fixes.model_version text not null default ''::text
+col candidate_cv_fixes.updated_at timestamp with time zone not null default now()
 col candidate_match_events.candidate_id text not null
 col candidate_match_events.canonical_id text not null
 col candidate_match_events.data jsonb not null default '{}'::jsonb
@@ -162,6 +209,11 @@ col candidate_preferences.candidate_id text not null
 col candidate_preferences.opt_ins jsonb not null default '{}'::jsonb
 col candidate_preferences.updated_at timestamp with time zone not null default now()
 col candidate_profiles.auto_apply boolean not null default false
+col candidate_profiles.billing_carry_seconds bigint not null default 0
+col candidate_profiles.billing_not_found_since timestamp with time zone
+col candidate_profiles.billing_period_end timestamp with time zone
+col candidate_profiles.billing_subscription_id character varying(64) not null default ''::character varying
+col candidate_profiles.billing_synced_at timestamp with time zone
 col candidate_profiles.bio text
 col candidate_profiles.cancel_at_period_end boolean not null default false
 col candidate_profiles.certifications text
@@ -199,12 +251,14 @@ col candidate_profiles.last_digest_at timestamp with time zone
 col candidate_profiles.last_matched_at timestamp with time zone
 col candidate_profiles.marketing_emails boolean not null default false
 col candidate_profiles.match_alerts boolean not null default false
+col candidate_profiles.match_alerts_chosen_at timestamp with time zone
 col candidate_profiles.match_avoid_countries text[] not null default '{}'::text[]
 col candidate_profiles.match_avoid_dirty_at timestamp with time zone
 col candidate_profiles.match_avoid_reset_at timestamp with time zone
 col candidate_profiles.match_avoid_until timestamp with time zone
 col candidate_profiles.match_seniority_widen character varying(10) not null default ''::character varying
 col candidate_profiles.matches_sent bigint not null default 0
+col candidate_profiles.message_channels_chosen_at timestamp with time zone
 col candidate_profiles.name character varying(255)
 col candidate_profiles.needs_sponsorship boolean
 col candidate_profiles.onboarding_draft jsonb not null default '{}'::jsonb
@@ -232,6 +286,7 @@ col candidate_profiles.updated_at timestamp with time zone not null default now(
 col candidate_profiles.us_work_auth boolean
 col candidate_profiles.wants_ats_report boolean not null default false
 col candidate_profiles.weekly_summary boolean not null default true
+col candidate_profiles.work_details jsonb not null default '{}'::jsonb
 col candidate_profiles.work_history jsonb default '[]'::jsonb
 col candidate_profiles.working_skills text[]
 col candidate_profiles.years_experience bigint
@@ -436,13 +491,17 @@ col whatsapp_sessions.state jsonb not null default '{}'::jsonb
 col whatsapp_sessions.throttled boolean not null default false
 col whatsapp_sessions.window_count bigint not null default 0
 col whatsapp_sessions.window_start timestamp with time zone not null
+con admin_audit_log admin_audit_log_pkey PRIMARY KEY (id)
 con application_attachments application_attachments_pkey PRIMARY KEY (attachment_id)
 con application_events application_events_pkey PRIMARY KEY (event_id, occurred_at)
 con application_notes application_notes_pkey PRIMARY KEY (note_id)
 con application_reminders application_reminders_pkey PRIMARY KEY (reminder_id)
 con applications applications_pkey PRIMARY KEY (application_id)
+con billing_lifecycle_receipts billing_lifecycle_receipts_pkey PRIMARY KEY (key)
+con billing_plan_bindings billing_plan_bindings_pkey PRIMARY KEY (billing_plan_id)
 con candidate_applications candidate_applications_pkey PRIMARY KEY (id)
 con candidate_checkouts candidate_checkouts_pkey PRIMARY KEY (prompt_id)
+con candidate_cv_fixes candidate_cv_fixes_pkey PRIMARY KEY (id)
 con candidate_match_events candidate_match_events_pkey PRIMARY KEY (event_id, occurred_at)
 con candidate_match_feedback candidate_match_feedback_pkey PRIMARY KEY (candidate_id, opportunity_id)
 con candidate_match_feedback candidate_match_feedback_reason_text_len CHECK ((char_length(reason_text) <= 140))
@@ -478,9 +537,11 @@ con placement_reembed_outbox placement_reembed_outbox_pkey PRIMARY KEY (id)
 con whatsapp_inbound_messages whatsapp_inbound_messages_pkey PRIMARY KEY (message_id)
 con whatsapp_sessions whatsapp_sessions_pkey PRIMARY KEY (contact_id)
 ext vector
+fn admin_audit_log_guard() 32742446218662d4d234ef18666a6c8d
 fn app_tenancy_bound() 4a203355b4daddf1548361875bd633ac
 fn app_tenancy_matches(row_tenant_id text, row_partition_id text) 8c1bb6fe843548547f6c2c428de1a5be
 fn append_only_guard() 7a41ebaef2ce145960e31dc1c4a6a080
+idx admin_audit_log_pkey CREATE UNIQUE INDEX admin_audit_log_pkey ON public.admin_audit_log USING btree (id)
 idx application_attachments_app_idx CREATE INDEX application_attachments_app_idx ON public.application_attachments USING btree (application_id, created_at DESC, deleted_at) WHERE (deleted_at IS NULL)
 idx application_attachments_pkey CREATE UNIQUE INDEX application_attachments_pkey ON public.application_attachments USING btree (attachment_id)
 idx application_events_app_time_idx CREATE INDEX application_events_app_time_idx ON public.application_events USING btree (application_id, occurred_at DESC)
@@ -494,8 +555,12 @@ idx application_reminders_pkey CREATE UNIQUE INDEX application_reminders_pkey ON
 idx applications_candidate_opportunity CREATE UNIQUE INDEX applications_candidate_opportunity ON public.applications USING btree (candidate_id, opportunity_id)
 idx applications_candidate_status_idx CREATE INDEX applications_candidate_status_idx ON public.applications USING btree (candidate_id, status, created_at DESC)
 idx applications_pkey CREATE UNIQUE INDEX applications_pkey ON public.applications USING btree (application_id)
+idx billing_lifecycle_receipts_pkey CREATE UNIQUE INDEX billing_lifecycle_receipts_pkey ON public.billing_lifecycle_receipts USING btree (key)
+idx billing_plan_bindings_pkey CREATE UNIQUE INDEX billing_plan_bindings_pkey ON public.billing_plan_bindings USING btree (billing_plan_id)
 idx candidate_applications_pkey CREATE UNIQUE INDEX candidate_applications_pkey ON public.candidate_applications USING btree (id)
 idx candidate_checkouts_pkey CREATE UNIQUE INDEX candidate_checkouts_pkey ON public.candidate_checkouts USING btree (prompt_id)
+idx candidate_cv_fixes_candidate_uidx CREATE UNIQUE INDEX candidate_cv_fixes_candidate_uidx ON public.candidate_cv_fixes USING btree (candidate_id)
+idx candidate_cv_fixes_pkey CREATE UNIQUE INDEX candidate_cv_fixes_pkey ON public.candidate_cv_fixes USING btree (id)
 idx candidate_match_events_candidate_time_idx CREATE INDEX candidate_match_events_candidate_time_idx ON public.candidate_match_events USING btree (candidate_id, occurred_at DESC)
 idx candidate_match_events_pkey CREATE UNIQUE INDEX candidate_match_events_pkey ON public.candidate_match_events USING btree (event_id, occurred_at)
 idx candidate_match_feedback_pkey CREATE UNIQUE INDEX candidate_match_feedback_pkey ON public.candidate_match_feedback USING btree (candidate_id, opportunity_id)
@@ -513,6 +578,7 @@ idx candidate_portfolio_items_owner_idx CREATE INDEX candidate_portfolio_items_o
 idx candidate_portfolio_items_pkey CREATE UNIQUE INDEX candidate_portfolio_items_pkey ON public.candidate_portfolio_items USING btree (id)
 idx candidate_preferences_pkey CREATE UNIQUE INDEX candidate_preferences_pkey ON public.candidate_preferences USING btree (candidate_id)
 idx candidate_profiles_avoid_dirty_idx CREATE INDEX candidate_profiles_avoid_dirty_idx ON public.candidate_profiles USING btree (match_avoid_dirty_at) WHERE (match_avoid_dirty_at IS NOT NULL)
+idx candidate_profiles_billing_sub_idx CREATE INDEX candidate_profiles_billing_sub_idx ON public.candidate_profiles USING btree (billing_subscription_id) WHERE ((billing_subscription_id)::text <> ''::text)
 idx candidate_profiles_discoverable_idx CREATE INDEX candidate_profiles_discoverable_idx ON public.candidate_profiles USING btree (employer_discoverable) WHERE employer_discoverable
 idx candidate_profiles_pkey CREATE UNIQUE INDEX candidate_profiles_pkey ON public.candidate_profiles USING btree (id)
 idx candidate_saved_jobs_pkey CREATE UNIQUE INDEX candidate_saved_jobs_pkey ON public.candidate_saved_jobs USING btree (candidate_id, opportunity_id)
@@ -527,13 +593,21 @@ idx engagement_events_candidate_time_idx CREATE INDEX engagement_events_candidat
 idx engagement_events_opp_time_idx CREATE INDEX engagement_events_opp_time_idx ON public.engagement_events USING btree (opportunity_id, occurred_at DESC)
 idx engagement_events_pkey CREATE UNIQUE INDEX engagement_events_pkey ON public.engagement_events USING btree (event_id, occurred_at)
 idx idempotency_keys_pkey CREATE UNIQUE INDEX idempotency_keys_pkey ON public.idempotency_keys USING btree (candidate_id, key, route_group)
+idx idx_admin_audit_actor CREATE INDEX idx_admin_audit_actor ON public.admin_audit_log USING btree (actor_id)
+idx idx_admin_audit_created CREATE INDEX idx_admin_audit_created ON public.admin_audit_log USING btree (created_at)
+idx idx_admin_audit_resource CREATE INDEX idx_admin_audit_resource ON public.admin_audit_log USING btree (resource_type, resource_id)
+idx idx_billing_lifecycle_receipts_subscription_id CREATE INDEX idx_billing_lifecycle_receipts_subscription_id ON public.billing_lifecycle_receipts USING btree (subscription_id)
+idx idx_billing_plan_bindings_current_currency CREATE INDEX idx_billing_plan_bindings_current_currency ON public.billing_plan_bindings USING btree (plan_code, currency, current) WHERE current
 idx idx_candidate_applications_candidate_id CREATE INDEX idx_candidate_applications_candidate_id ON public.candidate_applications USING btree (candidate_id)
 idx idx_candidate_applications_canonical_job_id CREATE INDEX idx_candidate_applications_canonical_job_id ON public.candidate_applications USING btree (canonical_job_id)
 idx idx_candidate_applications_deleted_at CREATE INDEX idx_candidate_applications_deleted_at ON public.candidate_applications USING btree (deleted_at)
 idx idx_candidate_applications_match_id CREATE INDEX idx_candidate_applications_match_id ON public.candidate_applications USING btree (match_id)
 idx idx_candidate_checkouts_candidate_created CREATE INDEX idx_candidate_checkouts_candidate_created ON public.candidate_checkouts USING btree (candidate_id, created_at DESC)
 idx idx_candidate_checkouts_paid_unactivated CREATE INDEX idx_candidate_checkouts_paid_unactivated ON public.candidate_checkouts USING btree (activated_at) WHERE ((status = 'paid'::text) AND (activated_at IS NULL))
+idx idx_candidate_checkouts_refund_unapplied CREATE INDEX idx_candidate_checkouts_refund_unapplied ON public.candidate_checkouts USING btree (refund_applied_at) WHERE ((status = 'refunded'::text) AND (refund_applied_at IS NULL))
+idx idx_candidate_checkouts_refund_watch CREATE INDEX idx_candidate_checkouts_refund_watch ON public.candidate_checkouts USING btree (paid_at) WHERE ((status = 'paid'::text) AND (refund_applied_at IS NULL))
 idx idx_candidate_checkouts_status CREATE INDEX idx_candidate_checkouts_status ON public.candidate_checkouts USING btree (status, created_at) WHERE (status = 'pending'::text)
+idx idx_candidate_cv_fixes_deleted_at CREATE INDEX idx_candidate_cv_fixes_deleted_at ON public.candidate_cv_fixes USING btree (deleted_at)
 idx idx_candidate_portfolio_items_deleted_at CREATE INDEX idx_candidate_portfolio_items_deleted_at ON public.candidate_portfolio_items USING btree (deleted_at)
 idx idx_candidate_profiles_deleted_at CREATE INDEX idx_candidate_profiles_deleted_at ON public.candidate_profiles USING btree (deleted_at)
 idx idx_candidate_profiles_profile_id CREATE INDEX idx_candidate_profiles_profile_id ON public.candidate_profiles USING btree (profile_id)
@@ -603,6 +677,7 @@ idx opportunity_sources_source_idx CREATE INDEX opportunity_sources_source_idx O
 idx opportunity_sources_source_url_idx CREATE INDEX opportunity_sources_source_url_idx ON public.opportunity_sources USING btree (source_id, source_url)
 idx placement_reembed_outbox_due_idx CREATE INDEX placement_reembed_outbox_due_idx ON public.placement_reembed_outbox USING btree (status, next_attempt_at)
 idx placement_reembed_outbox_pkey CREATE UNIQUE INDEX placement_reembed_outbox_pkey ON public.placement_reembed_outbox USING btree (id)
+idx uidx_candidate_checkouts_session_ref CREATE UNIQUE INDEX uidx_candidate_checkouts_session_ref ON public.candidate_checkouts USING btree (billing_session_ref) WHERE (billing_session_ref <> ''::text)
 idx uq_candidate_profiles_profile_id CREATE UNIQUE INDEX uq_candidate_profiles_profile_id ON public.candidate_profiles USING btree (profile_id) WHERE (((profile_id)::text <> ''::text) AND (deleted_at IS NULL))
 idx whatsapp_inbound_messages_pkey CREATE UNIQUE INDEX whatsapp_inbound_messages_pkey ON public.whatsapp_inbound_messages USING btree (message_id)
 idx whatsapp_sessions_pkey CREATE UNIQUE INDEX whatsapp_sessions_pkey ON public.whatsapp_sessions USING btree (contact_id)
@@ -616,6 +691,8 @@ pol candidate_portfolio_items candidate_portfolio_items_read PERMISSIVE SELECT p
 pol candidate_portfolio_items candidate_portfolio_items_update PERMISSIVE UPDATE public USING (((profile_id)::text = ( SELECT NULLIF(current_setting('stawi.portfolio_owner'::text, true), ''::text) AS "nullif")) OR ( SELECT (COALESCE(current_setting('stawi.portfolio_scope'::text, true), ''::text) = 'admin'::text))) CHECK (((profile_id)::text = ( SELECT NULLIF(current_setting('stawi.portfolio_owner'::text, true), ''::text) AS "nullif")) OR ( SELECT (COALESCE(current_setting('stawi.portfolio_scope'::text, true), ''::text) = 'admin'::text)))
 rls candidate_match_feedback force
 rls candidate_portfolio_items force
+trg CREATE TRIGGER admin_audit_log_append_only BEFORE DELETE OR UPDATE ON public.admin_audit_log FOR EACH ROW EXECUTE FUNCTION admin_audit_log_guard()
+trg CREATE TRIGGER admin_audit_log_no_truncate BEFORE TRUNCATE ON public.admin_audit_log FOR EACH STATEMENT EXECUTE FUNCTION admin_audit_log_guard()
 trg CREATE TRIGGER application_events_append_only BEFORE DELETE OR UPDATE ON public.application_events FOR EACH ROW EXECUTE FUNCTION append_only_guard()
 trg CREATE TRIGGER application_events_no_truncate BEFORE TRUNCATE ON public.application_events FOR EACH STATEMENT EXECUTE FUNCTION append_only_guard()
 trg CREATE TRIGGER candidate_match_events_append_only BEFORE DELETE OR UPDATE ON public.candidate_match_events FOR EACH ROW EXECUTE FUNCTION append_only_guard()

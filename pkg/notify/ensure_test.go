@@ -16,7 +16,7 @@ import (
 func TestRequiredTemplateNames_Complete(t *testing.T) {
 	t.Parallel()
 	names := notify.RequiredTemplateNames()
-	require.Len(t, names, 13)
+	require.Len(t, names, 14)
 	want := map[string]bool{
 		notify.DefaultTemplateMatchesReady:          true,
 		notify.DefaultTemplateMatchesFree:           true,
@@ -27,6 +27,7 @@ func TestRequiredTemplateNames_Complete(t *testing.T) {
 		notify.DefaultTemplateATSInterviewScheduled: true,
 		notify.DefaultTemplatePassEndingSoon:        true,
 		notify.DefaultTemplatePassEnded:             true,
+		notify.DefaultTemplateRenewalDue:            true,
 		notify.DefaultTemplateATSApplicationUpdated: true,
 		notify.DefaultTemplateATSWorkspaceInvite:    true,
 		notify.DefaultTemplateATSInterviewProposed:  true,
@@ -95,7 +96,7 @@ func TestEnsureAll_SavesMissingTemplates(t *testing.T) {
 	admin := &ensureAdmin{}
 	err := notify.EnsureAll(context.Background(), admin, notify.Templates{})
 	require.NoError(t, err)
-	require.Len(t, admin.saved, 13)
+	require.Len(t, admin.saved, 14)
 }
 
 func TestEnsureAll_NilClient(t *testing.T) {
@@ -158,7 +159,7 @@ func TestSyncAll_SavesEveryTemplateWithoutLookingForExistingOnes(t *testing.T) {
 	for _, d := range notify.SyncCatalog(notify.Templates{}) {
 		want = append(want, d.Name)
 	}
-	require.Len(t, want, len(notify.RequiredTemplateNames())+7, "the catalog plus 7 job posting templates (name/language)")
+	require.Len(t, want, len(notify.RequiredTemplateNames())+10, "the catalog plus 7 job posting templates (name/language) and the 3 post review notices")
 	require.ElementsMatch(t, want, admin.saved)
 	require.Subset(t, admin.saved, notify.RequiredTemplateNames())
 	require.Zero(t, admin.searches, "sync replaces stored copies; it must not skip existing names")

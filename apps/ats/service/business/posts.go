@@ -49,6 +49,9 @@ type PostingConfig struct {
 	FreePostAvailable bool
 	// Credits are the caller's unused paid posts by length in days.
 	Credits map[int]int
+	// PaidAvailable: paid posting (longer lengths, packs, renewals) can be
+	// bought; false while payments are not wired.
+	PaidAvailable bool
 }
 
 // BlockerVerificationRequired: the caller has no verified email or phone.
@@ -108,7 +111,7 @@ func (s *Service) GetPostingConfig(ctx context.Context) (PostingConfig, error) {
 		}
 		return PostingConfig{}, err
 	}
-	cfg := PostingConfig{Enabled: true, Limits: s.postLimits()}
+	cfg := PostingConfig{Enabled: true, Limits: s.postLimits(), PaidAvailable: s.paymentsOn()}
 	verified, err := s.isVerified(ctx, profileID)
 	if err != nil {
 		return PostingConfig{}, err

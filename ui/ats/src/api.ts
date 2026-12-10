@@ -58,6 +58,8 @@ export type Application = {
   /** Applied through the board: the candidate's message and consent time (RFC3339). */
   cover_note?: string;
   consent_at?: string;
+  /** The candidate deleted their account; the application is anonymised. */
+  applicant_deleted?: boolean;
 };
 
 /** What an applicant shows of their work (photos are signed URLs, 15-minute TTL). */

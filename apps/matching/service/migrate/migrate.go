@@ -10,14 +10,17 @@ import (
 	"github.com/pitabwire/frame/v3/tenancy"
 	"gorm.io/gorm"
 
+	"github.com/stawi-opportunities/opportunities/pkg/adminaudit"
 	"github.com/stawi-opportunities/opportunities/pkg/applications"
 	"github.com/stawi-opportunities/opportunities/pkg/billing"
 	"github.com/stawi-opportunities/opportunities/pkg/candidatestore"
+	"github.com/stawi-opportunities/opportunities/pkg/catalogfix"
 	"github.com/stawi-opportunities/opportunities/pkg/destination"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
 	"github.com/stawi-opportunities/opportunities/pkg/portfolio"
+	"github.com/stawi-opportunities/opportunities/pkg/postreview"
 	"github.com/stawi-opportunities/opportunities/pkg/savedjobs"
 	"github.com/stawi-opportunities/opportunities/pkg/whatsappbot"
 )
@@ -49,6 +52,10 @@ func Models() []any {
 		&jobqueue.OpportunityDedupeKeyRecord{},
 		&jobqueue.OpportunitySourceRecord{},
 		&jobqueue.EmployerListingRecord{},
+		&postreview.NoticeRecord{},
+		// The audit log of the setup Job's catalog repairs
+		// (catalogquality), beside the rows they change.
+		&adminaudit.Entry{},
 	}
 	models = append(models, matching.Schema()...)
 	models = append(models, applications.Schema()...)
@@ -58,6 +65,7 @@ func Models() []any {
 	models = append(models, destination.Schema()...)
 	models = append(models, whatsappbot.Schema()...)
 	models = append(models, portfolio.Schema()...)
+	models = append(models, catalogfix.Schema()...)
 	return models
 }
 
@@ -88,7 +96,19 @@ func Run(ctx context.Context, dbManager datastore.Manager, migrationPath string)
 	if err := pool.Migrate(ctx, migrationPath, Models()...); err != nil {
 		return fmt.Errorf("matching migrate: %w", err)
 	}
-	return buildIndexesConcurrently(pool.DB(SystemScope(ctx, "build indexes concurrently"), false))
+	// opportunities.held_at is kept by a trigger, which gorm cannot express.
+	if err := jobqueue.EnsureHeldAt(pool.DB(SystemScope(ctx, "held_at trigger"), false)); err != nil {
+		return fmt.Errorf("matching migrate: %w", err)
+	}
+	if err := buildIndexesConcurrently(pool.DB(SystemScope(ctx, "build indexes concurrently"), false)); err != nil {
+		return err
+	}
+	// After the held index exists, so each batch reads it, not the catalog.
+	bctx := SystemScope(ctx, "held_at backfill")
+	if err := jobqueue.BackfillHeldAt(bctx, pool.DB(bctx, false)); err != nil {
+		return fmt.Errorf("matching migrate: %w", err)
+	}
+	return nil
 }
 
 // boundedColumns are columns added to large, busy tables before AutoMigrate
@@ -98,6 +118,7 @@ func Run(ctx context.Context, dbManager datastore.Manager, migrationPath string)
 // timeout; the models still declare the columns.
 var boundedColumns = []struct{ table, column, ddl string }{
 	{"opportunity_sources", "source_url", `ALTER TABLE opportunity_sources ADD COLUMN IF NOT EXISTS source_url text`},
+	{"opportunities", "held_at", `ALTER TABLE opportunities ADD COLUMN IF NOT EXISTS held_at timestamptz`},
 }
 
 func addColumnsBounded(db *gorm.DB) error {
@@ -129,9 +150,23 @@ const OpportunitySourcesSourceURLIndex = "opportunity_sources_source_url_idx"
 var concurrentIndexes = []struct{ name, ddl string }{
 	{OpportunitySourcesSourceURLIndex,
 		`CREATE INDEX CONCURRENTLY IF NOT EXISTS opportunity_sources_source_url_idx ON opportunity_sources (source_id, source_url)`},
+	// The held-listing gauges' read (jobqueue.HeldQueueStats).
+	{jobqueue.HeldQueueIndex, jobqueue.HeldQueueIndexDDL},
+}
+
+// supersededConcurrentIndexes are concurrent indexes a later one replaced,
+// dropped CONCURRENTLY (IF EXISTS) before the build.
+var supersededConcurrentIndexes = []string{
+	// Ordered on created_at; jobqueue.HeldQueueIndex orders on held_at.
+	jobqueue.SupersededHeldQueueIndex,
 }
 
 func buildIndexesConcurrently(db *gorm.DB) error {
+	for _, name := range supersededConcurrentIndexes {
+		if err := db.Exec(`DROP INDEX CONCURRENTLY IF EXISTS ` + name).Error; err != nil {
+			return fmt.Errorf("matching migrate: drop superseded index %s: %w", name, err)
+		}
+	}
 	for _, ix := range concurrentIndexes {
 		// A build that failed half-way leaves an INVALID index, which IF NOT
 		// EXISTS would keep for good: drop it and build again.

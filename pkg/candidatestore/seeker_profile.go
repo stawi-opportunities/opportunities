@@ -424,6 +424,25 @@ func AcceptsEmail(ctx context.Context, db *sql.DB, candidateID string) (bool, er
 	return ok, nil
 }
 
+// WantsMatchAlerts reports whether the candidate gets every-match alerts
+// (domain.MatchAlertsOn: on for a subscriber until they turn it off). An
+// unknown candidate does not.
+func WantsMatchAlerts(ctx context.Context, db *sql.DB, candidateID string) (bool, error) {
+	var on bool
+	err := db.QueryRowContext(ctx,
+		`SELECT `+domain.MatchAlertsOnSQL+` FROM candidate_profiles WHERE `+
+			domain.CandidateKeyWhere+` `+domain.CandidateKeyPick,
+		candidateID,
+	).Scan(&on)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("match alerts for %s: %w", candidateID, err)
+	}
+	return on, nil
+}
+
 // SetRemotePreference sets candidate_profiles.remote_preference.
 func SetRemotePreference(ctx context.Context, db *sql.DB, key, pref string) error {
 	res, err := db.ExecContext(ctx, `UPDATE candidate_profiles SET remote_preference = $2, updated_at = now()

@@ -8,6 +8,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
+	"github.com/stawi-opportunities/opportunities/pkg/geocode"
 	"github.com/stawi-opportunities/opportunities/pkg/locale"
 )
 
@@ -28,6 +29,25 @@ func normalizeCountry(c *Canonical) {
 		return
 	}
 	c.Attributes["country"] = c.Country
+}
+
+// normalizeRegion stores the region as it may be shown
+// (geocode.RegionName): a subdivision name, never a labour-market bucket
+// ("southern_africa") or a bare code ("09"), in the column and in
+// attributes. Queue payloads written by older crawlers still carry them.
+func normalizeRegion(c *Canonical) {
+	c.Region = geocode.RegionName(c.Country, c.City, c.Region)
+	if c.Attributes == nil {
+		return
+	}
+	if _, ok := c.Attributes["region"]; !ok {
+		return
+	}
+	if c.Region == "" {
+		delete(c.Attributes, "region")
+		return
+	}
+	c.Attributes["region"] = c.Region
 }
 
 // dedupeKey is the canonical's cross-source identity (domain.BuildDedupeKey).

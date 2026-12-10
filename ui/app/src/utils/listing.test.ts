@@ -27,6 +27,32 @@ describe('placeLabel', () => {
     expect(placeLabel(text, cc)).toBe(want);
   });
 
+  // Only the country field is a country: a subdivision code in the text
+  // ("LA", "AZ", "GP", "KN") is not read as one, and a labour-market
+  // bucket is no place at all.
+  it.each([
+    ['Lagos, LA, NG', 'NG', 'Lagos, Nigeria'],
+    ['Abu Dhabi, AZ, AE', 'AE', 'Abu Dhabi, United Arab Emirates'],
+    ['Johannesburg, GP, ZA', 'ZA', 'Johannesburg, South Africa'],
+    ['Kano, KN, NG', 'NG', 'Kano, Nigeria'],
+    ['Kampala, C, UG', 'UG', 'Kampala, Uganda'],
+    ['Doha, DA, QA', 'QA', 'Doha, Qatar'],
+    ['Nairobi, 30, KE', 'KE', 'Nairobi, Kenya'],
+    ['Lilongwe, 09, MW', 'MW', 'Lilongwe, Malawi'],
+    ['west_africa, NG', 'NG', 'Nigeria'],
+    ['americas, US', 'US', 'United States'],
+    ['southern_africa, MW', 'MW', 'Malawi'],
+    ['Lilongwe, Central Region, MW', 'MW', 'Lilongwe, Central Region, Malawi'],
+    ['Jos, Plateau, NG', 'NG', 'Jos, Plateau, Nigeria'],
+    ['Aba, NG', 'NG', 'Aba, Nigeria'],
+    ['Ibadan, Oyo, NG', 'NG', 'Ibadan, Oyo, Nigeria'],
+    ['Benin City, Edo, NG', 'NG', 'Benin City, Edo, Nigeria'],
+    ['Owerri, Imo, NG', 'NG', 'Owerri, Imo, Nigeria'],
+    ['Lagos, LA', '', 'Lagos, Laos'],
+  ])('codes and buckets: %s + %s → %s', (text, cc, want) => {
+    expect(placeLabel(text, cc)).toBe(want);
+  });
+
   it('keeps non-ISO countries readable', () => {
     expect(countryName('SOUTH AFRICA')).toBe('South Africa');
   });

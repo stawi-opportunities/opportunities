@@ -116,9 +116,34 @@
       var dark = v === 'dark' || (!v && window.matchMedia('(prefers-color-scheme: dark)').matches);
       if (dark) document.documentElement.classList.add('dark');
       if (localStorage.getItem('stawi.authed') === '1') document.documentElement.setAttribute('data-authed', '');
-      // "Post a job" links: shown once this session's probe said posting is on
-      // (ui/app/src/postjob/probe.ts).
-      if (sessionStorage.getItem('stawi.postJob') === '1') document.documentElement.setAttribute('data-post-job', '');
+      // Listing types with live listings, as last seen (ui/app/src/liveKinds.ts).
+      try {
+        var lk = JSON.parse(localStorage.getItem('stawi.liveKinds') || 'null');
+        if (lk && Array.isArray(lk.kinds)) document.documentElement.setAttribute('data-live-kinds', lk.kinds.join(' '));
+      } catch (e) {}
+      // "Post a job" links: shown to everyone while the site opens posting
+      // (params.postingOpen), unless this session's signed-in probe said no;
+      // otherwise once the probe said yes (ui/app/src/postjob/probe.ts).
+      var postingOpen = {{ site.Params.postingOpen | default false }};
+      if (postingOpen) document.documentElement.setAttribute('data-post-job-site', '');
+      // A signed-in "no" is trusted for 15 minutes (NEGATIVE_TTL_MS), as the
+      // probe does; a "yes" counts only for a signed-in visitor or an open site.
+      var postJob = sessionStorage.getItem('stawi.postJob');
+      var said = null;
+      if (postJob === '1') said = true;
+      else if (postJob) {
+        try {
+          var c = JSON.parse(postJob);
+          if (c && c.enabled === false && Date.now() - c.at < 15 * 60 * 1000) said = false;
+        } catch (e) {}
+      }
+      var authed = localStorage.getItem('stawi.authed') === '1';
+      if ((said === true && (authed || postingOpen)) || (said === null && postingOpen)) {
+        document.documentElement.setAttribute('data-post-job', '');
+      }
+      // Paid posting (the pricing page's post price table): shown once the
+      // same probe said paid posts can be bought.
+      if (sessionStorage.getItem('stawi.postPaid') === '1') document.documentElement.setAttribute('data-post-paid', '');
     } catch (e) {}
   })();
 </script>

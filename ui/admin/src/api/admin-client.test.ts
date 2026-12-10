@@ -152,6 +152,11 @@ describe("free posts in the Jobs page", () => {
         new Error('API 409: {"error":{"code":"employer_unlisted","message":"the employer has taken this listing down"}}'),
       ),
     ).toBe("The poster closed this listing, so it cannot be approved.");
+    expect(
+      moderationErrorText(
+        new Error('API 409: {"error":{"code":"listing_changed","message":"this post was already reviewed"}}'),
+      ),
+    ).toBe("Another moderator already reviewed this post. Reload to see what was decided.");
     expect(moderationErrorText(new Error('API 500: {"error":{"code":"x","message":"boom"}}'))).toBe("boom");
   });
 });

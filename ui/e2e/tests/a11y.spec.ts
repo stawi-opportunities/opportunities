@@ -58,3 +58,18 @@ for (const scheme of ['light', 'dark'] as const) {
     });
   });
 }
+
+// Label in name (WCAG 2.5.3): a link's accessible name holds the text it
+// shows, so voice control users can say what they see. axe ships the rule
+// as experimental, so it is asked for by name. Job rows were named by the
+// title alone while showing the employer, place and date too.
+for (const path of ['/jobs/', '/search/?q=nurse', '/l/ke/']) {
+  test(`${path}: link names contain their visible text`, async ({ page }) => {
+    await mockBackends(page);
+    await page.goto(path);
+    await page.waitForLoadState('networkidle');
+    await expect(page.getByTestId('job-row-title').first()).toBeVisible();
+    const results = await new AxeBuilder({ page }).withRules(['label-content-name-mismatch']).analyze();
+    expect(results.violations.flatMap((v) => v.nodes.map((n) => `${v.id}: ${n.target.join(' ')}`))).toEqual([]);
+  });
+}

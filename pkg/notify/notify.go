@@ -44,6 +44,9 @@ const (
 	// one-month pass reminder and expiry emails.
 	DefaultTemplatePassEndingSoon = "template.opportunities.pass.ending_soon"
 	DefaultTemplatePassEnded      = "template.opportunities.pass.ended"
+	// DefaultTemplateRenewalDue is a monthly subscription's "renewal due"
+	// notice with the renewal invoice's pay link.
+	DefaultTemplateRenewalDue = "template.opportunities.renewal.due"
 	// DefaultTemplateATSInterviewProposed asks a candidate to pick a time
 	// for an interview an employer proposed
 	// (apps/ats MESSAGE_TEMPLATE_ATS_INTERVIEW_PROPOSED).
@@ -70,21 +73,25 @@ type Message struct {
 	ID string
 	// Template is the service-notification template name/id.
 	Template string
-	// Email addresses a recipient who may have no profile yet (an invite):
-	// ContactLink.Detail. Used when ProfileID is empty.
+	// Email is the address of a recipient who may have no profile yet (an
+	// invite). service-notification does not deliver to a bare address
+	// (ContactLink.Detail): the sender resolves it to its profile-service
+	// contact and sets ContactID; Send refuses a message with only Email.
 	Email string
-	// Phone addresses a phone number (E.164) directly, for a reply to a
-	// message the number sent (ContactLink.Detail). Used when ProfileID and
-	// Email are empty.
+	// Phone is a phone number (E.164) to reply to, resolved to ContactID
+	// like Email before Send.
 	Phone string
-	// Channel restricts delivery to one channel ("whatsapp", "sms"). Only a
+	// Channel restricts delivery to one channel ("whatsapp", "sms"). A
 	// reply to a message someone sent sets it (the channel that message came
-	// in on, e.g. the ATS post-intake replies). Everything else leaves it
-	// empty: service-notification picks the channel from the recipient's
-	// contact (WhatsApp for a phone, email for an email address).
+	// in on, e.g. the ATS post-intake replies). Otherwise it is empty, and
+	// service-notification picks the channel from the recipient's contact
+	// (WhatsApp for a phone, email for an email address), except where a
+	// message must never go out as free-form WhatsApp: "sms" keeps a phone
+	// contact on SMS, while an email contact (which cannot take SMS) still
+	// gets email (the post review notices, pkg/postreview).
 	Channel string
 	// ProfileID is the recipient profile (ContactLink.ProfileId). Required
-	// unless Email or Phone is set.
+	// unless ContactID is set.
 	// Notify resolves delivery via the person profile's attached contacts only
 	// — not CV-derived standalone contact_ids.
 	ProfileID string
@@ -106,6 +113,11 @@ type Message struct {
 	PrioritySet bool
 }
 
+// ErrNoContact refuses a message addressed only by email address or phone
+// number: service-notification delivers to a profile or a profile-service
+// contact id, never to a bare address. Resolve the address's contact first.
+var ErrNoContact = errors.New("notify: recipient has no profile or contact id; resolve the email or phone to its contact first")
+
 // Send queues msg via NotificationService.Send. Mirrors profile's
 // ContactVerificationQueue.Execute send path: build Notification, Send,
 // drain stream. Returns error on client/RPC failure (callers may log and continue).
@@ -117,8 +129,13 @@ func Send(ctx context.Context, cli notificationv1connect.NotificationServiceClie
 	if msg.Template == "" {
 		return fmt.Errorf("notify: template required")
 	}
-	if msg.ProfileID == "" && msg.ContactID == "" && msg.Email == "" && msg.Phone == "" {
-		return fmt.Errorf("notify: profile_id, contact_id, email or phone required")
+	if msg.ProfileID == "" && msg.ContactID == "" {
+		if msg.Email != "" || msg.Phone != "" {
+			// service-notification would accept it and never send it
+			// ("recipient contact id is empty").
+			return ErrNoContact
+		}
+		return fmt.Errorf("notify: profile_id or contact_id required")
 	}
 
 	vars := msg.Variables
@@ -141,17 +158,10 @@ func Send(ctx context.Context, cli notificationv1connect.NotificationServiceClie
 		ProfileId:   msg.ProfileID,
 		ContactId:   msg.ContactID,
 	}
-	switch {
-	case msg.ProfileID != "":
-	case msg.ContactID != "":
+	if msg.ProfileID == "" {
 		// A profile-service contact with no profile (yet): service-notification
 		// resolves it to the address.
 		recipient = &commonv1.ContactLink{ContactId: msg.ContactID}
-	case msg.Email != "":
-		// service-notification delivers to a ContactLink's Detail as is.
-		recipient = &commonv1.ContactLink{Detail: msg.Email}
-	default:
-		recipient = &commonv1.ContactLink{Detail: msg.Phone}
 	}
 
 	n := &notificationv1.Notification{

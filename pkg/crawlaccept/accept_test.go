@@ -364,3 +364,112 @@ func TestAccept_DropsTheReservedDestinationAttribute(t *testing.T) {
 	require.NotContains(t, res.Accepted.Attributes, crawlaccept.ReservedDestinationAttr)
 	require.Equal(t, "senior", res.Accepted.Attributes["seniority"], "other attributes are kept")
 }
+
+// A procurement notice is an organisation buying, not hiring: from any
+// source, a "job" titled like one is rejected; a tender source keeps it.
+func TestAccept_RejectsProcurementNoticesAsJobs(t *testing.T) {
+	t.Parallel()
+	reg := jobRegistry(t)
+	desc := "A long enough description of this opportunity for the verify gate to accept it fully."
+	deadline := time.Now().UTC().AddDate(0, 1, 0)
+	cases := []struct {
+		name       string
+		sourceKind string
+		oppKind    string
+		title      string
+		rejected   bool
+	}{
+		{"reliefweb RFQ posted as a job", "job", "job", "Request for Quotations: Premises Insurance Service for ILO Offices in Iraq", true},
+		{"kind from the source", "job", "", "RFP: Endline evaluation of the WASH programme", true},
+		{"invitation to bid", "job", "job", "Invitation to Bid - Construction of boreholes", true},
+		{"expression of interest", "job", "job", "Expression of Interest: Roster of translators", true},
+		{"call for proposals", "job", "job", "Call for Proposals – Youth livelihoods grants", true},
+		{"a job about tenders", "job", "job", "RFP Writer", false},
+		{"procurement officer", "job", "job", "Procurement Officer (Tenders and RFQs)", false},
+		{"a tender source keeps its notices", "tender", "tender", "Request for Quotation: Supply of ICT equipment", false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			src := testSource()
+			src.Kinds = []string{c.sourceKind}
+			res := crawlaccept.Accept(crawlaccept.Input{Opp: domain.ExternalOpportunity{
+				Kind: c.oppKind, Title: c.title, IssuingEntity: "ILO", Description: desc,
+				ApplyURL: "https://reliefweb.int/job/1", Deadline: &deadline,
+				AnchorLocation: &domain.Location{Country: "IQ"},
+			}, Source: src, Kinds: reg})
+			if !c.rejected {
+				require.Nil(t, res.Rejected, "%+v", res.Rejected)
+				require.Equal(t, c.sourceKind, res.Accepted.Kind)
+				return
+			}
+			require.Nil(t, res.Accepted)
+			require.NotNil(t, res.Rejected)
+			require.Equal(t, crawlaccept.ReasonProcurementNotice, res.Rejected.Reason)
+			require.Equal(t, "job", res.Rejected.Kind)
+			require.Equal(t, c.title, res.Rejected.Title)
+		})
+	}
+}
+
+// Text double-encoded by a feed (UTF-8 read as Latin-1, encoded again) is
+// repaired at ingest, whatever the source: RemoteOK serves most of its
+// descriptions like this.
+func TestAccept_RepairsDoubleEncodedText(t *testing.T) {
+	t.Parallel()
+	res := crawlaccept.Accept(crawlaccept.Input{
+		Opp: domain.ExternalOpportunity{
+			Kind:           "job",
+			Title:          "Social Systems Lead Auditor â\u0080\u0093 North UK",
+			IssuingEntity:  "SociÃ©tÃ© GÃ©nÃ©rale de Surveillance",
+			Description:    "SGS â\u0080\u0093 the worldâ\u0080\u0099s leading testing,Â inspectionÂ and certification company. Weâ€™re hiring auditors.",
+			HowToApply:     "Send your CV â€” we reply within a week.",
+			ApplyURL:       "https://remoteok.com/remote-jobs/1",
+			ExternalID:     "sgs-1",
+			LocationText:   "UK",
+			AnchorLocation: &domain.Location{Country: "BR", Region: "SÃ£o Paulo", City: "SÃ£o Paulo"},
+			Attributes:     map[string]any{"benefits": "Weâ€™re remote-first"},
+		},
+		Source: testSource(),
+		Kinds:  jobRegistry(t),
+	})
+	require.Nil(t, res.Rejected, "%+v", res.Rejected)
+	got := res.Accepted
+	require.Equal(t, "Social Systems Lead Auditor – North UK", got.Title)
+	require.Equal(t, "Société Générale de Surveillance", got.IssuingEntity)
+	desc, _ := got.Attributes["description"].(string)
+	require.Contains(t, desc, "SGS – the world’s leading testing,")
+	require.Contains(t, desc, "We’re hiring")
+	require.NotContains(t, desc, "Â")
+	require.Contains(t, got.HowToApply, "Send your CV — we reply within a week.")
+	require.Equal(t, "São Paulo", got.AnchorCity)
+	require.Equal(t, "São Paulo", got.AnchorRegion)
+	require.Equal(t, "São Paulo", got.Attributes["city"])
+	require.Equal(t, "We’re remote-first", got.Attributes["benefits"])
+}
+
+// The hard key (a board posting's identity) is built from the title, employer
+// and place as the feed sent them, so a listing stored before the repair
+// keeps its canonical rather than forking into a second one; only the stored
+// text is repaired.
+func TestAccept_RepairKeepsTheListingsIdentity(t *testing.T) {
+	t.Parallel()
+	accept := func(title string) *crawlaccept.Result {
+		res := crawlaccept.Accept(crawlaccept.Input{
+			Opp: domain.ExternalOpportunity{
+				Kind: "job", Title: title, IssuingEntity: "Acme",
+				Description: "A long enough description of this opportunity for the verify gate to accept it fully.",
+				ApplyURL:    "https://remoteok.com/remote-jobs/2", ExternalID: "eng-2", LocationText: "Worldwide",
+			},
+			Source: testSource(),
+			Kinds:  jobRegistry(t),
+		})
+		require.Nil(t, res.Rejected, "%+v", res.Rejected)
+		return &res
+	}
+	broken := accept("Engineering Manager â\u0080\u0093 Backend")
+	again := accept("Engineering Manager â\u0080\u0093 Backend")
+	fixed := accept("Engineering Manager – Backend")
+	require.Equal(t, "Engineering Manager – Backend", broken.Accepted.Title)
+	require.Equal(t, broken.Accepted.HardKey, again.Accepted.HardKey, "the same feed text keeps its identity")
+	require.NotEqual(t, fixed.Accepted.HardKey, broken.Accepted.HardKey, "the identity is the feed's text, not the repaired one")
+}
