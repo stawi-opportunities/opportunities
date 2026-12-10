@@ -10,6 +10,8 @@ import {
   leakWarning,
   mapServerError,
   newIdempotencyKey,
+  offeredDays,
+  offeredOr,
   applicantsHref,
   costLabel,
   costNote,
@@ -95,6 +97,7 @@ const CONFIG: PostingConfig = {
   credits: [],
   currency: 'USD',
   usdCard: false,
+  paidAvailable: true,
 };
 const NOW = new Date('2026-12-02T10:00:00');
 
@@ -417,6 +420,38 @@ describe('paying for posts', () => {
     expect(costNote({ kind: 'free' }, 7)).toMatch(/free for 7 days/);
     expect(isPaid({ kind: 'price', price: 'US$1', usdCard: '' })).toBe(true);
     expect(isPaid({ kind: 'credit', left: 1 })).toBe(false);
+  });
+
+  it('offers every length while paid posting is on, else only what costs nothing now', () => {
+    const off = { ...CONFIG, paidAvailable: false, prices: [] };
+    const cases: {
+      name: string;
+      cfg: PostingConfig;
+      newPost: boolean;
+      want: number[];
+    }[] = [
+      { name: 'paid on', cfg: CONFIG, newPost: true, want: [7, 14, 30] },
+      { name: 'paid off, free post left', cfg: off, newPost: true, want: [7] },
+      {
+        name: 'paid off, free post used, a 14-day paid post left',
+        cfg: { ...off, freePostAvailable: false, credits: [{ days: 14, count: 1 }] },
+        newPost: true,
+        want: [14],
+      },
+      {
+        name: 'paid off, free post and paid posts used',
+        cfg: { ...off, freePostAvailable: false },
+        newPost: true,
+        want: [],
+      },
+      { name: 'paid off, adding days to a running post', cfg: off, newPost: false, want: [] },
+    ];
+    for (const tc of cases) {
+      expect(offeredDays(tc.cfg, { newPost: tc.newPost }), tc.name).toEqual(tc.want);
+    }
+    expect(offeredOr(14, [7, 14])).toBe(14);
+    expect(offeredOr(7, [14])).toBe(14);
+    expect(offeredOr(7, [])).toBe(7);
   });
 
   it('lists only packs', () => {

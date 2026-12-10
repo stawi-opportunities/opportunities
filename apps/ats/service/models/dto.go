@@ -53,6 +53,8 @@ type ApplicationDTO struct {
 	// CoverNote is the candidate's message to the employer.
 	CoverNote string     `json:"cover_note,omitempty"`
 	ConsentAt *time.Time `json:"consent_at,omitempty"`
+	// ApplicantDeleted: the candidate deleted their account.
+	ApplicantDeleted bool `json:"applicant_deleted,omitempty"`
 }
 
 func ApplicationToDTO(a *Application) ApplicationDTO {
@@ -63,7 +65,7 @@ func ApplicationToDTO(a *Application) ApplicationDTO {
 		ID: a.ID, JobID: a.JobID, ProfileID: a.ProfileID, CandidateID: a.CandidateID,
 		Stage: a.Stage, Source: a.Source, SourceRef: a.SourceRef, Status: a.Status,
 		Summary: a.Summary, Score: a.Score, CreatedAt: a.CreatedAt, UpdatedAt: a.ModifiedAt,
-		CoverNote: a.CoverNote, ConsentAt: a.ConsentAt,
+		CoverNote: a.CoverNote, ConsentAt: a.ConsentAt, ApplicantDeleted: a.ApplicantDeletedAt != nil,
 	}
 }
 

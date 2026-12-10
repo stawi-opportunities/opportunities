@@ -154,3 +154,58 @@ func ApplyUnretirements(ctx context.Context, repo *repository.SeedRetirementRepo
 	}
 	return resumed, nil
 }
+
+// Dropped is the set of boards a dropped retirement gave up for good (a dead
+// API, terms, an engine that cannot crawl honestly), less any source a
+// taken-back retirement (unretired.json) resumes.
+type Dropped struct {
+	sources map[SeedKey]string
+	types   map[domain.SourceType]string
+}
+
+// DroppedBoards returns the boards the bundled dropped retirements give up.
+func DroppedBoards() (Dropped, error) {
+	list, err := Retirements()
+	if err != nil {
+		return Dropped{}, err
+	}
+	back, err := Unretirements()
+	if err != nil {
+		return Dropped{}, err
+	}
+	resumed := map[string]bool{}
+	for _, u := range back {
+		for _, s := range u.Sources {
+			resumed[u.RetirementID+" "+string(s.SourceType)+" "+s.BaseURL] = true
+		}
+	}
+	d := Dropped{sources: map[SeedKey]string{}, types: map[domain.SourceType]string{}}
+	for _, r := range list {
+		if !r.Dropped {
+			continue
+		}
+		for _, s := range r.Sources {
+			key := SeedKey{Type: s.SourceType, BaseURL: s.BaseURL}
+			if _, seen := d.sources[key]; seen || resumed[r.ID+" "+string(s.SourceType)+" "+s.BaseURL] {
+				continue
+			}
+			d.sources[key] = r.ID
+		}
+		for _, t := range r.SourceTypes {
+			if _, seen := d.types[t]; !seen {
+				d.types[t] = r.ID
+			}
+		}
+	}
+	return d, nil
+}
+
+// Match reports the dropped retirement that gave the (type, base_url) source
+// up, if any.
+func (d Dropped) Match(t domain.SourceType, baseURL string) (string, bool) {
+	if id, ok := d.sources[SeedKey{Type: t, BaseURL: baseURL}]; ok {
+		return id, true
+	}
+	id, ok := d.types[t]
+	return id, ok
+}

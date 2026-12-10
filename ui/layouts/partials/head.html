@@ -124,6 +124,9 @@
       // "Post a job" links: shown once this session's probe said posting is on
       // (ui/app/src/postjob/probe.ts).
       if (sessionStorage.getItem('stawi.postJob') === '1') document.documentElement.setAttribute('data-post-job', '');
+      // Paid posting (the pricing page's post price table): shown once the
+      // same probe said paid posts can be bought.
+      if (sessionStorage.getItem('stawi.postPaid') === '1') document.documentElement.setAttribute('data-post-paid', '');
     } catch (e) {}
   })();
 </script>
