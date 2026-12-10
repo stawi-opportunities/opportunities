@@ -121,8 +121,19 @@
       // otherwise once the probe said yes (ui/app/src/postjob/probe.ts).
       var postingOpen = {{ site.Params.postingOpen | default false }};
       if (postingOpen) document.documentElement.setAttribute('data-post-job-site', '');
+      // A signed-in "no" is trusted for 15 minutes (NEGATIVE_TTL_MS), as the
+      // probe does; a "yes" counts only for a signed-in visitor or an open site.
       var postJob = sessionStorage.getItem('stawi.postJob');
-      if (postJob === '1' || (postingOpen && !(postJob && postJob.indexOf('"enabled":false') >= 0))) {
+      var said = null;
+      if (postJob === '1') said = true;
+      else if (postJob) {
+        try {
+          var c = JSON.parse(postJob);
+          if (c && c.enabled === false && Date.now() - c.at < 15 * 60 * 1000) said = false;
+        } catch (e) {}
+      }
+      var authed = localStorage.getItem('stawi.authed') === '1';
+      if ((said === true && (authed || postingOpen)) || (said === null && postingOpen)) {
         document.documentElement.setAttribute('data-post-job', '');
       }
     } catch (e) {}

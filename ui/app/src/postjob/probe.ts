@@ -83,6 +83,22 @@ export function resetPostingProbe() {
   applyPostingFlag(siteOpensPosting());
 }
 
+/**
+ * Errors that say nothing about whether this account may post (an outage,
+ * a timeout, an expired token): not remembered. Only an answer, or a
+ * backend without posting (not_found / unimplemented), is a "no".
+ */
+const TRANSIENT = new Set([
+  'unavailable',
+  'unauthenticated',
+  'internal',
+  'deadline_exceeded',
+  'unknown',
+  'resource_exhausted',
+  'aborted',
+  'canceled',
+]);
+
 let inflight: Promise<boolean> | null = null;
 /** Bumped on sign-out: an answer for the previous session is dropped. */
 let generation = 0;
@@ -122,7 +138,7 @@ export function probePosting(
       // next page instead of remembering "no" for 15 minutes.
       const code = toRpcError(e).code;
       // Meanwhile the entry points stay as the site shows them to everyone.
-      if (code === 'unavailable' || code === 'unauthenticated') {
+      if (TRANSIENT.has(code)) {
         inflight = null;
         applyPostingFlag(siteOpensPosting());
       } else {

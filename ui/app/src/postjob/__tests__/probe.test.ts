@@ -121,6 +121,18 @@ describe('while the site opens posting to everyone', () => {
     expect(flag()).toBe(false);
   });
 
+  it.each([
+    ['500', 'API 500: <html>bad gateway</html>'],
+    ['504', 'API 504: '],
+    ['an abort', 'The operation was aborted'],
+  ])('a %s is not remembered as a "no"', async (_, message) => {
+    document.documentElement.setAttribute(HTML_FLAG, '');
+    const err = new Error(message);
+    expect(await probePosting(() => Promise.reject(err), 1000)).toBe(false);
+    expect(flag()).toBe(true);
+    expect(sessionStorage.getItem(PROBE_KEY)).toBeNull();
+  });
+
   it('a network blip keeps them showing', async () => {
     document.documentElement.setAttribute(HTML_FLAG, '');
     expect(await probePosting(() => Promise.reject(new TypeError('Failed to fetch')), 1000)).toBe(
