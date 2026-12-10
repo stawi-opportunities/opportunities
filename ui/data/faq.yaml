@@ -13,7 +13,7 @@ categories:
       - q: "Is {brand} free?"
         a: "Browsing, searching and applying are free, always. On the free plan you search for jobs yourself, and when we find a very strong match for you we send you that one, {alertDelayDays} days after members get it. Starter sends you your best 2 matches the moment they appear, with the fit score and how-to-apply details."
       - q: "Do I need an account to search?"
-        a: "No. Anyone can browse and search. You need a free account to apply through {brand} and to save jobs, and a Starter plan to get your matches."
+        a: "No. Anyone can browse, search and apply on the employer's site. You need a free account to apply on {brand} itself and to save jobs, and a Starter plan to get your matches."
       - q: "How do I get matches?"
         a: "Sign in and say what work you want: the role, the towns, your pay floor and remote, hybrid or on-site. A CV (PDF or Word) helps but is not needed. On Starter your matches appear on your dashboard within minutes, and we send you your best 2 the moment they appear."
 

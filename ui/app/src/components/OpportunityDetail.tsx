@@ -109,7 +109,8 @@ export default function OpportunityDetail() {
     typeof performance !== 'undefined' ? performance.now() : Date.now()
   );
 
-  // After login-to-apply (?apply=1), open the employer URL once for signed-in users.
+  // Older sign-in-to-apply links (?apply=1, from before the apply link went
+  // straight out): open the employer URL once for signed-in users.
   useEffect(() => {
     const snap = q.data;
     const applyUrl = safeExternalUrl(snap?.apply_url);
@@ -304,7 +305,7 @@ function FullDetail({
 
       {/* Phone: the apply action is always in reach. */}
       <div className="fixed inset-x-0 bottom-0 z-30 border-t border-muted bg-surface/95 px-4 pb-[calc(0.75rem+env(safe-area-inset-bottom))] pt-3 shadow-sticky backdrop-blur lg:hidden">
-        <div className="mx-auto flex max-w-container items-center gap-2">
+        <div className="mx-auto flex max-w-container flex-wrap items-center gap-2">
           <ApplyBarActions
             snap={snap}
             canApply={canApply}
@@ -508,6 +509,9 @@ function ApplyBarActions({
       )}
       <SaveButton snap={snap} compact />
       <AskButton snap={snap} compact />
+      {canApply && (
+        <ApplySavePrompt snap={snap} className="basis-full text-center text-sm text-secondary" />
+      )}
     </>
   );
 }
@@ -516,6 +520,11 @@ function ApplyBarActions({
 // Sub-components
 // ---------------------------------------------------------------------------
 
+/**
+ * The link-out to the employer's or board's listing. Everyone, signed in or
+ * not, goes straight there: a real link (new tab), never a sign-in wall. The
+ * click is recorded on the way out without holding up the navigation.
+ */
 function ApplyLink({
   snap,
   mountedAtRef,
@@ -527,11 +536,11 @@ function ApplyLink({
   t: (k: StringKey, fallback?: string) => string;
   className?: string;
 }) {
-  const { hasSession, ready, login } = useAuth();
   const label = applyCtaLabel(snap, t);
   const applyUrl = safeExternalUrl(snap.apply_url);
+  if (!applyUrl) return null;
 
-  const track = () => {
+  const record = () => {
     trackApplyClick({
       canonical_job_id: snap.id,
       slug: snap.slug,
@@ -541,48 +550,43 @@ function ApplyLink({
         (typeof performance !== 'undefined' ? performance.now() : Date.now()) - mountedAtRef.current
       ),
     });
-  };
-
-  const openEmployer = () => {
-    track();
     pingApply(snap.slug);
-    if (applyUrl) {
-      window.open(applyUrl, '_blank', 'noopener,noreferrer');
-    }
   };
 
-  const signInThenApply = () => {
-    // Stash apply intent on the current listing so OIDC returnTo restores it.
-    try {
-      const url = new URL(window.location.href);
-      url.searchParams.set('apply', '1');
-      window.history.replaceState({}, '', url.pathname + url.search + url.hash);
-    } catch {
-      /* ignore */
-    }
-    void login();
-  };
-
-  const onClick = () => {
-    if (!hasSession) {
-      signInThenApply();
-      return;
-    }
-    openEmployer();
-  };
-
-  // Wait for auth resolve so we don't start OIDC mid-session-restore.
   return (
-    <button
-      type="button"
-      onClick={onClick}
+    <a
+      href={applyUrl}
+      target="_blank"
+      rel="nofollow noopener noreferrer"
+      onClick={record}
+      // A middle click opens the listing too.
+      onAuxClick={(e) => {
+        if (e.button === 1) record();
+      }}
       className={className}
-      disabled={!ready}
-      aria-busy={!ready || undefined}
       data-testid="apply-button"
     >
       <span className="min-w-0 break-words">{label}</span>
-    </button>
+    </a>
+  );
+}
+
+/**
+ * Under a link-out, for a signed-out visitor: applying needs no account, but
+ * one keeps track of the applications. The server article draws the same
+ * line (functions/_lib/job-page.ts applySavePromptHtml).
+ */
+function ApplySavePrompt({ snap, className }: { snap: OpportunitySnapshot; className: string }) {
+  const { hasSession } = useAuth();
+  if (hasSession) return null;
+  const back = `/${kindMeta(snap.kind).path}/${snap.slug}/`;
+  return (
+    <p className={className} data-testid="apply-save-prompt">
+      Save your applications:{' '}
+      <a href={`/login/?next=${encodeURIComponent(back)}`} className="link" rel="nofollow">
+        create a free account
+      </a>
+    </p>
   );
 }
 
@@ -809,7 +813,10 @@ function ApplyCard({
   return (
     <div className="flex flex-col gap-3 rounded-leaf bg-surface-muted p-6">
       {canApply ? (
-        <ApplyLink snap={snap} mountedAtRef={mountedAtRef} t={t} />
+        <>
+          <ApplyLink snap={snap} mountedAtRef={mountedAtRef} t={t} />
+          <ApplySavePrompt snap={snap} className="text-sm text-secondary" />
+        </>
       ) : inSite ? (
         <a href="#apply" className="btn-primary btn-block btn-lg" data-testid="apply-in-site">
           {applyCopy('cta.apply')}
