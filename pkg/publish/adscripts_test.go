@@ -184,3 +184,17 @@ func requireInert(t *testing.T, name, out string) {
 	}
 	require.Equal(t, out, publish.SanitizeHTML(out), "%s output is not the sanitiser's own output: %q", name, out)
 }
+
+// Many separate runs in one large body stay linear: each removal looks only
+// at the tag next to it.
+func TestStripAdScripts_ManyRunsInALargeBody(t *testing.T) {
+	var in, want strings.Builder
+	for i := range 20000 {
+		in.WriteString("a gtag('js', 1); ")
+		want.WriteString("a")
+		if i < 19999 {
+			want.WriteString(" ")
+		}
+	}
+	require.Equal(t, want.String(), publish.StripAdScripts(in.String()))
+}

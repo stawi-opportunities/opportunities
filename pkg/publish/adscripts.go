@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // Pieces of the statement patterns. Stored descriptions are sanitised HTML,
@@ -78,8 +79,17 @@ func hasAdHint(s string) bool {
 // was removed; an inline tag (strong, a) does not.
 const blockTags = `(?:/?(?:p|div|li|ul|ol|h[1-6]|blockquote|pre|table|thead|tbody|tr|td|th|section|article|header|footer|dl|dt|dd|hr)\b[^>]*|br\b[^>]*)`
 
+// lastTag is the tail of s from its last '<': the only part endsWithBlock
+// can match, so each removed run looks at a few bytes, not all text before it.
+func lastTag(s string) string {
+	if i := strings.LastIndexByte(s, '<'); i >= 0 {
+		return s[i:]
+	}
+	return ""
+}
+
 var (
-	endsWithBlock   = regexp.MustCompile(`(?i)<` + blockTags + `>$`)
+	endsWithBlock   = regexp.MustCompile(`(?i)^<` + blockTags + `>$`)
 	startsWithBlock = regexp.MustCompile(`(?i)^<` + blockTags + `>`)
 )
 
@@ -116,11 +126,12 @@ func StripAdScripts(s string) string {
 		b.WriteString(s[last:start])
 		before := s[:start]
 		after := s[end:]
-		trail := end > start && unicode.IsSpace(rune(s[end-1]))
+		r, _ := utf8.DecodeLastRuneInString(s[start:end])
+		trail := end > start && unicode.IsSpace(r)
 		// Keep one separating space where the run had whitespace around it,
 		// unless it sat at either end or next to a block boundary.
 		if (lead > 0 || trail) && before != "" && after != "" &&
-			!endsWithBlock.MatchString(before) && !startsWithBlock.MatchString(after) {
+			!endsWithBlock.MatchString(lastTag(before)) && !startsWithBlock.MatchString(after) {
 			b.WriteByte(' ')
 		}
 		last = end
