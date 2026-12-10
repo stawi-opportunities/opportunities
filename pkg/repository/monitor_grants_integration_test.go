@@ -68,7 +68,7 @@ func TestMigrate_MonitorRoleReadsQueueStatusOnly(t *testing.T) {
 	}
 	// The exporter's query shape: it runs as a member of pg_monitor.
 	require.NoError(t, db.Exec(`CREATE ROLE monitor_probe NOLOGIN IN ROLE pg_monitor`).Error)
-	t.Cleanup(func() { db.Exec(`DROP ROLE IF EXISTS monitor_probe`) })
+	defer db.Exec(`DROP ROLE IF EXISTS monitor_probe`) // before svc.Stop closes the pool
 	require.NoError(t, db.Connection(func(tx *gorm.DB) error {
 		defer tx.Session(&gorm.Session{NewDB: true}).Exec(`RESET ROLE`)
 		require.NoError(t, tx.Exec(`SET ROLE monitor_probe`).Error)
@@ -123,7 +123,9 @@ func TestApplyMonitorGrants_InsufficientPrivilegeIsAWarning(t *testing.T) {
 			require.NoError(t, db.Connection(func(tx *gorm.DB) error {
 				defer tx.Session(&gorm.Session{NewDB: true}).Exec(`RESET ROLE`)
 				require.NoError(t, tx.Exec(`SET ROLE not_owner`).Error)
-				return repository.ApplyMonitorGrantsDB(ctx, tx.Session(&gorm.Session{NewDB: true}))
+				granted, err := repository.ApplyMonitorGrantsDB(ctx, tx.Session(&gorm.Session{NewDB: true}))
+				require.False(t, granted, "the setup reports the grant did not take")
+				return err
 			}))
 			var ok bool
 			require.NoError(t, db.Raw(`SELECT has_column_privilege('pg_monitor', 'public.job_ingest_queue', 'status', 'SELECT')`).Scan(&ok).Error)

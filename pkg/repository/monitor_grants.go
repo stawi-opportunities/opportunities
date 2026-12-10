@@ -29,26 +29,29 @@ const monitorStatusGrantSQL = `GRANT SELECT (status) ON public.job_ingest_queue,
 // to grant (it does not own the tables) is logged and does not fail the
 // setup: the alerts then stay silent, which the warning names.
 func ApplyMonitorGrants(ctx context.Context, dbPool pool.Pool) error {
-	return applyMonitorGrants(ctx, dbPool.DB(ctx, false).WithContext(ctx))
+	_, err := applyMonitorGrants(ctx, dbPool.DB(ctx, false).WithContext(ctx))
+	return err
 }
 
-func applyMonitorGrants(ctx context.Context, db *gorm.DB) error {
+// applyMonitorGrants reports whether MonitorRole can read both status
+// columns afterwards.
+func applyMonitorGrants(ctx context.Context, db *gorm.DB) (bool, error) {
 	log := util.Log(ctx).WithField("role", MonitorRole)
 	var exists bool
 	if err := db.Raw(`SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = ?)`, MonitorRole).Scan(&exists).Error; err != nil {
-		return fmt.Errorf("look up %s: %w", MonitorRole, err)
+		return false, fmt.Errorf("look up %s: %w", MonitorRole, err)
 	}
 	if !exists {
 		log.Info("crawl migrate: monitor role absent; status grant skipped")
-		return nil
+		return false, nil
 	}
 	if err := db.Exec(monitorStatusGrantSQL).Error; err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "42501" {
 			log.WithError(err).Warn("crawl migrate: not allowed to grant the monitor role the queue status columns; the dead-item alerts cannot read them")
-			return nil
+			return false, nil
 		}
-		return fmt.Errorf("grant %s: %w", MonitorRole, err)
+		return false, fmt.Errorf("grant %s: %w", MonitorRole, err)
 	}
 	// A role holding a privilege on the tables without the grant option
 	// gets only a server WARNING ("no privileges were granted"), not an
@@ -57,12 +60,12 @@ func applyMonitorGrants(ctx context.Context, db *gorm.DB) error {
 	if err := db.Raw(`SELECT has_column_privilege(?, 'public.job_ingest_queue', 'status', 'SELECT')
 			AND has_column_privilege(?, 'public.catalog_commands', 'status', 'SELECT')`, MonitorRole, MonitorRole).
 		Scan(&granted).Error; err != nil {
-		return fmt.Errorf("check %s grant: %w", MonitorRole, err)
+		return false, fmt.Errorf("check %s grant: %w", MonitorRole, err)
 	}
 	if !granted {
 		log.Warn("crawl migrate: the monitor role still cannot read the queue status columns; the dead-item alerts cannot read them")
-		return nil
+		return false, nil
 	}
 	log.Info("crawl migrate: monitor role status grants applied")
-	return nil
+	return true, nil
 }

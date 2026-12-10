@@ -7,5 +7,7 @@ import (
 )
 
 // ApplyMonitorGrantsDB is applyMonitorGrants on one session, so a test can
-// run it as a role that may not grant.
-func ApplyMonitorGrantsDB(ctx context.Context, db *gorm.DB) error { return applyMonitorGrants(ctx, db) }
+// run it as a role that may not grant; it reports whether the grant holds.
+func ApplyMonitorGrantsDB(ctx context.Context, db *gorm.DB) (bool, error) {
+	return applyMonitorGrants(ctx, db)
+}
