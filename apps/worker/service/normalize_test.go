@@ -90,6 +90,15 @@ func TestNormalize_IngestQuality(t *testing.T) {
 		require.Equal(t, "remote", n.Attributes["remote_type"])
 	})
 
+	t.Run("remote place in location text is not remote work", func(t *testing.T) {
+		in := base()
+		in.Title = "Field Officer"
+		in.Attributes["location_text"] = "Remote areas, Turkana"
+		n := Normalize(in)
+		require.False(t, n.Remote)
+		require.Equal(t, "", n.Attributes["remote_type"])
+	})
+
 	t.Run("remote by location text", func(t *testing.T) {
 		in := base()
 		in.Title = "Content Writer"

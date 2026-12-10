@@ -554,6 +554,7 @@ func (s *Store) CompleteIngest(ctx context.Context, item Item, c Canonical) (Com
 	key := dedupeKey(c)
 	var canonicalID string
 	var embedCurrent, hiddenAfter bool
+	var postedAfter *time.Time
 	productWrite := func(tx *gorm.DB) error {
 		id, idErr := resolveIdentity(tx, c, key)
 		if idErr != nil {
@@ -568,6 +569,9 @@ func (s *Store) CompleteIngest(ctx context.Context, item Item, c Canonical) (Com
 		if err != nil {
 			return err
 		}
+		// The key and the embed job see the date the row will hold.
+		c.PostedAt = mergedPostedAt(c, ePrior.PostedAt)
+		postedAfter = c.PostedAt
 		embedCurrent = ePrior.current(FreshnessKey(c))
 		plan, override := planPeel(s.unpeeledMode(), prior, c.Description, c.HowToApply, contentHash)
 		if prior.Exists {
@@ -683,9 +687,9 @@ func (s *Store) CompleteIngest(ctx context.Context, item Item, c Canonical) (Com
 			return CompleteResult{}, err
 		}
 		if err := s.db(ctx, false).WithContext(ctx).Transaction(ackCrawl); err != nil {
-			return CompleteResult{CanonicalID: canonicalID, EmbeddingCurrent: embedCurrent, Hidden: hiddenAfter, Committed: true}, fmt.Errorf("product committed; crawl ack failed (safe to retry): %w", err)
+			return CompleteResult{CanonicalID: canonicalID, EmbeddingCurrent: embedCurrent, Hidden: hiddenAfter, Committed: true, PostedAt: postedAfter}, fmt.Errorf("product committed; crawl ack failed (safe to retry): %w", err)
 		}
-		return CompleteResult{CanonicalID: canonicalID, EmbeddingCurrent: embedCurrent, Hidden: hiddenAfter, Committed: true}, nil
+		return CompleteResult{CanonicalID: canonicalID, EmbeddingCurrent: embedCurrent, Hidden: hiddenAfter, Committed: true, PostedAt: postedAfter}, nil
 	}
 
 	err = s.db(ctx, false).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -697,7 +701,7 @@ func (s *Store) CompleteIngest(ctx context.Context, item Item, c Canonical) (Com
 	if err != nil {
 		return CompleteResult{CanonicalID: canonicalID}, err
 	}
-	return CompleteResult{CanonicalID: canonicalID, EmbeddingCurrent: embedCurrent, Hidden: hiddenAfter, Committed: true}, nil
+	return CompleteResult{CanonicalID: canonicalID, EmbeddingCurrent: embedCurrent, Hidden: hiddenAfter, Committed: true, PostedAt: postedAfter}, nil
 }
 
 // ReconcileSource marks listings not observed in a completed full crawl as

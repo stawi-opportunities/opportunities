@@ -35,6 +35,16 @@ func TestRemoteImplausible(t *testing.T) {
 		{"labourer", "job", "General Labourer", nil, true},
 		{"plumber", "job", "Plumber", nil, true},
 		{"swahili maid", "job", "Dada wa kazi", nil, true},
+		{"security agent", "job", "Security Agent", nil, true},
+		{"french guard", "job", "Agent de sécurité", nil, true},
+		{"french cleaner", "job", "Agent d'entretien", nil, true},
+		{"french cleaning agent", "job", "Agent de nettoyage", nil, true},
+		{"chef de cuisine", "job", "Chef de cuisine", nil, true},
+		{"chef de partie", "job", "Chef de Partie", nil, true},
+		{"chef de rang", "job", "Chef de rang", nil, true},
+		{"chef de chantier", "job", "Chef de chantier", nil, true},
+		{"cctv operator", "job", "CCTV Operator", nil, true},
+		{"hotel reservations agent", "job", "Hotel Reservations Agent", nil, false},
 		// The source's own occupation field names the job when the title
 		// does not ("support worker" filed under Housekeeper).
 		{"occupation field", "job", "support worker", map[string]any{"occupation": "Housekeeper"}, true},
