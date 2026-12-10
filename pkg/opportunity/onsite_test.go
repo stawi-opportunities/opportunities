@@ -45,6 +45,11 @@ func TestRemoteImplausible(t *testing.T) {
 		{"chef de chantier", "job", "Chef de chantier", nil, true},
 		{"cctv operator", "job", "CCTV Operator", nil, true},
 		{"hotel reservations agent", "job", "Hotel Reservations Agent", nil, false},
+		{"store detective", "job", "Store Detective", nil, true},
+		{"special agent", "job", "Special Agent", nil, true},
+		{"home-based caregiver", "job", "Home-based Caregiver", nil, true},
+		{"remote-areas driver", "job", "Driver - Remote-Areas", nil, true},
+		{"remote-capable title beats occupation", "job", "Software Engineer", map[string]any{"occupation": "Driver"}, false},
 		// The source's own occupation field names the job when the title
 		// does not ("support worker" filed under Housekeeper).
 		{"occupation field", "job", "support worker", map[string]any{"occupation": "Housekeeper"}, true},

@@ -382,7 +382,10 @@ func ExternalToVariant(ext domain.ExternalOpportunity, sourceID string, country,
 		remoteType = ""
 	}
 	employmentType := domain.NormalizeEmploymentType(ext.AttrString("employment_type"))
-	postedAt, _ := ClampPostedAt(ext.PostedAt, scrapedAt)
+	// A future posting date is passed through as the source sent it: the
+	// catalog merge clamps it (ClampPostedAt) and must see that it did, so
+	// the stored date stays put (jobqueue Canonical.PostedAtClamped).
+	postedAt := ext.PostedAt
 
 	// 5. Compute SHA-256 content hash.
 	hash := contentHash(externalID, title, company, location, description)

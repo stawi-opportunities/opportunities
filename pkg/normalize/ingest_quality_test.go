@@ -62,12 +62,13 @@ func TestExternalToVariant_IngestQuality(t *testing.T) {
 		}
 	}
 
-	t.Run("future posted date becomes the read time", func(t *testing.T) {
+	t.Run("future posted date reaches the merge unclamped", func(t *testing.T) {
 		ext := base()
-		ext.PostedAt = ptrTime(time.Date(2027, 11, 30, 0, 0, 0, 0, time.UTC))
+		future := time.Date(2027, 11, 30, 0, 0, 0, 0, time.UTC)
+		ext.PostedAt = ptrTime(future)
 		v := ExternalToVariant(ext, "src", "KE", "api", "en", scraped)
 		require.NotNil(t, v.PostedAt)
-		require.True(t, scraped.Equal(*v.PostedAt))
+		require.True(t, future.Equal(*v.PostedAt), "the worker clamps and records that it did")
 	})
 
 	t.Run("employment type spelling is the stored key", func(t *testing.T) {

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"time"
 
@@ -572,6 +573,15 @@ func (s *Store) CompleteIngest(ctx context.Context, item Item, c Canonical) (Com
 		// The key and the embed job see the date the row will hold.
 		c.PostedAt = mergedPostedAt(c, ePrior.PostedAt)
 		postedAfter = c.PostedAt
+		if c.PostedAtClamped && c.PostedAt != nil && c.Attributes != nil {
+			// The attribute agrees with the column, not with today's read time.
+			out := maps.Clone(c.Attributes)
+			out["posted_at"] = c.PostedAt.UTC().Format(time.RFC3339)
+			c.Attributes = out
+			if attrs, err = json.Marshal(out); err != nil {
+				return fmt.Errorf("marshal attributes: %w", err)
+			}
+		}
 		embedCurrent = ePrior.current(FreshnessKey(c))
 		plan, override := planPeel(s.unpeeledMode(), prior, c.Description, c.HowToApply, contentHash)
 		if prior.Exists {

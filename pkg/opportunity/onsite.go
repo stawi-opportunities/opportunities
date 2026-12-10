@@ -24,16 +24,20 @@ var frenchOnSite = regexp.MustCompile(`(?i)\bagents?\s+(de\s+|d['’]\s*)(s[ée]
 
 // remoteCapableRole marks a title in an on-site category whose role can be
 // done remotely: a software or device driver engineer, a travel consultant
-// or reservations agent, an intelligence analyst, a dispatcher, an agronomist, a French
-// "chef de projet". A security agent, a CCTV operator or a "chef de
-// cuisine" is on-site work and is not listed.
-var remoteCapableRole = regexp.MustCompile(`(?i)\b(software|developer|engineer|engineering|programmer|firmware|kernel|device|analyst|consultant|(travel|reservations?|booking|ticketing|special) agents?|intelligence|dispatchers?|detective|agronomist|extension officer|agricultural officer|chef de projets?)\b`)
+// or reservations agent, an intelligence analyst, a dispatcher, an
+// agronomist, a French "chef de projet". A security agent, a detective, a
+// CCTV operator or a "chef de cuisine" is on-site work and is not listed.
+var remoteCapableRole = regexp.MustCompile(`(?i)\b(software|developer|engineer|engineering|programmer|firmware|kernel|device|analyst|consultant|(travel|reservations?|booking|ticketing) agents?|intelligence|dispatchers?|agronomist|extension officer|agricultural officer|chef de projets?)\b`)
 
 // remotePlace is a remote place, not remote work ("Driver - Remote Areas").
-var remotePlace = regexp.MustCompile(`(?i)\bremote\s+(areas?|locations?|sites?|camps?|regions?|villages?|places?|parts?|counties|county|districts?)\b`)
+var remotePlace = regexp.MustCompile(`(?i)\bremote[\s-]+(areas?|locations?|sites?|camps?|regions?|villages?|places?|parts?|counties|county|districts?)\b`)
 
 // remoteWork is a title saying the job itself is remote.
 var remoteWork = regexp.MustCompile(`(?i)\b(remote|remotely|work(ing)?[\s-]*from[\s-]*home|wfh|home[\s-]*based|telecommut\w*)\b`)
+
+// homeBased is "home-based", which in an on-site occupation is work at the
+// client's home ("home-based caregiver"), not remote work.
+var homeBased = regexp.MustCompile(`(?i)\bhome[\s-]*based\b`)
 
 // ExplicitRemote reports whether text says outright that the work is remote
 // or from home. A remote place ("remote areas") does not count.
@@ -47,6 +51,11 @@ func ExplicitRemote(text string) bool {
 // cleaner, caregiver, labourer, a trade (the on-site categories of the job
 // taxonomy).
 func OnSiteOccupation(title string, attrs map[string]any) bool {
+	// A remote-capable title decides: "Software Engineer" filed under a
+	// source's "Driver" occupation is still a software engineer.
+	if remoteCapableRole.MatchString(title) {
+		return false
+	}
 	texts := []string{title}
 	if occ, ok := attrs["occupation"].(string); ok {
 		texts = append(texts, occ)
@@ -68,7 +77,7 @@ func OnSiteOccupation(title string, attrs map[string]any) bool {
 // workStyle "Remote" for live-in housemaids in Riyadh), and location text
 // such as "Anywhere in the Gulf" is not remote work either.
 func RemoteImplausible(kind, title string, attrs map[string]any) bool {
-	if kind != "job" || ExplicitRemote(title) {
+	if kind != "job" || ExplicitRemote(homeBased.ReplaceAllString(title, " ")) {
 		return false
 	}
 	return OnSiteOccupation(title, attrs)
