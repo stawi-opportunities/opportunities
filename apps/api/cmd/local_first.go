@@ -3,6 +3,8 @@ package main
 import (
 	"encoding/base64"
 	"encoding/json"
+	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -138,4 +140,18 @@ func (o localFirst) keys() []sortKey {
 		typ:  "int",
 	}
 	return append([]sortKey{tier}, browseKeys("recent")...)
+}
+
+// offsetPaged reports whether a request pages by number (offset=N, or a
+// decimal cursor from clients of the old API; see pageParams), even N = 0.
+// Such requests keep plain recency: an offset carries neither the visitor
+// bucket nor the window, which moves at UTC midnight, so local-first offset
+// pages could skip or repeat rows.
+func offsetPaged(qs url.Values) bool {
+	for _, key := range []string{"offset", "cursor"} {
+		if n, err := strconv.Atoi(strings.TrimSpace(qs.Get(key))); err == nil && n >= 0 {
+			return true
+		}
+	}
+	return false
 }

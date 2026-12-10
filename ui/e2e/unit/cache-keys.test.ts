@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { isListVariant, islandSearch, nearCacheKey, stylesheetPreload, visitorNear } from '../../../functions/_lib/build';
+import {
+  forVisitor,
+  isListVariant,
+  islandSearch,
+  nearCacheKey,
+  stylesheetPreload,
+  visitorNear,
+} from '../../../functions/_lib/build';
 import { categorySlugFromPath } from '../../app/src/components/listing/listingState';
 
 describe('list page cache key params', () => {
@@ -104,5 +111,26 @@ describe('visitor country in the list cache key', () => {
     expect(nearCacheKey({ kind: 'job', sort: 'recent', limit: '25' })).toBe('');
     expect(nearCacheKey({ kind: 'job', category: 'data', sort: 'recent', limit: '25' })).toBe('');
     expect(nearCacheKey(undefined)).toBe('');
+  });
+});
+
+describe('visitor-ordered pages are never shared by a URL-keyed cache', () => {
+  const page = () =>
+    new Response('<html></html>', {
+      headers: { 'Cache-Control': 'public, max-age=60, s-maxage=120, stale-while-revalidate=600', 'X-Test': '1' },
+    });
+
+  it('serves a page ordered by the visitor country as private', async () => {
+    const out = forVisitor(page(), '&__near=KE');
+    expect(out.headers.get('Cache-Control')).toBe('private, max-age=60, stale-while-revalidate=600');
+    expect(out.headers.get('Cache-Control')).not.toContain('s-maxage');
+    expect(out.headers.get('X-Test')).toBe('1');
+    expect(await out.text()).toBe('<html></html>');
+  });
+
+  it('leaves every other page public', () => {
+    const res = page();
+    expect(forVisitor(res, '')).toBe(res);
+    expect(forVisitor(page(), '').headers.get('Cache-Control')).toContain('s-maxage=120');
   });
 });

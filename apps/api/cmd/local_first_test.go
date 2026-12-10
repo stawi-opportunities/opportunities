@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -153,4 +154,29 @@ func TestDecodeCursor_LocalFirstCursorDoesNotResumeAFilteredOrder(t *testing.T) 
 	plain := browseKeys("recent")
 	_, err := decodeCursor(cur, orderSignature(plain, "", ""), plain)
 	require.True(t, errors.Is(err, errBadCursor))
+}
+
+func TestOffsetPaged_NumericPagingIsExplicit(t *testing.T) {
+	cases := []struct {
+		query string
+		want  bool
+	}{
+		{"", false},
+		{"kind=job&near=KE", false},
+		{"cursor=eyJzIjoieCJ9", false},
+		{"offset=0", true},
+		{"offset=20", true},
+		{"cursor=0", true},
+		{"cursor=40", true},
+		{"offset=", false},
+		{"offset=abc", false},
+		{"cursor=-1", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.query, func(t *testing.T) {
+			qs, err := url.ParseQuery(tc.query)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, offsetPaged(qs))
+		})
+	}
 }

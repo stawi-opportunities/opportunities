@@ -77,3 +77,20 @@ export function visitorNear(request: Request): string {
 export function nearCacheKey(params: Record<string, string> | undefined): string {
   return params?.near ? `&__near=${encodeURIComponent(params.near)}` : '';
 }
+
+/**
+ * The response for a page served from or into the edge cache. A page
+ * ordered by the visitor's country (nearKey set) goes out private: only
+ * caches.default, keyed by the bucket, may share it. A URL-keyed shared
+ * cache (a zone cache rule, which ignores Vary) would otherwise serve one
+ * country's order to everyone, as apps/api/cmd/cache_headers.go notes for
+ * the API. Every other page keeps its public headers.
+ */
+export function forVisitor(res: Response, nearKey: string): Response {
+  if (!nearKey) return res;
+  const out = new Response(res.body, res);
+  out.headers.set('Cache-Control', VISITOR_CACHE);
+  return out;
+}
+
+const VISITOR_CACHE = 'private, max-age=60, stale-while-revalidate=600';

@@ -138,6 +138,26 @@ func TestSearch_DefaultListingIsLocalFirst(t *testing.T) {
 		require.Equal(t, []string{"ke-1", "ke-2", "ng-1", "ug-1", "us-1", "de-1", "ve-1", "us-old", "ke-old"}, all)
 	})
 
+	t.Run("offset paging keeps plain recency on every page", func(t *testing.T) {
+		// An offset cannot carry the order it was cut from, and the window
+		// moves at UTC midnight, so offset pages would skip or repeat rows.
+		for _, target := range []string{
+			"/api/search?kind=job&near=KE&offset=0&limit=50",
+			"/api/search?kind=job&near=KE&cursor=0&limit=50",
+		} {
+			got, _ := listingPage(t, jm, target)
+			require.Equal(t, recencyOrder, got, target)
+		}
+		var all []string
+		for off := 0; off < len(recencyOrder); off += 3 {
+			got, _ := listingPage(t, jm, "/api/search?kind=job&near=KE&limit=3&offset="+strconv.Itoa(off))
+			all = append(all, got...)
+		}
+		require.Equal(t, recencyOrder, all)
+		got, _ := listingPage(t, jm, "/api/search?kind=job&near=KE&limit=3&cursor=3")
+		require.Equal(t, recencyOrder[3:6], got)
+	})
+
 	t.Run("a local-first cursor does not resume a filtered listing", func(t *testing.T) {
 		_, wire := listingPage(t, jm, "/api/search?kind=job&limit=3&near=KE")
 		require.NotEmpty(t, wire.CursorNext)

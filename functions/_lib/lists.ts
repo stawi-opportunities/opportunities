@@ -13,6 +13,7 @@ import { apiGet, cacheNamespace, isPreviewHost, siteUrl, type Env } from './env'
 import { decodeEntities, escapeHtml, jsonForScript } from './job-page';
 import {
   buildId,
+  forVisitor,
   isEmptyList,
   isListVariant,
   islandSearch,
@@ -106,7 +107,7 @@ export async function serveIsland(
     { method: 'GET' }
   );
   const hit = await cache.match(key);
-  if (hit) return preview(hit, url, spec.indexParams);
+  if (hit) return preview(forVisitor(hit, nearKey), url, spec.indexParams);
 
   let rendered: Rendered;
   let heading: { title: string; crumb: string } | null = null;
@@ -184,8 +185,10 @@ export async function serveIsland(
   const notFound = empty && shared;
   if (empty) headers.set('X-Robots-Tag', notFound ? 'noindex' : 'noindex, follow');
   const out = new Response(page.body, { status: notFound ? 404 : 200, headers });
+  // The cached copy stays public (caches.default stores nothing private);
+  // the visitor gets a private one when the order is theirs.
   if (request.method === 'GET') ctx.waitUntil(cache.put(key, out.clone()));
-  return preview(out, url, spec.indexParams);
+  return preview(forVisitor(out, nearKey), url, spec.indexParams);
 }
 
 /** Robots for the response: previews never indexed; list variants noindex, follow. */

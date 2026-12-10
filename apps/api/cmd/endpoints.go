@@ -58,8 +58,9 @@ func searchHandler(jm JobsBackend, reg *opportunity.Registry, ct *counters.Count
 		}
 		// The unfiltered listing puts the visitor's country, then Africa,
 		// first (local_first.go). near is a URL parameter, not CF-IPCountry,
-		// so the shared cache stays keyed by the URL.
-		if isDefaultBrowse(q, filter, sort) {
+		// so the shared cache stays keyed by the URL. Offset paging keeps
+		// plain recency: an offset cannot carry the order it was cut from.
+		if isDefaultBrowse(q, filter, sort) && !offsetPaged(qs) {
 			lf := newLocalFirst(qs.Get("near"), time.Now())
 			r.LocalFirst = &lf
 		}
