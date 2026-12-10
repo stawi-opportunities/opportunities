@@ -3,6 +3,8 @@ package redact
 import (
 	"regexp"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // ContactPlaceholder replaces every contact detail Contacts removes from a
@@ -109,7 +111,9 @@ func contactSpans(s string) [][2]int {
 		return spans
 	}
 	for _, m := range phoneCandidateRe.FindAllStringIndex(s, -1) {
-		if inIdentifier(s[:m[0]], s[m[0]:m[1]]) {
+		// The token before a candidate is read from a bounded window, so a
+		// long text with many digit runs is not rescanned from its start.
+		if inIdentifier(s[max(0, m[0]-tokenWindowBytes):m[0]], s[m[0]:m[1]]) {
 			// Inside a URL, path or identifier (/jobs/0123456789,
 			// REF0012345678): not written as a number to call.
 			continue
@@ -122,12 +126,25 @@ func contactSpans(s string) [][2]int {
 	return spans
 }
 
-// tokenStartRe finds where the token holding a candidate starts: after
-// white space, a quote or a tag bracket.
-var tokenStartRe = regexp.MustCompile(`[^\s"'<>()]*$`)
+// tokenWindowBytes bounds how far back inIdentifier reads a token; a longer
+// token is a URL, whose tail still holds "/" or "=".
+const tokenWindowBytes = 128
+
+// lastToken is the end of before from its last white space, quote, tag
+// bracket or parenthesis: the token a candidate is glued to.
+func lastToken(before string) string {
+	i := strings.LastIndexFunc(before, func(r rune) bool {
+		return unicode.IsSpace(r) || strings.ContainsRune(`"'<>()`, r)
+	})
+	if i < 0 {
+		return before
+	}
+	_, size := utf8.DecodeRuneInString(before[i:])
+	return before[i+size:]
+}
 
 // tokenKeywordRe: a phone word glued to the number (Tel0722..., Mob-0722...).
-var tokenKeywordRe = regexp.MustCompile(`(?i)(?:tel|phone|mob|mobile|cell|call|whats\s?app|sms|contact|simu|namba)[^\pL]*$`)
+var tokenKeywordRe = regexp.MustCompile(`(?i)(?:tel|phone|mob|mobile|cell|call|whats\s?app|wa|m-?pesa|sms|contact|simu|namba)[^\pL]*$`)
 
 // inIdentifier reports whether a candidate run sits inside a URL, path or
 // identifier rather than being written as a number: its token starts with
@@ -139,7 +156,7 @@ func inIdentifier(before, run string) bool {
 	if strings.HasPrefix(strings.TrimLeft(run, "("), "+") {
 		return false
 	}
-	tok := tokenStartRe.FindString(before)
+	tok := lastToken(before)
 	if tok == "" {
 		return false
 	}

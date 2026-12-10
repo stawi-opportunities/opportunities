@@ -67,6 +67,7 @@ func TestContacts_RemovesContactDetails(t *testing.T) {
 		{name: "slash separated international", in: "+254712345678/+254733123456", gone: []string{"712345678", "733123456"}},
 		{name: "dash prefix", in: "Mob-0722123456", gone: []string{"0722123456"}},
 		{name: "glued keyword", in: "Tel0722123456", gone: []string{"0722123456"}},
+		{name: "glued wa", in: "WA0722123456", gone: []string{"0722123456"}},
 		{name: "slash keyword international", in: "WhatsApp/+254712345678", gone: []string{"254712345678"}},
 		{name: "telegram link", in: "Message t.me/acmejobs", gone: []string{"t.me/acmejobs"}},
 	}
@@ -163,5 +164,12 @@ func TestTrimTrailingNumber(t *testing.T) {
 		if got := TrimTrailingNumber(in); got != want {
 			t.Errorf("TrimTrailingNumber(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func BenchmarkContacts_ManyDigitRuns(b *testing.B) {
+	s := strings.Repeat("Grade 1234567 pays 2345678 a year. ", 800)
+	for b.Loop() {
+		_ = Contacts(s)
 	}
 }
