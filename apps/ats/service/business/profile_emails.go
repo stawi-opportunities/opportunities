@@ -48,7 +48,8 @@ func (p ProfileEmails) VerifiedContacts(ctx context.Context, profileID string) (
 	if strings.TrimSpace(profileID) == "" {
 		return VerifiedContacts{}, fmt.Errorf("%w: no profile to read", models.ErrForbidden)
 	}
-	if subject, _ := claims.GetSubject(); claims.GetProfileID() != profileID && subject != profileID {
+	// GetProfileID is the token's profile id, else its subject.
+	if claims.GetProfileID() != profileID {
 		return VerifiedContacts{}, fmt.Errorf("%w: only the caller's own emails can be read", models.ErrForbidden)
 	}
 	resp, err := p.Client.GetById(atHomePartition(ctx), &profilev1.GetByIdRequest{Id: profileID})

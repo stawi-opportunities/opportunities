@@ -78,7 +78,10 @@ type FakeProfile struct {
 }
 
 func (f *FakeProfile) admit(ctx context.Context) (homed bool, err error) {
-	info, _ := connect.CallInfoForServerContext(ctx)
+	info, ok := connect.CallInfoForServerContext(ctx)
+	if !ok {
+		return false, connect.NewError(connect.CodeInternal, "no call info")
+	}
 	bearer := info.RequestHeader().Get("Authorization")
 	f.Auth = append(f.Auth, bearer)
 	if !slices.Contains(tokenAudiences(bearer), ProfileAudience) {
@@ -108,11 +111,16 @@ func (f *FakeProfile) GetById(ctx context.Context, req *profilev1.GetByIdRequest
 	return &profilev1.GetByIdResponse{Data: out}, nil
 }
 
-// Client is a service-profile client over f that attaches clientToken to
-// every call, as the service-account client (common/connection OAuth2
-// transport) does. It fails the test when the caller already put a token
-// on the request: the caller's own token must never be forwarded.
-func (f *FakeProfile) Client(t *testing.T, clientToken string) profilev1connect.ProfileServiceClient {
+// Tokens is a copy of every Authorization header received, in order.
+func (f *FakeProfile) Tokens() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.Auth...)
+}
+
+// Serve starts f as a service-profile server for the test and returns its
+// URL.
+func (f *FakeProfile) Serve(t *testing.T) string {
 	t.Helper()
 	server := connect.NewServer()
 	profilev1connect.RegisterProfileServiceHandler(server, f)
@@ -120,6 +128,16 @@ func (f *FakeProfile) Client(t *testing.T, clientToken string) profilev1connect.
 	connecthttp.Mount(mux, server)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
+	return srv.URL
+}
+
+// Client is a service-profile client over f that attaches clientToken to
+// every call, as the service-account client (common/connection OAuth2
+// transport) does. It fails the test when the caller already put a token
+// on the request: the caller's own token must never be forwarded.
+func (f *FakeProfile) Client(t *testing.T, clientToken string) profilev1connect.ProfileServiceClient {
+	t.Helper()
+	url := f.Serve(t)
 	bearer := func(next connect.ClientFunc) connect.ClientFunc {
 		return func(ctx context.Context, spec connect.Spec) (connect.ClientStream, error) {
 			if info, ok := connect.CallInfoForClientContext(ctx); ok {
@@ -134,5 +152,5 @@ func (f *FakeProfile) Client(t *testing.T, clientToken string) profilev1connect.
 	// The partition interceptor is the service client's: it sends the
 	// context tenancy as X-Tenant-Id/X-Partition-Id.
 	return profilev1connect.NewProfileServiceClient(connect.NewClient(
-		connecthttp.NewTransport(srv.Client(), srv.URL), bearer, interceptors.NewPartitionInfoInterceptor("opportunities-ats")))
+		connecthttp.NewTransport(http.DefaultClient, url), bearer, interceptors.NewPartitionInfoInterceptor("opportunities-ats")))
 }

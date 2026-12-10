@@ -570,17 +570,26 @@ func setupProfileEmails(ctx context.Context, cfg *atsconfig.Config) (business.Em
 		util.Log(ctx).Warn("ats: PROFILE_SERVICE_URI unset — invites cannot be accepted")
 		return nil, nil
 	}
-	// This service's own credentials (the profile audience and its
-	// profile_view grant): a caller's app token has no profile audience,
-	// so it is never forwarded (see business.ProfileEmails).
-	cli, err := connection.NewServiceClient(ctx, cfg, apis.ServiceTarget{
-		Endpoint:  cfg.ProfileServiceURI,
+	cli, err := newProfileClient(ctx, cfg, cfg.ProfileServiceURI)
+	if err != nil {
+		return nil, err
+	}
+	return business.ProfileEmails{Client: cli}, nil
+}
+
+// newProfileClient dials service-profile at uri with this service's own
+// credentials (authCfg's OAuth2 settings: the profile audience and its
+// service_profile grant). A caller's app token has no profile audience, so
+// it is never forwarded (see business.ProfileEmails).
+func newProfileClient(ctx context.Context, authCfg any, uri string) (profilev1connect.ProfileServiceClient, error) {
+	cli, err := connection.NewServiceClient(ctx, authCfg, apis.ServiceTarget{
+		Endpoint:  uri,
 		ServiceID: servicecatalog.ServiceProfile,
 	}, profilev1connect.NewProfileServiceClient, httpTimeout(profileTimeout))
 	if err != nil {
 		return nil, fmt.Errorf("ats: profile client: %w", err)
 	}
-	return business.ProfileEmails{Client: cli}, nil
+	return cli, nil
 }
 
 // profileTimeout bounds one service-profile call; the verified-contact read
