@@ -94,7 +94,7 @@ Every employer works in a **workspace**: its own tenancy partition in the Stawi 
 | Env | Purpose |
 |-----|---------|
 | `TENANCY_SERVICE_URI` | **Required with JWT.** service-tenancy for `CreatePartition`/`RemovePartition` (`service_tenancy` `partition_manage` on the container's descendants) |
-| `PROFILE_SERVICE_URI` | **Required with JWT.** service-profile, read with the **caller's own token** (no service-account grant, no tenancy headers: a person's profile lives where authentication created it, usually the platform root, and service-profile lifts tenancy only for its subject). The verified emails are the token's sign-in contact (`contact_id`, OTP- or provider-verified) plus contacts reported verified |
+| `PROFILE_SERVICE_URI` | **Required with JWT.** service-profile, called with the **ATS service account** (`service-ats`: profile audience, `service_profile` `profile_view` on its home partition, the platform root, from service-authentication `20261210_02`). A caller's app token has no profile audience and is never forwarded; the ATS reads only the caller's own profile, with no tenancy headers (profiles are homed in the platform root). The verified emails are the token's sign-in contact (`contact_id`, OTP- or provider-verified) plus contacts reported verified |
 | `HIRE_WORKSPACE_TENANT_ID` | Tenant of the workspace partitions (prod `d7gi6lkpf2t67dlsqre0`, dev `d7gi6lkpf2t67dlsqrh0`) |
 | `HIRE_WORKSPACE_CONTAINER_PARTITION_ID` | The Stawi CV Hire container (prod `dc6fbhjfukkp5dr673hg`, dev `dc6g9mbfukksmegu491g`) |
 | `HIRE_WORKSPACE_REGISTRY_PARTITION_ID` | The Stawi CV partition: workspace registry, profile lookups (prod `d7gi6lkpf2t67dlsqreg`, dev `d7gi6lkpf2t67dlsqrhg`) |
