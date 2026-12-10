@@ -86,11 +86,16 @@ func (e *Extractor) PeelHowToApply(ctx context.Context, title, kind, description
 	}
 	picked, err := parseHowToApplySelection(raw, sent)
 	if err != nil {
-		return desc, "", fmt.Errorf("extraction: peel how_to_apply parse: %w", err)
+		return desc, "", fmt.Errorf("extraction: peel how_to_apply parse: %w: %w", errUnparseableAnswer, err)
 	}
 	clean, how := splitSegments(segs, backstopPicks(segs, picked))
 	if clean == "" {
-		// Every segment was picked: refuse to blank the public description.
+		// Every segment was picked: the public part is what the
+		// deterministic peel keeps, and subscribers get the whole text.
+		// When it keeps nothing either, refuse to blank the description.
+		if public, _ := DeterministicPeel(desc); public != "" {
+			return public, desc, nil
+		}
 		return desc, "", errAllSegmentsPicked
 	}
 	return clean, how, nil
@@ -104,6 +109,34 @@ func oneLine(s string, maxRunes int) string {
 		s = string(r[:maxRunes])
 	}
 	return s
+}
+
+// errUnparseableAnswer: the model's answer was not the expected JSON list.
+var errUnparseableAnswer = errors.New("unparseable answer")
+
+// Peel failure reasons, stored on a row the backfill counts a failure for
+// (how_to_apply_peel_error), so given-up rows can be told apart.
+const (
+	FailureAllSegmentsPicked = "all_segments_picked"
+	FailureUnparseable       = "unparseable_answer"
+	FailureModelError        = "model_error"
+	FailureUnavailable       = "unavailable"
+)
+
+// PeelFailureReason classifies an error PeelHowToApply returned; "" for nil.
+func PeelFailureReason(err error) string {
+	switch {
+	case err == nil:
+		return ""
+	case errors.Is(err, errAllSegmentsPicked):
+		return FailureAllSegmentsPicked
+	case errors.Is(err, errUnparseableAnswer):
+		return FailureUnparseable
+	case IsUnavailable(err):
+		return FailureUnavailable
+	default:
+		return FailureModelError
+	}
 }
 
 // errAllSegmentsPicked: the model marked the whole document as application

@@ -18,6 +18,28 @@ func CountGivenUp(ctx context.Context, db *sql.DB) (int64, error) {
 	return n, nil
 }
 
+// CountGivenUpByReason counts given-up active rows by the reason their last
+// peel failed (how_to_apply_peel_error; "unknown" for rows given up before
+// reasons were kept).
+func CountGivenUpByReason(ctx context.Context, db *sql.DB) (map[string]int64, error) {
+	rows, err := db.QueryContext(ctx, `SELECT COALESCE(NULLIF(attributes->>'how_to_apply_peel_error',''), 'unknown'), count(*)
+		FROM opportunities WHERE `+activePredicate+` AND attributes->>'how_to_apply_peel' = 'failed' GROUP BY 1`)
+	if err != nil {
+		return nil, fmt.Errorf("howtoapply: count given-up rows by reason: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[string]int64{}
+	for rows.Next() {
+		var reason string
+		var n int64
+		if err := rows.Scan(&reason, &n); err != nil {
+			return nil, fmt.Errorf("howtoapply: scan given-up reasons: %w", err)
+		}
+		out[reason] = n
+	}
+	return out, rows.Err()
+}
+
 // MaxRetryGivenUp bounds one RetryGivenUp call.
 const MaxRetryGivenUp = 1000
 
@@ -30,7 +52,10 @@ func RetryGivenUp(ctx context.Context, db *sql.DB, limit int) (int64, error) {
 		limit = MaxRetryGivenUp
 	}
 	res, err := db.ExecContext(ctx, `UPDATE opportunities SET
-	attributes = COALESCE(attributes,'{}'::jsonb) - 'how_to_apply_peel' - 'how_to_apply_peel_attempts' - 'how_to_apply_peel_failed_at'
+	attributes = (COALESCE(attributes,'{}'::jsonb) - 'how_to_apply_peel' - 'how_to_apply_peel_attempts' - 'how_to_apply_peel_failed_at' - 'how_to_apply_peel_error'
+	              - 'how_to_apply_peel_unavailable_at' - 'how_to_apply_peel_unavailable_count')
+	  || (CASE WHEN description_raw IS NULL AND btrim(COALESCE(how_to_apply,'')) <> ''
+                  THEN jsonb_build_object('how_to_apply_peel', 'ok') ELSE '{}'::jsonb END)
 	WHERE canonical_id IN (
 		SELECT canonical_id FROM opportunities
 		 WHERE `+activePredicate+` AND attributes->>'how_to_apply_peel' = 'failed'

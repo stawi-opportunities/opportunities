@@ -48,6 +48,7 @@ func appProto(a *models.Application) *atsv1.Application {
 		Stage: a.Stage, Source: a.Source, SourceRef: a.SourceRef, Status: a.Status,
 		Summary: a.Summary, Score: a.Score, CoverNote: a.CoverNote, ConsentAt: fmtTimePtr(a.ConsentAt),
 		CreatedAt: fmtTime(a.CreatedAt), UpdatedAt: fmtTime(a.ModifiedAt),
+		ApplicantDeleted: a.ApplicantDeletedAt != nil,
 	}
 }
 
@@ -58,6 +59,7 @@ func appDTOProto(a models.ApplicationDTO) *atsv1.Application {
 		Summary: a.Summary, Score: a.Score, JobTitle: a.JobTitle,
 		EmployerName: a.EmployerName, CoverNote: a.CoverNote, ConsentAt: fmtTimePtr(a.ConsentAt),
 		CreatedAt: fmtTime(a.CreatedAt), UpdatedAt: fmtTime(a.UpdatedAt),
+		ApplicantDeleted: a.ApplicantDeleted,
 	}
 }
 

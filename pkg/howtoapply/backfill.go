@@ -437,7 +437,7 @@ RETURNING (attributes->>'how_to_apply_peel_unavailable_count')::int`, r.Canonica
 	if n < opts.MaxUnavailable {
 		return false, nil
 	}
-	if err := markFailed(ctx, db, r, opts.MaxAttempts); err != nil {
+	if err := markFailed(ctx, db, r, opts.MaxAttempts, extraction.FailureUnavailable); err != nil {
 		return false, fmt.Errorf("howtoapply: mark failed after %d unavailable: %w", n, err)
 	}
 	util.Log(ctx).WithField("canonical_id", r.CanonicalID).WithField("unavailable_in_a_row", n).
@@ -473,7 +473,7 @@ func processClaimed(ctx context.Context, db *sql.DB, peeler Peeler, r Row, opts 
 		}
 		return outNone, err
 	}
-	if merr := markFailed(ctx, db, r, opts.MaxAttempts); merr != nil {
+	if merr := markFailed(ctx, db, r, opts.MaxAttempts, failureReason(err)); merr != nil {
 		return outNone, fmt.Errorf("%w: %w", errMarkFailed, merr)
 	}
 	return outNone, err
@@ -552,7 +552,7 @@ UPDATE opportunities SET
   description_raw = NULL,
   attributes = (COALESCE(attributes,'{}'::jsonb) - 'how_to_apply_peel_lease' - 'how_to_apply_peel_lease_owner'
                 - 'how_to_apply_peel_unavailable_at' - 'how_to_apply_peel_unavailable_count'
-                - 'how_to_apply_peel_attempts' - 'how_to_apply_peel_failed_at')
+                - 'how_to_apply_peel_attempts' - 'how_to_apply_peel_failed_at' - 'how_to_apply_peel_error')
     || jsonb_build_object('how_to_apply_peel', 'none')
     || CASE WHEN `+trimSQL(`COALESCE(description_raw,'')`)+` <> '' THEN jsonb_build_object('description', description_raw) ELSE '{}'::jsonb END
  WHERE canonical_id = $1 AND COALESCE(description_raw,'') = $2`, r.CanonicalID, r.Raw)
@@ -590,7 +590,7 @@ func runBatch(ctx context.Context, db *sql.DB, peeler Peeler, opts BackfillOptio
 		if err != nil {
 			res.Failed++
 			if ctx.Err() == nil && !opts.DryRun {
-				if merr := markFailed(ctx, db, r, opts.MaxAttempts); merr != nil {
+				if merr := markFailed(ctx, db, r, opts.MaxAttempts, failureReason(err)); merr != nil {
 					return res, fmt.Errorf("howtoapply: mark failed: %w", merr)
 				}
 			}
@@ -627,11 +627,20 @@ func releaseLease(ctx context.Context, db *sql.DB, r Row) error {
 // row is left as it was and counted as a failure.
 var errEmptyDescription = errors.New("howtoapply: model returned an empty description")
 
+// failureReason classifies a failed peel for how_to_apply_peel_error.
+func failureReason(err error) string {
+	if errors.Is(err, errEmptyDescription) {
+		return "empty_description"
+	}
+	return extraction.PeelFailureReason(err)
+}
+
 // markFailed counts a failed peel and stamps the row so FetchBatch skips it
-// for failureCooldown. After maxAttempts failures the row is marked failed
+// for failureCooldown, recording why (how_to_apply_peel_error). After
+// maxAttempts failures the row is marked failed
 // and no longer retried; a held row then publishes the opening of its text
 // (jobqueue.GivenUpPublic) instead of keeping the placeholder for good.
-func markFailed(ctx context.Context, db *sql.DB, r Row, maxAttempts int) error {
+func markFailed(ctx context.Context, db *sql.DB, r Row, maxAttempts int, reason string) error {
 	_, err := db.ExecContext(ctx, `
 WITH next AS (
   SELECT canonical_id, COALESCE((attributes->>'how_to_apply_peel_attempts')::int, 0) + 1 >= $2 AS give_up
@@ -643,11 +652,12 @@ UPDATE opportunities o SET
                 - 'how_to_apply_peel_unavailable_at' - 'how_to_apply_peel_unavailable_count')
     || jsonb_build_object(
          'how_to_apply_peel_failed_at', `+isoNow+`,
+         'how_to_apply_peel_error', $5::text,
          'how_to_apply_peel_attempts', COALESCE((o.attributes->>'how_to_apply_peel_attempts')::int, 0) + 1)
     || CASE WHEN next.give_up THEN jsonb_build_object('how_to_apply_peel', 'failed') ELSE '{}'::jsonb END
     || CASE WHEN next.give_up AND o.description_raw IS NOT NULL THEN jsonb_build_object('description', $4::text) ELSE '{}'::jsonb END
   FROM next
- WHERE o.canonical_id = next.canonical_id`, r.CanonicalID, maxAttempts, r.Raw, jobqueue.GivenUpPublic(jobqueue.UnpeeledExcerpt, r.Raw))
+ WHERE o.canonical_id = next.canonical_id`, r.CanonicalID, maxAttempts, r.Raw, jobqueue.GivenUpPublic(jobqueue.UnpeeledExcerpt, r.Raw), reason)
 	return err
 }
 
@@ -663,7 +673,7 @@ UPDATE opportunities SET
   how_to_apply = NULL,
   description_raw = NULL,
   attributes = (COALESCE(attributes,'{}'::jsonb) - 'how_to_apply'
-                - 'how_to_apply_peel_attempts' - 'how_to_apply_peel_failed_at' - 'how_to_apply_peel_lease' - 'how_to_apply_peel_lease_owner'
+                - 'how_to_apply_peel_attempts' - 'how_to_apply_peel_failed_at' - 'how_to_apply_peel_error' - 'how_to_apply_peel_lease' - 'how_to_apply_peel_lease_owner'
                 - 'how_to_apply_peel_unavailable_at' - 'how_to_apply_peel_unavailable_count')
     || jsonb_build_object('description', to_jsonb($2::text),
                           'how_to_apply_peel', 'none',
@@ -680,7 +690,7 @@ UPDATE opportunities SET
   how_to_apply = NULLIF($3,''),
   description_raw = NULL,
   attributes = (COALESCE(attributes,'{}'::jsonb) - 'how_to_apply'
-                - 'how_to_apply_peel_attempts' - 'how_to_apply_peel_failed_at' - 'how_to_apply_peel_lease' - 'how_to_apply_peel_lease_owner'
+                - 'how_to_apply_peel_attempts' - 'how_to_apply_peel_failed_at' - 'how_to_apply_peel_error' - 'how_to_apply_peel_lease' - 'how_to_apply_peel_lease_owner'
                 - 'how_to_apply_peel_unavailable_at' - 'how_to_apply_peel_unavailable_count')
     || jsonb_build_object('description', to_jsonb($2::text),
                           'how_to_apply_peel', 'ok',

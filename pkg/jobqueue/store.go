@@ -34,6 +34,9 @@ type Store struct {
 	// reconcile is the source-reconciliation policy (WithReconcilePolicy);
 	// nil uses DefaultReconcilePolicy (enforce).
 	reconcile *ReconcilePolicy
+	// retention is the age retention policy (WithRetention); the zero
+	// policy expires nothing.
+	retention RetentionPolicy
 	// lineageNoSourceURL: the product database has no
 	// opportunity_sources.source_url yet (DetectLineageColumns).
 	lineageNoSourceURL bool
@@ -678,6 +681,17 @@ func (s *Store) CompleteIngest(ctx context.Context, item Item, c Canonical) (Com
 			Scan(&hiddenAfter).Error; err != nil {
 			return fmt.Errorf("refresh opportunity visibility: %w", err)
 		}
+		// The upsert made the listing active; the age retention rule decides
+		// whether it stays so. A sighting with a fresh posted date, or one
+		// within the re-confirmation window below the ceiling, keeps (or
+		// brings back) a listing; an old one expires again.
+		expired, err := expireIfStale(tx, s.retention, canonicalID, time.Now())
+		if err != nil {
+			return err
+		}
+		// An expired listing is not public: like a hidden one, it is neither
+		// embedded nor fanned out to candidates.
+		hiddenAfter = hiddenAfter || expired
 		return registerDedupeKey(tx, key, legacyDedupeKey(c, key), canonicalID, c.HardKey)
 	}
 

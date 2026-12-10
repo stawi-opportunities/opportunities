@@ -1,16 +1,27 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
-import { mockBackends } from '../support/mock';
+import { API, mockBackends } from '../support/mock';
 import { mockIdp } from '../support/idp';
 import { mockAdminApi } from '../support/admin';
 
 // Admin (internal): sign-in through the real auth runtime against a stub IdP
 // with the admin role, then the shell on phone and desktop.
 
-async function signInAdmin(page: Page, roles = ['admin']) {
+async function signInAdmin(page: Page, roles = ['admin'], refuse = false) {
   await mockBackends(page);
   await mockIdp(page, { roles });
   await mockAdminApi(page);
+  if (refuse) {
+    // The api's gate: an admin role, but not of the operator tenancy (or no
+    // crawl-operator permission). Registered last, so it wins.
+    await page.route(`${API}/opportunities/admin/**`, (r) =>
+      r.fulfill({
+        status: 403,
+        headers: { 'access-control-allow-origin': '*' },
+        json: { error: { code: 'forbidden', message: 'owner or admin of the operator tenancy required' } },
+      }),
+    );
+  }
   await page.goto('/admin/');
   await page.getByRole('button', { name: 'Sign in' }).click();
   // The site-wide /auth/callback/ (candidate app) completes the code
@@ -30,7 +41,19 @@ test('signed out: a sign-in screen, not "access denied"', async ({ page }) => {
 
 test('signed in without the admin role: told plainly, with a way back', async ({ page }) => {
   await signInAdmin(page, []);
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('This account is not an admin');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText("You don't have access to this admin area");
+  await expect(page.getByText('not an admin of the Stawi CV partition')).toBeVisible();
+  await expect(page.getByRole('link', { name: /^Back to / })).toHaveAttribute('href', '/');
+});
+
+test('admin role but the api refuses (403): the no-access page, not broken panels', async ({ page }) => {
+  await signInAdmin(page, ['admin'], true);
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText("You don't have access to this admin area");
+  await expect(page.getByText('not an operator of the Stawi CV admin')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
+  await expect(page.getByRole('link', { name: /^Back to / })).toHaveAttribute('href', '/');
+  // The console's shell (sidebar, pages) is gone.
+  await expect(page.locator('#sidebar')).toHaveCount(0);
 });
 
 test('phone: the sidebar is a drawer that opens, traps focus and closes', async ({ page, viewport }) => {
