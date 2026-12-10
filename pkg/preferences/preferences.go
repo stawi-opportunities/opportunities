@@ -1,6 +1,6 @@
 // Package preferences keeps a person's payment currency and message
 // language on their platform profile (service-profile properties), read
-// and written with the person's own token.
+// and written by this service on the person's behalf.
 //
 // Data minimisation: only the two keys below are ever written. Nothing is
 // stored in this product's database.
@@ -14,7 +14,6 @@ import (
 	"strings"
 
 	profilev1 "buf.build/gen/go/antinvestor/profile/protocolbuffers/go/profile/v1"
-	"connectrpc.com/connect/v2"
 	"github.com/pitabwire/frame/v3/security"
 	"github.com/pitabwire/util"
 	"google.golang.org/protobuf/types/known/structpb"
@@ -97,45 +96,48 @@ type ProfileClient interface {
 }
 
 // Store reads and writes the signed-in person's preferences on their own
-// profile. Client calls service-profile without this service's
-// credentials: each call carries the caller's bearer token, and
-// service-profile lifts tenancy for a subject reading or updating itself.
+// profile. Client is this service's own service-profile client (its
+// service-account credentials, profile audience, profile_view and
+// profile_update grants). A seeker's token cannot be forwarded: it carries
+// only openid/profile/offline_access, not the profile API audience, and
+// service-profile refuses it. The store itself enforces that a caller only
+// ever reads or writes their own profile.
 type Store struct {
 	Client ProfileClient
 }
 
-// selfCall is ctx carrying the caller's bearer token for profileID, or an
-// error when the caller is not profileID or has no token.
-func (s *Store) selfCall(ctx context.Context, profileID string) (context.Context, error) {
+// NewStore is a Store over client, nil when there is no client.
+func NewStore(client ProfileClient) *Store {
+	if client == nil {
+		return nil
+	}
+	return &Store{Client: client}
+}
+
+// checkSelf refuses a call unless the signed-in caller is profileID.
+func (s *Store) checkSelf(ctx context.Context, profileID string) error {
 	if s == nil || s.Client == nil {
-		return nil, fmt.Errorf("%w: no profile client", ErrUnavailable)
+		return fmt.Errorf("%w: no profile client", ErrUnavailable)
 	}
 	claims := security.ClaimsFromContext(ctx)
 	if claims == nil {
-		return nil, fmt.Errorf("%w: no claims", ErrForbidden)
+		return fmt.Errorf("%w: no claims", ErrForbidden)
 	}
 	if strings.TrimSpace(profileID) == "" {
-		return nil, ErrForbidden
+		return ErrForbidden
 	}
 	if subject, _ := claims.GetSubject(); claims.GetProfileID() != profileID && subject != profileID {
-		return nil, ErrForbidden
+		return ErrForbidden
 	}
-	token := security.JwtFromContext(ctx)
-	if token == "" {
-		return nil, fmt.Errorf("%w: no caller token", ErrUnavailable)
-	}
-	callCtx, info := connect.NewClientContext(ctx)
-	info.RequestHeader().Set("Authorization", "Bearer "+token)
-	return callCtx, nil
+	return nil
 }
 
 // Get reads profileID's preferences (the caller's own).
 func (s *Store) Get(ctx context.Context, profileID string) (Prefs, error) {
-	callCtx, err := s.selfCall(ctx, profileID)
-	if err != nil {
+	if err := s.checkSelf(ctx, profileID); err != nil {
 		return Prefs{}, err
 	}
-	resp, err := s.Client.GetById(callCtx, &profilev1.GetByIdRequest{Id: profileID})
+	resp, err := s.Client.GetById(ctx, &profilev1.GetByIdRequest{Id: profileID})
 	if err != nil {
 		return Prefs{}, fmt.Errorf("%w: get profile: %w", ErrUnavailable, err)
 	}
@@ -145,8 +147,7 @@ func (s *Store) Get(ctx context.Context, profileID string) (Prefs, error) {
 // Set writes both preferences ("" clears one) on profileID's own profile
 // and returns what the profile then holds.
 func (s *Store) Set(ctx context.Context, profileID string, p Prefs) (Prefs, error) {
-	callCtx, err := s.selfCall(ctx, profileID)
-	if err != nil {
+	if err := s.checkSelf(ctx, profileID); err != nil {
 		return Prefs{}, err
 	}
 	props, err := structpb.NewStruct(map[string]any{
@@ -156,7 +157,7 @@ func (s *Store) Set(ctx context.Context, profileID string, p Prefs) (Prefs, erro
 	if err != nil {
 		return Prefs{}, fmt.Errorf("preferences: properties: %w", err)
 	}
-	resp, err := s.Client.Update(callCtx, &profilev1.UpdateRequest{Id: profileID, Properties: props})
+	resp, err := s.Client.Update(ctx, &profilev1.UpdateRequest{Id: profileID, Properties: props})
 	if err != nil {
 		return Prefs{}, fmt.Errorf("%w: update profile: %w", ErrUnavailable, err)
 	}

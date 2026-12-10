@@ -28,6 +28,7 @@ import (
 	"gorm.io/gorm"
 
 	httpv1 "github.com/stawi-opportunities/opportunities/apps/matching/service/http/v1"
+	"github.com/stawi-opportunities/opportunities/pkg/candidatestore"
 	"github.com/stawi-opportunities/opportunities/pkg/freetier"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
 	"github.com/stawi-opportunities/opportunities/pkg/postintake"
@@ -390,6 +391,24 @@ func TestAssistant_AlertsToggle(t *testing.T) {
 	require.Contains(t, texts(e.send(t, contact, profile, "Taarifa za kazi", "menu.alerts")), "ZIMEWASHWA")
 	require.Contains(t, texts(e.send(t, contact, profile, "Zima", "alerts.off")), "zimezimwa")
 	require.False(t, matchAlerts())
+}
+
+// A subscriber who never chose has match alerts on (the site's default);
+// turning them off here is their choice, so they stay off.
+func TestAssistant_SubscriberAlertsDefaultOnAndOffIsAChoice(t *testing.T) {
+	e := newEnv(t)
+	profile := "profile-" + xid.New().String()
+	seedCandidate(t, e.db, profile, "active", "paid")
+	contact := "contact-" + xid.New().String()
+	e.send(t, contact, profile, "habari", "")
+	require.Contains(t, texts(e.send(t, contact, profile, "Taarifa za kazi", "menu.alerts")), "ZIMEWASHWA")
+	require.Contains(t, texts(e.send(t, contact, profile, "Zima", "alerts.off")), "zimezimwa")
+
+	on, err := candidatestore.WantsMatchAlerts(context.Background(), e.db, profile)
+	require.NoError(t, err)
+	require.False(t, on, "an explicit off holds for a subscriber")
+	e.send(t, contact, profile, "menyu", "")
+	require.Contains(t, texts(e.send(t, contact, profile, "Taarifa za kazi", "menu.alerts")), "ZIMEZIMWA")
 }
 
 // A legacy seeker row keyed by its id (profile_id empty) is the same row the

@@ -97,6 +97,9 @@ type ServiceOptions struct {
 	Mode   tenancy.SecurityMode
 	// Calendar replaces the in-process fake (a real service_calendar).
 	Calendar business.InterviewCalendar
+	// NoPayments leaves the posting checkout unwired (CHECKOUT_SERVICE_URI
+	// unset): only the free post can be had.
+	NoPayments bool
 }
 
 // RandomDatabase is another empty database on the suite's Postgres.
@@ -179,8 +182,12 @@ func (s *ATSBaseTestSuite) CreateServiceWith(t *testing.T, opts ServiceOptions) 
 	sqlDB, err := dbPool.DB(ctx, false).DB()
 	require.NoError(t, err)
 	ledger := billing.NewStore(sqlDB)
+	var postCheckout billing.Gateway = checkout
+	if opts.NoPayments {
+		postCheckout = nil
+	}
 	biz := business.NewService(business.Deps{
-		PostCheckout: checkout,
+		PostCheckout: postCheckout,
 		PostLedger:   ledger,
 		Workspaces:   repository.NewWorkspaceRepository(dbPool, TestRegistry),
 		Posts:        repository.NewPostRepository(dbPool, PostRegistry),

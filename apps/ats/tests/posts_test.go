@@ -52,7 +52,13 @@ var phoneSeq struct {
 }
 
 func (s *PostSuite) start(t *testing.T) (context.Context, *Deps, hireServer) {
-	ctx, deps := s.CreateServiceInMode(t, nil, tenancy.ModeHybrid)
+	return s.startWith(t, ServiceOptions{})
+}
+
+// startWith is start with opts (the tenancy mode is always hybrid).
+func (s *PostSuite) startWith(t *testing.T, opts ServiceOptions) (context.Context, *Deps, hireServer) {
+	opts.Mode = tenancy.ModeHybrid
+	ctx, deps := s.CreateServiceWith(t, opts)
 	mux, err := handlers.NewConnectMux(ctx, deps.Svc, handlers.ConnectOptions{AllowDevHeaders: true, Idempotency: deps.Idempotency})
 	require.NoError(t, err)
 	srv := httptest.NewServer(mux)
@@ -306,6 +312,54 @@ func (s *PostSuite) TestPost_OnlyStawiCVAccounts() {
 	require.False(t, cfg.Enabled)
 	_, _, err = deps.Svc.CreatePost(other, business.PostInput{Occupation: "Cook"}, 0, "")
 	require.ErrorIs(t, err, models.ErrPrecondition)
+}
+
+// GetPostingConfig says whether paid posting can be bought, from the same
+// switch that gates the paid RPCs: off while the checkout is not wired, and
+// off whenever posting itself is off for the caller.
+func (s *PostSuite) TestGetPostingConfig_PaidAvailable() {
+	cases := []struct {
+		name        string
+		noPayments  bool
+		otherTenant bool
+		wantEnabled bool
+		wantPaid    bool
+	}{
+		{name: "payments wired", wantEnabled: true, wantPaid: true},
+		{name: "payments not wired", noPayments: true, wantEnabled: true, wantPaid: false},
+		{name: "posting off for the account", otherTenant: true, wantEnabled: false, wantPaid: false},
+		{name: "posting off and payments not wired", noPayments: true, otherTenant: true},
+	}
+	for _, tc := range cases {
+		s.Run(tc.name, func() {
+			t := s.T()
+			ctx, deps, srv := s.startWith(t, ServiceOptions{NoPayments: tc.noPayments})
+			poster := "poster-" + util.IDString()
+			deps.Emails.VerifyPhone(poster, newPhone())
+
+			if tc.otherTenant {
+				other := ClaimsContext(ctx, "another-tenant", "another-partition", poster)
+				cfg, err := deps.Svc.GetPostingConfig(other)
+				require.NoError(t, err)
+				require.Equal(t, tc.wantEnabled, cfg.Enabled)
+				require.Equal(t, tc.wantPaid, cfg.PaidAvailable)
+				return
+			}
+
+			cfg, err := srv.as(poster, "").GetPostingConfig(ctx, &atsv1.GetPostingConfigRequest{})
+			require.NoError(t, err)
+			require.Equal(t, tc.wantEnabled, cfg.GetEnabled())
+			require.Equal(t, tc.wantPaid, cfg.GetPaidAvailable())
+
+			// The flag matches what a paid choice answers.
+			_, err = srv.as(poster, "").BuyPostPack(ctx, &atsv1.BuyPostPackRequest{ProductId: "post_7d_x5"})
+			if tc.wantPaid {
+				require.NoError(t, err)
+			} else {
+				require.Equal(t, connect.CodeUnavailable, code(err))
+			}
+		})
+	}
 }
 
 // Parallel creates cannot pass the per-poster daily limit together.

@@ -1,7 +1,9 @@
 /**
  * Under a detail page: "Similar jobs" and "More from {company}", in the same
- * row style as every list. One request after the page has rendered (never
- * on the LCP path); each section shows only when it has rows.
+ * row style as every list. Similar work comes first; the employer's other
+ * listings (often other work: a school's cook and its teachers) follow. One
+ * request after the page has rendered (never on the LCP path); each section
+ * shows only when it has rows.
  */
 import { useQuery } from '@tanstack/react-query';
 import { fetchRelated } from '@/api/related';
@@ -46,19 +48,19 @@ export function RelatedOpportunities({
   if (!similar.length && !sameCompany.length) return null;
   return (
     <div className="mt-16 flex flex-col gap-12 border-t border-muted pt-10">
-      {sameCompany.length > 0 && (
-        <RelatedList
-          id="same-company-heading"
-          heading={`More from ${company}`}
-          rows={sameCompany}
-          kind={snap.kind}
-        />
-      )}
       {similar.length > 0 && (
         <RelatedList
           id="related-heading"
           heading={similarHeading}
           rows={similar}
+          kind={snap.kind}
+        />
+      )}
+      {sameCompany.length > 0 && (
+        <RelatedList
+          id="same-company-heading"
+          heading={`More from ${company}`}
+          rows={sameCompany}
           kind={snap.kind}
         />
       )}

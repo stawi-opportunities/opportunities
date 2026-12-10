@@ -257,7 +257,7 @@ func TestAutoPauseRecovery_ResumesOnlyCrawlerPausesWithAGoneCause(t *testing.T) 
 
 	t.Run("a recovered source paused again is not resumed twice", func(t *testing.T) {
 		id := ids["robots unreachable"]
-		require.NoError(t, sources.RecordFailure(ctx, id, 0, repository.AutoPauseFailures))
+		require.NoError(t, recordBreakerFailure(ctx, sources, id, 0, repository.AutoPauseFailures))
 		row, err := sources.GetByID(ctx, id)
 		require.NoError(t, err)
 		require.Equal(t, domain.SourcePaused, row.Status, "the breaker paused it again")
@@ -319,4 +319,12 @@ func TestPausedSeeds_HoldsThePolicyReviewBoards(t *testing.T) {
 	}
 	require.Equal(t, 44, policy)
 	require.Greater(t, len(held), policy, "other seeds paused for review are held too")
+}
+
+// recordBreakerFailure records a failure outside any run, pausing at the
+// breaker's threshold as the page-completed handler does when the
+// mass-failure valve is not open.
+func recordBreakerFailure(ctx context.Context, sources *repository.SourceRepository, id string, health float64, consecutive int) error {
+	_, err := sources.RecordFailure(ctx, id, "", health, consecutive, consecutive >= repository.AutoPauseFailures)
+	return err
 }

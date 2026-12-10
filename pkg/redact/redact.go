@@ -66,28 +66,26 @@ func mask(s string, spans [][2]int) string {
 	if len(spans) == 0 {
 		return s
 	}
-	sort.Slice(spans, func(i, j int) bool { return spans[i][0] < spans[j][0] })
-	var b strings.Builder
-	pos := 0
-	cur := spans[0]
-	flush := func(sp [2]int) {
-		b.WriteString(s[pos:sp[0]])
-		b.WriteString(Placeholder)
-		pos = sp[1]
+	return maskWith(s, spans, Placeholder)
+}
+
+// mergeSpans sorts the spans and merges the ones that overlap or touch.
+func mergeSpans(spans [][2]int) [][2]int {
+	if len(spans) == 0 {
+		return nil
 	}
-	for _, sp := range spans[1:] {
+	sorted := append([][2]int(nil), spans...)
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i][0] < sorted[j][0] })
+	out := [][2]int{sorted[0]}
+	for _, sp := range sorted[1:] {
+		cur := &out[len(out)-1]
 		if sp[0] <= cur[1] {
-			if sp[1] > cur[1] {
-				cur[1] = sp[1]
-			}
+			cur[1] = max(cur[1], sp[1])
 			continue
 		}
-		flush(cur)
-		cur = sp
+		out = append(out, sp)
 	}
-	flush(cur)
-	b.WriteString(s[pos:])
-	return b.String()
+	return out
 }
 
 // userinfoSpans returns the userinfo span of s: from where the first
