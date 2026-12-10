@@ -22,6 +22,9 @@
       <div id="mount-home-countries" class="mt-1">
         <p class="text-sm text-inverse-on-2">Open jobs, checked every morning.</p>
         <ul class="mt-5 grid gap-3.5">
+          {{- /* Same countries, order and widths as HOME_COUNTRIES in
+                 ui/app/src/components/HomeCountries.tsx, which fills in the
+                 live counts without swapping any country. */ -}}
           {{- $hubs := slice
             (dict "code" "ke" "name" "Kenya" "w" "100%")
             (dict "code" "ng" "name" "Nigeria" "w" "82%")

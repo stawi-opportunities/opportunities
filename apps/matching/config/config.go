@@ -5,12 +5,18 @@ import (
 	"time"
 
 	fconfig "github.com/pitabwire/frame/v3/config"
+	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
 )
 
 // CandidatesConfig embeds Frame's ConfigurationDefault and adds
 // candidate-service-specific settings.
 type CandidatesConfig struct {
 	fconfig.ConfigurationDefault
+
+	// Age retention (LISTING_RETENTION_*): the setup Job's one-time
+	// backfill expires the listings the rule expires (catalogfix.
+	// ExpireStaleListings). Keep it equal to the worker's.
+	jobqueue.RetentionConfig
 
 	// Cloudflare R2 — one account token authorised on all three
 	// product-opportunities buckets. Matching uses the archive

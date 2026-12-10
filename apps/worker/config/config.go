@@ -5,10 +5,20 @@ import (
 	"time"
 
 	fconfig "github.com/pitabwire/frame/v3/config"
+	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
 )
 
 type Config struct {
 	fconfig.ConfigurationDefault
+
+	// Age retention (LISTING_RETENTION_*, jobqueue.RetentionConfig):
+	// listings with no deadline expire from public view once older than
+	// the maximum age (posted date, else first seen) unless a crawl
+	// re-confirmed them recently, and past the ceiling in any case. Applied
+	// on every ingest and by each expiry sweep, at most
+	// LISTING_RETENTION_MAX_ROWS status changes per sweep.
+	jobqueue.RetentionConfig
+	ListingRetentionMaxRows int `env:"LISTING_RETENTION_MAX_ROWS" envDefault:"2000"`
 
 	// ProductDatabaseURL is the Neon (or other) product SoT for opportunities
 	// catalog writes. When set, queue claim/ack stay on DATABASE_URL (crawl)

@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"buf.build/gen/go/antinvestor/profile/connectrpc/go/v2/profile/v1/profilev1connect"
 	profilev1 "buf.build/gen/go/antinvestor/profile/protocolbuffers/go/profile/v1"
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
@@ -791,58 +790,40 @@ func (s *WorkspaceSuite) TestInvite_LinkRedactedWhenDeliveryFailsForGood() {
 	require.Contains(t, read(c.ID).PayloadJSON, "invite_url")
 }
 
-// selfOnlyProfile is service-profile as deployed: every profile is homed in
-// the platform root, visible only to its own subject (by their token); a
-// service account asking from the Stawi CV partition gets NotFound; and
-// contacts come back with verification hidden.
-type selfOnlyProfile struct {
-	profilev1connect.UnimplementedProfileServiceHandler
-	emails map[string]struct{ contactID, email string } // by bearer token
-}
-
-func (f *selfOnlyProfile) GetById(ctx context.Context, req *profilev1.GetByIdRequest) (*profilev1.GetByIdResponse, error) {
-	info, _ := connect.CallInfoForServerContext(ctx)
-	who, ok := f.emails[strings.TrimPrefix(info.RequestHeader().Get("Authorization"), "Bearer ")]
-	if !ok || info.RequestHeader().Get("X-Partition-Id") != "" {
-		return nil, connect.NewError(connect.CodeNotFound, "profile not found")
-	}
-	typ := profilev1.ContactType_EMAIL
-	if strings.HasPrefix(who.email, "+") {
-		typ = profilev1.ContactType_MSISDN
-	}
-	return &profilev1.GetByIdResponse{Data: &profilev1.ProfileObject{Id: req.GetId(), Contacts: []*profilev1.ContactObject{
-		{Id: who.contactID, Type: typ, Detail: who.email},
-	}}}, nil
-}
-
 // Production regression: a new employer signed in by email OTP (profile
-// homed in the platform root) can create a workspace, and an invitee can
-// accept, with the verified-email check reading their own profile.
+// homed in the platform root, app token without the profile audience) can
+// create a workspace, and an invitee can accept, with the verified-email
+// check reading their own profile with the ATS's service credentials.
 func (s *WorkspaceSuite) TestOwnProfileEmails_CreateAndAccept() {
 	t := s.T()
 	ctx, deps := s.CreateServiceInMode(t, nil, tenancy.ModeHybrid)
-	fake := &selfOnlyProfile{emails: map[string]struct{ contactID, email string }{
-		"owner-jwt": {"c-owner", "Owner@Example.com"},
-		"mate-jwt":  {"c-mate", "mate@example.com"},
-		"other-jwt": {"c-other", "other@example.com"},
-		"phone-jwt": {"c-phone", "+254700000000"},
+	owner, mate, other := "own-"+util.IDString(), "mate-"+util.IDString(), "oth-"+util.IDString()
+	phoneUser := "ph-" + util.IDString()
+	contact := func(id, detail string) *profilev1.ProfileObject {
+		typ := profilev1.ContactType_EMAIL
+		if strings.HasPrefix(detail, "+") {
+			typ = profilev1.ContactType_MSISDN
+		}
+		return &profilev1.ProfileObject{Contacts: []*profilev1.ContactObject{{Id: id, Type: typ, Detail: detail}}}
+	}
+	fake := &FakeProfile{Profiles: map[string]*profilev1.ProfileObject{
+		owner:     contact("c-owner", "Owner@Example.com"),
+		mate:      contact("c-mate", "mate@example.com"),
+		other:     contact("c-other", "other@example.com"),
+		phoneUser: contact("c-phone", "+254700000000"),
 	}}
-	server := connect.NewServer()
-	profilev1connect.RegisterProfileServiceHandler(server, fake)
-	mux := http.NewServeMux()
-	connecthttp.Mount(mux, server)
-	srv := httptest.NewServer(mux)
-	t.Cleanup(srv.Close)
-	deps.Svc.Emails = business.ProfileEmails{Client: profilev1connect.NewProfileServiceClient(
-		connect.NewClient(connecthttp.NewTransport(srv.Client(), srv.URL)))}
+	for id, p := range fake.Profiles {
+		p.Id = id
+	}
+	deps.Svc.Emails = business.ProfileEmails{Client: fake.Client(t, ATSServiceToken())}
 
-	as := func(profile, contactID, jwt string) context.Context {
+	// Each person signs in with the Stawi CV app token: no profile audience.
+	as := func(profile, contactID string) context.Context {
 		c := &security.AuthenticationClaims{TenantID: "stawicv-tenant", PartitionID: "stawicv-partition", ContactID: contactID}
 		c.Subject = profile
-		return security.JwtToContext(c.ClaimsToContext(ctx), jwt)
+		return security.JwtToContext(c.ClaimsToContext(ctx), AppToken(profile))
 	}
-	owner, mate, other := "own-"+util.IDString(), "mate-"+util.IDString(), "oth-"+util.IDString()
-	ws, created, err := deps.Svc.CreateWorkspace(as(owner, "c-owner", "owner-jwt"), "Root Homed Ltd")
+	ws, created, err := deps.Svc.CreateWorkspace(as(owner, "c-owner"), "Root Homed Ltd")
 	require.NoError(t, err, "the sign-in email is verified: the workspace is created")
 	require.True(t, created)
 
@@ -853,28 +834,31 @@ func (s *WorkspaceSuite) TestOwnProfileEmails_CreateAndAccept() {
 	require.NoError(t, err)
 	token := u.Query().Get("token")
 
-	_, _, err = deps.Svc.AcceptInvite(as(other, "c-other", "other-jwt"), token)
+	_, _, err = deps.Svc.AcceptInvite(as(other, "c-other"), token)
 	require.ErrorIs(t, err, models.ErrForbidden, "another person's verified email does not match")
-	got, role, err := deps.Svc.AcceptInvite(as(mate, "c-mate", "mate-jwt"), token)
+	got, role, err := deps.Svc.AcceptInvite(as(mate, "c-mate"), token)
 	require.NoError(t, err, "the invitee's sign-in email matches the invite")
 	require.Equal(t, ws.ID, got.ID)
 	require.Equal(t, models.RoleRecruiter, role)
 
 	// A phone-code sign-in proves a real person: it may create a workspace,
 	// but cannot accept an email invite.
-	phoneUser := "ph-" + util.IDString()
-	_, created, err = deps.Svc.CreateWorkspace(as(phoneUser, "c-phone", "phone-jwt"), "Phone Signed Ltd")
+	_, created, err = deps.Svc.CreateWorkspace(as(phoneUser, "c-phone"), "Phone Signed Ltd")
 	require.NoError(t, err, "a verified phone sign-in may create a workspace")
 	require.True(t, created)
 	res2, err := deps.Svc.InviteMember(bound, "phone-user@example.com", models.RoleInterviewer)
 	require.NoError(t, err)
 	u2, err := url.Parse(res2.URL)
 	require.NoError(t, err)
-	_, _, err = deps.Svc.AcceptInvite(as(phoneUser, "c-phone", "phone-jwt"), u2.Query().Get("token"))
+	_, _, err = deps.Svc.AcceptInvite(as(phoneUser, "c-phone"), u2.Query().Get("token"))
 	require.ErrorIs(t, err, models.ErrForbidden, "an invite needs the invited email")
 	require.Contains(t, err.Error(), "sign in with the email the invite was sent to")
 
-	// No caller token: an error, never "no verified email".
-	_, _, err = deps.Svc.CreateWorkspace(ClaimsContext(ctx, "stawicv-tenant", "stawicv-partition", "x-"+util.IDString()), "Tokenless")
+	// A profile service-profile cannot find: an error, never "no verified email".
+	_, _, err = deps.Svc.CreateWorkspace(as("x-"+util.IDString(), "c-x"), "Unknown Ltd")
 	require.ErrorIs(t, err, models.ErrUnavailable)
+
+	for _, a := range fake.Auth {
+		require.Equal(t, "Bearer "+ATSServiceToken(), a, "every read carries the ATS's service token")
+	}
 }
