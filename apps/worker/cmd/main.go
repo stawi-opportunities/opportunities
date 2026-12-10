@@ -36,7 +36,6 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/extraction"
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
 	"github.com/stawi-opportunities/opportunities/pkg/outbound"
-	"github.com/stawi-opportunities/opportunities/pkg/postreview"
 	"github.com/stawi-opportunities/opportunities/pkg/queueurl"
 	"github.com/stawi-opportunities/opportunities/pkg/redact"
 )
@@ -99,11 +98,7 @@ func main() {
 	store = store.WithIngestLease(cfg.PostgresLease).
 		WithUnpeeledModeFunc(unpeeledModeFunc(settings)).
 		WithReconcilePolicyFunc(reconcilePolicyFunc(settings)).
-		WithPostTrustedAfterApprovals(cfg.PostsTrustedAfterApprovals).
-		WithPostReviewModerators(cfg.PostReviewModeratorContactIDs)
-	if len(postreview.ContactIDs(cfg.PostReviewModeratorContactIDs)) == 0 {
-		util.Log(ctx).Warn("worker: POST_REVIEW_MODERATOR_CONTACT_IDS unset — no moderator is told when a post is held for review")
-	}
+		WithPostTrustedAfterApprovals(cfg.PostsTrustedAfterApprovals)
 	util.Log(ctx).WithField("how_to_apply_unpeeled_mode", settings.String(crawlsettings.KeyHowToApplyUnpeeledMode)).
 		WithField("reconcile_mode", settings.String(crawlsettings.KeyReconcileMode)).
 		WithField("retention_expire_mode", settings.String(crawlsettings.KeyExpiryMode)).

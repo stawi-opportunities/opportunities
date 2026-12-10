@@ -121,10 +121,6 @@ type Config struct {
 	// trusted, so their new posts publish without review; 0 holds every
 	// new post for review.
 	PostsTrustedAfterApprovals int `env:"POSTS_TRUSTED_AFTER_APPROVALS" envDefault:"1"`
-	// PostReviewModeratorContactIDs are the profile-service contact ids of
-	// the moderators told when a post is held for review (comma-separated).
-	// Empty tells no one: the held posts wait in the admin queue unseen.
-	PostReviewModeratorContactIDs []string `env:"POST_REVIEW_MODERATOR_CONTACT_IDS" envSeparator:"," envDefault:""`
 }
 
 func Load() (Config, error) { return fconfig.FromEnv[Config]() }

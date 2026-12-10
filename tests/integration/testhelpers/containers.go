@@ -292,6 +292,10 @@ func applyGreenfield(ctx context.Context, g *gorm.DB, db *sql.DB) error {
 	if err := g.AutoMigrate(models...); err != nil {
 		return err
 	}
+	// The matching setup Job's held_at trigger (gorm cannot express it).
+	if err := jobqueue.EnsureHeldAt(g); err != nil {
+		return err
+	}
 
 	root := repoRoot()
 	for _, app := range []string{"crawler", "matching"} {

@@ -42,7 +42,7 @@ func RegisterHeldQueueGauges(read func(ctx context.Context) ([]HeldQueueReading,
 		return nil, fmt.Errorf("telemetry: %s: %w", MetricHeldListings, err)
 	}
 	age, err := meter.Float64ObservableGauge(MetricHeldOldestAge,
-		metric.WithDescription("Seconds since the oldest held listing in the queue was created (0 when the queue is empty)"))
+		metric.WithDescription("Seconds since the oldest listing in the queue was held (0 when the queue is empty)"))
 	if err != nil {
 		return nil, fmt.Errorf("telemetry: %s: %w", MetricHeldOldestAge, err)
 	}
@@ -71,6 +71,62 @@ func RegisterHeldQueueGauges(read func(ctx context.Context) ([]HeldQueueReading,
 	}, count, age)
 	if err != nil {
 		return nil, fmt.Errorf("telemetry: held queue gauges: %w", err)
+	}
+	return reg, nil
+}
+
+// Review notice gauges (exported to Prometheus as moderation_review_notices,
+// label status, and moderation_review_notices_oldest_pending_age_seconds):
+// the outbox of the notices that tell moderators a post is held.
+const (
+	MetricReviewNotices                 = "moderation.review_notices"
+	MetricReviewNoticesOldestPendingAge = "moderation.review_notices_oldest_pending_age_seconds"
+)
+
+// ReviewNoticeReading is the review notice outbox as the database holds it.
+type ReviewNoticeReading struct {
+	Pending       int64
+	Failed        int64
+	OldestPending time.Time
+}
+
+// RegisterReviewNoticeGauges registers the review notice gauges, observed
+// lazily like RegisterHeldQueueGauges: read runs once per metric
+// collection; a failed read reports nothing that collection. now is the
+// clock (nil: time.Now).
+func RegisterReviewNoticeGauges(read func(ctx context.Context) (ReviewNoticeReading, error), now func() time.Time,
+) (metric.Registration, error) {
+	if now == nil {
+		now = time.Now
+	}
+	count, err := meter.Int64ObservableGauge(MetricReviewNotices,
+		metric.WithDescription("Moderator review notices by status (pending: not yet delivered, including holds "+
+			"waiting for a moderator list; failed: gave up after every attempt, kept 180 days)"))
+	if err != nil {
+		return nil, fmt.Errorf("telemetry: %s: %w", MetricReviewNotices, err)
+	}
+	age, err := meter.Float64ObservableGauge(MetricReviewNoticesOldestPendingAge,
+		metric.WithDescription("Seconds since the oldest pending moderator review notice was queued (0 when none is)"))
+	if err != nil {
+		return nil, fmt.Errorf("telemetry: %s: %w", MetricReviewNoticesOldestPendingAge, err)
+	}
+	reg, err := meter.RegisterCallback(func(ctx context.Context, o metric.Observer) error {
+		r, rerr := read(ctx)
+		if rerr != nil {
+			util.Log(ctx).WithError(rerr).Warn("telemetry: review notice gauges not observed")
+			return nil
+		}
+		o.ObserveInt64(count, r.Pending, metric.WithAttributes(attribute.String("status", "pending")))
+		o.ObserveInt64(count, r.Failed, metric.WithAttributes(attribute.String("status", "failed")))
+		var secs float64
+		if r.Pending > 0 && !r.OldestPending.IsZero() {
+			secs = max(now().Sub(r.OldestPending).Seconds(), 0)
+		}
+		o.ObserveFloat64(age, secs)
+		return nil
+	}, count, age)
+	if err != nil {
+		return nil, fmt.Errorf("telemetry: review notice gauges: %w", err)
 	}
 	return reg, nil
 }

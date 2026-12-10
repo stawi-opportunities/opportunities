@@ -107,6 +107,11 @@ type OpportunityRecord struct {
 	CreatedAt    time.Time                 `gorm:"not null;default:now()"`
 	UpdatedAt    time.Time                 `gorm:"not null;default:now()"`
 	Sources      []OpportunitySourceRecord `gorm:"foreignKey:CanonicalID;references:CanonicalID;constraint:OnDelete:CASCADE" json:"-"`
+	// HeldAt is when the listing became held for review (hidden with a
+	// "held:" reason), NULL when it is not held. The database keeps it
+	// (HeldAtDDL): set when a row turns held, kept while it stays held,
+	// cleared when it is released. gorm reads it, never writes it.
+	HeldAt *time.Time `gorm:"<-:false"`
 }
 
 func (OpportunityRecord) TableName() string { return "opportunities" }

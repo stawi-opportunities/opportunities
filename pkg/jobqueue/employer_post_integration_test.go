@@ -13,6 +13,7 @@ import (
 
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
+	"github.com/stawi-opportunities/opportunities/pkg/postreview"
 )
 
 // postDB is the product catalog with the employer-listing tables.
@@ -23,7 +24,7 @@ type postDB struct {
 func newPostDB(t *testing.T, trust *int) *postDB {
 	t.Helper()
 	d := newDualDB(t)
-	require.NoError(t, d.product.AutoMigrate(&jobqueue.EmployerListingRecord{}))
+	require.NoError(t, d.product.AutoMigrate(&jobqueue.EmployerListingRecord{}, &postreview.NoticeRecord{}))
 	if trust != nil {
 		d.store = d.store.WithPostTrustedAfterApprovals(*trust)
 	}
