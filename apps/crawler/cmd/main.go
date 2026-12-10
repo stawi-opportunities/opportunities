@@ -132,12 +132,10 @@ func seedSources(ctx context.Context, cfg *crawlerconfig.CrawlerConfig, dbFn fun
 	return nil
 }
 
-// recoverAutoPausedSources runs the one-time audited recovery of sources the
-// crawler paused on its own (service.AutoPauseRecovery), after the seeds are
-// loaded. AUTO_PAUSE_RECOVERY_ENABLED=false skips it.
 // retryGivenUpPeels runs the audited campaign returning listings the
 // how-to-apply peel gave up on to its backlog (howtoapply.RetryCampaign).
-// Without a catalog database it is skipped, like the runtime backfill.
+// Without a catalog database or a valid config it is skipped, and a failure
+// is logged, never returned: it is best effort and must not block a rollout.
 func retryGivenUpPeels(ctx context.Context, cfg *crawlerconfig.CrawlerConfig, dbFn func(context.Context, bool) *gorm.DB, product, crawl *sql.DB) error {
 	log := util.Log(ctx)
 	if !cfg.HowToApplyRetryEnabled {
@@ -149,18 +147,30 @@ func retryGivenUpPeels(ctx context.Context, cfg *crawlerconfig.CrawlerConfig, db
 		log.WithError(err).Warn("how-to-apply retry campaign: skipped, no catalog database")
 		return nil
 	}
+	if strings.TrimSpace(cfg.HowToApplyRetryCampaign) == "" || cfg.HowToApplyRetryLimit <= 0 {
+		log.WithField("campaign", cfg.HowToApplyRetryCampaign).WithField("limit", cfg.HowToApplyRetryLimit).
+			Warn("how-to-apply retry campaign: skipped, needs a campaign name and a positive limit")
+		return nil
+	}
 	rep, err := howtoapply.RetryCampaign{
 		DB: db, Audit: adminaudit.NewRepository(dbFn),
 		ID: cfg.HowToApplyRetryCampaign, Limit: cfg.HowToApplyRetryLimit,
 	}.Run(ctx)
 	if err != nil {
-		return fmt.Errorf("how-to-apply retry campaign: %w", err)
+		// Best effort: the campaign is idempotent, so the next setup run
+		// takes it up again; it never blocks a rollout.
+		log.WithError(err).WithField("campaign", cfg.HowToApplyRetryCampaign).WithField("requeued", rep.Requeued).
+			Error("how-to-apply retry campaign failed")
+		return nil
 	}
 	log.WithField("campaign", cfg.HowToApplyRetryCampaign).WithField("requeued", rep.Requeued).
 		WithField("by_reason", rep.ByReason).Info("how-to-apply retry campaign complete")
 	return nil
 }
 
+// recoverAutoPausedSources runs the one-time audited recovery of sources the
+// crawler paused on its own (service.AutoPauseRecovery), after the seeds are
+// loaded. AUTO_PAUSE_RECOVERY_ENABLED=false skips it.
 func recoverAutoPausedSources(ctx context.Context, cfg *crawlerconfig.CrawlerConfig, dbFn func(context.Context, bool) *gorm.DB, loader *definitions.R2Loader) error {
 	log := util.Log(ctx)
 	if !cfg.AutoPauseRecoveryEnabled {

@@ -4,6 +4,7 @@ package howtoapply_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"testing"
 	"time"
@@ -110,3 +111,33 @@ func TestRetryCampaign_RefusesWithoutAudit(t *testing.T) {
 type failingAudit struct{}
 
 func (failingAudit) Record(context.Context, adminaudit.Change) error { return context.DeadlineExceeded }
+
+// A row whose re-peel under a newer algorithm failed (instructions stored,
+// no raw text, an older fingerprint) goes back to the backlog as peeled by
+// the older algorithm, by the campaign and by the admin retry alike.
+func TestRetry_RepeelFailuresReturnToTheBacklog(t *testing.T) {
+	ctx := context.Background()
+	for name, retry := range map[string]func(*sql.DB) error{
+		"campaign": func(db *sql.DB) error {
+			_, err := howtoapply.RetryCampaign{DB: db, Audit: &memAudit{}, ID: "c", Limit: 10}.Run(ctx)
+			return err
+		},
+		"admin": func(db *sql.DB) error {
+			_, err := howtoapply.RetryGivenUp(ctx, db, 10)
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := newBackfillDB(t)
+			seed(t, db, "repeel", "Engineer", body, "Email jobs@example.test",
+				`{"how_to_apply_peel":"failed","how_to_apply_peel_src":"v1:abc","how_to_apply_peel_attempts":5}`, time.Now())
+			require.NoError(t, retry(db))
+			backlog, err := howtoapply.CountBacklog(ctx, db)
+			require.NoError(t, err)
+			require.EqualValues(t, 1, backlog.Total(), "the row is waiting for a peel again")
+			var mark string
+			require.NoError(t, db.QueryRowContext(ctx, `SELECT COALESCE(attributes->>'how_to_apply_peel','') FROM opportunities WHERE canonical_id='repeel'`).Scan(&mark))
+			require.Equal(t, "ok", mark)
+		})
+	}
+}

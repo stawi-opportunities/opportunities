@@ -52,7 +52,10 @@ func RetryGivenUp(ctx context.Context, db *sql.DB, limit int) (int64, error) {
 		limit = MaxRetryGivenUp
 	}
 	res, err := db.ExecContext(ctx, `UPDATE opportunities SET
-	attributes = COALESCE(attributes,'{}'::jsonb) - 'how_to_apply_peel' - 'how_to_apply_peel_attempts' - 'how_to_apply_peel_failed_at' - 'how_to_apply_peel_error'
+	attributes = (COALESCE(attributes,'{}'::jsonb) - 'how_to_apply_peel' - 'how_to_apply_peel_attempts' - 'how_to_apply_peel_failed_at' - 'how_to_apply_peel_error'
+	              - 'how_to_apply_peel_unavailable_at' - 'how_to_apply_peel_unavailable_count')
+	  || (CASE WHEN description_raw IS NULL AND btrim(COALESCE(how_to_apply,'')) <> ''
+                  THEN jsonb_build_object('how_to_apply_peel', 'ok') ELSE '{}'::jsonb END)
 	WHERE canonical_id IN (
 		SELECT canonical_id FROM opportunities
 		 WHERE `+activePredicate+` AND attributes->>'how_to_apply_peel' = 'failed'

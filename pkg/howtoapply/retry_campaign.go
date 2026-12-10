@@ -26,7 +26,9 @@ const DefaultRetryBatch = 500
 //
 // Each batch is audited twice, as a change to another store: an intent row
 // naming the rows before they change (no row changes when it cannot be
-// written) and an outcome row with what changed. A re-queued row carries the
+// written) and an outcome row with what changed (a crash between the change
+// and the outcome leaves an intent without an outcome; the intent names the
+// rows). A re-queued row carries the
 // campaign ID (RetryCampaignKey); if it fails again it stays failed, and a
 // later run of the same campaign leaves it alone.
 type RetryCampaign struct {
@@ -142,7 +144,9 @@ func (c RetryCampaign) next(ctx context.Context, n int) (ids, reasons []string, 
 }
 
 // requeue clears the failure state of the listed rows that are still given
-// up and stamps the campaign; it returns the rows it changed.
+// up and stamps the campaign; it returns the rows it changed. A row whose
+// failed peel was a re-peel of instructions already stored (no raw text)
+// goes back to ok, so its older fingerprint queues it again.
 func (c RetryCampaign) requeue(ctx context.Context, ids []string) ([]string, error) {
 	args := []any{c.ID}
 	ph := make([]string, len(ids))
@@ -155,6 +159,8 @@ func (c RetryCampaign) requeue(ctx context.Context, ids []string) ([]string, err
                 - 'how_to_apply_peel_failed_at' - 'how_to_apply_peel_error'
                 - 'how_to_apply_peel_unavailable_at' - 'how_to_apply_peel_unavailable_count')
     || jsonb_build_object('`+RetryCampaignKey+`', $1::text)
+    || (CASE WHEN description_raw IS NULL AND btrim(COALESCE(how_to_apply,'')) <> ''
+                  THEN jsonb_build_object('how_to_apply_peel', 'ok') ELSE '{}'::jsonb END)
  WHERE canonical_id IN (`+strings.Join(ph, ",")+`) AND `+campaignPredicate+`
 RETURNING canonical_id`, args...)
 	if err != nil {
