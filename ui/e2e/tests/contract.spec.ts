@@ -119,7 +119,7 @@ function snapshotOf(html: string): Snapshot | null {
 function qualifiesForJobPosting(snap: Snapshot): boolean {
   let host = '';
   try {
-    host = snap.apply_url ? new URL(snap.apply_url).hostname.toLowerCase() : '';
+    host = snap.apply_url ? new URL(snap.apply_url).hostname.toLowerCase().replace(/\.$/, '') : '';
   } catch {
     host = '';
   }
@@ -193,7 +193,9 @@ test.describe('job pages without JavaScript', () => {
   test('head tags, JobPosting JSON-LD and the article are server-rendered', async ({ request }) => {
     const { listings } = await sitemapUrls(request);
     const jobs = await jobPostingPages(request, listings.filter((u) => u.includes('/jobs/')), 3);
-    expect(jobs.length).toBeGreaterThan(0);
+    // The fixture's jobs all qualify: locally, never fewer pages than before.
+    if (LIVE) expect(jobs.length).toBeGreaterThan(0);
+    else expect(jobs).toHaveLength(3);
     for (const { url, res, html } of jobs) {
       expect(res.status(), url).toBe(200);
       expect(res.headers()['content-type']).toContain('text/html');
