@@ -76,6 +76,10 @@ type CrawlRequestV1 struct {
 type CrawlPageCompletedV1 struct {
 	RequestID string `json:"request_id"`
 	SourceID  string `json:"source_id" `
+	// RunID is the crawl run the slice belongs to ("" when the request
+	// never opened one). Every re-drive of a run reports the same RunID,
+	// so its failure counts against the source once.
+	RunID string `json:"run_id,omitempty"`
 
 	URL        string `json:"url,omitempty"        `
 	HTTPStatus int    `json:"http_status,omitempty"`

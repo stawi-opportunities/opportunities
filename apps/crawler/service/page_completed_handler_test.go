@@ -8,6 +8,7 @@ import (
 
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
+	"github.com/stawi-opportunities/opportunities/pkg/repository"
 )
 
 // fakeSourceHealthRepo captures calls so tests can assert which
@@ -25,6 +26,9 @@ type fakeSourceHealthRepo struct {
 	waitState    map[string]string
 	unproductive map[string]int
 	counted      map[string]string // source -> last counted event
+	failureRun   map[string]string // source -> last counted failed run
+	// shareFailing / shareCrawled are what FailureShare reports.
+	shareFailing, shareCrawled int64
 
 	// src, when set, is returned by GetByID (with the requested ID
 	// stamped) so tests can shape status / failure counters.
@@ -41,6 +45,7 @@ func newFakeHealthRepo() *fakeSourceHealthRepo {
 		waitState:    map[string]string{},
 		unproductive: map[string]int{},
 		counted:      map[string]string{},
+		failureRun:   map[string]string{},
 	}
 }
 
@@ -75,9 +80,27 @@ func (r *fakeSourceHealthRepo) RecordSuccess(_ context.Context, id string, _ flo
 	r.success = append(r.success, id)
 	return nil
 }
-func (r *fakeSourceHealthRepo) RecordFailure(_ context.Context, id string, _ float64, _ int) error {
+
+// RecordFailure mirrors the repository: a run already counted changes
+// nothing; a counted failure demotes a crawling source to degraded from 3
+// failures, or pauses it when asked.
+func (r *fakeSourceHealthRepo) RecordFailure(_ context.Context, id, runKey string, _ float64, consecutive int, pause bool) (bool, error) {
+	if runKey != "" && r.failureRun[id] == runKey {
+		return false, nil
+	}
+	r.failureRun[id] = runKey
 	r.failure = append(r.failure, id)
-	return nil
+	switch {
+	case pause:
+		_, _ = r.TransitionStatus(context.Background(), id, crawlingStatuses, domain.SourcePaused)
+	case consecutive >= 3:
+		_, _ = r.TransitionStatus(context.Background(), id, crawlingStatuses, domain.SourceDegraded)
+	}
+	return true, nil
+}
+
+func (r *fakeSourceHealthRepo) FailureShare(context.Context, time.Time, string) (int64, int64, error) {
+	return r.shareFailing, r.shareCrawled, nil
 }
 func (r *fakeSourceHealthRepo) FlagNeedsTuning(_ context.Context, id string, flag bool) error {
 	r.tuning[id] = flag
@@ -168,13 +191,13 @@ func TestPageCompletedHighRejectRateFlagsTuning(t *testing.T) {
 	}
 }
 
-func TestPageCompletedPersistentFailureDegradesSource(t *testing.T) {
+func TestPageCompletedPersistentFailurePausesSource(t *testing.T) {
 	repo := newFakeHealthRepo()
 	repo.src = &domain.Source{
 		CrawlIntervalSec:    60,
 		HealthScore:         0.2,
 		Status:              domain.SourceActive,
-		ConsecutiveFailures: DegradeAfterFailures - 1, // this failure crosses the line
+		ConsecutiveFailures: repository.AutoPauseFailures - 1, // this failure crosses the line
 	}
 	h := NewPageCompletedHandler(repo)
 
@@ -185,8 +208,8 @@ func TestPageCompletedPersistentFailureDegradesSource(t *testing.T) {
 	rm := json.RawMessage(raw)
 	_ = h.Execute(context.Background(), &rm)
 
-	if repo.statuses["s4"] != domain.SourceDegraded {
-		t.Fatalf("source not demoted to degraded; statuses=%v", repo.statuses)
+	if repo.statuses["s4"] != domain.SourcePaused {
+		t.Fatalf("source not paused by the breaker; statuses=%v", repo.statuses)
 	}
 }
 

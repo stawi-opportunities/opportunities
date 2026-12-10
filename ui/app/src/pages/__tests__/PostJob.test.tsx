@@ -52,6 +52,7 @@ function config(over: Record<string, unknown> = {}) {
     freePostAvailable: true,
     freePostDays: 7,
     prices: PRICES,
+    paidAvailable: true,
     ...over,
   };
 }
@@ -338,6 +339,71 @@ describe('PostJob: paying for posts', () => {
     expect(calls.find((c) => c.method === 'BuyPostPack')!.body).toEqual({
       product_id: 'post_14d_x5',
     });
+  });
+});
+
+describe('PostJob: paid posting not available yet', () => {
+  const paidOff = (over: Record<string, unknown> = {}) => config({ paidAvailable: false, ...over });
+
+  it('offers only the free post: no longer lengths, no packs', async () => {
+    handlers.GetPostingConfig = () => paidOff();
+    handlers.CreatePost = () => ({ post: { id: 'p1', occupation: 'Cook', free: true } });
+    renderAt('/post-job/');
+    const form = await fillForm();
+    const runs = within(form).getAllByRole('radio', { name: /^\d+ days/ });
+    expect(runs).toHaveLength(1);
+    expect(runs[0]).toHaveAccessibleName(/^7 days/);
+    expect(screen.queryByTestId('post-packs')).toBeNull();
+    fireEvent.click(within(form).getByRole('button', { name: /Post the job/ }));
+    await waitFor(() => expect(calls.some((c) => c.method === 'CreatePost')).toBe(true));
+    expect(calls.find((c) => c.method === 'CreatePost')!.body).toMatchObject({
+      duration_days: 7,
+    });
+  });
+
+  it('treats a config without the field (an older backend) as paid posting off', async () => {
+    const older: Record<string, unknown> = config();
+    delete older.paidAvailable;
+    handlers.GetPostingConfig = () => older;
+    renderAt('/post-job/');
+    const form = await screen.findByTestId('post-form');
+    expect(within(form).queryByRole('radio', { name: /^30 days/ })).toBeNull();
+    expect(screen.queryByTestId('post-packs')).toBeNull();
+  });
+
+  it('says so up front once the free post is used, instead of showing the form', async () => {
+    handlers.GetPostingConfig = () => paidOff({ freePostAvailable: false });
+    renderAt('/post-job/');
+    expect(await screen.findByTestId('paid-off')).toHaveTextContent(
+      'paid posts are not available yet'
+    );
+    expect(screen.queryByTestId('post-form')).toBeNull();
+    expect(screen.queryByText('Pay once for each post. No monthly fee.')).toBeNull();
+  });
+
+  it('still lets a poster use a paid post they already have', async () => {
+    handlers.GetPostingConfig = () =>
+      paidOff({ freePostAvailable: false, credits: [{ days: 14, count: 1 }] });
+    renderAt('/post-job/');
+    const form = await screen.findByTestId('post-form');
+    const runs = within(form).getAllByRole('radio', { name: /^\d+ days/ });
+    expect(runs).toHaveLength(1);
+    expect(runs[0]).toHaveAccessibleName(/^14 days/);
+    expect(runs[0]).toHaveAttribute('aria-checked', 'true');
+  });
+
+  it('offers no adding days or paying for posts', async () => {
+    handlers.GetPostingConfig = () => paidOff({ freePostAvailable: false });
+    handlers.ListMyPosts = () => ({
+      posts: [
+        { id: 'p1', occupation: 'Cook', status: 'expired', renewable: true },
+        { id: 'p2', occupation: 'Watchman', status: 'awaiting_payment', renewable: true },
+      ],
+    });
+    renderAt('/post-job/?extend=p1');
+    const list = await screen.findByTestId('my-posts');
+    expect(within(list).queryByRole('button', { name: /Add days|Pay now/ })).toBeNull();
+    expect(within(list).queryByTestId('renew-panel')).toBeNull();
   });
 });
 

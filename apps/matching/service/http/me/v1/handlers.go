@@ -23,6 +23,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/freetier"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
+	"github.com/stawi-opportunities/opportunities/pkg/notify"
 	"github.com/stawi-opportunities/opportunities/pkg/placement"
 	"github.com/stawi-opportunities/opportunities/pkg/profilecontacts"
 )
@@ -73,6 +74,9 @@ type Deps struct {
 	// Feedback reads and resets the location nudge (match feedback); nil
 	// leaves /me/location-nudge unavailable (503).
 	Feedback *matching.FeedbackStore
+	// PhoneChannels is which phone channels can deliver; Settings shows the
+	// others as coming soon (messages go to email meanwhile).
+	PhoneChannels notify.PhoneChannels
 
 	Now   func() time.Time
 	NewID func() string
@@ -1008,6 +1012,10 @@ type notificationPrefsResp struct {
 	WhatsApp       bool `json:"whatsapp"`
 	SMS            bool `json:"sms"`
 	ChannelsChosen bool `json:"channels_chosen"`
+	// WhatsAppAvailable / SMSAvailable are false while the channel cannot
+	// deliver: Settings shows it as coming soon and messages go to email.
+	WhatsAppAvailable bool `json:"whatsapp_available"`
+	SMSAvailable      bool `json:"sms_available"`
 }
 
 // notificationPrefsReq is the PUT body. WhatsApp and SMS are sent together
@@ -1035,11 +1043,12 @@ func messageChannels(chosen, whatsapp, sms bool) (bool, bool) {
 
 // defaultNotificationPrefs is a new account's settings (not subscribed, so
 // match alerts are off: domain.MatchAlertsOn).
-func defaultNotificationPrefs() notificationPrefsResp {
+func defaultNotificationPrefs(live notify.PhoneChannels) notificationPrefsResp {
 	wa, sms := messageChannels(false, false, false)
 	return notificationPrefsResp{
 		EmailDigest: matching.DigestWeekly, MatchAlerts: false, WeeklySummary: true,
 		WhatsApp: wa, SMS: sms,
+		WhatsAppAvailable: live.WhatsApp, SMSAvailable: live.SMS,
 	}
 }
 
@@ -1085,7 +1094,7 @@ FROM candidate_profiles WHERE `+domain.CandidateKeyWhere+` `+domain.CandidateKey
 		if errors.Is(err, sql.ErrNoRows) {
 			// New account defaults — still return a valid prefs object.
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(defaultNotificationPrefs())
+			_ = json.NewEncoder(w).Encode(defaultNotificationPrefs(d.PhoneChannels))
 			return
 		}
 		if err != nil {
@@ -1102,6 +1111,9 @@ FROM candidate_profiles WHERE `+domain.CandidateKeyWhere+` `+domain.CandidateKey
 			WhatsApp:        whatsapp,
 			SMS:             sms,
 			ChannelsChosen:  channelsChosen,
+
+			WhatsAppAvailable: d.PhoneChannels.WhatsApp,
+			SMSAvailable:      d.PhoneChannels.SMS,
 		})
 	}
 }
@@ -1177,6 +1189,9 @@ RETURNING comm_whatsapp, comm_sms, message_channels_chosen_at IS NOT NULL, `+dom
 			"whatsapp":         outWA,
 			"sms":              outSMS,
 			"channels_chosen":  chosen,
+
+			"whatsapp_available": d.PhoneChannels.WhatsApp,
+			"sms_available":      d.PhoneChannels.SMS,
 		})
 	}
 }

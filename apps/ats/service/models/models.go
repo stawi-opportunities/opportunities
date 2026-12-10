@@ -72,7 +72,16 @@ type Application struct {
 	ConsentText string `gorm:"type:text;not null;default:''" json:"consent_text"`
 	// CoverNote is the candidate's message to the employer, if any.
 	CoverNote string `gorm:"type:text;not null;default:''" json:"cover_note"`
+	// ApplicantDeletedAt is when the candidate deleted their account: the
+	// row is withdrawn and anonymised (ProfileID is DeletedApplicantPrefix
+	// plus the application id; note, consent text, summary and score are
+	// cleared).
+	ApplicantDeletedAt *time.Time `json:"applicant_deleted_at,omitempty"`
 }
+
+// DeletedApplicantPrefix starts the ProfileID placeholder of an application
+// whose candidate deleted their account.
+const DeletedApplicantPrefix = "deleted:"
 
 func (Application) TableName() string { return "ats_applications" }
 
