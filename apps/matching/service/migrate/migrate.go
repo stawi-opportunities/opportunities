@@ -18,6 +18,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
 	"github.com/stawi-opportunities/opportunities/pkg/portfolio"
+	"github.com/stawi-opportunities/opportunities/pkg/postreview"
 	"github.com/stawi-opportunities/opportunities/pkg/savedjobs"
 	"github.com/stawi-opportunities/opportunities/pkg/whatsappbot"
 )
@@ -49,6 +50,7 @@ func Models() []any {
 		&jobqueue.OpportunityDedupeKeyRecord{},
 		&jobqueue.OpportunitySourceRecord{},
 		&jobqueue.EmployerListingRecord{},
+		&postreview.NoticeRecord{},
 	}
 	models = append(models, matching.Schema()...)
 	models = append(models, applications.Schema()...)
@@ -129,6 +131,8 @@ const OpportunitySourcesSourceURLIndex = "opportunity_sources_source_url_idx"
 var concurrentIndexes = []struct{ name, ddl string }{
 	{OpportunitySourcesSourceURLIndex,
 		`CREATE INDEX CONCURRENTLY IF NOT EXISTS opportunity_sources_source_url_idx ON opportunity_sources (source_id, source_url)`},
+	// The held-listing gauges' read (jobqueue.HeldQueueStats).
+	{jobqueue.HeldQueueIndex, jobqueue.HeldQueueIndexDDL},
 }
 
 func buildIndexesConcurrently(db *gorm.DB) error {

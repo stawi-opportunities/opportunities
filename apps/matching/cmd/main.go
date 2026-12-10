@@ -64,12 +64,14 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/extraction"
 	"github.com/stawi-opportunities/opportunities/pkg/freetier"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
+	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
 	"github.com/stawi-opportunities/opportunities/pkg/notify"
 	"github.com/stawi-opportunities/opportunities/pkg/oidcboot"
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
 	"github.com/stawi-opportunities/opportunities/pkg/outbound"
 	"github.com/stawi-opportunities/opportunities/pkg/placement"
+	"github.com/stawi-opportunities/opportunities/pkg/postreview"
 	"github.com/stawi-opportunities/opportunities/pkg/preferences"
 	"github.com/stawi-opportunities/opportunities/pkg/profilecontacts"
 	"github.com/stawi-opportunities/opportunities/pkg/queueurl"
@@ -211,6 +213,21 @@ func main() {
 
 	if err := telemetry.Init(); err != nil {
 		log.WithError(err).Warn("candidates: telemetry init failed")
+	}
+	// Held-listing gauges, read from the catalog on each metric collection
+	// (an index-only read of the held listings, jobqueue.HeldQueueIndex).
+	if _, err := telemetry.RegisterHeldQueueGauges(func(ctx context.Context) ([]telemetry.HeldQueueReading, error) {
+		stats, err := jobqueue.HeldQueueStats(ctx, dbFn(ctx, true))
+		if err != nil {
+			return nil, err
+		}
+		out := make([]telemetry.HeldQueueReading, 0, len(stats))
+		for _, st := range stats {
+			out = append(out, telemetry.HeldQueueReading{Queue: st.Queue, Count: st.Count, Oldest: st.Oldest})
+		}
+		return out, nil
+	}, nil, jobqueue.HeldQueuePosts, jobqueue.HeldQueueCrawled); err != nil {
+		log.WithError(err).Warn("candidates: held queue gauges not registered")
 	}
 
 	// --- Archive (raw CV bytes ΓåÆ R2) ---
@@ -1389,6 +1406,13 @@ func main() {
 				return nudgeRematch(ctx, key)
 			},
 			ClearOldReasonText: feedbackStore.ClearOldReasonText,
+		})))
+	// Moderators are told of posts held for review: the notices the catalog
+	// worker queues are sent on each Trustage fire
+	// (definitions/trustage/posts-review-notices.json).
+	mux.Handle("POST /_admin/posts/review-notices/drain",
+		httpmw.RequireAdmin(adminAuth, postreview.DrainHandler(&postreview.Sender{
+			DB: dbFn, Notify: notificationCli, SiteURL: cfg.PublicSiteURL,
 		})))
 	mux.Handle("GET /_admin/matches/supply-gaps",
 		httpmw.RequireAdmin(adminAuth, adminv1.SupplyGapsHandler(adminv1.SupplyGapsDeps{

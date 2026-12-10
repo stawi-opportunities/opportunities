@@ -54,6 +54,12 @@ Weekly summary toggle and email channel also gate delivery. Optional body
 |------------|--------------------|--------|
 | `matches-feedback-sweep.json` | `43 * * * *` hourly | Lapsed location nudges cleared and the seekers matched again; "other" feedback text older than 12 months cleared |
 
+### Post review
+
+| Definition | Default cron (UTC) | Target |
+|------------|--------------------|--------|
+| `posts-review-notices.json` | `*/2 * * * *` | Moderators (worker `POST_REVIEW_MODERATOR_CONTACT_IDS`) told of each free post held for review, through service-notification (matching `POST /_admin/posts/review-notices/drain`) |
+
 ### Billing
 
 Opportunities sells **one-month passes**, bought through hosted checkout. A

@@ -17,6 +17,8 @@ import (
 	candidatesconfig "github.com/stawi-opportunities/opportunities/apps/matching/config"
 	"github.com/stawi-opportunities/opportunities/apps/matching/service/migrate"
 	"github.com/stawi-opportunities/opportunities/pkg/howtoapply"
+	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
+	"github.com/stawi-opportunities/opportunities/pkg/postreview"
 	"github.com/stawi-opportunities/opportunities/pkg/setupmode"
 	"github.com/stawi-opportunities/opportunities/tests/integration/testhelpers"
 )
@@ -224,4 +226,52 @@ func (s *MigrateSuite) TestRun_SourceURLColumnAndConcurrentIndex() {
 	s.Equal([]bool{false}, valid())
 	s.Require().NoError(migrate.Run(ctx, svc.DatastoreManager(), cfg.GetDatabaseMigrationPath()))
 	s.Equal([]bool{true}, valid(), "the invalid index is rebuilt")
+}
+
+// The setup Job builds the held-listing index and the post review outbox;
+// the gauges' read uses the index, not a scan of the catalog.
+func (s *MigrateSuite) TestRun_HeldQueueIndexServesTheGaugeRead() {
+	t := s.T()
+	ctx := context.Background()
+
+	var cfg candidatesconfig.CandidatesConfig
+	cfg.DatabasePrimaryURL = []string{testhelpers.PostgresDSN(t, ctx)}
+	cfg.DatabaseMigrationPath = migrationsDir(t)
+	cfg.DoSetup = true
+	ctx, svc := frame.NewServiceWithContext(ctx,
+		frame.WithName("matching-migrate-held-index-test"),
+		frame.WithConfig(&cfg),
+		frame.WithSystemPrincipalAllowGlobal(migrate.SystemPrincipalService),
+		frame.WithDatastore(),
+	)
+	defer svc.Stop(ctx)
+	s.Require().NoError(migrate.Run(ctx, svc.DatastoreManager(), cfg.GetDatabaseMigrationPath()))
+	db := svc.DatastoreManager().GetPool(ctx, datastore.DefaultPoolName).DB(migrate.SystemScope(ctx, "test"), false)
+
+	s.True(db.Migrator().HasTable(&postreview.NoticeRecord{}))
+	var valid []bool
+	s.Require().NoError(db.Raw(`SELECT i.indisvalid FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+		WHERE c.relname = ?`, jobqueue.HeldQueueIndex).Scan(&valid).Error)
+	s.Equal([]bool{true}, valid)
+
+	// 20k visible listings and a handful held.
+	s.Require().NoError(db.Exec(`INSERT INTO opportunities (canonical_id, slug, kind, source_id, title, apply_url, hidden, hidden_reason)
+		SELECT 'c' || g, 's' || g, 'job', CASE WHEN g % 2 = 0 THEN 'stawi-hire' ELSE 'board' END, 't', 'https://x.test',
+			g % 4000 = 0, CASE WHEN g % 4000 = 0 THEN 'held: new poster review' END
+		FROM generate_series(1, 20000) g`).Error)
+	s.Require().NoError(db.Exec(`ANALYZE opportunities`).Error)
+
+	stats, err := jobqueue.HeldQueueStats(ctx, db)
+	s.Require().NoError(err)
+	s.Require().Len(stats, 1)
+	s.Equal(jobqueue.HeldQueuePosts, stats[0].Queue)
+	s.Equal(int64(5), stats[0].Count)
+
+	var plan []string
+	s.Require().NoError(db.Raw(`EXPLAIN SELECT source_id IS NOT DISTINCT FROM 'stawi-hire' AS post, count(*), min(created_at)
+		FROM opportunities WHERE hidden AND hidden_reason LIKE 'held:%' GROUP BY 1`).Scan(&plan).Error)
+	joined := strings.Join(plan, "\n")
+	t.Log(joined)
+	s.Contains(joined, jobqueue.HeldQueueIndex, "the gauge read uses the partial index")
+	s.NotContains(joined, "Seq Scan on opportunities")
 }
