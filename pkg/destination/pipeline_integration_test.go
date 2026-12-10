@@ -150,11 +150,16 @@ func (s *PipelineSuite) crawlFrom(source, canonical, applyURL, title, hash strin
 	_, err = s.ingest.Complete(s.ctx, items[0], jobqueue.Canonical{
 		CandidateID: canonical, HardKey: "hk-" + canonical, Kind: "job", SourceID: source, ExternalID: canonical,
 		Title: title, IssuingEntity: "Acme Payments", Description: boardDescription, ApplyURL: applyURL,
-		Country: "KE", City: "Westlands", Deadline: &deadline, SeenAt: time.Now().UTC(),
+		Country: "KE", City: fixtureCity(canonical), Deadline: &deadline, SeenAt: time.Now().UTC(),
 		Attributes: map[string]any{"content_hash": hash},
 	})
 	s.Require().NoError(err)
 }
+
+// fixtureCity is the town of a fixture canonical. Each is its own opening:
+// a town of its own keeps the listing-key dedupe from joining the
+// identical titles the suite crawls.
+func fixtureCity(canonical string) string { return "Westlands " + canonical }
 
 type oppRow struct {
 	ApplyURL       string
@@ -386,7 +391,7 @@ func (s *PipelineSuite) TestRecrawlOfAnUnenrichedListingIsUnchanged() {
 	s.crawl("c5", "/job/senior-backend-engineer", "Senior Backend Engineer", "h2")
 	o, attrs := s.opp("c5")
 	s.Equal("https://www.board.example/job/senior-backend-engineer", o.ApplyURL)
-	s.Equal("Westlands", str(o.City))
+	s.Equal(fixtureCity("c5"), str(o.City))
 	s.Equal("active", o.Status)
 	s.NotContains(attrs, "destination")
 }
