@@ -18,6 +18,9 @@ RUN go mod download
 
 COPY ./apps/matching ./apps/matching
 COPY ./pkg ./pkg
+# account deletion and export cover ATS applications (#417): matching calls the ATS
+# through its generated Connect client.
+COPY ./apps/ats/gen ./apps/ats/gen
 # package ui embeds the free-tier limits and the plan catalog the UI renders
 # (ui/freetier.go: data/free_tier.json and data/plans.json, one shared file each).
 COPY ./ui/freetier.go ./ui/freetier.go
