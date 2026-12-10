@@ -11,6 +11,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/stawi-opportunities/opportunities/pkg/catalogfix"
+	"github.com/stawi-opportunities/opportunities/pkg/publish"
 	"github.com/stawi-opportunities/opportunities/tests/integration/testhelpers"
 )
 
@@ -170,3 +171,23 @@ func TestStripAdScripts_ColumnCases(t *testing.T) {
 }
 
 func strp(s string) *string { return &s }
+
+// The cleanup stores the sanitiser's output: removing a fragment can never
+// leave live markup in a row.
+func TestStripAdScripts_StoresSanitisedOutput(t *testing.T) {
+	ctx := context.Background()
+	g, err := gorm.Open(postgres.New(postgres.Config{Conn: testhelpers.PostgresContainer(t, ctx)}), &gorm.Config{})
+	require.NoError(t, err)
+	g = g.WithContext(ctx)
+	hostile := `<p>&lt;scr` + adPush + `ipt&gt;alert(1)&lt;/script&gt; <scr` + adPush + `ipt>alert(2)</script></p>`
+	require.NoError(t, g.Exec(`INSERT INTO opportunities (canonical_id, slug, kind, title, description, apply_url)
+		VALUES ('h1', 's-h1', 'job', 'Cook', ?, 'https://x.test/1')`, hostile).Error)
+
+	n, err := catalogfix.StripAdScripts(ctx, g)
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+	got := *readAdRow(t, g, "h1").Description
+	require.NotContains(t, got, "<script")
+	require.NotContains(t, got, "adsbygoogle")
+	require.Equal(t, got, publish.SanitizeHTML(got))
+}

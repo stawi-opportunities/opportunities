@@ -627,3 +627,23 @@ func TestBackfill_PeelStripsAdScripts(t *testing.T) {
 	require.Equal(t, strings.TrimSpace(body), desc)
 	require.Equal(t, "To apply, email jobs@example.test.", how)
 }
+
+// htmlPeeler returns markup as a model might: the peel stores the
+// sanitiser's output for it.
+type htmlPeeler struct{}
+
+func (htmlPeeler) PeelHowToApply(_ context.Context, _, _, desc string) (string, string, error) {
+	return desc + `<script>alert(1)</script>`, `<p onclick="alert(1)">To apply, email jobs@example.test.</p>`, nil
+}
+
+func TestBackfill_PeelStoresSanitisedOutput(t *testing.T) {
+	ctx := context.Background()
+	db := newBackfillDB(t)
+	seedRaw(t, db, "held", "Engineer", placeholder, "", body+"To apply, email jobs@example.test.", `{"how_to_apply_peel":"pending"}`, time.Now())
+
+	_, err := howtoapply.Run(ctx, db, htmlPeeler{}, howtoapply.BackfillOptions{Limit: 5})
+	require.NoError(t, err)
+	desc, how, _, _, _ := peelState(t, db, "held")
+	require.NotContains(t, desc, "<script")
+	require.Equal(t, `<p>To apply, email jobs@example.test.</p>`, how)
+}

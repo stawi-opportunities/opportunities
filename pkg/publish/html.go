@@ -27,9 +27,30 @@ var (
 // blockquote; strips script/style/event handlers/dangerous URL schemes.
 // Ad, analytics and tracking script fragments a board left in the body
 // (StripAdScripts) are removed, whether they arrive as elements or as their
-// text. Idempotent on already-sanitized HTML.
+// text. The sanitiser always has the last word: fragments are stripped from
+// the input before it runs, and any that survive in their sanitised (entity
+// encoded) form are stripped after it and the result sanitised again, so
+// removing text can never assemble markup the sanitiser did not see.
+// Idempotent on already-sanitized HTML.
 func DescriptionHTML(in string) string {
-	return StripAdScripts(IdentityHTML(stripAdElements(in)))
+	h := IdentityHTML(StripAdScripts(stripAdElements(in)))
+	if out := StripAdScripts(h); out != h {
+		return SanitizeHTML(out)
+	}
+	return h
+}
+
+// CleanStoredHTML is what a stored description, instruction text or peel
+// output becomes: ad and tracking script fragments removed, then the
+// sanitiser's output for the result. It always sanitises, so its result is
+// safe whatever h holds.
+func CleanStoredHTML(h string) string {
+	return SanitizeHTML(StripAdScripts(h))
+}
+
+// SanitizeHTML applies the description allow-list (bluemonday UGC) to h.
+func SanitizeHTML(h string) string {
+	return sanitizer.Sanitize(h)
 }
 
 // IdentityHTML is DescriptionHTML without the ad and tracking strip: the

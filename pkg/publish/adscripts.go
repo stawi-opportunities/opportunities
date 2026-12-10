@@ -8,12 +8,23 @@ import (
 
 // Pieces of the statement patterns. Stored descriptions are sanitised HTML,
 // so quotes, pipes and ampersands in text may arrive entity-encoded.
+//
+// No statement pattern matches across '<', '>' or '"': a match stays inside
+// one text run and never takes a tag or attribute boundary with it. A
+// literal double quote in sanitised HTML only delimits attributes (text
+// carries &#34;), so a statement written with double quotes is removed in
+// its sanitised form.
 const (
-	quote = `(?:"|'|&#34;|&#39;|&quot;|&#x27;|&apos;)`
+	quote = `(?:'|&#34;|&#39;|&quot;|&#x27;|&apos;)`
 	or    = `(?:\|\||&#124;&#124;|&#x7[cC];&#x7[cC];)`
-	// call is a parenthesised argument list with at most one level of
-	// nested parentheses ("new Date()").
-	call = `\((?:[^()]|\([^()]*\))*\)`
+	// text is any character a statement may span.
+	text = `[^<>"]`
+	// args is an argument list with at most one level of nested
+	// parentheses ("new Date()").
+	args = `(?:[^()<>"]|\([^()<>"]*\))*`
+	call = `\(` + args + `\)`
+	// object is a {...} literal without nested braces.
+	object = `\{[^{}<>"]*\}`
 )
 
 // adStatements are the ad, analytics and tracking bootstrap statements
@@ -24,23 +35,23 @@ const (
 // keeps its text.
 var adStatements = []string{
 	// AdSense: (adsbygoogle = window.adsbygoogle || []).push({...});
-	`\(\s*adsbygoogle\s*=\s*window\.adsbygoogle\s*` + or + `\s*\[\s*\]\s*\)\s*\.push\(\s*\{[^{}]*\}\s*\)\s*;?`,
+	`\(\s*adsbygoogle\s*=\s*window\.adsbygoogle\s*` + or + `\s*\[\s*\]\s*\)\s*\.push\(\s*` + object + `\s*\)\s*;?`,
 	// Google tag: window.dataLayer = window.dataLayer || [];
 	`window\.dataLayer\s*=\s*window\.dataLayer\s*` + or + `\s*\[\s*\]\s*;?`,
 	// function gtag(){dataLayer.push(arguments);}
 	`function\s+gtag\s*\(\s*\)\s*\{\s*(?:window\.)?dataLayer\.push\(\s*arguments\s*\)\s*;?\s*\}\s*;?`,
 	// gtag('config', 'G-…'); gtag('js', new Date());
-	`\bgtag\(\s*` + quote + `(?:js|config|event|set|consent|get)` + quote + `\s*,(?:[^()]|\([^()]*\))*\)\s*;?`,
+	`\bgtag\(\s*` + quote + `(?:js|config|event|set|consent|get)` + quote + `\s*,` + args + `\)\s*;?`,
 	// dataLayer.push({...}); / dataLayer.push(arguments);
-	`\b(?:window\.)?dataLayer\.push\(\s*(?:\{[^{}]*\}|arguments)\s*\)\s*;?`,
+	`\b(?:window\.)?dataLayer\.push\(\s*(?:` + object + `|arguments)\s*\)\s*;?`,
 	// googletag.cmd.push(function() { googletag.display('div-gpt-ad-…'); });
-	`\bgoogletag\.cmd\.push\(\s*function\s*\(\s*\)\s*\{[^{}]*\}\s*\)\s*;?`,
+	`\bgoogletag\.cmd\.push\(\s*function\s*\(\s*\)\s*` + object + `\s*\)\s*;?`,
 	// googletag.pubads().enableSingleRequest(); googletag.enableServices();
 	`\bgoogletag\.[A-Za-z]+` + call + `(?:\.[A-Za-z]+` + call + `)*\s*;?`,
 	// The Meta pixel loader: !function(f,b,e,v,n,t,s){…}(window, document,'script','…fbevents.js');
-	`!function\s*\(\s*f\s*,\s*b\s*,\s*e\s*,\s*v\s*,\s*n\s*,\s*t\s*,\s*s\s*\)(?s:.{0,1000}?)fbevents\.js\s*` + quote + `\s*\)\s*;?`,
+	`!function\s*\(\s*f\s*,\s*b\s*,\s*e\s*,\s*v\s*,\s*n\s*,\s*t\s*,\s*s\s*\)` + text + `{0,1000}?fbevents\.js\s*` + quote + `\s*\)\s*;?`,
 	// fbq('init', '…'); fbq('track', 'PageView');
-	`\bfbq\(\s*` + quote + `(?:init|track|trackCustom|trackSingle|consent)` + quote + `[^()]*\)\s*;?`,
+	`\bfbq\(\s*` + quote + `(?:init|track|trackCustom|trackSingle|consent)` + quote + `[^()<>"]*\)\s*;?`,
 	// An empty <ins>: AdSense's slot, its attributes removed by the sanitiser.
 	`<ins(?:\s[^>]*)?>\s*</ins>`,
 	// A tracking pixel kept as an image (noscript fallbacks).

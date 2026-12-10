@@ -233,10 +233,11 @@ func processOne(ctx context.Context, db *sql.DB, peeler Peeler, r Row, force, dr
 	if err != nil {
 		return outNone, err
 	}
-	// The peeler returns parts of the text it read; a board's ad and
-	// tracking scripts left there are not stored (publish.StripAdScripts).
-	how = strings.TrimSpace(publish.StripAdScripts(how))
-	clean = strings.TrimSpace(publish.StripAdScripts(clean))
+	// The peeler returns parts of the text it read. What is stored is the
+	// sanitiser's output, without the board's ad and tracking scripts
+	// (publish.CleanStoredHTML).
+	how = strings.TrimSpace(publish.CleanStoredHTML(how))
+	clean = strings.TrimSpace(publish.CleanStoredHTML(clean))
 	if clean == "" {
 		return outNone, errEmptyDescription
 	}

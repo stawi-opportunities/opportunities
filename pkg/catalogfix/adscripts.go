@@ -114,10 +114,12 @@ func stripAdScriptsRow(tx *gorm.DB, r adScriptRow) (bool, error) {
 		if c.val == nil {
 			continue
 		}
-		out := publish.StripAdScripts(*c.val)
-		if out == *c.val {
+		if publish.StripAdScripts(*c.val) == *c.val {
 			continue
 		}
+		// What is stored is the sanitiser's output for the stripped text,
+		// never the bare strip (publish.CleanStoredHTML).
+		out := publish.CleanStoredHTML(*c.val)
 		if c.name == "description_raw" && strings.TrimSpace(out) == "" {
 			// Held text that was nothing but script: clearing it would leave
 			// the listing's placeholder with nothing to peel. It is private

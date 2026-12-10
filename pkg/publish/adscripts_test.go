@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"golang.org/x/net/html"
 
 	"github.com/stawi-opportunities/opportunities/pkg/publish"
 )
@@ -24,7 +25,12 @@ func TestStripAdScripts(t *testing.T) {
 		{"adsense push at the start, glued to prose", `<p>` + adsPush + ` ` + adsPushClient + `JOB ADVERTISEMENT</p>`, `<p>JOB ADVERTISEMENT</p>`},
 		{"adsense push mid-text keeps the sentence break", `<p>requirements. ` + adsPush + `2. Project Outcome</p>`, `<p>requirements. 2. Project Outcome</p>`},
 		{"adsense push before closing tag", `<p>recruitment. ` + adsPush + `</p>`, `<p>recruitment.</p>`},
-		{"adsense push with plain quotes", `Cook needed. (adsbygoogle = window.adsbygoogle || []).push({ google_ad_client: "ca-pub-1", enable_page_level_ads: true }); Apply now.`, `Cook needed. Apply now.`},
+		{"adsense push with entity quotes", `Cook needed. (adsbygoogle = window.adsbygoogle || []).push({ google_ad_client: &quot;ca-pub-1&quot;, enable_page_level_ads: true }); Apply now.`, `Cook needed. Apply now.`},
+		// A literal double quote delimits attributes in sanitised HTML: no
+		// match takes one (DescriptionHTML removes the statement in its
+		// sanitised, &#34; form).
+		{"raw double quotes are not crossed", `Cook needed. (adsbygoogle = window.adsbygoogle || []).push({ google_ad_client: "ca-pub-1" }); Apply now.`, `Cook needed. (adsbygoogle = window.adsbygoogle || []).push({ google_ad_client: "ca-pub-1" }); Apply now.`},
+		{"no match across a tag", `<p>(adsbygoogle = window.adsbygoogle || []).push({</p><p>});</p>`, `<p>(adsbygoogle = window.adsbygoogle || []).push({</p><p>});</p>`},
 		{"adsense push without spaces or semicolon", `Cook.(adsbygoogle=window.adsbygoogle||[]).push({})Apply.`, `Cook.Apply.`},
 		{"adsense push with escaped pipes", `Cook. (adsbygoogle = window.adsbygoogle &#124;&#124; []).push({}); Apply.`, `Cook. Apply.`},
 		{"adsense ins element", `<p>Cook</p><ins class="adsbygoogle" style="display:block" data-ad-client="ca-pub-1" data-ad-slot="2"></ins><p>Apply</p>`, `<p>Cook</p><p>Apply</p>`},
@@ -110,4 +116,71 @@ func TestAdScriptFragments(t *testing.T) {
 			require.Equal(t, tc.want, publish.AdScriptFragments(tc.in))
 		})
 	}
+}
+
+// Removing ad text must never assemble markup the sanitiser did not see:
+// whatever DescriptionHTML and CleanStoredHTML return is the sanitiser's
+// own output, with no script, event handler or javascript: URL.
+func TestAdStrip_CannotSpliceMarkup(t *testing.T) {
+	const ad = `(adsbygoogle = window.adsbygoogle || []).push({});`
+	hostile := []string{
+		`<scr` + ad + `ipt>alert(1)</scr` + ad + `ipt>`,
+		`<p>x</p><scr` + ad + `ipt src="https://evil.test/x.js"></scr` + ad + `ipt>`,
+		`&lt;scr` + ad + `ipt&gt;alert(1)&lt;/script&gt;`,
+		`&lt;img src=x on` + ad + `error=alert(1)&gt;`,
+		`<img src=x on` + ad + `error=alert(1)>`,
+		`<a href="java` + ad + `script:alert(1)">x</a>`,
+		`<a href="jav&#x61;` + ad + `script:alert(1)">x</a>`,
+		`&lt;a href=&quot;java` + ad + `script:alert(1)&quot;&gt;x&lt;/a&gt;`,
+		// A fragment opening inside an attribute and closing in the text.
+		`<a title="(adsbygoogle = window.adsbygoogle || []).push({" href="https://x.test">}); onmouseover=alert(1) x</a>`,
+		`<p title="gtag('config', ">'); <img src=x onerror=alert(1)></p>`,
+		`<p>dataLayer.push({"a": "</p><script>alert(1)</script>"});</p>`,
+		`<div>googletag.cmd.push(function() { </div><img src=x onerror=alert(1)><div> });</div>`,
+		`<p>!function(f,b,e,v,n,t,s){</p><script>alert(1)</script><p>}(window,document,'script','fbevents.js');</p>`,
+		`<ins class="adsbygoogle"><scr</ins>ipt>alert(1)</script>`,
+		`<noscript><scr</noscript>ipt>alert(1)</script>`,
+		`<<script>alert(1)//<</script>` + ad,
+		"plain " + ad + " <svg onload=alert(1)>",
+	}
+	for _, in := range hostile {
+		t.Run(in, func(t *testing.T) {
+			for name, out := range map[string]string{
+				"DescriptionHTML":        publish.DescriptionHTML(in),
+				"CleanStoredHTML":        publish.CleanStoredHTML(in),
+				"CleanStoredHTML(clean)": publish.CleanStoredHTML(publish.DescriptionHTML(in)),
+			} {
+				requireInert(t, name, out)
+			}
+		})
+	}
+}
+
+// requireInert parses out as a browser would and fails on any script-ish
+// element, event-handler attribute or script URL.
+func requireInert(t *testing.T, name, out string) {
+	t.Helper()
+	z := html.NewTokenizer(strings.NewReader(out))
+	for {
+		tt := z.Next()
+		if tt == html.ErrorToken {
+			break
+		}
+		if tt != html.StartTagToken && tt != html.SelfClosingTagToken {
+			continue
+		}
+		tok := z.Token()
+		switch tok.Data {
+		case "script", "svg", "iframe", "object", "embed", "style", "math":
+			t.Fatalf("%s produced a <%s> element: %q", name, tok.Data, out)
+		}
+		for _, a := range tok.Attr {
+			v := strings.ToLower(strings.Join(strings.Fields(a.Val), ""))
+			if strings.HasPrefix(strings.ToLower(a.Key), "on") || strings.HasPrefix(v, "javascript:") ||
+				strings.HasPrefix(v, "vbscript:") || strings.HasPrefix(v, "data:") {
+				t.Fatalf("%s produced a live attribute %s=%q: %q", name, a.Key, a.Val, out)
+			}
+		}
+	}
+	require.Equal(t, out, publish.SanitizeHTML(out), "%s output is not the sanitiser's own output: %q", name, out)
 }
