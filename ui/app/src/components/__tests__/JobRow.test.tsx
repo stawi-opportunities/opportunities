@@ -60,7 +60,7 @@ describe('JobRow', () => {
     expect(document.querySelector('time[data-date-source="posted"]')).toBeTruthy();
   });
 
-  it('links a job row to /jobs/<slug>/ and names the link by its title', () => {
+  it('links a job row to /jobs/<slug>/, named by its visible text, title first', () => {
     wrap(
       <ul>
         <JobRow result={base} />
@@ -68,9 +68,13 @@ describe('JobRow', () => {
     );
     const link = screen.getByRole('link');
     expect(link).toHaveAttribute('href', '/jobs/senior-engineer-acme/');
+    // label-content-name-mismatch: no aria-label(ledby) narrowing the name
+    // to part of what the row shows.
     expect(link).not.toHaveAttribute('aria-label');
-    expect(link).toHaveAccessibleName('Senior Engineer');
-    expect(link).toHaveAccessibleDescription(/Nairobi, Kenya/);
+    expect(link).not.toHaveAttribute('aria-labelledby');
+    expect(link).toHaveAccessibleName(/^Senior Engineer/);
+    expect(link).toHaveAccessibleName(/Nairobi, Kenya/);
+    expect(link).toHaveAccessibleName(/Acme/);
   });
 
   it('shows a readable place, salary and remote label', () => {

@@ -1,4 +1,3 @@
-import { useId } from 'react';
 import clsx from 'clsx';
 import type { SearchResult } from '@/types/search';
 import { fmtMoney } from '@/utils/format';
@@ -17,11 +16,12 @@ interface JobRowProps {
 
 /**
  * One listing in every list (jobs, search, categories, countries, related,
- * home). The whole row is a link whose accessible name is the title; the
- * place and date are its description. Titles wrap, never truncate.
+ * home). The whole row is a link named by its visible text, title first
+ * (the monogram is decorative), so the name a screen reader or voice
+ * control user hears is what the row shows (WCAG 2.5.3 label in name).
+ * Titles wrap, never truncate.
  */
 export function JobRow({ result, showKind = false, now }: JobRowProps) {
-  const id = useId();
   const href = opportunityHref(result.kind, result.slug);
   const money = fmtMoney(result.salary_min, result.salary_max, result.currency, '');
   const place = placeLabel(result.location_text, result.country);
@@ -30,8 +30,6 @@ export function JobRow({ result, showKind = false, now }: JobRowProps) {
   const closed = date?.tone === 'closed';
   const company = result.company || result.issuing_entity || '';
   const kind = kindMeta(result.kind);
-  const titleId = `${id}-t`;
-  const metaId = `${id}-m`;
 
   const body = (
     <>
@@ -44,7 +42,6 @@ export function JobRow({ result, showKind = false, now }: JobRowProps) {
       </span>
       <span className="min-w-0">
         <span
-          id={titleId}
           data-testid="job-row-title"
           className={clsx(
             'block break-words text-[1.0625rem] font-semibold leading-snug [overflow-wrap:anywhere] sm:text-lg',
@@ -63,10 +60,7 @@ export function JobRow({ result, showKind = false, now }: JobRowProps) {
         </span>
         {money && <span className="tag-pay mt-1.5">{money}</span>}
       </span>
-      <span
-        id={metaId}
-        className="col-start-2 flex flex-wrap gap-x-3 text-sm text-secondary sm:col-start-3 sm:block sm:text-right"
-      >
+      <span className="col-start-2 flex flex-wrap gap-x-3 text-sm text-secondary sm:col-start-3 sm:block sm:text-right">
         {(place || remote) && (
           <span className="block font-semibold text-main sm:whitespace-nowrap">
             {place}
@@ -104,12 +98,7 @@ export function JobRow({ result, showKind = false, now }: JobRowProps) {
   return (
     <li className={clsx('border-b border-muted last:border-b-0', closed && 'opacity-75')}>
       {href ? (
-        <a
-          href={href}
-          className={clsx(grid, 'group rounded-lg outline-offset-[-3px]')}
-          aria-labelledby={titleId}
-          aria-describedby={metaId}
-        >
+        <a href={href} className={clsx(grid, 'group rounded-lg outline-offset-[-3px]')}>
           {body}
         </a>
       ) : (
