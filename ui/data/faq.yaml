@@ -26,7 +26,7 @@ categories:
       - q: "How will I hear about new jobs?"
         a: "Members can turn on match alerts: each alert holds your best 2 new matches, only very strong fits, the moment they appear, and nothing is sent when no new job fits well. They can also choose a digest of their best new matches twice a day, daily or weekly. Free accounts get at most one strong match every {alertDelayDays} days, {alertDelayDays} days after members."
       - q: "What is \"how to apply\"?"
-        a: "Many adverts ask you to apply by email, to a named person or through a portal, and hide the steps in a long description. Where an advert gives them, {brand} pulls them out into one short section on the job page: the email steps, the contacts and the portal notes. Members see it on every listing that has them."
+        a: "Many adverts from other job boards and employer sites ask you to apply by email, to a named person or through a portal, and hide the steps in a long description. Where an advert gives them, {brand} pulls them out into one short section on the job page: the email steps, the contacts and the portal notes. Members see it on every listing that has them. Jobs posted on {brand} have no such section: you apply on {brand}, and the post never shows the employer's contacts."
 
   - category: "Your CV"
     questions:
