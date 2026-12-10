@@ -29,7 +29,12 @@ type Config struct {
 	// sent under: service-notification takes the From address from that
 	// partition's support_contacts.email (hello@stawicv.com) and looks the
 	// templates up there. Required with NOTIFICATION_SERVICE_URI.
-	NotificationSenderTenantID    string `env:"NOTIFICATION_SENDER_TENANT_ID" envDefault:""`
+	NotificationSenderTenantID string `env:"NOTIFICATION_SENDER_TENANT_ID" envDefault:""`
+	// NotifyWhatsAppLive / NotifySMSLive: which phone channels
+	// service-notification can deliver on (as on matching). A message
+	// addressed only to a profile is never sent on one that cannot.
+	NotifyWhatsAppLive            bool   `env:"NOTIFY_WHATSAPP_LIVE" envDefault:"false"`
+	NotifySMSLive                 bool   `env:"NOTIFY_SMS_LIVE" envDefault:"false"`
 	NotificationSenderPartitionID string `env:"NOTIFICATION_SENDER_PARTITION_ID" envDefault:""`
 	// BillingTenantID / BillingPartitionID name the Stawi CV partition job
 	// post checkouts are opened in (the same as matching's seeker
@@ -71,7 +76,7 @@ type Config struct {
 	WorkspaceContainerPartitionID string `env:"HIRE_WORKSPACE_CONTAINER_PARTITION_ID" envDefault:""`
 	// WorkspaceRegistryPartitionID is the partition of the Stawi CV tenant
 	// the workspace registry (workspaces, members, invites) lives in: the
-	// Stawi CV partition. Required with JWT. Profile lookups act in it too.
+	// Stawi CV partition. Required with JWT.
 	WorkspaceRegistryPartitionID string `env:"HIRE_WORKSPACE_REGISTRY_PARTITION_ID" envDefault:""`
 	// PostsEnabled turns job posting on (posts live in the registry
 	// partition); false makes GetPostingConfig answer enabled=false.
@@ -120,9 +125,10 @@ type Config struct {
 	// WorkspaceDailyCap caps new workspaces a day across all employers.
 	WorkspaceDailyCap int64 `env:"HIRE_WORKSPACE_DAILY_CAP" envDefault:"200"`
 
-	// ProfileServiceURI is service-profile, called with the caller's own
-	// token to read the caller's verified email addresses (creating a
-	// workspace, accepting an invite). Required with JWT.
+	// ProfileServiceURI is service-profile, called with the ATS's own
+	// service-account credentials from its home partition to read the
+	// caller's own verified contacts (creating a workspace, accepting an
+	// invite, posting). Required with JWT.
 	ProfileServiceURI string `env:"PROFILE_SERVICE_URI" envDefault:""`
 
 	// CORSAllowedOrigins is the comma-separated list of browser origins

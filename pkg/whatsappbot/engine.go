@@ -26,7 +26,7 @@ type Account struct {
 	ProfileID string
 	// Onboarded: the profile has a job-seeker profile past onboarding.
 	Onboarded bool
-	// AlertsOn: match alerts (candidate_profiles.match_alerts), on any
+	// AlertsOn: match alerts in effect (domain.MatchAlertsOn), on any
 	// channel: service-notification picks it from the contact.
 	AlertsOn bool
 }

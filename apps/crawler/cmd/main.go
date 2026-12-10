@@ -133,7 +133,7 @@ func seedSources(ctx context.Context, cfg *crawlerconfig.CrawlerConfig, dbFn fun
 
 // recoverAutoPausedSources runs the one-time audited recovery of sources the
 // crawler paused on its own (service.AutoPauseRecovery), after the seeds are
-// loaded. AUTO_PAUSE_RECOVERY_ENABLED=false skips it.
+// loaded. Off by default; AUTO_PAUSE_RECOVERY_ENABLED=true runs it.
 func recoverAutoPausedSources(ctx context.Context, cfg *crawlerconfig.CrawlerConfig, dbFn func(context.Context, bool) *gorm.DB, loader *definitions.R2Loader) error {
 	log := util.Log(ctx)
 	if !cfg.AutoPauseRecoveryEnabled {
@@ -144,12 +144,17 @@ func recoverAutoPausedSources(ctx context.Context, cfg *crawlerconfig.CrawlerCon
 	if err != nil {
 		return err
 	}
+	dropped, err := seeds.DroppedBoards()
+	if err != nil {
+		return err
+	}
 	// The engines the runtime crawler registers (no requests are made).
 	client := httpx.NewClientFromDoer(httpx.NewPublicClient(time.Duration(cfg.HTTPTimeoutSec)*time.Second), cfg.UserAgent)
 	registry := service.BuildRegistry(ctx, client, loader, nil)
 	recovery := &service.AutoPauseRecovery{
 		DB:          dbFn,
 		PausedSeeds: pausedSeeds,
+		Dropped:     dropped,
 		EngineRegistered: func(t domain.SourceType) bool {
 			_, ok := registry.Get(t)
 			return ok
@@ -163,6 +168,21 @@ func recoverAutoPausedSources(ctx context.Context, cfg *crawlerconfig.CrawlerCon
 	log.WithField("candidates", rep.Candidates).WithField("resumed", rep.Total()).
 		WithField("resumed_by_cause", rep.Resumed).WithField("left_paused", rep.Skipped).
 		Info("auto-pause recovery complete")
+	return nil
+}
+
+// releaseReviewedReconciles releases, once and audited, the parked reconciles
+// an operator reviewed (pkg/jobqueue/released_reconciles.json).
+func releaseReviewedReconciles(ctx context.Context, dbFn func(context.Context, bool) *gorm.DB) error {
+	list, err := jobqueue.ReleasedReconciles()
+	if err != nil {
+		return err
+	}
+	n, err := service.ApplyReleasedReconciles(ctx, dbFn, list)
+	if err != nil {
+		return err
+	}
+	util.Log(ctx).WithField("listed", len(list)).WithField("released", n).Info("reviewed reconcile releases applied")
 	return nil
 }
 
@@ -253,7 +273,10 @@ func main() {
 		if err := seedSources(sctx, &cfg, dbFn, reg); err != nil {
 			return err
 		}
-		return recoverAutoPausedSources(sctx, &cfg, dbFn, loader)
+		if err := recoverAutoPausedSources(sctx, &cfg, dbFn, loader); err != nil {
+			return err
+		}
+		return releaseReviewedReconciles(sctx, dbFn)
 	})
 	if setupmode.ShouldMigrate(&cfg) {
 		if err := svc.RunSetupForProcess(ctx, &cfg); err != nil {
@@ -476,6 +499,9 @@ func main() {
 		HostLimiter:         hostLimiter,
 	})
 	pageDoneH := service.NewPageCompletedHandler(sourceRepo)
+	pageDoneH.MassFailurePercent = cfg.CrawlMassFailurePercent
+	pageDoneH.MassFailureWindow = cfg.CrawlMassFailureWindow
+	pageDoneH.MassFailureMinSources = cfg.CrawlMassFailureMinSources
 	// Drift-triggered recipe regeneration: when a recipe-driven source's
 	// reject rate crosses the threshold, the page-completed handler emits
 	// recipe.regenerate.v1 so the generator re-synthesises off fresh pages.

@@ -15,13 +15,15 @@ import (
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/models"
 )
 
-// ProfileEmails is the signed-in person's verified email addresses, read
-// from their own profile with their own token.
+// ProfileEmails is the signed-in person's verified email addresses and
+// phone numbers, read from their own profile by this service.
 //
-// Why their token: service-authentication homes a profile in the partition
-// that created it (the platform root, for a first sign-in), and
-// service-profile lifts tenancy only for a subject reading itself. A
-// service account asking from the Stawi CV partition gets NotFound.
+// Client is the ATS's own service-profile client: its service-account
+// credentials, the profile audience, and the profile_view grant on its home
+// partition (the platform root). The caller's token cannot be forwarded: a
+// Stawi CV app token carries no profile audience, and service-profile
+// refuses it ("token has invalid audience"). ProfileEmails itself enforces
+// that a caller only reads their own profile.
 //
 // Which emails: the contact the person proved at sign-in (the token's
 // contact_id: an OTP-verified address, or one an identity provider
@@ -29,8 +31,6 @@ import (
 // service-profile renders profile contacts with verification hidden, so
 // the sign-in contact is what proves an address today.
 type ProfileEmails struct {
-	// Client calls service-profile without this service's own credentials:
-	// each call carries the caller's bearer token (no tenancy headers).
 	Client profilev1connect.ProfileServiceClient
 }
 
@@ -45,22 +45,20 @@ func (p ProfileEmails) VerifiedContacts(ctx context.Context, profileID string) (
 	if claims == nil {
 		return VerifiedContacts{}, fmt.Errorf("%w: missing claims", models.ErrForbidden)
 	}
-	if subject, _ := claims.GetSubject(); claims.GetProfileID() != profileID && subject != profileID {
+	if strings.TrimSpace(profileID) == "" {
+		return VerifiedContacts{}, fmt.Errorf("%w: no profile to read", models.ErrForbidden)
+	}
+	// GetProfileID is the token's profile id, else its subject.
+	if claims.GetProfileID() != profileID {
 		return VerifiedContacts{}, fmt.Errorf("%w: only the caller's own emails can be read", models.ErrForbidden)
 	}
-	token := security.JwtFromContext(ctx)
-	if token == "" {
-		return VerifiedContacts{}, fmt.Errorf("%w: no caller token to read the profile with", models.ErrUnavailable)
-	}
-	callCtx, info := connect.NewClientContext(ctx)
-	info.RequestHeader().Set("Authorization", "Bearer "+token)
-	resp, err := p.Client.GetById(callCtx, &profilev1.GetByIdRequest{Id: profileID})
+	resp, err := p.Client.GetById(atHomePartition(ctx), &profilev1.GetByIdRequest{Id: profileID})
 	if err != nil {
 		var ce *connect.Error
 		if errors.As(err, &ce) && ce.Code() == connect.CodeNotFound {
-			// Reading one's own profile is never NotFound unless something
-			// is wrong (the profile is gone, or the read was not treated as
-			// self-access): an error, never a silent "no verified email".
+			// The caller's own profile is never NotFound unless something
+			// is wrong (the profile is gone, or the read left the home
+			// partition): an error, never a silent "no verified email".
 			util.Log(ctx).WithField("profile_id", profileID).Error("ats: own profile not found in service-profile")
 			return VerifiedContacts{}, fmt.Errorf("%w: your profile could not be read; try again later", models.ErrUnavailable)
 		}
@@ -69,6 +67,15 @@ func (p ProfileEmails) VerifiedContacts(ctx context.Context, profileID string) (
 		return VerifiedContacts{}, fmt.Errorf("%w: profile: %w", models.ErrUnavailable, err)
 	}
 	return verifiedContacts(resp.GetData().GetContacts(), claims.GetContactID()), nil
+}
+
+// atHomePartition is ctx without a bound partition, so a service-profile
+// call goes out in this service account's home partition (the platform
+// root): profiles are homed there, and the ATS's profile grant is there. A
+// workspace or Stawi CV partition the request bound would otherwise be sent
+// as X-Partition-Id, where the profile is not found.
+func atHomePartition(ctx context.Context) context.Context {
+	return util.SetTenancy(ctx, nil)
 }
 
 // verifiedContacts is the email and phone contacts that are verified, or

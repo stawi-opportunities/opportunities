@@ -38,7 +38,35 @@ type AccountSuite struct {
 	app     *gorm.DB // runtime role, subject to RLS
 	objects *archive.FakeObjects
 	cvFiles *recordingFiles
+	onSite  *fakeOnSite
+	blobs   *recordingBlobs
 	srv     *httptest.Server
+}
+
+// fakeOnSite stands in for the ATS (its own suite covers the anonymising
+// against Postgres): it records whose applications were deleted.
+type fakeOnSite struct {
+	apps    map[string][]account.OnSiteApplication
+	deleted []string
+}
+
+func (f *fakeOnSite) List(_ context.Context, profileID string) ([]account.OnSiteApplication, bool, error) {
+	return f.apps[profileID], false, nil
+}
+
+func (f *fakeOnSite) Delete(_ context.Context, profileID string) (int64, error) {
+	f.deleted = append(f.deleted, profileID)
+	n := int64(len(f.apps[profileID]))
+	delete(f.apps, profileID)
+	return n, nil
+}
+
+// recordingBlobs stands in for the application attachments store.
+type recordingBlobs struct{ deleted []string }
+
+func (b *recordingBlobs) Delete(_ context.Context, key string) error {
+	b.deleted = append(b.deleted, key)
+	return nil
 }
 
 func TestAccountSuite(t *testing.T) { suite.Run(t, new(AccountSuite)) }
@@ -101,6 +129,11 @@ func (s *AccountSuite) SetupTest() {
 	}
 	s.objects = archive.NewFakeObjects()
 	s.cvFiles = &recordingFiles{}
+	s.onSite = &fakeOnSite{apps: map[string][]account.OnSiteApplication{
+		amina.profileID:  {{ID: "ats_amina", JobTitle: "Head cook", Employer: "Serena", Stage: "applied", Status: "active", CoverNote: "I cook for 40"}},
+		baraka.profileID: {{ID: "ats_baraka", JobTitle: "Watchman", Employer: "Gate Co", Stage: "applied", Status: "active"}},
+	}}
+	s.blobs = &recordingBlobs{}
 
 	dbFn := func(ctx context.Context, _ bool) *gorm.DB { return s.app.WithContext(ctx) }
 	sqlApp, err := s.app.DB()
@@ -108,11 +141,13 @@ func (s *AccountSuite) SetupTest() {
 	signer, err := portfolio.NewSigner(testSigningKey, "https://cv.example", 15*time.Minute, nil)
 	s.Require().NoError(err)
 	svc := &account.Service{
-		Store:     seekerdata.NewStore(dbFn),
-		Payments:  billing.NewStore(sqlApp),
-		Portfolio: portfolio.NewService(portfolio.NewGormRepository(dbFn), s.objects, signer, portfolio.DefaultLimits),
-		CVFiles:   s.cvFiles,
-		Now:       time.Now,
+		Store:       seekerdata.NewStore(dbFn),
+		Payments:    billing.NewStore(sqlApp),
+		Portfolio:   portfolio.NewService(portfolio.NewGormRepository(dbFn), s.objects, signer, portfolio.DefaultLimits),
+		CVFiles:     s.cvFiles,
+		OnSite:      s.onSite,
+		Attachments: s.blobs,
+		Now:         time.Now,
 	}
 	s.srv.Close()
 	mux := http.NewServeMux()
@@ -241,8 +276,15 @@ func (s *AccountSuite) TestDelete_RemovesEveryOwnedRowAndLeavesOtherSeekers() {
 	s.Zero(s.count("billing_lifecycle_receipts", "candidate_id", amina.candidateID))
 	s.Equal(int64(1), s.count("billing_lifecycle_receipts", "key", "rcpt_"+amina.candidateID))
 
-	// Stored files: the CV in the files service and the portfolio photos.
+	// Applications to employers: anonymised at the ATS, the other seeker's kept.
+	s.Equal([]string{amina.profileID}, s.onSite.deleted)
+	s.Contains(body, `"employer_applications_anonymised":1`)
+	s.Contains(body, "Applicant deleted their account")
+
+	// Stored files: the CV in the files service, the files attached to
+	// tracked applications, and the portfolio photos.
 	s.Equal([]string{"files:media_" + amina.profileID}, s.cvFiles.deleted)
+	s.Equal([]string{"att/" + amina.profileID}, s.blobs.deleted, "only the deleted seeker's attachment files")
 	for _, k := range s.objects.Keys() {
 		s.NotContains(k, "ph_"+amina.candidateID, "portfolio photo object left behind")
 	}
@@ -344,12 +386,12 @@ func (s *AccountSuite) TestExport_ReturnsOnlyTheSeekersOwnData() {
 	var bundle map[string]json.RawMessage
 	s.Require().NoError(json.Unmarshal([]byte(body), &bundle))
 	for _, section := range []string{"exported_at", "profile", "preferences", "cv", "saved_jobs", "applications",
-		"matches", "match_feedback", "portfolio", "notifications", "subscription"} {
+		"matches", "match_feedback", "portfolio", "notifications", "subscription", "onsite_applications"} {
 		s.Contains(bundle, section)
 	}
 	for _, want := range []string{"I cook for prof_amina", "opp_amina", "summary of prof_amina", "my kitchen",
 		"Hotel prof_amina", "called back", "chk_cand_amina0001", "https://cv.example/",
-		`"my_stage": "interview"`, `"how_applied": "in_person"`} {
+		`"my_stage": "interview"`, `"how_applied": "in_person"`, "Head cook", "Serena", "I cook for 40"} {
 		s.Contains(body, want)
 	}
 	s.NotContains(body, "baraka", "another seeker's data leaked into the export")

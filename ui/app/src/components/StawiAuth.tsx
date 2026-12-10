@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { mount, type MountHandle } from '@stawi/profile';
-import { getConfig } from '@/utils/config';
+import { adminPanelURL, getConfig } from '@/utils/config';
 import { authRuntime } from '@/auth/runtime';
 import { profileWidgetTokens, profileWidgetCSS } from '@/theme/profile-widget';
 import { useTheme } from '@/providers/ThemeProvider';
@@ -39,6 +39,9 @@ export function StawiAuth() {
         theme: resolvedTheme === 'dark' ? 'dark' : 'light',
         tokens: profileWidgetTokens,
         css: profileWidgetCSS,
+        // The widget shows this link to owners and admins (token roles). The
+        // console's own gate refuses anyone who is not a Stawi CV operator.
+        adminPanelUrl: adminPanelURL(window.location.origin),
         // Fall back to Gravatar when the profile has no uploaded photo.
         gravatar: true,
         // No onLogout: the widget signs out with redirectToIdP, so the page

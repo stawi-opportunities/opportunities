@@ -3,6 +3,9 @@
   charges): the free first post, one post by length, and the packs of one
   length at their discount. Pack price = posts × one-post price less the
   discount, rounded to the cent (billing.PostingCatalog.PackPrice).
+  The paid part (data-post-paid-only) stays hidden until GetPostingConfig
+  says paid posts can be bought (html[data-post-paid], postjob/probe.ts);
+  the free first post is always shown.
 */}}
 {{- $p := hugo.Data.plans.posting -}}
 {{- define "partials/inline/usd-cents.html" -}}
@@ -10,7 +13,8 @@
 {{- end -}}
 <section class="mx-auto mt-12 max-w-3xl" aria-labelledby="posting-prices-h" data-testid="posting-prices">
   <h2 id="posting-prices-h" class="text-center text-2xl">Post a job</h2>
-  <p class="mx-auto mt-2 max-w-xl text-center text-secondary">For households and small businesses: house helps, cooks, watchmen, shop staff and more. Your <strong class="text-main">first post is free for {{ $p.freePostDays }} days</strong>. After that you pay once per post, for as long as you want it up. Nothing renews on its own. Seekers apply on {{ hugo.Data.brand.name }}, so your phone number is never shown.</p>
+  <p class="mx-auto mt-2 max-w-xl text-center text-secondary">For households and small businesses: house helps, cooks, watchmen, shop staff and more. Your <strong class="text-main">first post is free for {{ $p.freePostDays }} days</strong>.<span data-post-paid-only> After that you pay once per post, for as long as you want it up. Nothing renews on its own.</span> Seekers apply on {{ hugo.Data.brand.name }}, so your phone number is never shown.</p>
+  <div data-post-paid-only>
   <div class="mt-6 overflow-x-auto rounded-xl border border-muted bg-surface">
     <table class="w-full text-left text-sm">
       <thead class="bg-surface-muted text-secondary">
@@ -40,5 +44,6 @@
   {{- with hugo.Data.plans.localPrices }}
   <p class="mt-2 text-center text-sm text-secondary">In {{ partial "local-price-countries.html" . }} you pay in your local currency; checkout shows the amount before you pay.</p>
   {{- end }}
+  </div>
   <p class="mt-4 text-center"><a href="/post-job/" class="btn-secondary">Post a job</a></p>
 </section>

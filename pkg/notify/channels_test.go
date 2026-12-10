@@ -19,6 +19,9 @@ var (
 	allChannels   = []string{notify.ChannelWhatsApp, notify.ChannelSMS, notify.ChannelEmail}
 	emailOnly     = []string{notify.ChannelEmail}
 	emailWhatsApp = []string{notify.ChannelWhatsApp, notify.ChannelEmail}
+
+	// livePhones: WhatsApp and SMS both deliver.
+	livePhones = notify.PhoneChannels{WhatsApp: true, SMS: true}
 )
 
 func TestDecideRoute(t *testing.T) {
@@ -103,7 +106,7 @@ func TestDecideRoute(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			require.Equal(t, tc.want, notify.DecideRoute(tc.prefs, tc.channels))
+			require.Equal(t, tc.want, notify.DecideRoute(tc.prefs, livePhones, tc.channels))
 		})
 	}
 }
@@ -156,7 +159,7 @@ func send(t *testing.T, cli notificationv1connect.NotificationServiceClient, n *
 
 func TestMessageChannels_SetsChannelFromChoice(t *testing.T) {
 	next := &recordingClient{}
-	cli := notify.WithMessageChannels(next,
+	cli := notify.WithMessageChannels(next, livePhones,
 		prefsOf(notify.ChannelPrefs{Found: true, Chosen: true, SMS: true}, nil),
 		&fakeProfiles{}, templatesOf(allChannels))
 
@@ -177,7 +180,7 @@ func TestMessageChannels_PinsEmailWhenPhoneTurnedOff(t *testing.T) {
 		{Id: "c_mail_unverified", Type: profilev1.ContactType_EMAIL},
 		{Id: "c_mail", Type: profilev1.ContactType_EMAIL, Verified: true},
 	}}
-	cli := notify.WithMessageChannels(next,
+	cli := notify.WithMessageChannels(next, livePhones,
 		prefsOf(notify.ChannelPrefs{Found: true, Chosen: true}, nil), profiles, templatesOf(allChannels))
 
 	require.NoError(t, send(t, cli, profileNotification()))
@@ -222,7 +225,7 @@ func TestMessageChannels_SkipsWhenNoAllowedContact(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			next := &recordingClient{}
-			cli := notify.WithMessageChannels(next,
+			cli := notify.WithMessageChannels(next, livePhones,
 				prefsOf(notify.ChannelPrefs{Found: true, Chosen: true}, nil), tc.profiles, templatesOf(tc.channels))
 
 			err := send(t, cli, profileNotification())
@@ -253,7 +256,7 @@ func TestMessageChannels_FailsClosedOnLookupErrors(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			next := &recordingClient{}
-			cli := notify.WithMessageChannels(next, tc.prefs, tc.profiles, templatesOf(allChannels))
+			cli := notify.WithMessageChannels(next, livePhones, tc.prefs, tc.profiles, templatesOf(allChannels))
 
 			err := send(t, cli, profileNotification())
 
@@ -287,7 +290,7 @@ func TestMessageChannels_PassesAddressedMessagesThrough(t *testing.T) {
 				lookups++
 				return notify.ChannelPrefs{Found: true, Chosen: true}, nil
 			}
-			cli := notify.WithMessageChannels(next, prefs, &fakeProfiles{}, templatesOf(allChannels))
+			cli := notify.WithMessageChannels(next, livePhones, prefs, &fakeProfiles{}, templatesOf(allChannels))
 
 			require.NoError(t, send(t, cli, tc.n))
 
@@ -301,7 +304,7 @@ func TestMessageChannels_PassesAddressedMessagesThrough(t *testing.T) {
 
 func TestMessageChannels_NoPreferenceStoreIsDefaultRouting(t *testing.T) {
 	next := &recordingClient{}
-	cli := notify.WithMessageChannels(next,
+	cli := notify.WithMessageChannels(next, livePhones,
 		prefsOf(notify.ChannelPrefs{Found: false}, nil), &fakeProfiles{}, templatesOf(allChannels))
 
 	require.NoError(t, send(t, cli, profileNotification()))
@@ -314,7 +317,7 @@ func TestMessageChannels_NoPreferenceStoreIsDefaultRouting(t *testing.T) {
 // message) as done, not as a failure to retry.
 func TestSend_OptedOutIsNotAnError(t *testing.T) {
 	next := &recordingClient{}
-	cli := notify.WithMessageChannels(next,
+	cli := notify.WithMessageChannels(next, livePhones,
 		prefsOf(notify.ChannelPrefs{Found: true, Chosen: true}, nil), &fakeProfiles{}, templatesOf(allChannels))
 
 	err := notify.Send(t.Context(), cli, notify.Message{Template: notify.DefaultTemplateMatchesReady, ProfileID: "prof_1"})
@@ -341,19 +344,238 @@ func TestTemplateChannels_NoTextIsNoChannel(t *testing.T) {
 	require.NotNil(t, got)
 	require.Empty(t, got)
 	require.Equal(t, notify.RouteDecision{Skip: true},
-		notify.DecideRoute(notify.ChannelPrefs{Found: true, Chosen: true, WhatsApp: true, SMS: true}, got))
+		notify.DecideRoute(notify.ChannelPrefs{Found: true, Chosen: true, WhatsApp: true, SMS: true}, livePhones, got))
 }
 
 // In a batch, skipped messages are dropped and the rest are sent.
 func TestMessageChannels_MixedBatch(t *testing.T) {
 	next := &recordingClient{}
-	cli := notify.WithMessageChannels(next,
+	cli := notify.WithMessageChannels(next, livePhones,
 		prefsOf(notify.ChannelPrefs{Found: true, Chosen: true}, nil), &fakeProfiles{}, templatesOf(allChannels))
 	reply := &notificationv1.Notification{Type: notify.ChannelWhatsApp, Recipient: &commonv1.ContactLink{ProfileId: "prof_1"}}
 
 	_, err := cli.Send(t.Context(), &notificationv1.SendRequest{Data: []*notificationv1.Notification{profileNotification(), reply}})
 
 	require.NoError(t, err)
+	require.Len(t, next.sent, 1)
+	require.Equal(t, notify.ChannelWhatsApp, next.sent[0].GetType())
+}
+
+// A phone channel that cannot deliver is never chosen: the message goes to
+// the email contact instead, whatever the seeker chose.
+func TestDecideRoute_PhoneChannelsNotLive(t *testing.T) {
+	none := notify.PhoneChannels{}
+	whatsAppOnly := notify.PhoneChannels{WhatsApp: true}
+	cases := []struct {
+		name     string
+		prefs    notify.ChannelPrefs
+		live     notify.PhoneChannels
+		channels []string
+		want     notify.RouteDecision
+	}{
+		{
+			name:     "none live, not a seeker: email, pinned",
+			prefs:    notify.ChannelPrefs{},
+			live:     none,
+			channels: allChannels,
+			want:     notify.RouteDecision{Type: notify.ChannelEmail, Pin: true},
+		},
+		{
+			name:     "none live, never chose (defaults on): email, pinned",
+			prefs:    notify.ChannelPrefs{Found: true},
+			live:     none,
+			channels: allChannels,
+			want:     notify.RouteDecision{Type: notify.ChannelEmail, Pin: true},
+		},
+		{
+			name:     "none live, onboarding WhatsApp opt-in: email, pinned",
+			prefs:    notify.ChannelPrefs{Found: true, WhatsApp: true},
+			live:     none,
+			channels: allChannels,
+			want:     notify.RouteDecision{Type: notify.ChannelEmail, Pin: true},
+		},
+		{
+			name:     "none live, chose both phone channels: email, pinned",
+			prefs:    notify.ChannelPrefs{Found: true, Chosen: true, WhatsApp: true, SMS: true},
+			live:     none,
+			channels: allChannels,
+			want:     notify.RouteDecision{Type: notify.ChannelEmail, Pin: true},
+		},
+		{
+			name:     "none live, unknown template: email, pinned",
+			prefs:    notify.ChannelPrefs{Found: true, Chosen: true, SMS: true},
+			live:     none,
+			channels: nil,
+			want:     notify.RouteDecision{Type: notify.ChannelEmail, Pin: true},
+		},
+		{
+			name:     "none live, phone-only template: skip",
+			prefs:    notify.ChannelPrefs{Found: true, Chosen: true, WhatsApp: true, SMS: true},
+			live:     none,
+			channels: []string{notify.ChannelWhatsApp, notify.ChannelSMS},
+			want:     notify.RouteDecision{Skip: true},
+		},
+		{
+			name:     "WhatsApp live only, chose SMS only: email, pinned",
+			prefs:    notify.ChannelPrefs{Found: true, Chosen: true, SMS: true},
+			live:     whatsAppOnly,
+			channels: allChannels,
+			want:     notify.RouteDecision{Type: notify.ChannelEmail, Pin: true},
+		},
+		{
+			name:     "WhatsApp live only, chose both: WhatsApp",
+			prefs:    notify.ChannelPrefs{Found: true, Chosen: true, WhatsApp: true, SMS: true},
+			live:     whatsAppOnly,
+			channels: allChannels,
+			want:     notify.RouteDecision{Type: notify.ChannelWhatsApp},
+		},
+		{
+			name:     "WhatsApp live only, not a seeker: WhatsApp named",
+			prefs:    notify.ChannelPrefs{},
+			live:     whatsAppOnly,
+			channels: allChannels,
+			want:     notify.RouteDecision{Type: notify.ChannelWhatsApp},
+		},
+		{
+			name:     "WhatsApp live only, never chose, no opt-in: WhatsApp named",
+			prefs:    notify.ChannelPrefs{Found: true},
+			live:     whatsAppOnly,
+			channels: allChannels,
+			want:     notify.RouteDecision{Type: notify.ChannelWhatsApp},
+		},
+		{
+			name:     "WhatsApp live only, never chose, email-only template: email, pinned",
+			prefs:    notify.ChannelPrefs{Found: true},
+			live:     whatsAppOnly,
+			channels: emailOnly,
+			want:     notify.RouteDecision{Type: notify.ChannelEmail, Pin: true},
+		},
+		{
+			name:     "SMS live only, never chose, WhatsApp opt-in: SMS named",
+			prefs:    notify.ChannelPrefs{Found: true, WhatsApp: true},
+			live:     notify.PhoneChannels{SMS: true},
+			channels: allChannels,
+			want:     notify.RouteDecision{Type: notify.ChannelSMS},
+		},
+		{
+			name:     "SMS live only, chose WhatsApp only: email, pinned",
+			prefs:    notify.ChannelPrefs{Found: true, Chosen: true, WhatsApp: true},
+			live:     notify.PhoneChannels{SMS: true},
+			channels: allChannels,
+			want:     notify.RouteDecision{Type: notify.ChannelEmail, Pin: true},
+		},
+		{
+			name:     "SMS live only, chose both: SMS",
+			prefs:    notify.ChannelPrefs{Found: true, Chosen: true, WhatsApp: true, SMS: true},
+			live:     notify.PhoneChannels{SMS: true},
+			channels: allChannels,
+			want:     notify.RouteDecision{Type: notify.ChannelSMS},
+		},
+		{
+			name:     "WhatsApp live only, chose both, template has no WhatsApp text: email, pinned",
+			prefs:    notify.ChannelPrefs{Found: true, Chosen: true, WhatsApp: true, SMS: true},
+			live:     whatsAppOnly,
+			channels: []string{notify.ChannelSMS, notify.ChannelEmail},
+			want:     notify.RouteDecision{Type: notify.ChannelEmail, Pin: true},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, notify.DecideRoute(tc.prefs, tc.live, tc.channels))
+		})
+	}
+}
+
+// With no phone channel live, the paid alert and the free teaser reach the
+// seeker's email even when they chose WhatsApp, and the seeker's choice is not
+// even looked up.
+func TestMessageChannels_NoLivePhoneChannelSendsAlertsToEmail(t *testing.T) {
+	channels := notify.TemplateChannels(notify.Catalog(notify.Templates{}))
+	for _, template := range []string{notify.DefaultTemplateMatchesReady, notify.DefaultTemplateMatchesFree} {
+		t.Run(template, func(t *testing.T) {
+			next := &recordingClient{}
+			profiles := &fakeProfiles{contacts: []*profilev1.ContactObject{
+				{Id: "c_phone", Type: profilev1.ContactType_MSISDN, Verified: true},
+				{Id: "c_mail", Type: profilev1.ContactType_EMAIL, Verified: true},
+			}}
+			lookups := 0
+			prefs := func(context.Context, string) (notify.ChannelPrefs, error) {
+				lookups++
+				return notify.ChannelPrefs{Found: true, Chosen: true, WhatsApp: true, SMS: true}, nil
+			}
+			cli := notify.WithMessageChannels(next, notify.PhoneChannels{}, prefs, profiles, channels)
+
+			err := notify.Send(t.Context(), cli, notify.Message{Template: template, ProfileID: "prof_1"})
+
+			require.NoError(t, err)
+			require.Len(t, next.sent, 1)
+			require.Equal(t, notify.ChannelEmail, next.sent[0].GetType())
+			require.Equal(t, "c_mail", next.sent[0].GetRecipient().GetContactId())
+			require.Zero(t, lookups)
+		})
+	}
+}
+
+// No preference store wired and no phone channel live: still email.
+func TestMessageChannels_NoPreferenceStoreNoLivePhoneIsEmail(t *testing.T) {
+	next := &recordingClient{}
+	profiles := &fakeProfiles{contacts: []*profilev1.ContactObject{{Id: "c_mail", Type: profilev1.ContactType_EMAIL}}}
+	cli := notify.WithMessageChannels(next, notify.PhoneChannels{}, nil, profiles, templatesOf(allChannels))
+
+	require.NoError(t, send(t, cli, profileNotification()))
+
+	require.Len(t, next.sent, 1)
+	require.Equal(t, notify.ChannelEmail, next.sent[0].GetType())
+	require.Equal(t, "c_mail", next.sent[0].GetRecipient().GetContactId())
+}
+
+// A phone-only seeker with no live phone channel is not sent anything, and
+// that is not a failure to retry.
+func TestMessageChannels_NoLivePhonePhoneOnlySeekerIsSkipped(t *testing.T) {
+	next := &recordingClient{}
+	profiles := &fakeProfiles{contacts: []*profilev1.ContactObject{{Id: "c_phone", Type: profilev1.ContactType_MSISDN, Verified: true}}}
+	cli := notify.WithMessageChannels(next, notify.PhoneChannels{},
+		prefsOf(notify.ChannelPrefs{Found: true}, nil), profiles, templatesOf(allChannels))
+
+	require.ErrorIs(t, send(t, cli, profileNotification()), notify.ErrNoAllowedChannel)
+	require.Empty(t, next.sent)
+}
+
+// No live phone channel and the email contact cannot be read: the send fails
+// (retried), it is not dropped as an opt-out.
+func TestMessageChannels_NoLivePhoneProfileLookupFailsClosed(t *testing.T) {
+	next := &recordingClient{}
+	cli := notify.WithMessageChannels(next, notify.PhoneChannels{}, nil,
+		&fakeProfiles{err: connect.NewError(connect.CodeUnavailable, "down")}, templatesOf(allChannels))
+
+	err := send(t, cli, profileNotification())
+
+	require.Error(t, err)
+	require.NotErrorIs(t, err, notify.ErrNoAllowedChannel)
+	require.Empty(t, next.sent)
+}
+
+// No profile client: the message still goes, named email, for
+// service-notification to pick the email contact.
+func TestMessageChannels_NoLivePhoneNoProfileClientNamesEmail(t *testing.T) {
+	next := &recordingClient{}
+	cli := notify.WithMessageChannels(next, notify.PhoneChannels{}, nil, nil, templatesOf(allChannels))
+
+	require.NoError(t, send(t, cli, profileNotification()))
+
+	require.Len(t, next.sent, 1)
+	require.Equal(t, notify.ChannelEmail, next.sent[0].GetType())
+	require.Empty(t, next.sent[0].GetRecipient().GetContactId())
+}
+
+// No preference store and one live channel (the ATS): the live channel is
+// named, never left to the default order.
+func TestMessageChannels_NoPreferenceStoreOneLiveChannel(t *testing.T) {
+	next := &recordingClient{}
+	cli := notify.WithMessageChannels(next, notify.PhoneChannels{WhatsApp: true}, nil, nil, templatesOf(nil))
+
+	require.NoError(t, send(t, cli, profileNotification()))
+
 	require.Len(t, next.sent, 1)
 	require.Equal(t, notify.ChannelWhatsApp, next.sent[0].GetType())
 }

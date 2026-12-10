@@ -236,6 +236,10 @@ In this order (each is a commit in the deployment repo unless noted):
    `flux reconcile kustomization prod-communications-bootstrap --with-source`: the Job
    writes the WhatsApp routes. From this moment phone contacts are reached on WhatsApp
    (there is no SMS provider; a number not on WhatsApp gets nothing and must use email).
+   The same switch must feed `NOTIFY_WHATSAPP_LIVE` on matching (alerts route to WhatsApp
+   and Settings shows the WhatsApp toggle) and `AUTH_PHONE_LOGIN_ENABLED` on
+   service-authentication (phone sign-in); while they are `false` alerts go to email and
+   both screens say phone messages are coming soon.
 6. Save the webhook in Meta (step 7) — Meta calls our verify URL.
 7. If free posting is on (`POSTS_ENABLED=true` on ATS): `POSTS_INTAKE_ENABLED=true` and
    `POSTS_INTAKE_PARTITION_ID=d7gi6lkpf2t67dlsqreg` on ATS, and
@@ -258,7 +262,9 @@ From a phone with WhatsApp:
 ## Turning it off
 
 Set `WHATSAPP_ENABLED=false` and reconcile the communications bootstrap (the routes are
-removed; phone contacts then have no channel), set `WHATSAPP_ASSISTANT_ENABLED=false` on
+removed; phone contacts then have no channel; `NOTIFY_WHATSAPP_LIVE` and
+`AUTH_PHONE_LOGIN_ENABLED` follow it, so alerts go to email and phone sign-in says coming
+soon), set `WHATSAPP_ASSISTANT_ENABLED=false` on
 matching, then put the 0-replicas patch back on
 the integration. Messages people send meanwhile are kept in the queue
 for a while; nothing is lost on the user side except replies.
@@ -267,9 +273,10 @@ for a while; nothing is lost on the user side except replies.
 
 - Meta charges per message for templates we start (alerts); replies to users inside 24
   hours are free for service conversations. Match alerts follow the normal match alert
-  cadence (opt-in `match_alerts`, free-tier delay), so that cadence sets the cost; there is
-  no separate WhatsApp daily cap.
+  cadence (on for subscribers unless turned off, free-tier delay), so that cadence sets
+  the cost; there is no separate WhatsApp daily cap.
 - New numbers start at a messaging limit (about 250 business-initiated conversations a
-  day) that rises with good quality ratings. Keep the alert opt-in only.
+  day) that rises with good quality ratings. Alerts go only to subscribers with match
+  alerts on (the default; they can turn them off) and, as the delayed teaser, to free seekers.
 - Each user can send 20 messages per 10 minutes and 150 a day to the assistant; beyond
   that they get one "slow down" reply.

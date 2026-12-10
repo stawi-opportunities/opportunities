@@ -20,6 +20,10 @@ export function SettingsNotifications({ t }: { t: (k: StringKey, fallback?: stri
 
   const [digest, setDigest] = useState<DigestCadence>('weekly');
   const [matchAlerts, setMatchAlerts] = useState(false);
+  // Sent only once the seeker flips it: the server shows the setting in
+  // effect (on for subscribers), and saving the other settings must not turn
+  // that default into a choice.
+  const [alertsTouched, setAlertsTouched] = useState(false);
   const [weeklySummary, setWeeklySummary] = useState(true);
   const [marketing, setMarketing] = useState(false);
   const [whatsapp, setWhatsapp] = useState(true);
@@ -27,6 +31,9 @@ export function SettingsNotifications({ t }: { t: (k: StringKey, fallback?: stri
   // A choice is saved only once the seeker has made one (here or before):
   // saving the email settings must not turn the defaults into a choice.
   const [channelsChosen, setChannelsChosen] = useState(false);
+  // The choice already saved, kept for a channel that is locked now: saving
+  // other settings must not turn a saved opt-in off while it is coming soon.
+  const [saved, setSaved] = useState({ chosen: false, whatsapp: false, sms: false });
   const [loaded, setLoaded] = useState(false);
 
   const prefsQuery = useQuery({
@@ -34,6 +41,19 @@ export function SettingsNotifications({ t }: { t: (k: StringKey, fallback?: stri
     queryFn: fetchNotificationPrefs,
     staleTime: 60_000,
   });
+
+  // A channel the platform cannot deliver on yet is shown as coming soon:
+  // its messages go to email meanwhile.
+  // Until the settings load nothing is known to be live (no hint flashes).
+  const whatsappLive = loaded && prefsQuery.data?.whatsapp_available !== false;
+  const smsLive = loaded && prefsQuery.data?.sms_available !== false;
+  const anyPhoneLive = whatsappLive || smsLive;
+  // What the seeker sees and saves: a channel that is not live is off.
+  const whatsappOn = whatsappLive && whatsapp;
+  const smsOn = smsLive && sms;
+  // What is saved for a locked channel: the earlier choice, never a default.
+  const whatsappSave = whatsappLive ? whatsapp : saved.chosen && saved.whatsapp;
+  const smsSave = smsLive ? sms : saved.chosen && saved.sms;
 
   useEffect(() => {
     if (!prefsQuery.data || loaded) return;
@@ -47,6 +67,7 @@ export function SettingsNotifications({ t }: { t: (k: StringKey, fallback?: stri
     setWhatsapp(d.whatsapp ?? true);
     setSms(d.sms ?? true);
     setChannelsChosen(!!d.channels_chosen);
+    setSaved({ chosen: !!d.channels_chosen, whatsapp: !!d.whatsapp, sms: !!d.sms });
     setLoaded(true);
   }, [prefsQuery.data, loaded]);
 
@@ -71,12 +92,27 @@ export function SettingsNotifications({ t }: { t: (k: StringKey, fallback?: stri
   const handleSave = useCallback(() => {
     mutation.mutate({
       email_digest: digest,
-      match_alerts: matchAlerts,
       weekly_summary: weeklySummary,
       marketing_emails: marketing,
-      ...(channelsChosen ? { whatsapp, sms } : {}),
+      ...(alertsTouched ? { match_alerts: matchAlerts } : {}),
+      ...(channelsChosen ? { whatsapp: whatsappSave, sms: smsSave } : {}),
     });
-  }, [digest, matchAlerts, weeklySummary, marketing, channelsChosen, whatsapp, sms, mutation]);
+  }, [
+    digest,
+    matchAlerts,
+    alertsTouched,
+    weeklySummary,
+    marketing,
+    channelsChosen,
+    whatsappSave,
+    smsSave,
+    mutation,
+  ]);
+
+  const chooseMatchAlerts = (on: boolean) => {
+    setMatchAlerts(on);
+    setAlertsTouched(true);
+  };
 
   const chooseWhatsapp = (on: boolean) => {
     setWhatsapp(on);
@@ -121,7 +157,7 @@ export function SettingsNotifications({ t }: { t: (k: StringKey, fallback?: stri
           label={t('settings.matchAlerts')}
           hint={t('settings.matchAlertsHint')}
           checked={matchAlerts}
-          onChange={setMatchAlerts}
+          onChange={chooseMatchAlerts}
         />
         <SwitchRow
           label={t('settings.weeklySummary')}
@@ -140,26 +176,39 @@ export function SettingsNotifications({ t }: { t: (k: StringKey, fallback?: stri
           <legend className="px-1 text-sm font-semibold text-main">
             {t('settings.phoneMessages')}
           </legend>
-          <p className="text-xs text-secondary">{t('settings.phoneMessagesHint')}</p>
+          {!loaded || anyPhoneLive ? (
+            <p className="text-xs text-secondary">{t('settings.phoneMessagesHint')}</p>
+          ) : (
+            <p className="rounded-md border border-muted bg-surface-muted px-3 py-2 text-xs text-main">
+              <span className="mr-2 inline-block rounded-full bg-brand/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-brand-ink">
+                {t('settings.comingSoon')}
+              </span>
+              {t('settings.phoneComingSoon')}
+            </p>
+          )}
           <SwitchRow
             label={t('settings.whatsapp')}
-            hint={t('settings.whatsappHint')}
-            checked={whatsapp}
+            hint={
+              !loaded || whatsappLive
+                ? t('settings.whatsappHint')
+                : t('settings.channelComingSoonHint')
+            }
+            checked={whatsappOn}
             onChange={chooseWhatsapp}
-            disabled={!loaded}
+            disabled={!loaded || !whatsappLive}
           />
           <SwitchRow
             label={t('settings.sms')}
-            hint={t('settings.smsHint')}
-            checked={sms}
+            hint={!loaded || smsLive ? t('settings.smsHint') : t('settings.channelComingSoonHint')}
+            checked={smsOn}
             onChange={chooseSms}
-            disabled={!loaded}
+            disabled={!loaded || !smsLive}
           />
-          {!channelsChosen && (
+          {anyPhoneLive && !channelsChosen && (
             <p className="text-xs text-secondary">{t('settings.phoneNotChosen')}</p>
           )}
           <div role="status">
-            {channelsChosen && !whatsapp && !sms && (
+            {anyPhoneLive && channelsChosen && !whatsappOn && !smsOn && (
               <p className="rounded-md bg-surface-muted px-3 py-2 text-xs text-main">
                 {t('settings.phoneEmailOnly')}
               </p>

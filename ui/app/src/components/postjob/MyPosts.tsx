@@ -10,6 +10,8 @@ import {
   costOf,
   displayState,
   expiryLabel,
+  offeredDays,
+  offeredOr,
   type DisplayState,
 } from '@/postjob/form';
 import { Choices, DaysLabel } from './PostForm';
@@ -94,11 +96,15 @@ function PostRow({
 }) {
   const state = displayState(post, status?.state);
   const awaiting = state === 'awaiting_payment';
-  const canAdd = post.renewable && state !== 'removed' && state !== 'refunded';
+  // Paid posting off: only lengths that cost no money now (the free post
+  // for one awaiting its first payment, an unused paid post) are offered.
+  const renewDays = offeredDays(config, { newPost: awaiting });
+  const canAdd =
+    post.renewable && state !== 'removed' && state !== 'refunded' && renewDays.length > 0;
   const [panel, setPanel] = useState<'none' | 'close' | 'renew'>(
     extend && canAdd ? 'renew' : 'none'
   );
-  const [days, setDays] = useState(String(config.defaultDurationDays));
+  const [days, setDays] = useState(String(offeredOr(config.defaultDurationDays, renewDays)));
   const rowRef = useRef<HTMLLIElement | null>(null);
   useEffect(() => {
     if (extend) rowRef.current?.scrollIntoView({ block: 'start' });
@@ -167,7 +173,7 @@ function PostRow({
           <Choices
             label={awaiting ? c('run.title') : c('mine.renewTitle')}
             value={days}
-            options={config.durationDays.map((d) => ({
+            options={renewDays.map((d) => ({
               value: String(d),
               label: (
                 <DaysLabel days={d} tag={costLabel(costOf(config, d, { newPost: awaiting }))} />

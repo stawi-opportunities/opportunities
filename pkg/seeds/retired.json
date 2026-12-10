@@ -182,5 +182,116 @@
         "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=BDI"
       }
     ]
+  },
+  {
+    "id": "reliefweb-per-country-2026-12-b",
+    "dropped": true,
+    "reason": "the 26 per-country ReliefWeb sources, retired again: a retirement pauses a source only if it is still crawling, and reliefweb-per-country-2026-12 recorded the ones the failure breaker had already paused without pausing them, so the one-time auto-pause recovery (v8.3.27) could resume them; they crawl again and fail with 403. The worldwide source (https://api.reliefweb.int/v2/jobs, approved appname) reads the same API with no country filter, so it covers every posting they read",
+    "sources": [
+      {
+        "source_type": "api",
+        "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=KEN"
+      },
+      {
+        "source_type": "api",
+        "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=NGA"
+      },
+      {
+        "source_type": "api",
+        "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=UGA"
+      },
+      {
+        "source_type": "api",
+        "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=GHA"
+      },
+      {
+        "source_type": "api",
+        "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=ETH"
+      },
+      {
+        "source_type": "api",
+        "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=SSD"
+      },
+      {
+        "source_type": "api",
+        "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=RWA"
+      },
+      {
+        "source_type": "api",
+        "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=SOM"
+      },
+      {
+        "source_type": "api",
+        "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=TZA"
+      },
+      {
+        "source_type": "api",
+        "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=ZAF"
+      },
+      {
+        "source_type": "api",
+        "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=COD"
+      },
+      {
+        "source_type": "api",
+        "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=SDN"
+      },
+      {
+        "source_type": "api",
+        "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=MOZ"
+      },
+      {
+        "source_type": "api",
+        "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=MWI"
+      },
+      {
+        "source_type": "api",
+        "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=ZMB"
+      },
+      {
+        "source_type": "api",
+        "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=ZWE"
+      },
+      {
+        "source_type": "api",
+        "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=SLE"
+      },
+      {
+        "source_type": "api",
+        "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=LBR"
+      },
+      {
+        "source_type": "api",
+        "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=CMR"
+      },
+      {
+        "source_type": "api",
+        "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=SEN"
+      },
+      {
+        "source_type": "api",
+        "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=MLI"
+      },
+      {
+        "source_type": "api",
+        "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=NER"
+      },
+      {
+        "source_type": "api",
+        "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=BFA"
+      },
+      {
+        "source_type": "api",
+        "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=TCD"
+      },
+      {
+        "source_type": "api",
+        "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=CAF"
+      },
+      {
+        "source_type": "api",
+        "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=BDI"
+      }
+    ]
   }
 ]

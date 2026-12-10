@@ -189,7 +189,7 @@ func TestExpireStale_ReEnabledThenPausedSourceKeepsItsListings(t *testing.T) {
 		require.NoError(t, d.sources().EnableSource(d.ctx, id))
 	}
 	require.NoError(t, d.sources().PauseSource(d.ctx, "op-pause"))
-	require.NoError(t, d.sources().RecordFailure(d.ctx, "health-pause", 0, 5))
+	require.NoError(t, recordBreakerFailure(d.ctx, d.sources(), "health-pause", 0, 5))
 	for _, id := range []string{"op-pause", "health-pause"} {
 		var st string
 		require.NoError(t, d.crawl.Raw(`SELECT status FROM sources WHERE id = ?`, id).Scan(&st).Error)
@@ -236,4 +236,12 @@ func TestExpireStale_RetiredSourceDrainsTiesAndPreviewAgrees(t *testing.T) {
 		require.False(t, got["retired"].Parked)
 		require.Equal(t, want, hiddenCount(), "sweep %d", sweep+1)
 	}
+}
+
+// recordBreakerFailure records a failure outside any run, pausing at the
+// breaker's threshold as the page-completed handler does when the
+// mass-failure valve is not open.
+func recordBreakerFailure(ctx context.Context, sources *repository.SourceRepository, id string, health float64, consecutive int) error {
+	_, err := sources.RecordFailure(ctx, id, "", health, consecutive, consecutive >= repository.AutoPauseFailures)
+	return err
 }
