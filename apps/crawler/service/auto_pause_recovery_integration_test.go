@@ -272,6 +272,40 @@ func TestAutoPauseRecovery_ResumesOnlyCrawlerPausesWithAGoneCause(t *testing.T) 
 	})
 }
 
+// The resume is a compare-and-set on the row as read: a source changed
+// since it was listed (an operator acted) is left alone.
+func TestResumeAutoPaused_LeavesARowChangedSinceItWasRead(t *testing.T) {
+	ctx := context.Background()
+	sqlDB := testhelpers.PostgresContainerNoMigrate(t, ctx)
+	testhelpers.ApplyGreenfieldSchema(t, ctx, sqlDB)
+	g, err := gorm.Open(postgres.New(postgres.Config{Conn: sqlDB}), &gorm.Config{})
+	require.NoError(t, err)
+	sources := repository.NewSourceRepository(func(context.Context, bool) *gorm.DB { return g })
+
+	src := autoPaused(domain.SourceSitemap, "https://cas.example.test", 5)
+	require.NoError(t, sources.Create(ctx, &src))
+	listed, err := sources.GetByID(ctx, src.ID)
+	require.NoError(t, err)
+	time.Sleep(5 * time.Millisecond)
+	require.NoError(t, sources.FlagNeedsTuning(ctx, src.ID, true)) // a change after the read
+	next := time.Now().UTC().Add(time.Hour)
+
+	ok, err := sources.ResumeAutoPaused(ctx, src.ID, listed.UpdatedAt, next)
+	require.NoError(t, err)
+	require.False(t, ok, "stale read: not resumed")
+	row, err := sources.GetByID(ctx, src.ID)
+	require.NoError(t, err)
+	require.Equal(t, domain.SourcePaused, row.Status)
+
+	ok, err = sources.ResumeAutoPaused(ctx, src.ID, row.UpdatedAt, next)
+	require.NoError(t, err)
+	require.True(t, ok, "fresh read: resumed")
+	row, err = sources.GetByID(ctx, src.ID)
+	require.NoError(t, err)
+	require.Equal(t, domain.SourceActive, row.Status)
+	require.Zero(t, row.ConsecutiveFailures)
+}
+
 // The setup Job reads the paused seeds from the seed tree: every board of
 // the policy review file is held, whatever else is paused for review.
 func TestPausedSeeds_HoldsThePolicyReviewBoards(t *testing.T) {
