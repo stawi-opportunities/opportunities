@@ -58,8 +58,16 @@ func heldOnly(h http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+// errAlreadyDecided: a moderator repeated the decision that ended the hold
+// (a double click, a retry after a lost response). The transaction rolls
+// back and the request answers 200 with the post's current state.
+var errAlreadyDecided = errors.New("the post is already in the state asked for")
+
 func checkHeldOnly(ctx context.Context, ch jobqueue.VisibilityChange) error {
 	if only, _ := ctx.Value(heldOnlyKey{}).(bool); only && !ch.WasHeld() {
+		if !ch.Changed {
+			return errAlreadyDecided
+		}
 		return errNotHeld
 	}
 	return nil
@@ -84,7 +92,11 @@ func (a *jobsAdmin) handleHeldGet(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "load_failed", err.Error())
 		return
 	}
-	if row == nil || !jobqueue.IsHeld(row.Hidden, row.HiddenReason) {
+	if row == nil {
+		writeError(w, http.StatusNotFound, "not_found", "opportunity not found")
+		return
+	}
+	if !jobqueue.IsHeld(row.Hidden, row.HiddenReason) {
 		writeError(w, http.StatusForbidden, "forbidden", errNotHeld.Error())
 		return
 	}
@@ -449,8 +461,10 @@ func (a *jobsAdmin) handleDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	// The hide and, for a held free post (a moderator's "Reject"), the
 	// poster's notice commit together.
+	var ch jobqueue.VisibilityChange
 	err := a.db(r.Context(), false).WithContext(r.Context()).Transaction(func(tx *gorm.DB) error {
-		ch, err := jobqueue.SetListingVisibilityDB(r.Context(), tx, slug, true, reason)
+		var err error
+		ch, err = jobqueue.SetListingVisibilityDB(r.Context(), tx, slug, true, reason)
 		if err != nil {
 			return err
 		}
@@ -468,6 +482,11 @@ func (a *jobsAdmin) handleDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	case errors.Is(err, errNotHeld):
 		writeError(w, http.StatusForbidden, "forbidden", err.Error())
+		return
+	case errors.Is(err, errAlreadyDecided):
+		state := map[string]any{"hidden": ch.PriorHidden, "reason": ch.PriorReason, "unchanged": true}
+		finish(state)
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "slug": slug, "hidden": ch.PriorHidden, "reason": ch.PriorReason})
 		return
 	case err != nil:
 		writeError(w, http.StatusInternalServerError, "delete_failed", err.Error())
@@ -490,8 +509,10 @@ func (a *jobsAdmin) handleUnhide(w http.ResponseWriter, r *http.Request) {
 	// The release, for an employer listing its approval stamp (which also
 	// queues its embed), and for a held free post the poster's notice
 	// commit together.
+	var ch jobqueue.VisibilityChange
 	err := a.db(r.Context(), false).WithContext(r.Context()).Transaction(func(tx *gorm.DB) error {
-		ch, err := jobqueue.SetListingVisibilityDB(r.Context(), tx, slug, false, "")
+		var err error
+		ch, err = jobqueue.SetListingVisibilityDB(r.Context(), tx, slug, false, "")
 		if err != nil {
 			return err
 		}
@@ -518,6 +539,10 @@ func (a *jobsAdmin) handleUnhide(w http.ResponseWriter, r *http.Request) {
 		return
 	case errors.Is(err, errNotHeld):
 		writeError(w, http.StatusForbidden, "forbidden", err.Error())
+		return
+	case errors.Is(err, errAlreadyDecided):
+		finish(map[string]any{"hidden": ch.PriorHidden, "unchanged": true})
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "slug": slug, "hidden": ch.PriorHidden})
 		return
 	case err != nil:
 		writeError(w, http.StatusInternalServerError, "unhide_failed", err.Error())

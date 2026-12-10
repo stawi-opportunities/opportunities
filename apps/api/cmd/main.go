@@ -98,6 +98,13 @@ type apiConfig struct {
 	AdminKetoObject     string `env:"ADMIN_KETO_OBJECT" envDefault:""`
 	AdminKetoPermission string `env:"ADMIN_KETO_PERMISSION" envDefault:"crawl_operate"`
 
+	// AdminExtraResourceAudiences are further token audiences (comma-separated
+	// URLs) the moderation API (OpportunitiesAdminService) accepts besides
+	// OAUTH2_RESOURCE_AUDIENCE: the admin console's tokens carry the audience
+	// of the manifest's audience_path, <api>/opportunities. Keto still decides
+	// every call.
+	AdminExtraResourceAudiences string `env:"ADMIN_EXTRA_RESOURCE_AUDIENCES" envDefault:""`
+
 	// FlagRateLimitPerMinute caps POST /opportunities/{slug}/flag per client
 	// IP per minute on each replica. 0 disables the limit.
 	FlagRateLimitPerMinute int `env:"FLAG_RATE_LIMIT_PER_MINUTE" envDefault:"10"`
@@ -393,7 +400,7 @@ func main() {
 	svc.AddCleanupMethod(flagLimiter.Close)
 	registerFlagsAdmin(ctx, mux, jm, pool.DB, flagLimiter, svc.SecurityManager(), cfg.SourceAdminEnabled)
 	if cfg.SourceAdminEnabled {
-		mountModerationAPI(ctx, mux, svc, pool)
+		mountModerationAPI(ctx, mux, svc, pool, &cfg)
 	}
 	registerPostRoutes(ctx, mux, jobqueue.New(pool.DB), svc.SecurityManager())
 

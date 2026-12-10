@@ -108,27 +108,34 @@ func (r *alertContactRepository) Replace(ctx context.Context, ids []string) ([]*
 		keep = append(keep, id)
 	}
 
-	// Remove contacts no longer listed (soft delete).
-	del := r.scoped(ctx, false, tenantID, partitionID)
-	if len(keep) > 0 {
-		del = del.Where("contact_id NOT IN ?", keep)
-	}
-	if err := del.Delete(&AlertContact{}).Error; err != nil {
-		return nil, fmt.Errorf("moderation: remove alert contacts: %w", err)
-	}
-
-	// Add the new ones. The partial unique index makes a concurrent or
-	// repeated add a no-op instead of a duplicate.
-	if len(keep) > 0 {
+	// The removal and the additions commit together: a failed add leaves
+	// the previous set. A short transaction, no locks; the partial unique
+	// index makes a concurrent or repeated add a no-op instead of a
+	// duplicate.
+	err = r.Pool().DB(ctx, false).Transaction(func(tx *gorm.DB) error {
+		del := tx.Model(&AlertContact{}).Where("tenant_id = ? AND partition_id = ?", tenantID, partitionID)
+		if len(keep) > 0 {
+			del = del.Where("contact_id NOT IN ?", keep)
+		}
+		if err := del.Delete(&AlertContact{}).Error; err != nil {
+			return fmt.Errorf("moderation: remove alert contacts: %w", err)
+		}
+		if len(keep) == 0 {
+			return nil
+		}
 		rows := make([]*AlertContact, 0, len(keep))
 		for _, id := range keep {
 			row := &AlertContact{ContactID: id}
 			row.TenantID, row.PartitionID = tenantID, partitionID
 			rows = append(rows, row)
 		}
-		if err := r.Pool().DB(ctx, false).Clauses(clause.OnConflict{DoNothing: true}).Create(&rows).Error; err != nil {
-			return nil, fmt.Errorf("moderation: add alert contacts: %w", err)
+		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&rows).Error; err != nil {
+			return fmt.Errorf("moderation: add alert contacts: %w", err)
 		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return r.list(ctx, false, tenantID, partitionID)
 }

@@ -4,6 +4,7 @@ package moderation_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -212,4 +213,23 @@ func (s *AlertContactsSuite) TestWithoutTenancyClaims_Refused() {
 	require.ErrorIs(t, err, moderation.ErrNoPartition)
 	_, err = repo.Replace(ctx, []string{"c1"})
 	require.ErrorIs(t, err, moderation.ErrNoPartition)
+}
+
+// Replace is all or nothing: an insert that fails leaves the previous set.
+func (s *AlertContactsSuite) TestReplace_FailedInsertKeepsOldSet() {
+	t := s.T()
+	ctx, repo := s.repo(t)
+	p := caller(ctx, s.tn("t1"), "p1")
+	_, err := repo.Replace(p, []string{"c1", "c2"})
+	require.NoError(t, err)
+
+	// 65 characters: longer than the column, so the insert fails after the
+	// removal of c1 and c2 ran.
+	tooLong := strings.Repeat("x", 65)
+	_, err = repo.Replace(p, []string{"c3", tooLong})
+	require.Error(t, err)
+
+	got, err := repo.List(p)
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{"c1", "c2"}, ids(got), "the failed replace changed nothing")
 }

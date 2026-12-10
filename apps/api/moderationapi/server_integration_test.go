@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 
 	commonv1 "buf.build/gen/go/antinvestor/common/protocolbuffers/go/common/v1"
@@ -27,6 +28,7 @@ import (
 	adminv1 "github.com/stawi-opportunities/opportunities/apps/api/gen/opportunities/admin/v1"
 	"github.com/stawi-opportunities/opportunities/apps/api/gen/opportunities/admin/v1/adminv1connect"
 	"github.com/stawi-opportunities/opportunities/apps/api/moderationapi"
+	"github.com/stawi-opportunities/opportunities/pkg/adminaudit"
 	"github.com/stawi-opportunities/opportunities/pkg/moderation"
 )
 
@@ -53,8 +55,37 @@ func (s *ServerSuite) SetupSuite() {
 }
 
 type env struct {
-	keto *fakeKeto
-	url  string
+	keto  *fakeKeto
+	url   string
+	audit *recordAudit
+}
+
+// recordAudit is the admin audit log stand-in: it keeps every change, or
+// refuses them all when fail is set.
+type recordAudit struct {
+	mu      sync.Mutex
+	fail    bool
+	changes []adminaudit.Change
+}
+
+func (a *recordAudit) Record(_ context.Context, c adminaudit.Change) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.fail {
+		return errors.New("audit log down")
+	}
+	a.changes = append(a.changes, c)
+	return nil
+}
+
+func (a *recordAudit) setFail(v bool) { a.mu.Lock(); a.fail = v; a.mu.Unlock() }
+
+func (a *recordAudit) take() []adminaudit.Change {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	out := a.changes
+	a.changes = nil
+	return out
 }
 
 // start serves the Connect handler through the production interceptor chain
@@ -96,16 +127,18 @@ func (s *ServerSuite) start(t *testing.T) *env {
 
 	tenant = "t-" + util.IDString()
 	keto := &fakeKeto{}
+	audit := &recordAudit{}
 	srv := &moderationapi.Server{
 		Contacts: moderation.NewAlertContactRepository(ctx, pool, svc.WorkManager()),
 		Roles:    moderationapi.NewKetoRoleHolders(keto),
+		Audit:    audit,
 	}
 	path, h, err := moderationapi.NewHandler(ctx, srv, fakeAuthn{}, keto)
 	require.NoError(t, err)
 	require.Equal(t, "/"+adminv1connect.OpportunitiesAdminServiceName+"/", path)
 	hs := httptest.NewServer(h)
 	t.Cleanup(hs.Close)
-	return &env{keto: keto, url: hs.URL}
+	return &env{keto: keto, url: hs.URL, audit: audit}
 }
 
 func client(e *env, tok string) adminv1connect.OpportunitiesAdminServiceClient {
@@ -270,4 +303,53 @@ func TestKetoRoleHolders(t *testing.T) {
 			require.Equal(t, tc.want, got)
 		})
 	}
+}
+
+// Every change to the alert contacts is in the admin audit log: who, which
+// partition, the list before and after (intent before the change, outcome
+// after, as for the other admin writes outside the crawl database).
+func (s *ServerSuite) TestSetAlertContacts_IsAudited() {
+	t := s.T()
+	e := s.start(t)
+	e.keto.grantRole(tenant, partition, "mod-1", "moderator")
+	c := client(e, token(tenant, partition, "mod-1", "moderator"))
+
+	_, err := c.SetAlertContacts(t.Context(), &adminv1.SetAlertContactsRequest{ContactIds: []string{"c1"}})
+	require.NoError(t, err)
+	e.audit.take()
+	_, err = c.SetAlertContacts(t.Context(), &adminv1.SetAlertContactsRequest{ContactIds: []string{"c2", "c1"}})
+	require.NoError(t, err)
+
+	got := e.audit.take()
+	require.Len(t, got, 2)
+	intent, outcome := got[0], got[1]
+	for _, ch := range got {
+		require.Equal(t, "mod-1", ch.ActorID)
+		require.Equal(t, "alert_contacts.set", ch.Action)
+		require.Equal(t, "alert_contacts", ch.ResourceType)
+		require.Equal(t, tenant+"/"+partition, ch.ResourceID)
+	}
+	require.Equal(t, adminaudit.PhaseIntent, intent.Phase)
+	require.Equal(t, []string{"c1"}, intent.Before)
+	require.Equal(t, []string{"c2", "c1"}, intent.After)
+	require.Equal(t, adminaudit.PhaseOutcome, outcome.Phase)
+	require.ElementsMatch(t, []string{"c1", "c2"}, outcome.After)
+}
+
+// No audit record, no change.
+func (s *ServerSuite) TestSetAlertContacts_RefusedWhenTheAuditLogIsDown() {
+	t := s.T()
+	e := s.start(t)
+	e.keto.grantRole(tenant, partition, "adm-1", "admin")
+	c := client(e, token(tenant, partition, "adm-1", "admin"))
+	_, err := c.SetAlertContacts(t.Context(), &adminv1.SetAlertContactsRequest{ContactIds: []string{"c1"}})
+	require.NoError(t, err)
+
+	e.audit.setFail(true)
+	_, err = c.SetAlertContacts(t.Context(), &adminv1.SetAlertContactsRequest{ContactIds: []string{"c9"}})
+	require.Equal(t, connect.CodeUnavailable, code(err), "%v", err)
+	e.audit.setFail(false)
+	got, err := c.ListAlertContacts(t.Context(), &adminv1.ListAlertContactsRequest{})
+	require.NoError(t, err)
+	require.Equal(t, []string{"c1"}, got.GetContactIds())
 }

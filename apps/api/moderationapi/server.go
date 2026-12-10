@@ -21,6 +21,7 @@ import (
 
 	adminv1 "github.com/stawi-opportunities/opportunities/apps/api/gen/opportunities/admin/v1"
 	"github.com/stawi-opportunities/opportunities/apps/api/gen/opportunities/admin/v1/adminv1connect"
+	"github.com/stawi-opportunities/opportunities/pkg/adminaudit"
 	"github.com/stawi-opportunities/opportunities/pkg/moderation"
 )
 
@@ -71,6 +72,10 @@ func (k ketoRoleHolders) HasModerator(ctx context.Context, tenantID, partitionID
 type Server struct {
 	Contacts moderation.AlertContactRepository
 	Roles    RoleHolders
+	// Audit is the api's admin audit log (admin_audit_log). Every change is
+	// recorded there: its intent before it is made (no record, no change)
+	// and its outcome after.
+	Audit adminaudit.Recorder
 }
 
 var _ adminv1connect.OpportunitiesAdminServiceHandler = (*Server)(nil)
@@ -103,13 +108,49 @@ func (s *Server) ListAlertContacts(ctx context.Context, _ *adminv1.ListAlertCont
 	return &adminv1.ListAlertContactsResponse{Contacts: contacts, ContactIds: ids}, nil
 }
 
+// Audit log names for alert contact changes.
+const (
+	auditAction       = "alert_contacts.set"
+	auditResourceType = "alert_contacts"
+)
+
+var errAuditUnavailable = errors.New("the change was not made because its audit record could not be written; retry")
+
 func (s *Server) SetAlertContacts(ctx context.Context, req *adminv1.SetAlertContactsRequest) (*adminv1.SetAlertContactsResponse, error) {
+	claims := security.ClaimsFromContext(ctx)
+	if claims == nil || claims.GetTenantID() == "" || claims.GetPartitionID() == "" || claims.GetProfileID() == "" {
+		return nil, connect.NewError(connect.CodePermissionDenied, moderation.ErrNoPartition.Error()).WithCause(moderation.ErrNoPartition)
+	}
+	before, err := s.Contacts.List(ctx)
+	if err != nil {
+		return nil, repoError(err)
+	}
+	_, beforeIDs := toProto(before)
+	change := adminaudit.Change{
+		ActorID: claims.GetProfileID(), Action: auditAction, ResourceType: auditResourceType,
+		ResourceID: claims.GetTenantID() + "/" + claims.GetPartitionID(),
+	}
+	intent := change
+	intent.Before, intent.After, intent.Phase = beforeIDs, req.GetContactIds(), adminaudit.PhaseIntent
+	if s.Audit == nil {
+		return nil, connect.NewError(connect.CodeUnavailable, errAuditUnavailable.Error())
+	}
+	if err := s.Audit.Record(ctx, intent); err != nil {
+		util.Log(ctx).WithError(err).Error("moderation: audit intent not recorded; alert contacts unchanged")
+		return nil, connect.NewError(connect.CodeUnavailable, errAuditUnavailable.Error()).WithCause(err)
+	}
+
 	rows, err := s.Contacts.Replace(ctx, req.GetContactIds())
 	if err != nil {
 		return nil, repoError(err)
 	}
-	util.Log(ctx).WithField("contacts", len(rows)).Info("moderation: alert contacts set")
 	contacts, ids := toProto(rows)
+	outcome := change
+	outcome.After, outcome.Phase = ids, adminaudit.PhaseOutcome
+	if err := s.Audit.Record(ctx, outcome); err != nil {
+		util.Log(ctx).WithError(err).Error("moderation: audit outcome not recorded (the intent row records the attempt)")
+	}
+	util.Log(ctx).WithField("contacts", len(rows)).Info("moderation: alert contacts set")
 	return &adminv1.SetAlertContactsResponse{Contacts: contacts, ContactIds: ids}, nil
 }
 

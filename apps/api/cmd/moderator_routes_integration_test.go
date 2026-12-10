@@ -89,6 +89,7 @@ func TestModeratorRoutes_HeldPostsOnly(t *testing.T) {
 	t.Run("a moderator sees a held post, not a live listing", func(t *testing.T) {
 		require.Equal(t, http.StatusOK, as(mux, http.MethodGet, "/admin/opportunities/"+held, "mod-1", "moderator").Code)
 		require.Equal(t, http.StatusForbidden, as(mux, http.MethodGet, "/admin/opportunities/"+live, "mod-1", "moderator").Code)
+		require.Equal(t, http.StatusNotFound, as(mux, http.MethodGet, "/admin/opportunities/no-such-slug", "mod-1", "moderator").Code)
 	})
 
 	t.Run("a moderator cannot hide a live listing or touch other routes", func(t *testing.T) {
@@ -110,6 +111,10 @@ func TestModeratorRoutes_HeldPostsOnly(t *testing.T) {
 		require.Equal(t, http.StatusOK, as(mux, http.MethodPost, "/admin/opportunities/"+held+"/unhide", "mod-1", "moderator").Code)
 		hidden, _ := hiddenState(t, f, held)
 		require.False(t, hidden)
+		// A retried release answers 200 and changes nothing.
+		retry := as(mux, http.MethodPost, "/admin/opportunities/"+held+"/unhide", "mod-1", "moderator")
+		require.Equal(t, http.StatusOK, retry.Code, retry.Body.String())
+		require.Contains(t, retry.Body.String(), `"hidden":false`)
 		// Released, it is a live listing: no longer the moderator's.
 		require.Equal(t, http.StatusForbidden, as(mux, http.MethodDelete, "/admin/opportunities/"+held+"?reason=x", "mod-1", "moderator").Code)
 	})
@@ -126,6 +131,17 @@ func TestModeratorRoutes_RejectHeldPost(t *testing.T) {
 	require.True(t, hidden)
 	require.True(t, strings.HasPrefix(reason, "rejected:"), reason)
 
-	// Decided, the post is no longer held, so it is not a moderator's to touch.
+	// A retry of the same decision (a double click, a lost response) is
+	// answered with the post's current state and changes nothing.
+	var updatedAt string
+	require.NoError(t, f.g.Raw(`SELECT updated_at::text FROM opportunities WHERE slug = ?`, held).Scan(&updatedAt).Error)
+	rec = as(mux, http.MethodDelete, "/admin/opportunities/"+held+"?reason=rejected:+fee", "mod-1", "moderator")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Contains(t, rec.Body.String(), `"hidden":true`)
+	var after string
+	require.NoError(t, f.g.Raw(`SELECT updated_at::text FROM opportunities WHERE slug = ?`, held).Scan(&after).Error)
+	require.Equal(t, updatedAt, after, "the retry wrote nothing")
+
+	// A different decision on a decided post is not a moderator's to make.
 	require.Equal(t, http.StatusForbidden, as(mux, http.MethodPost, "/admin/opportunities/"+held+"/unhide", "mod-1", "moderator").Code)
 }
