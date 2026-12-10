@@ -199,6 +199,7 @@ col candidate_profiles.last_digest_at timestamp with time zone
 col candidate_profiles.last_matched_at timestamp with time zone
 col candidate_profiles.marketing_emails boolean not null default false
 col candidate_profiles.match_alerts boolean not null default false
+col candidate_profiles.match_alerts_chosen_at timestamp with time zone
 col candidate_profiles.match_avoid_countries text[] not null default '{}'::text[]
 col candidate_profiles.match_avoid_dirty_at timestamp with time zone
 col candidate_profiles.match_avoid_reset_at timestamp with time zone
