@@ -254,3 +254,42 @@ func TestJobDetail_PeeledRowExposesNoInstructions(t *testing.T) {
 	require.NotEmpty(t, sr.Snippet)
 	require.NotContains(t, sr.Snippet, "example.test")
 }
+
+// The detail's place shows a subdivision name, never a stored bucket or a
+// bare subdivision code, in anchor_location and in attributes.
+func TestJobDetail_RegionIsADisplayName(t *testing.T) {
+	ctx := context.Background()
+	jm, db := detailBackend(t, ctx)
+	_, err := db.ExecContext(ctx, `INSERT INTO opportunities
+		(canonical_id, slug, kind, title, description, apply_url, status, posted_at, country, region, city, attributes)
+		VALUES
+		('c-code', 'code', 'job', 'Guard', 'Guard.', 'https://x.test/code', 'active', now(), 'MW', '09', 'Lilongwe',
+		 jsonb_build_object('region', '09', 'city', 'Lilongwe')),
+		('c-bucket', 'bucket', 'job', 'Guard', 'Guard.', 'https://x.test/bucket', 'active', now(), 'MW', 'southern_africa', NULL,
+		 jsonb_build_object('region', 'southern_africa'))`)
+	require.NoError(t, err)
+
+	cases := []struct {
+		slug       string
+		wantRegion string
+	}{{"code", "Central Region"}, {"bucket", ""}}
+	for _, c := range cases {
+		req := httptest.NewRequest(http.MethodGet, "/api/opportunities/"+c.slug, nil)
+		req.SetPathValue("id", c.slug)
+		rec := httptest.NewRecorder()
+		jobByIDHandler(jm)(rec, req)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		var body struct {
+			Anchor     map[string]any `json:"anchor_location"`
+			Attributes map[string]any `json:"attributes"`
+		}
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+		require.Equal(t, c.wantRegion, body.Anchor["region"], c.slug)
+		if c.wantRegion == "" {
+			require.NotContains(t, body.Attributes, "region", c.slug)
+		} else {
+			require.Equal(t, c.wantRegion, body.Attributes["region"], c.slug)
+		}
+		require.NotContains(t, rec.Body.String(), "southern_africa")
+	}
+}

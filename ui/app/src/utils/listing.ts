@@ -24,22 +24,82 @@ export function countryName(code: string | null | undefined): string {
   return c.toLowerCase().replace(/\b\w/g, (m) => m.toUpperCase());
 }
 
+/** Labour-market bucket ids older ingest stored as a region (pkg/locale). */
+const GEO_BUCKETS = new Set([
+  'east_africa',
+  'west_africa',
+  'southern_africa',
+  'north_africa',
+  'central_africa',
+  'north_america',
+  'latin_america',
+  'western_europe',
+  'northern_europe',
+  'southern_europe',
+  'eastern_europe',
+  'middle_east',
+  'south_asia',
+  'southeast_asia',
+  'east_asia',
+  'oceania',
+  'europe',
+  'americas',
+  'asia',
+  'africa',
+  'unknown',
+]);
+
+/**
+ * A labour-market bucket id ("southern_africa", "east-africa", "americas"):
+ * not a place. Only the lower-case ids: a board's own "Southern Africa" or
+ * "Europe" is its text.
+ */
+export function isGeoBucket(value: string): boolean {
+  return GEO_BUCKETS.has(value.trim().replace(/-/g, '_'));
+}
+
+/**
+ * A bare subdivision code ("LA", "GP", "C", "09", "ESYE21"), not a name.
+ * Codes are upper-case; a short mixed-case value ("Oyo", "Imo") is a name.
+ */
+function isSubdivisionCode(value: string): boolean {
+  const v = value.trim();
+  return /^[A-Z0-9]{1,3}$/.test(v) || (/^[A-Z0-9]{1,8}$/.test(v) && /\d/.test(v));
+}
+
 /**
  * Human place: "Nairobi, Kenya". Drops repeated parts ("Nairobi, Nairobi"),
- * expands a trailing country code ("KE" → "Kenya") and never shows the
- * country twice ("Kenya, KE").
+ * expands the country code ("KE" → "Kenya") and never shows the country
+ * twice ("Kenya, KE"). Only the country is a country: with a country
+ * given, an upper-case two-letter segment that is not it is a subdivision code ("LA"
+ * in "Lagos, LA, NG" is Lagos State, not Laos) and is dropped, like any
+ * other bare code after the first part and any labour-market bucket.
+ * Without a country, a trailing two-letter segment is read as one.
  */
 export function placeLabel(
   locationText: string | null | undefined,
   country?: string | null
 ): string {
-  const parts = (locationText || '')
+  const cc = (country || '').trim();
+  const segs = (locationText || '')
     .split(',')
     .map((p) => p.trim())
-    .filter(Boolean)
-    .map((p) => (/^[A-Za-z]{2}$/.test(p) ? countryName(p) : p));
-  const cc = countryName(country);
-  if (cc) parts.push(cc);
+    .filter(Boolean);
+  const parts: string[] = [];
+  segs.forEach((p, i) => {
+    if (isGeoBucket(p)) return;
+    if (/^[A-Za-z]{2}$/.test(p)) {
+      if (cc ? p.toUpperCase() === cc.toUpperCase() : i === segs.length - 1) {
+        parts.push(countryName(p));
+        return;
+      }
+      if (/^[A-Z]{2}$/.test(p) && (cc || i > 0)) return;
+    }
+    if (i > 0 && isSubdivisionCode(p)) return;
+    parts.push(p);
+  });
+  const name = countryName(cc);
+  if (name) parts.push(name);
   const seen = new Set<string>();
   const out: string[] = [];
   for (const p of parts) {
