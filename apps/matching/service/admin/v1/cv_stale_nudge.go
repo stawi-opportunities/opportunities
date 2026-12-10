@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -22,15 +23,29 @@ type StaleCandidate struct {
 	LastUploadAt time.Time
 }
 
-// StaleLister enumerates candidate state stored in PostgreSQL.
+// StaleLister enumerates candidates whose CV is older than asOf and who
+// were not nudged within CVNudgeGap of now.
 type StaleLister interface {
-	ListStale(ctx context.Context, asOf time.Time) ([]StaleCandidate, error)
+	ListStale(ctx context.Context, asOf, now time.Time) ([]StaleCandidate, error)
+}
+
+// CVNudgeGap is the least time between two CV nudges to one seeker.
+const CVNudgeGap = 30 * 24 * time.Hour
+
+// CVNudgeClaimer claims a seeker's CV nudge just before it is sent, at most
+// once per gap, and releases a claim whose nudge was not sent.
+type CVNudgeClaimer interface {
+	ClaimCVNudge(ctx context.Context, candidateID string, at time.Time, gap time.Duration) (prev *time.Time, claimed bool, err error)
+	ReleaseCVNudge(ctx context.Context, candidateID string, at time.Time, prev *time.Time) error
 }
 
 // CVStaleNudgeDeps bundles collaborators.
 type CVStaleNudgeDeps struct {
-	Svc        *frame.Service
-	Lister     StaleLister
+	Svc    *frame.Service
+	Lister StaleLister
+	// Claimer caps the nudges at one per seeker every CVNudgeGap. Required
+	// to send: without it no nudge is sent.
+	Claimer    CVNudgeClaimer
 	StaleAfter time.Duration // default 60 days
 	// NotificationCli is the platform notification service client.
 	NotificationCli notificationv1connect.NotificationServiceClient
@@ -42,6 +57,7 @@ type CVStaleNudgeDeps struct {
 type cvStaleNudgeResponse struct {
 	OK      bool `json:"ok"`
 	Emitted int  `json:"emitted"`
+	Skipped int  `json:"skipped"`
 }
 
 // cvStaleNudgePayload is the body of the TopicCandidateCVStaleNudge event.
@@ -53,7 +69,9 @@ type cvStaleNudgePayload struct {
 
 // CVStaleNudgeHandler returns an http.HandlerFunc fired by Trustage
 // daily. It queues one CV-stale-nudge notification per candidate whose
-// most recent upload is older than StaleAfter (via NotificationService.Send).
+// most recent upload is older than StaleAfter (via NotificationService.Send),
+// at most one per candidate every CVNudgeGap: each nudge is claimed before
+// it is sent, and a failed send releases the claim for the next run.
 func CVStaleNudgeHandler(deps CVStaleNudgeDeps) http.HandlerFunc {
 	staleAfter := deps.StaleAfter
 	if staleAfter <= 0 {
@@ -70,7 +88,7 @@ func CVStaleNudgeHandler(deps CVStaleNudgeDeps) http.HandlerFunc {
 		}
 
 		now := time.Now().UTC()
-		candidates, err := deps.Lister.ListStale(ctx, now.Add(-staleAfter))
+		candidates, err := deps.Lister.ListStale(ctx, now.Add(-staleAfter), now)
 		if err != nil {
 			log.WithError(err).Error("stale-nudge: ListStale failed")
 			http.Error(w, `{"error":"list stale failed"}`, http.StatusInternalServerError)
@@ -85,24 +103,9 @@ func CVStaleNudgeHandler(deps CVStaleNudgeDeps) http.HandlerFunc {
 				LastUploadAt:    c.LastUploadAt,
 				DaysSinceUpload: days,
 			}
-			if deps.NotificationCli != nil {
-				profileID := c.CandidateID
-				if deps.ProfileID != nil {
-					profileID = deps.ProfileID(ctx, c.CandidateID)
-				}
-				_ = notify.Send(ctx, deps.NotificationCli, notify.Message{
-					Template:  deps.Templates.CVStale(),
-					ProfileID: profileID,
-					Variables: map[string]any{
-						"candidate_id":      c.CandidateID,
-						"days_since_upload": float64(days),
-						"last_upload_at":    c.LastUploadAt.Format(time.RFC3339),
-						"dashboard_url":     site + "/dashboard/#preferences",
-					},
-				})
-			} else {
-				log.WithField("candidate_id", c.CandidateID).
-					Warn("stale-nudge: notification client nil — not queued")
+			if !sendCVNudge(ctx, deps, site, c, days, now) {
+				resp.Skipped++
+				continue
 			}
 			if deps.Svc != nil {
 				env := eventsv1.NewEnvelope(eventsv1.TopicCandidateCVStaleNudge, payload)
@@ -116,4 +119,46 @@ func CVStaleNudgeHandler(deps CVStaleNudgeDeps) http.HandlerFunc {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(resp)
 	}
+}
+
+// sendCVNudge claims and sends one candidate's nudge and reports whether it
+// was sent; a failed send releases the claim.
+func sendCVNudge(ctx context.Context, deps CVStaleNudgeDeps, site string, c StaleCandidate, days int, now time.Time) bool {
+	log := util.Log(ctx).WithField("candidate_id", c.CandidateID)
+	if deps.NotificationCli == nil || deps.Claimer == nil {
+		log.Warn("stale-nudge: notification client or nudge claimer nil — not queued")
+		return false
+	}
+	prev, claimed, err := deps.Claimer.ClaimCVNudge(ctx, c.CandidateID, now, CVNudgeGap)
+	if err != nil {
+		log.WithError(err).Warn("stale-nudge: claim failed")
+		return false
+	}
+	if !claimed {
+		log.Debug("stale-nudge: nudged within the last 30 days, skipped")
+		return false
+	}
+	profileID := c.CandidateID
+	if deps.ProfileID != nil {
+		profileID = deps.ProfileID(ctx, c.CandidateID)
+	}
+	err = notify.Send(ctx, deps.NotificationCli, notify.Message{
+		Template:  deps.Templates.CVStale(),
+		ProfileID: profileID,
+		Variables: map[string]any{
+			"candidate_id":      c.CandidateID,
+			"days_since_upload": float64(days),
+			"last_upload_at":    c.LastUploadAt.Format(time.RFC3339),
+			"dashboard_url":     site + "/dashboard/#preferences",
+			notify.WAKeyDays:    strconv.Itoa(days),
+		},
+	})
+	if err != nil {
+		log.WithError(err).Warn("stale-nudge: send failed; will retry next run")
+		if relErr := deps.Claimer.ReleaseCVNudge(ctx, c.CandidateID, now, prev); relErr != nil {
+			log.WithError(relErr).Error("stale-nudge: release claim failed; this nudge is skipped for 30 days")
+		}
+		return false
+	}
+	return true
 }

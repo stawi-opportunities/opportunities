@@ -63,7 +63,8 @@ func tokenAudiences(bearer string) []string {
 //     ("token has invalid audience"), as a Stawi CV app token is;
 //   - profiles are found from the account's home partition
 //     (the platform root, no tenancy headers); a call that names another
-//     partition finds no profile;
+//     partition finds no profile and holds no contact_manage there;
+//   - CreateContact is lookup-or-create by detail;
 //   - profile contacts come back with verification hidden.
 type FakeProfile struct {
 	profilev1connect.UnimplementedProfileServiceHandler
@@ -71,6 +72,10 @@ type FakeProfile struct {
 	mu sync.Mutex
 	// Profiles by id.
 	Profiles map[string]*profilev1.ProfileObject
+	// contacts by detail (lower-cased), created by CreateContact.
+	contacts map[string]*profilev1.ContactObject
+	// Created is every detail CreateContact was asked for, in order.
+	Created []string
 	// Auth is every Authorization header received, in order.
 	Auth []string
 	// Fail makes every call Unavailable.
@@ -111,11 +116,55 @@ func (f *FakeProfile) GetById(ctx context.Context, req *profilev1.GetByIdRequest
 	return &profilev1.GetByIdResponse{Data: out}, nil
 }
 
+func (f *FakeProfile) CreateContact(ctx context.Context, req *profilev1.CreateContactRequest) (*profilev1.CreateContactResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	homed, err := f.admit(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !homed {
+		return nil, connect.NewError(connect.CodePermissionDenied, "permission denied: service_profile contact_manage")
+	}
+	detail := strings.ToLower(strings.TrimSpace(req.GetContact()))
+	if detail == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, "contact is empty")
+	}
+	f.Created = append(f.Created, detail)
+	if f.contacts == nil {
+		f.contacts = map[string]*profilev1.ContactObject{}
+	}
+	c, ok := f.contacts[detail]
+	if !ok {
+		typ := profilev1.ContactType_EMAIL
+		if strings.HasPrefix(detail, "+") {
+			typ = profilev1.ContactType_MSISDN
+		}
+		c = &profilev1.ContactObject{Id: "contact-" + base64.RawURLEncoding.EncodeToString([]byte(detail)), Type: typ, Detail: detail}
+		f.contacts[detail] = c
+	}
+	return &profilev1.CreateContactResponse{Data: c}, nil
+}
+
+// ContactID is the id CreateContact gave detail, "" when none was created.
+func (f *FakeProfile) ContactID(detail string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.contacts[strings.ToLower(strings.TrimSpace(detail))].GetId()
+}
+
 // Tokens is a copy of every Authorization header received, in order.
 func (f *FakeProfile) Tokens() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]string(nil), f.Auth...)
+}
+
+// SetFail makes every call Unavailable (true) or answered (false).
+func (f *FakeProfile) SetFail(fail bool) {
+	f.mu.Lock()
+	f.Fail = fail
+	f.mu.Unlock()
 }
 
 // Serve starts f as a service-profile server for the test and returns its

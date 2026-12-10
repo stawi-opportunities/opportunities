@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"buf.build/gen/go/antinvestor/notification/connectrpc/go/v2/notification/v1/notificationv1connect"
@@ -13,6 +14,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/repository"
 	"github.com/stawi-opportunities/opportunities/pkg/leasedoutbox"
 	"github.com/stawi-opportunities/opportunities/pkg/notify"
+	"github.com/stawi-opportunities/opportunities/pkg/telemetry"
 )
 
 // ListingPublisher carries one listing change (an EmployerListingV1 JSON
@@ -43,6 +45,11 @@ type OutboxWorker struct {
 	IntakePayTemplate string
 	// PostExpiringTemplate tells a poster their post ends soon.
 	PostExpiringTemplate string
+	// Contacts resolves an email address or phone number (an invitee, a
+	// job poster who wrote by SMS or WhatsApp) to its profile-service
+	// contact: service-notification delivers only to a profile or contact
+	// id, never to a bare address. nil leaves those messages pending.
+	Contacts ContactResolver
 	// Listings publishes listing changes; nil leaves them pending.
 	Listings ListingPublisher
 	// Interval between drain cycles.
@@ -172,12 +179,57 @@ func (w *OutboxWorker) deliver(ctx context.Context, msg *models.OutboxMessage) e
 	default:
 		out = interviewMessage(w.Template, msg.ID, payload)
 	}
-	if out.ProfileID == "" && out.Email == "" && out.Phone == "" {
-		// Nothing to deliver; treat as done.
-		return nil
+	out, err := w.recipient(ctx, out)
+	if err != nil {
+		reason := telemetry.RecipientLookupFailed
+		switch {
+		case errors.Is(err, errNoAddress):
+			reason = telemetry.RecipientNoAddress
+		case errors.Is(err, errContactsUnavailable):
+			reason = telemetry.RecipientNoResolver
+		}
+		telemetry.RecordATSRecipientUnresolved(msg.Kind, reason)
+		util.Log(ctx).WithError(err).WithField("outbox_id", msg.ID).WithField("kind", msg.Kind).
+			WithField("reason", reason).Error("ats: message not sent: no profile or contact to send it to")
+		if errors.Is(err, errNoAddress) {
+			// No retry can find a recipient the message does not name.
+			return nil
+		}
+		return err
 	}
 	return notify.Send(ctx, w.Notify, out)
 }
+
+// recipient is out addressed to a profile or a profile-service contact,
+// the only recipients service-notification delivers to: an email address
+// or phone number is replaced by its contact's id. The address is personal
+// data: it is never logged.
+func (w *OutboxWorker) recipient(ctx context.Context, out notify.Message) (notify.Message, error) {
+	if out.ProfileID != "" || out.ContactID != "" {
+		return out, nil
+	}
+	detail := strings.TrimSpace(out.Email)
+	if detail == "" {
+		detail = strings.TrimSpace(out.Phone)
+	}
+	if detail == "" {
+		return out, errNoAddress
+	}
+	if w.Contacts == nil {
+		return out, errContactsUnavailable
+	}
+	id, err := w.Contacts.ContactID(ctx, detail)
+	if err != nil {
+		return out, err
+	}
+	out.ContactID, out.Email, out.Phone = id, "", ""
+	return out, nil
+}
+
+var (
+	errNoAddress           = errors.New("ats: the message names no recipient")
+	errContactsUnavailable = errors.New("ats: no contact resolver configured")
+)
 
 type notifyUnavailableError struct{}
 

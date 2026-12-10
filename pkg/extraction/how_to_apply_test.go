@@ -2,6 +2,7 @@ package extraction
 
 import (
 	"context"
+	"errors"
 	"html"
 	"strconv"
 	"strings"
@@ -188,20 +189,64 @@ func TestPeelHowToApply_EmptyListKeepsEverything(t *testing.T) {
 
 // Picking every segment would blank the public description: refused as a
 // content failure.
-func TestPeelHowToApply_RefusesBlankDescription(t *testing.T) {
+func pickEverything(doc string) *peelLLM {
 	var all []int
-	for i, s := range segmentDocument(roleHTML) {
+	for i, s := range segmentDocument(doc) {
 		if s.text != "" {
 			all = append(all, i)
 		}
 	}
-	llm := &peelLLM{response: `{"how_to_apply":[` + itoaList(all) + `]}`}
-	clean, how, err := (&Extractor{llm: llm}).PeelHowToApply(context.Background(), "Role", "job", roleHTML)
+	return &peelLLM{response: `{"how_to_apply":[` + itoaList(all) + `]}`}
+}
+
+// The model marking every segment as instructions used to fail the row
+// (and, five times over, give up on it). The deterministic peel decides the
+// public part instead; subscribers get the whole text.
+func TestPeelHowToApply_EverythingPickedFallsBackToTheDeterministicPeel(t *testing.T) {
+	clean, how, err := (&Extractor{llm: pickEverything(roleHTML)}).PeelHowToApply(context.Background(), "Role", "job", roleHTML)
+	if err != nil {
+		t.Fatalf("err = %v, want the deterministic split", err)
+	}
+	if !strings.Contains(clean, "About the role") || strings.Contains(clean, "careers@acme.test") || strings.Contains(clean, "How to apply") {
+		t.Fatalf("clean = %q", clean)
+	}
+	if how != roleHTML {
+		t.Fatalf("how = %q, want the whole text", how)
+	}
+}
+
+func TestPeelHowToApply_RefusesBlankDescription(t *testing.T) {
+	// Only instructions: neither peel leaves a public part.
+	doc := "Send your CV and certificates to careers@acme.test before the deadline.\nCall 0722 123 456 for directions to the office."
+	clean, how, err := (&Extractor{llm: pickEverything(doc)}).PeelHowToApply(context.Background(), "Role", "job", doc)
 	if err == nil || IsUnavailable(err) {
 		t.Fatalf("err=%v, want a content failure", err)
 	}
-	if clean != roleHTML || how != "" {
+	if PeelFailureReason(err) != FailureAllSegmentsPicked {
+		t.Fatalf("reason = %q", PeelFailureReason(err))
+	}
+	if clean != doc || how != "" {
 		t.Fatalf("clean=%q how=%q", clean, how)
+	}
+}
+
+func TestPeelFailureReason(t *testing.T) {
+	for _, tc := range []struct {
+		llm  *peelLLM
+		want string
+	}{
+		{llm: &peelLLM{response: "not json"}, want: FailureUnparseable},
+		{llm: &peelLLM{response: `{"other":[1]}`}, want: FailureUnparseable},
+		{llm: &peelLLM{response: ""}, want: FailureUnparseable},
+		{llm: &peelLLM{err: errors.New("boom")}, want: FailureModelError},
+	} {
+		_, _, err := (&Extractor{llm: tc.llm}).PeelHowToApply(context.Background(), "Role", "job", roleHTML)
+		if got := PeelFailureReason(err); got != tc.want {
+			t.Fatalf("PeelFailureReason(%v) = %q, want %q", err, got, tc.want)
+		}
+	}
+	if got := PeelFailureReason(nil); got != "" {
+		t.Fatalf("PeelFailureReason(nil) = %q", got)
 	}
 }
 
