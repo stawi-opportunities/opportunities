@@ -4,6 +4,7 @@ import {
   HTML_FLAG,
   NEGATIVE_TTL_MS,
   PROBE_KEY,
+  SITE_FLAG,
   __resetProbeForTests,
   lastPostingConfig,
   probePosting,
@@ -18,6 +19,7 @@ beforeEach(() => {
   sessionStorage.clear();
   __resetProbeForTests();
   document.documentElement.removeAttribute(HTML_FLAG);
+  document.documentElement.removeAttribute(SITE_FLAG);
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -99,5 +101,31 @@ describe('probe edge cases', () => {
     expect(await p).toBe(false);
     expect(flag()).toBe(false);
     expect(sessionStorage.getItem(PROBE_KEY)).toBeNull();
+  });
+});
+
+describe('while the site opens posting to everyone', () => {
+  beforeEach(() => document.documentElement.setAttribute(SITE_FLAG, ''));
+
+  it('sign-out leaves the entry points showing for the next visitor', async () => {
+    await probePosting(() => Promise.resolve(OFF), 1000);
+    expect(flag()).toBe(false);
+    resetPostingProbe();
+    expect(flag()).toBe(true);
+    expect(sessionStorage.getItem(PROBE_KEY)).toBeNull();
+  });
+
+  it('a signed-in account the backend says no to does not see them', async () => {
+    document.documentElement.setAttribute(HTML_FLAG, '');
+    expect(await probePosting(() => Promise.resolve(OFF), 1000)).toBe(false);
+    expect(flag()).toBe(false);
+  });
+
+  it('a network blip keeps them showing', async () => {
+    document.documentElement.setAttribute(HTML_FLAG, '');
+    expect(await probePosting(() => Promise.reject(new TypeError('Failed to fetch')), 1000)).toBe(
+      false
+    );
+    expect(flag()).toBe(true);
   });
 });

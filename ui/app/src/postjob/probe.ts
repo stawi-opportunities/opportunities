@@ -12,14 +12,23 @@ import { useAuth } from '@/providers/AuthProvider';
  *
  * Hugo chrome (navbar, footer, home) carries the links with
  * data-post-job-link; CSS shows them only under html[data-post-job]
- * (assets/css/main.css). head.html sets that attribute before first paint
- * from the cached answer, so a returning page does not flash.
+ * (assets/css/main.css). head.html sets that attribute before first paint:
+ * for every visitor while the site opens posting (params.postingOpen marks
+ * html[data-post-job-site]), else from the cached answer, so a returning
+ * page does not flash. A signed-in account's "no" still hides them.
  */
 
 export const PROBE_KEY = 'stawi.postJob';
 /** A "no" is re-asked after this long (the backend may have shipped). */
 export const NEGATIVE_TTL_MS = 15 * 60 * 1000;
 export const HTML_FLAG = 'data-post-job';
+/** Set by head.html when the site opens posting to everyone. */
+export const SITE_FLAG = 'data-post-job-site';
+
+/** Whether the site shows the entry points to visitors who are not signed in. */
+export function siteOpensPosting(): boolean {
+  return typeof document !== 'undefined' && document.documentElement.hasAttribute(SITE_FLAG);
+}
 
 interface Cached {
   enabled: boolean;
@@ -61,7 +70,7 @@ export function applyPostingFlag(enabled: boolean) {
   document.documentElement.toggleAttribute(HTML_FLAG, enabled);
 }
 
-/** Forget the answer (sign-out: the next person may not have access). */
+/** Forget the answer (sign-out: back to what the site shows everyone). */
 export function resetPostingProbe() {
   generation++;
   inflight = null;
@@ -71,7 +80,7 @@ export function resetPostingProbe() {
   } catch {
     /* ignore */
   }
-  applyPostingFlag(false);
+  applyPostingFlag(siteOpensPosting());
 }
 
 let inflight: Promise<boolean> | null = null;
@@ -112,9 +121,14 @@ export function probePosting(
       // A blip (offline, expired token) is not an answer: ask again on the
       // next page instead of remembering "no" for 15 minutes.
       const code = toRpcError(e).code;
-      if (code === 'unavailable' || code === 'unauthenticated') inflight = null;
-      else writeCache(false, now);
-      applyPostingFlag(false);
+      // Meanwhile the entry points stay as the site shows them to everyone.
+      if (code === 'unavailable' || code === 'unauthenticated') {
+        inflight = null;
+        applyPostingFlag(siteOpensPosting());
+      } else {
+        writeCache(false, now);
+        applyPostingFlag(false);
+      }
       return false;
     }
   );

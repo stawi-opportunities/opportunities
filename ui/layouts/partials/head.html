@@ -116,9 +116,15 @@
       var dark = v === 'dark' || (!v && window.matchMedia('(prefers-color-scheme: dark)').matches);
       if (dark) document.documentElement.classList.add('dark');
       if (localStorage.getItem('stawi.authed') === '1') document.documentElement.setAttribute('data-authed', '');
-      // "Post a job" links: shown once this session's probe said posting is on
-      // (ui/app/src/postjob/probe.ts).
-      if (sessionStorage.getItem('stawi.postJob') === '1') document.documentElement.setAttribute('data-post-job', '');
+      // "Post a job" links: shown to everyone while the site opens posting
+      // (params.postingOpen), unless this session's signed-in probe said no;
+      // otherwise once the probe said yes (ui/app/src/postjob/probe.ts).
+      var postingOpen = {{ site.Params.postingOpen | default false }};
+      if (postingOpen) document.documentElement.setAttribute('data-post-job-site', '');
+      var postJob = sessionStorage.getItem('stawi.postJob');
+      if (postJob === '1' || (postingOpen && !(postJob && postJob.indexOf('"enabled":false') >= 0))) {
+        document.documentElement.setAttribute('data-post-job', '');
+      }
     } catch (e) {}
   })();
 </script>
