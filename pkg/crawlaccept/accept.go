@@ -120,10 +120,19 @@ func Accept(in Input) Result {
 	variant.Title = domain.RepairMojibake(variant.Title)
 	variant.Company = domain.RepairMojibake(variant.Company)
 	variant.LocationText = domain.RepairMojibake(variant.LocationText)
+	variant.City = domain.RepairMojibake(variant.City)
+	variant.Region = domain.RepairMojibake(variant.Region)
 
 	attrs := maps.Clone(opp.Attributes)
 	if attrs == nil {
 		attrs = map[string]any{}
+	}
+	// Free-text attributes a connector supplied, as the catalog backfill
+	// repairs them (catalogfix), so a re-crawl does not break them again.
+	for k, v := range attrs {
+		if str, ok := v.(string); ok {
+			attrs[k] = domain.RepairMojibake(str)
+		}
 	}
 	attrs["description"] = variant.Description
 	// Never put how_to_apply into Attributes — attributes are returned on the

@@ -143,7 +143,9 @@ func repairAttributes(raw []byte) (map[string]any, map[string]any, error) {
 	}
 	var attrs map[string]any
 	if err := json.Unmarshal(raw, &attrs); err != nil {
-		return nil, nil, err
+		// Not an object (never written by ingest): its attributes are left
+		// alone rather than holding back every other repair.
+		return patch, before, nil //nolint:nilerr // see above
 	}
 	for k, v := range attrs {
 		switch x := v.(type) {

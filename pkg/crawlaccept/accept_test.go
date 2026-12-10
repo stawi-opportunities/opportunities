@@ -418,14 +418,16 @@ func TestAccept_RepairsDoubleEncodedText(t *testing.T) {
 	t.Parallel()
 	res := crawlaccept.Accept(crawlaccept.Input{
 		Opp: domain.ExternalOpportunity{
-			Kind:          "job",
-			Title:         "Social Systems Lead Auditor â\u0080\u0093 North UK",
-			IssuingEntity: "SociÃ©tÃ© GÃ©nÃ©rale de Surveillance",
-			Description:   "SGS â\u0080\u0093 the worldâ\u0080\u0099s leading testing,Â inspectionÂ and certification company. Weâ€™re hiring auditors.",
-			HowToApply:    "Send your CV â€” we reply within a week.",
-			ApplyURL:      "https://remoteok.com/remote-jobs/1",
-			ExternalID:    "sgs-1",
-			LocationText:  "UK",
+			Kind:           "job",
+			Title:          "Social Systems Lead Auditor â\u0080\u0093 North UK",
+			IssuingEntity:  "SociÃ©tÃ© GÃ©nÃ©rale de Surveillance",
+			Description:    "SGS â\u0080\u0093 the worldâ\u0080\u0099s leading testing,Â inspectionÂ and certification company. Weâ€™re hiring auditors.",
+			HowToApply:     "Send your CV â€” we reply within a week.",
+			ApplyURL:       "https://remoteok.com/remote-jobs/1",
+			ExternalID:     "sgs-1",
+			LocationText:   "UK",
+			AnchorLocation: &domain.Location{Country: "BR", Region: "SÃ£o Paulo", City: "SÃ£o Paulo"},
+			Attributes:     map[string]any{"benefits": "Weâ€™re remote-first"},
 		},
 		Source: testSource(),
 		Kinds:  jobRegistry(t),
@@ -439,6 +441,10 @@ func TestAccept_RepairsDoubleEncodedText(t *testing.T) {
 	require.Contains(t, desc, "We’re hiring")
 	require.NotContains(t, desc, "Â")
 	require.Contains(t, got.HowToApply, "Send your CV — we reply within a week.")
+	require.Equal(t, "São Paulo", got.AnchorCity)
+	require.Equal(t, "São Paulo", got.AnchorRegion)
+	require.Equal(t, "São Paulo", got.Attributes["city"])
+	require.Equal(t, "We’re remote-first", got.Attributes["benefits"])
 }
 
 // The hard key (a board posting's identity) is built from the title, employer
