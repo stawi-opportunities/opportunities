@@ -1,6 +1,7 @@
 ﻿import { useQuery } from '@tanstack/react-query';
 import { searchJobs } from '@/api/search';
 import { countryName } from '@/utils/listing';
+import { countryJobsHref } from '@/utils/countryPage';
 
 const FEATURED_COUNTRIES = [
   { code: 'ke', name: 'Kenya', width: '100%' },
@@ -50,7 +51,7 @@ export default function HomeCountries() {
               className="grid min-h-[2.25rem] grid-cols-[6.5rem_minmax(0,1fr)_3.5rem] items-center gap-3 text-sm"
             >
               <a
-                href={r.code ? `/l/${r.code.toLowerCase()}/` : '/jobs/'}
+                href={r.code ? countryJobsHref(r.code) : '/jobs/'}
                 className="truncate font-semibold text-inverse-on underline-offset-[3px] hover:underline"
               >
                 {r.name}
@@ -75,7 +76,7 @@ export default function HomeCountries() {
               className="grid min-h-[2.25rem] grid-cols-[6.5rem_minmax(0,1fr)_3.5rem] items-center gap-3 text-sm"
             >
               <a
-                href={`/l/${c.code}/`}
+                href={countryJobsHref(c.code)}
                 className="truncate font-semibold text-inverse-on underline-offset-[3px] hover:underline"
               >
                 {c.name}

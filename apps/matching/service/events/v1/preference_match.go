@@ -33,8 +33,8 @@ type PreferenceMatchDeps struct {
 	Entitlements func(ctx context.Context, candidateID string) billing.Entitlements
 	// TopK caps the matches emitted per candidate-kind pair (default 50).
 	TopK int
-	// WantsAlerts returns true when the candidate opted into every-match
-	// notifications (match_alerts). Digests cover the default summary path.
+	// WantsAlerts returns true when the candidate has every-match alerts on
+	// (domain.MatchAlertsOn: on for a subscriber until they turn it off).
 	WantsAlerts func(ctx context.Context, candidateID string) bool
 	// NotificationCli is the platform notification service client.
 	NotificationCli notificationv1connect.NotificationServiceClient
@@ -194,7 +194,7 @@ func (h *PreferenceMatchHandler) Execute(ctx context.Context, payload any) error
 		}
 
 		// The dispatcher decides by tier: a paid candidate's alert (only with
-		// match_alerts on), a free one's delayed teaser.
+		// match alerts on), a free one's delayed teaser.
 		wants := h.deps.Alerts != nil
 		if wants {
 			if err := h.deps.Alerts.Send(ctx, alert); err != nil {

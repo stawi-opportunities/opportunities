@@ -15,7 +15,7 @@ categories:
       - q: "Do I need an account to search?"
         a: "No. Anyone can browse and search. You need a free account to apply through {brand}, to save jobs and to get one very strong match every {alertDelayDays} days. Starter sends your best 2 matches the moment they appear."
       - q: "How do I get matches?"
-        a: "Sign in and say what work you want: the role, the towns, your pay floor and remote, hybrid or on-site. A CV (PDF or Word) helps but is not needed. On Starter your matches appear on your dashboard within minutes; turn on match alerts to get your best 2 the moment they appear."
+        a: "Sign in and say what work you want: the role, the towns, your pay floor and remote, hybrid or on-site. A CV (PDF or Word) helps but is not needed. On Starter your matches appear on your dashboard within minutes, and we send you your best 2 the moment they appear."
 
   - category: "Matches and alerts"
     questions:
@@ -24,7 +24,7 @@ categories:
       - q: "What do I get on the free plan?"
         a: "You browse, search and apply to every job yourself, and you can save up to {savedJobsLimit} jobs. When a new job is a very strong fit for you, we send you that one match, {alertDelayDays} days ({alertDelayHours} hours) after members get it, and tell you how many more strong matches you have. At most one such email every {alertDelayDays} days. On Starter you get your best 2 matches the moment they appear, each with its fit score and the link to apply."
       - q: "How will I hear about new jobs?"
-        a: "Members can turn on match alerts: each alert holds your best 2 new matches, only very strong fits, the moment they appear, and nothing is sent when no new job fits well. They can also choose a digest of their best new matches twice a day, daily or weekly. Free accounts get at most one strong match every {alertDelayDays} days, {alertDelayDays} days after members."
+        a: "Members get match alerts: each alert holds your best 2 new matches, only very strong fits, the moment they appear, and nothing is sent when no new job fits well. They can turn alerts off in Settings. They can also choose a digest of their best new matches twice a day, daily or weekly. Free accounts get at most one strong match every {alertDelayDays} days, {alertDelayDays} days after members."
       - q: "What is \"how to apply\"?"
         a: "Many adverts from other job boards and employer sites ask you to apply by email, to a named person or through a portal, and hide the steps in a long description. Where an advert gives them, {brand} pulls them out into one short section on the job page: the email steps, the contacts and the portal notes. Members see it on every listing that has them. Jobs posted on {brand} have no such section: you apply on {brand}, and the post never shows the employer's contacts."
 
