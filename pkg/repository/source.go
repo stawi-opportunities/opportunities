@@ -461,6 +461,8 @@ func (r *SourceRepository) RecordSuccess(ctx context.Context, id string, healthS
 		Updates(map[string]any{
 			"health_score":         healthScore,
 			"consecutive_failures": 0,
+			"failure_run":          "",
+			"last_outcome_at":      time.Now().UTC(),
 			"unproductive_runs":    0,
 			"waiting_since":        nil,
 			"waiting_state":        "",
@@ -471,24 +473,33 @@ func (r *SourceRepository) RecordSuccess(ctx context.Context, id string, healthS
 		}).Error
 }
 
-// AutoPauseFailures is the consecutive-failure count at which RecordFailure
-// pauses a crawling source on its own (the failure breaker).
+// AutoPauseFailures is the consecutive-failure count at which the failure
+// breaker pauses a crawling source on its own.
 const AutoPauseFailures = 5
 
-// RecordFailure increments failures, drops health, transitions status:
-// active (3 failures) → degraded (AutoPauseFailures) → paused
-func (r *SourceRepository) RecordFailure(ctx context.Context, id string, healthScore float64, consecutiveFailures int) error {
+// RecordFailure counts one failed crawl run against the source: it sets the
+// failure count and health, stamps the outcome and demotes a crawling source
+// (active, degraded) to degraded from 3 failures, or to paused when pause is
+// set (the caller decides, see the page-completed handler's mass-failure
+// valve). Anything else, notably an operator-stopped (disabled) source, keeps
+// its status, so failure bookkeeping never undoes an operator decision.
+//
+// runKey names the failed run: a source whose last counted failure is that
+// run changes nothing and counted is false, so the run's re-drives and
+// redeliveries count once. An empty runKey always counts.
+func (r *SourceRepository) RecordFailure(ctx context.Context, id, runKey string, healthScore float64, consecutiveFailures int, pause bool) (counted bool, err error) {
+	now := time.Now().UTC()
 	updates := map[string]any{
 		"health_score":         healthScore,
 		"consecutive_failures": consecutiveFailures,
+		"failure_run":          runKey,
+		"last_outcome_at":      now,
 	}
-	// Only a crawling source (active/degraded) is demoted. Anything else —
-	// notably an operator-stopped (disabled) source — keeps its status, so
-	// failure bookkeeping can never undo an operator decision.
 	var target domain.SourceStatus
-	if consecutiveFailures >= AutoPauseFailures {
+	switch {
+	case pause:
 		target = domain.SourcePaused
-	} else if consecutiveFailures >= 3 {
+	case consecutiveFailures >= 3:
 		target = domain.SourceDegraded
 	}
 	if target != "" {
@@ -496,7 +507,31 @@ func (r *SourceRepository) RecordFailure(ctx context.Context, id string, healthS
 			domain.SourceActive, domain.SourceDegraded, target)
 		updates = withStatusChange(updates)
 	}
-	return r.db(ctx, false).Model(&domain.Source{}).Where("id = ?", id).Updates(updates).Error
+	q := r.db(ctx, false).Model(&domain.Source{}).Where("id = ?", id)
+	if runKey != "" {
+		q = q.Where("failure_run <> ?", runKey)
+	}
+	res := q.Updates(updates)
+	if res.Error != nil {
+		return false, res.Error
+	}
+	return res.RowsAffected > 0, nil
+}
+
+// FailureShare counts the sources, other than excludeID, whose latest crawl
+// outcome (a success or a counted failure) is at or after since (crawled),
+// and how many of those are failing (a failure count above zero).
+func (r *SourceRepository) FailureShare(ctx context.Context, since time.Time, excludeID string) (failing, crawled int64, err error) {
+	base := func() *gorm.DB {
+		return r.db(ctx, true).Model(&domain.Source{}).Where("last_outcome_at >= ? AND id <> ?", since, excludeID)
+	}
+	if err := base().Count(&crawled).Error; err != nil {
+		return 0, 0, err
+	}
+	if err := base().Where("consecutive_failures > 0").Count(&failing).Error; err != nil {
+		return 0, 0, err
+	}
+	return failing, crawled, nil
 }
 
 // FlagNeedsTuning marks a source as having connector quality issues.

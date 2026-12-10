@@ -17,6 +17,11 @@ export function candidateName(profileId: string | null | undefined): string {
   return `Candidate ${id.slice(-6).toUpperCase()}`;
 }
 
+/** The name shown for an application's candidate. */
+export function applicantName(a: { profile_id: string; applicant_deleted?: boolean }): string {
+  return a.applicant_deleted ? "Applicant deleted their account" : candidateName(a.profile_id);
+}
+
 export function stageLabel(stage: string): string {
   return STAGE_LABEL[stage] || stage.charAt(0).toUpperCase() + stage.slice(1);
 }

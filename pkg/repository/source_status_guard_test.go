@@ -36,9 +36,9 @@ func TestSourceStatus_AutomaticWritersNeverOverwriteStop(t *testing.T) {
 	repo := repository.NewSourceRepository(func(context.Context, bool) *gorm.DB { return g })
 	newSource(t, g, "stopped", domain.SourceDisabled)
 
-	require.NoError(t, repo.RecordFailure(ctx, "stopped", 0.1, 3))
+	require.NoError(t, recordBreakerFailure(ctx, repo, "stopped", 0.1, 3))
 	require.Equal(t, domain.SourceDisabled, statusOf(t, g, "stopped"))
-	require.NoError(t, repo.RecordFailure(ctx, "stopped", 0.0, 9))
+	require.NoError(t, recordBreakerFailure(ctx, repo, "stopped", 0.0, 9))
 	require.Equal(t, domain.SourceDisabled, statusOf(t, g, "stopped"))
 	var failures int
 	require.NoError(t, g.Raw(`SELECT consecutive_failures FROM sources WHERE id='stopped'`).Scan(&failures).Error)
@@ -84,15 +84,15 @@ func TestSourceStatus_HealthLifecycleForCrawlingSources(t *testing.T) {
 	newSource(t, g, "s", domain.SourceActive)
 	newSource(t, g, "pending", domain.SourcePending)
 
-	require.NoError(t, repo.RecordFailure(ctx, "s", 0.4, 2))
+	require.NoError(t, recordBreakerFailure(ctx, repo, "s", 0.4, 2))
 	require.Equal(t, domain.SourceActive, statusOf(t, g, "s"))
-	require.NoError(t, repo.RecordFailure(ctx, "s", 0.3, 3))
+	require.NoError(t, recordBreakerFailure(ctx, repo, "s", 0.3, 3))
 	require.Equal(t, domain.SourceDegraded, statusOf(t, g, "s"))
-	require.NoError(t, repo.RecordFailure(ctx, "s", 0.1, 5))
+	require.NoError(t, recordBreakerFailure(ctx, repo, "s", 0.1, 5))
 	require.Equal(t, domain.SourcePaused, statusOf(t, g, "s"))
 
 	// Failures of a not-yet-crawling source do not invent a status.
-	require.NoError(t, repo.RecordFailure(ctx, "pending", 0.1, 5))
+	require.NoError(t, recordBreakerFailure(ctx, repo, "pending", 0.1, 5))
 	require.Equal(t, domain.SourcePending, statusOf(t, g, "pending"))
 
 	require.NoError(t, repo.EnableSource(ctx, "s"))
@@ -106,4 +106,12 @@ func TestSourceStatus_HealthLifecycleForCrawlingSources(t *testing.T) {
 	require.Equal(t, domain.SourceVerified, statusOf(t, g, "pending"))
 	require.NoError(t, repo.Approve(ctx, "pending", "op", time.Now()))
 	require.Equal(t, domain.SourceActive, statusOf(t, g, "pending"), "verified → active still works")
+}
+
+// recordBreakerFailure records a failure outside any run, pausing at the
+// breaker's threshold as the page-completed handler does when the
+// mass-failure valve is not open.
+func recordBreakerFailure(ctx context.Context, sources *repository.SourceRepository, id string, health float64, consecutive int) error {
+	_, err := sources.RecordFailure(ctx, id, "", health, consecutive, consecutive >= repository.AutoPauseFailures)
+	return err
 }

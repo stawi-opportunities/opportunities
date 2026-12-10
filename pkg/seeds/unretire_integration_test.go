@@ -59,7 +59,7 @@ func TestApplyUnretirements_ResumesOnlySourcesTheRetirementStillHolds(t *testing
 	// Jobicy failed five times in a row before the release: the crawler
 	// paused it for failures.
 	jobicy := get("https://jobicy.com")
-	require.NoError(t, sources.RecordFailure(ctx, jobicy.ID, 0.2, 5))
+	require.NoError(t, recordBreakerFailure(ctx, sources, jobicy.ID, 0.2, 5))
 	require.Equal(t, domain.SourcePaused, get("https://jobicy.com").Status)
 
 	var released []seeds.Retirement
@@ -147,7 +147,7 @@ func TestApplyUnretirements_LeavesSourcesPausedForOtherReasons(t *testing.T) {
 	// c: an operator stopped it. d: a failure after the retirement.
 	require.NoError(t, sources.PauseSource(ctx, ids[bases[1]]))
 	require.NoError(t, sources.StopSource(ctx, ids[bases[2]], "operator@example.org", time.Now()))
-	require.NoError(t, sources.RecordFailure(ctx, ids[bases[3]], 0.1, 6))
+	require.NoError(t, recordBreakerFailure(ctx, sources, ids[bases[3]], 0.1, 6))
 
 	var back seeds.Unretirement
 	require.NoError(t, json.Unmarshal([]byte(`{"retirement_id": "taken-back", "reason": "test", "sources": [
@@ -205,4 +205,12 @@ func TestSeedLoad_DropsTheAfricaFilterFromGlobalBoardsAlreadyLive(t *testing.T) 
 		require.Emptyf(t, got.List.LocationFilter, "%s: the refreshed stock recipe keeps every listing", name)
 		require.Truef(t, got.List.Window, "%s: still a window feed", name)
 	}
+}
+
+// recordBreakerFailure records a failure outside any run, pausing at the
+// breaker's threshold as the page-completed handler does when the
+// mass-failure valve is not open.
+func recordBreakerFailure(ctx context.Context, sources *repository.SourceRepository, id string, health float64, consecutive int) error {
+	_, err := sources.RecordFailure(ctx, id, "", health, consecutive, consecutive >= repository.AutoPauseFailures)
+	return err
 }
