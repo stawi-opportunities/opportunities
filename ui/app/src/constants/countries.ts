@@ -81,11 +81,6 @@ export const AFRICAN_COUNTRY_CODES: readonly string[] = [...EAST_AFRICA, ...REST
 
 const AFRICAN = new Set(AFRICAN_COUNTRY_CODES);
 
-/** True for an African ISO-2 code (upper case). */
-export function isAfricanCountry(code: string): boolean {
-  return AFRICAN.has(code);
-}
-
 /** True for the ISO-2 code of an African country. */
 export function isAfricanCountry(code: string): boolean {
   return AFRICAN.has(code.toUpperCase());
