@@ -78,9 +78,11 @@ func (l PhoneChannels) Any() bool { return l.WhatsApp || l.SMS }
 //   - No live phone channel: email, pinned to the email contact, for every
 //     profile (seeker or not), since service-notification's default routing
 //     would pick a phone contact first and the message would go nowhere.
-//   - Never chose: WhatsApp first when they opted in at onboarding and it
-//     is live, otherwise service-notification's default routing, so a
-//     seeker who only gave a phone number still gets messages there.
+//   - Never chose (or not a seeker): WhatsApp first when they opted in at
+//     onboarding and it is live, otherwise service-notification's default
+//     routing, so a seeker who only gave a phone number still gets messages
+//     there. With only one phone channel live, that channel is named (the
+//     default order would try the other one).
 //   - Chose: WhatsApp if on and live, else SMS if on and live, else email.
 //     A seeker sent email while a phone channel is off or not live is
 //     pinned to their email contact, so the message never reaches the
@@ -93,16 +95,29 @@ func DecideRoute(p ChannelPrefs, live PhoneChannels, templateChannels []string) 
 		}
 		return RouteDecision{Skip: true}
 	}
-	if !p.Found {
-		return RouteDecision{}
-	}
 	whatsApp := p.WhatsApp && live.WhatsApp
 	sms := p.SMS && live.SMS
-	if !p.Chosen {
-		if whatsApp && has(ChannelWhatsApp) {
+	if !p.Found || !p.Chosen {
+		if p.Found && whatsApp && has(ChannelWhatsApp) {
 			return RouteDecision{Type: ChannelWhatsApp}
 		}
-		return RouteDecision{}
+		if live.WhatsApp && live.SMS {
+			return RouteDecision{}
+		}
+		// Only one phone channel is live: service-notification's default
+		// order (WhatsApp, then SMS) would reach for the other one, so name
+		// the live one, or email when the template has no text for it.
+		only := ChannelWhatsApp
+		if live.SMS {
+			only = ChannelSMS
+		}
+		if has(only) {
+			return RouteDecision{Type: only}
+		}
+		if has(ChannelEmail) {
+			return RouteDecision{Type: ChannelEmail, Pin: true}
+		}
+		return RouteDecision{Skip: true}
 	}
 	switch {
 	case whatsApp && has(ChannelWhatsApp):
@@ -140,7 +155,7 @@ func TemplateChannels(defs []Definition) func(template string) []string {
 // WithMessageChannels wraps cli so a message addressed only to a profile
 // (no channel, contact, address or route named) follows the seeker's
 // channel choice and the live phone channels (DecideRoute). Messages that name where they go (WhatsApp
-// replies, ATS messages) pass through untouched.
+// replies, intake replies) pass through untouched.
 //
 // A failed preference or profile lookup fails the send (the caller's retry
 // applies, as for a notification outage): a message is never sent to a
@@ -185,7 +200,7 @@ func (c *channelClient) route(ctx context.Context, n *notificationv1.Notificatio
 		n.GetType() != "" || n.GetRouteId() != "" {
 		return n, nil
 	}
-	if c.prefs == nil && c.live.Any() {
+	if c.prefs == nil && c.live.WhatsApp && c.live.SMS {
 		return n, nil
 	}
 	profileID := rc.GetProfileId()
@@ -215,6 +230,12 @@ func (c *channelClient) route(ctx context.Context, n *notificationv1.Notificatio
 	if !d.Pin {
 		return routed, nil
 	}
+	if c.profiles == nil {
+		// No profile client to find the email contact with: name email and
+		// let service-notification pick the profile's email contact.
+		log.Warn("notify: no profile service client; email not pinned to a contact")
+		return routed, nil
+	}
 	contactID, err := c.emailContact(ctx, profileID)
 	if err != nil {
 		return nil, err
@@ -231,11 +252,6 @@ func (c *channelClient) route(ctx context.Context, n *notificationv1.Notificatio
 // emailContact is the profile's reachable email contact (verified first),
 // as service-notification orders contacts; "" when there is none.
 func (c *channelClient) emailContact(ctx context.Context, profileID string) (string, error) {
-	if c.profiles == nil {
-		util.Log(ctx).WithField("profile_id", profileID).
-			Warn("notify: no profile service client; cannot find the email of a seeker who turned phone messages off")
-		return "", nil
-	}
 	resp, err := c.profiles.GetById(ctx, &profilev1.GetByIdRequest{Id: profileID})
 	if err != nil {
 		if connect.CodeOf(err) == connect.CodeNotFound {

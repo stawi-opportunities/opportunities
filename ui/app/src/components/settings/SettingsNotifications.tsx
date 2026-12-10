@@ -37,9 +37,13 @@ export function SettingsNotifications({ t }: { t: (k: StringKey, fallback?: stri
 
   // A channel the platform cannot deliver on yet is shown as coming soon:
   // its messages go to email meanwhile.
-  const whatsappLive = prefsQuery.data?.whatsapp_available !== false;
-  const smsLive = prefsQuery.data?.sms_available !== false;
+  // Until the settings load nothing is known to be live (no hint flashes).
+  const whatsappLive = loaded && prefsQuery.data?.whatsapp_available !== false;
+  const smsLive = loaded && prefsQuery.data?.sms_available !== false;
   const anyPhoneLive = whatsappLive || smsLive;
+  // What the seeker sees and saves: a channel that is not live is off.
+  const whatsappOn = whatsappLive && whatsapp;
+  const smsOn = smsLive && sms;
 
   useEffect(() => {
     if (!prefsQuery.data || loaded) return;
@@ -80,9 +84,9 @@ export function SettingsNotifications({ t }: { t: (k: StringKey, fallback?: stri
       match_alerts: matchAlerts,
       weekly_summary: weeklySummary,
       marketing_emails: marketing,
-      ...(channelsChosen ? { whatsapp, sms } : {}),
+      ...(channelsChosen ? { whatsapp: whatsappOn, sms: smsOn } : {}),
     });
-  }, [digest, matchAlerts, weeklySummary, marketing, channelsChosen, whatsapp, sms, mutation]);
+  }, [digest, matchAlerts, weeklySummary, marketing, channelsChosen, whatsappOn, smsOn, mutation]);
 
   const chooseWhatsapp = (on: boolean) => {
     setWhatsapp(on);
@@ -146,13 +150,10 @@ export function SettingsNotifications({ t }: { t: (k: StringKey, fallback?: stri
           <legend className="px-1 text-sm font-semibold text-main">
             {t('settings.phoneMessages')}
           </legend>
-          {anyPhoneLive ? (
+          {!loaded || anyPhoneLive ? (
             <p className="text-xs text-secondary">{t('settings.phoneMessagesHint')}</p>
           ) : (
-            <p
-              role="status"
-              className="rounded-md border border-muted bg-surface-muted px-3 py-2 text-xs text-main"
-            >
+            <p className="rounded-md border border-muted bg-surface-muted px-3 py-2 text-xs text-main">
               <span className="mr-2 inline-block rounded-full bg-brand/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-brand-ink">
                 {t('settings.comingSoon')}
               </span>
@@ -161,15 +162,19 @@ export function SettingsNotifications({ t }: { t: (k: StringKey, fallback?: stri
           )}
           <SwitchRow
             label={t('settings.whatsapp')}
-            hint={whatsappLive ? t('settings.whatsappHint') : t('settings.channelComingSoonHint')}
-            checked={whatsappLive && whatsapp}
+            hint={
+              !loaded || whatsappLive
+                ? t('settings.whatsappHint')
+                : t('settings.channelComingSoonHint')
+            }
+            checked={whatsappOn}
             onChange={chooseWhatsapp}
             disabled={!loaded || !whatsappLive}
           />
           <SwitchRow
             label={t('settings.sms')}
-            hint={smsLive ? t('settings.smsHint') : t('settings.channelComingSoonHint')}
-            checked={smsLive && sms}
+            hint={!loaded || smsLive ? t('settings.smsHint') : t('settings.channelComingSoonHint')}
+            checked={smsOn}
             onChange={chooseSms}
             disabled={!loaded || !smsLive}
           />
@@ -177,7 +182,7 @@ export function SettingsNotifications({ t }: { t: (k: StringKey, fallback?: stri
             <p className="text-xs text-secondary">{t('settings.phoneNotChosen')}</p>
           )}
           <div role="status">
-            {anyPhoneLive && channelsChosen && !whatsapp && !sms && (
+            {anyPhoneLive && channelsChosen && !whatsappOn && !smsOn && (
               <p className="rounded-md bg-surface-muted px-3 py-2 text-xs text-main">
                 {t('settings.phoneEmailOnly')}
               </p>

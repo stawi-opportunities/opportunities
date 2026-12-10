@@ -204,4 +204,22 @@ describe('SettingsNotifications — phone channels not live yet', () => {
     expect(sms).toHaveAttribute('aria-checked', 'false');
     expect(screen.queryByText(/Messages on your phone are coming soon/)).not.toBeInTheDocument();
   });
+
+  it('never saves a locked channel as on', async () => {
+    vi.mocked(api.fetchNotificationPrefs).mockResolvedValue(
+      prefs({ whatsapp: true, sms: true, whatsapp_available: true, sms_available: false })
+    );
+    renderSettings();
+
+    const wa = await screen.findByRole('switch', { name: 'WhatsApp' });
+    await waitFor(() => expect(wa).toBeEnabled());
+    fireEvent.click(wa);
+    fireEvent.click(wa);
+    fireEvent.click(screen.getByRole('button', { name: 'Save preferences' }));
+
+    await waitFor(() => expect(api.updateNotificationPrefs).toHaveBeenCalled());
+    const sent = vi.mocked(api.updateNotificationPrefs).mock.calls[0]![0];
+    expect(sent.whatsapp).toBe(true);
+    expect(sent.sms).toBe(false);
+  });
 });

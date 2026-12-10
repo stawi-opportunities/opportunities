@@ -174,6 +174,12 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 		case perr != nil:
 			return nil, fmt.Errorf("ats: notification sender: %w", perr)
 		}
+		// Messages addressed only to a profile never go to a phone channel
+		// that cannot deliver (email instead). The ATS has no seeker
+		// preferences and no service profile client, so it names the
+		// channel and service-notification picks the profile's contact.
+		notifyClient = notify.WithMessageChannels(notifyClient,
+			notify.PhoneChannels{WhatsApp: cfg.NotifyWhatsAppLive, SMS: cfg.NotifySMSLive}, nil, nil, nil)
 	}
 
 	if cfg.CalendarServiceURI == "" {
