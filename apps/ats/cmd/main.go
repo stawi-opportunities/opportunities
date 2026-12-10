@@ -179,7 +179,8 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 		// preferences and no service profile client, so it names the
 		// channel and service-notification picks the profile's contact.
 		notifyClient = notify.WithMessageChannels(notifyClient,
-			notify.PhoneChannels{WhatsApp: cfg.NotifyWhatsAppLive, SMS: cfg.NotifySMSLive}, nil, nil, nil)
+			notify.PhoneChannels{WhatsApp: cfg.NotifyWhatsAppLive, SMS: cfg.NotifySMSLive}, nil, nil,
+			notify.TemplateChannels(notify.SyncCatalog(atsTemplates(cfg))))
 	}
 
 	if cfg.CalendarServiceURI == "" {
@@ -585,4 +586,20 @@ func setupProfileEmails(ctx context.Context, cfg *atsconfig.Config) (business.Em
 	httpClient := frameclient.NewHTTPClient(ctx, frameclient.WithHTTPTimeout(15*time.Second), frameclient.WithHTTPNoAuth())
 	cli := profilev1connect.NewProfileServiceClient(connect.NewClient(connecthttp.NewTransport(httpClient, cfg.ProfileServiceURI)))
 	return business.ProfileEmails{Client: cli}, nil
+}
+
+// atsTemplates is the ATS's message template names (config overrides
+// included), for which channels each has text for.
+func atsTemplates(cfg *atsconfig.Config) notify.Templates {
+	return notify.Templates{
+		ATSInterviewScheduled: cfg.MessageTemplateInterviewScheduled,
+		ATSApplicationUpdated: cfg.MessageTemplateApplicationUpdated,
+		ATSInterviewProposed:  cfg.MessageTemplateInterviewProposed,
+		ATSApplicantNew:       cfg.MessageTemplateApplicantNew,
+		ATSWorkspaceInvite:    cfg.MessageTemplateWorkspaceInvite,
+		PostIntakeLink:        cfg.MessageTemplatePostIntakeLink,
+		PostIntakeHelp:        cfg.MessageTemplatePostIntakeHelp,
+		PostIntakePay:         cfg.MessageTemplatePostIntakePay,
+		PostExpiring:          cfg.MessageTemplatePostExpiring,
+	}
 }

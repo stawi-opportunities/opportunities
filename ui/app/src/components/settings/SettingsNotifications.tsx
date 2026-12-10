@@ -27,6 +27,9 @@ export function SettingsNotifications({ t }: { t: (k: StringKey, fallback?: stri
   // A choice is saved only once the seeker has made one (here or before):
   // saving the email settings must not turn the defaults into a choice.
   const [channelsChosen, setChannelsChosen] = useState(false);
+  // The choice already saved, kept for a channel that is locked now: saving
+  // other settings must not turn a saved opt-in off while it is coming soon.
+  const [saved, setSaved] = useState({ chosen: false, whatsapp: false, sms: false });
   const [loaded, setLoaded] = useState(false);
 
   const prefsQuery = useQuery({
@@ -44,6 +47,9 @@ export function SettingsNotifications({ t }: { t: (k: StringKey, fallback?: stri
   // What the seeker sees and saves: a channel that is not live is off.
   const whatsappOn = whatsappLive && whatsapp;
   const smsOn = smsLive && sms;
+  // What is saved for a locked channel: the earlier choice, never a default.
+  const whatsappSave = whatsappLive ? whatsapp : saved.chosen && saved.whatsapp;
+  const smsSave = smsLive ? sms : saved.chosen && saved.sms;
 
   useEffect(() => {
     if (!prefsQuery.data || loaded) return;
@@ -57,6 +63,7 @@ export function SettingsNotifications({ t }: { t: (k: StringKey, fallback?: stri
     setWhatsapp(d.whatsapp ?? true);
     setSms(d.sms ?? true);
     setChannelsChosen(!!d.channels_chosen);
+    setSaved({ chosen: !!d.channels_chosen, whatsapp: !!d.whatsapp, sms: !!d.sms });
     setLoaded(true);
   }, [prefsQuery.data, loaded]);
 
@@ -84,9 +91,18 @@ export function SettingsNotifications({ t }: { t: (k: StringKey, fallback?: stri
       match_alerts: matchAlerts,
       weekly_summary: weeklySummary,
       marketing_emails: marketing,
-      ...(channelsChosen ? { whatsapp: whatsappOn, sms: smsOn } : {}),
+      ...(channelsChosen ? { whatsapp: whatsappSave, sms: smsSave } : {}),
     });
-  }, [digest, matchAlerts, weeklySummary, marketing, channelsChosen, whatsappOn, smsOn, mutation]);
+  }, [
+    digest,
+    matchAlerts,
+    weeklySummary,
+    marketing,
+    channelsChosen,
+    whatsappSave,
+    smsSave,
+    mutation,
+  ]);
 
   const chooseWhatsapp = (on: boolean) => {
     setWhatsapp(on);

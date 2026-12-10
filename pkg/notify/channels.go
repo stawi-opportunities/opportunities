@@ -233,7 +233,7 @@ func (c *channelClient) route(ctx context.Context, n *notificationv1.Notificatio
 	if c.profiles == nil {
 		// No profile client to find the email contact with: name email and
 		// let service-notification pick the profile's email contact.
-		log.Warn("notify: no profile service client; email not pinned to a contact")
+		log.Debug("notify: no profile service client; email not pinned to a contact")
 		return routed, nil
 	}
 	contactID, err := c.emailContact(ctx, profileID)
