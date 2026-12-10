@@ -4,30 +4,41 @@
 const CATEGORY_LABELS: Record<string, string> = {
   programming: 'Programming',
   design: 'Design',
-  customer_support: 'Customer Support',
+  'customer-support': 'Customer Support',
   marketing: 'Marketing',
   sales: 'Sales',
   devops: 'DevOps & Infrastructure',
   product: 'Product',
   data: 'Data Science & Analytics',
-  data_science: 'Data Science & Analytics',
+  'data-science': 'Data Science & Analytics',
   management: 'Management & Executive',
   engineering: 'Engineering & Architecture',
+  hr: 'HR',
   beauty: 'Beauty & Personal Care',
-  security: 'Security & Defence',
+  security: 'Security & Guarding',
   aviation: 'Aviation & Airlines',
   maritime: 'Maritime & Shipping',
   energy: 'Oil, Gas, Energy & Mining',
   logistics: 'Logistics & Supply Chain',
   driving: 'Driving & Transport',
   hospitality: 'Hospitality & Tourism',
+  'domestic-work': 'Domestic Work & House Help',
+  agriculture: 'Agriculture & Farming',
+  construction: 'Construction',
+  cleaning: 'Cleaning',
+  'casual-labour': 'Casual Labour',
+  trades: 'Skilled Trades',
   other: 'Other',
 };
 
 export function categoryLabel(key?: string | null): string {
   if (!key) return 'Uncategorised';
+  const norm = key
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_]+/g, '-');
   return (
-    CATEGORY_LABELS[key] ?? key.replace(/[-_]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
+    CATEGORY_LABELS[norm] ?? key.replace(/[-_]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
   );
 }
 

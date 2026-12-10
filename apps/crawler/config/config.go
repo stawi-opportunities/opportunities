@@ -19,11 +19,13 @@ type CrawlerConfig struct {
 	// AutoPauseRecoveryEnabled runs, in the setup Job, the one-time audited
 	// recovery of sources the crawler paused on its own for a cause that is
 	// gone (robots.txt unreachable, an unregistered engine, a cluster DNS
-	// failure): see service.AutoPauseRecovery. It never resumes a source
-	// twice, so leaving it on is safe; on for the 2026-12 recovery release,
-	// to be turned off (or removed) afterwards. AutoPauseRecoverySpacing
-	// separates the resumed sources' next crawls.
-	AutoPauseRecoveryEnabled bool          `env:"AUTO_PAUSE_RECOVERY_ENABLED" envDefault:"true"`
+	// failure): see service.AutoPauseRecovery. It ran with v8.3.27/v8.3.28
+	// and is off by default since: it never resumes a source twice, so it
+	// cannot undo a later outage, and the failure breaker no longer pauses
+	// for one (infra_unavailable back-off, one failure per run, the
+	// mass-failure valve). AutoPauseRecoverySpacing separates the resumed
+	// sources' next crawls.
+	AutoPauseRecoveryEnabled bool          `env:"AUTO_PAUSE_RECOVERY_ENABLED" envDefault:"false"`
 	AutoPauseRecoverySpacing time.Duration `env:"AUTO_PAUSE_RECOVERY_SPACING" envDefault:"3m"`
 
 	// HowToApplyRetryEnabled runs, in the setup Job, the audited campaign
@@ -34,6 +36,16 @@ type CrawlerConfig struct {
 	HowToApplyRetryEnabled  bool   `env:"HOW_TO_APPLY_RETRY_GIVEN_UP_ENABLED" envDefault:"true"`
 	HowToApplyRetryCampaign string `env:"HOW_TO_APPLY_RETRY_GIVEN_UP_CAMPAIGN" envDefault:"2026-12-given-up"`
 	HowToApplyRetryLimit    int    `env:"HOW_TO_APPLY_RETRY_GIVEN_UP_LIMIT" envDefault:"12000"`
+
+	// The failure breaker's mass-failure valve: when more than
+	// CRAWL_MASS_FAILURE_PERCENT of the sources with a crawl outcome in the
+	// last CRAWL_MASS_FAILURE_WINDOW are failing (and at least
+	// CRAWL_MASS_FAILURE_MIN_SOURCES had one), the fault is taken to be ours
+	// and no source is paused; the crawl.source.health.total metric counts
+	// event "pause_suppressed_mass_failure". 0 percent disables the valve.
+	CrawlMassFailurePercent    float64       `env:"CRAWL_MASS_FAILURE_PERCENT" envDefault:"30"`
+	CrawlMassFailureWindow     time.Duration `env:"CRAWL_MASS_FAILURE_WINDOW" envDefault:"1h"`
+	CrawlMassFailureMinSources int           `env:"CRAWL_MASS_FAILURE_MIN_SOURCES" envDefault:"10"`
 
 	// Source discovery (pkg/sourcediscovery): POST /admin/sources/discovery/run
 	// (Trustage, definitions/trustage/sources-discovery.json) starts one

@@ -341,7 +341,9 @@ func categoryLabels(reg *opportunity.Registry) map[string]string {
 		spec, _ := reg.Lookup(kind)
 		for _, label := range spec.Categories {
 			if slug := opportunity.CategorySlug(label); out[slug] == "" {
-				out[slug] = label
+				// The definitions join words with hyphens ("Domestic-Work");
+				// people read "Domestic Work".
+				out[slug] = strings.ReplaceAll(label, "-", " ")
 			}
 		}
 	}

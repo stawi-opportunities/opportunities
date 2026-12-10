@@ -457,6 +457,32 @@ export function costNote(cost: PostCost, days: number): string {
 /** True when the cost is money now (the server answers with a checkout). */
 export const isPaid = (cost: PostCost) => cost.kind === 'price' || cost.kind === 'unknown';
 
+type OfferConfig = Pick<
+  PostingConfig,
+  | 'durationDays'
+  | 'freePostAvailable'
+  | 'freePostDays'
+  | 'prices'
+  | 'credits'
+  | 'usdCard'
+  | 'paidAvailable'
+>;
+
+/**
+ * The lengths to offer: every length while paid posting is available, else
+ * only those that cost no money now (the free post, an unused paid post).
+ * Empty when paid posting is off and nothing is left to use.
+ */
+export function offeredDays(cfg: OfferConfig, opts: { newPost: boolean }): number[] {
+  if (cfg.paidAvailable) return cfg.durationDays;
+  return cfg.durationDays.filter((d) => !isPaid(costOf(cfg, d, opts)));
+}
+
+/** days when it is offered, else the first length that is (days if none). */
+export function offeredOr(days: number, offered: number[]): number {
+  return offered.includes(days) ? days : (offered[0] ?? days);
+}
+
 /**
  * Read a ?<name>= value from the address and drop it from the bar (keeping
  * the rest), so a reload does not act on it again.
