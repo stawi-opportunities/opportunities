@@ -26,6 +26,15 @@ type CrawlerConfig struct {
 	AutoPauseRecoveryEnabled bool          `env:"AUTO_PAUSE_RECOVERY_ENABLED" envDefault:"true"`
 	AutoPauseRecoverySpacing time.Duration `env:"AUTO_PAUSE_RECOVERY_SPACING" envDefault:"3m"`
 
+	// HowToApplyRetryEnabled runs, in the setup Job, the audited campaign
+	// that returns listings the how-to-apply peel gave up on to its backlog
+	// (howtoapply.RetryCampaign), at most HowToApplyRetryLimit per run. One
+	// campaign (HowToApplyRetryCampaign) re-queues a listing once, so a
+	// re-run does nothing; a new campaign name re-queues what failed since.
+	HowToApplyRetryEnabled  bool   `env:"HOW_TO_APPLY_RETRY_GIVEN_UP_ENABLED" envDefault:"true"`
+	HowToApplyRetryCampaign string `env:"HOW_TO_APPLY_RETRY_GIVEN_UP_CAMPAIGN" envDefault:"2026-12-given-up"`
+	HowToApplyRetryLimit    int    `env:"HOW_TO_APPLY_RETRY_GIVEN_UP_LIMIT" envDefault:"12000"`
+
 	// Source discovery (pkg/sourcediscovery): POST /admin/sources/discovery/run
 	// (Trustage, definitions/trustage/sources-discovery.json) starts one
 	// bounded run that proposes ATS boards and employer career sites as

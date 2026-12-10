@@ -25,6 +25,7 @@ import (
 
 	crawlerconfig "github.com/stawi-opportunities/opportunities/apps/crawler/config"
 	"github.com/stawi-opportunities/opportunities/apps/crawler/service"
+	"github.com/stawi-opportunities/opportunities/pkg/adminaudit"
 	"github.com/stawi-opportunities/opportunities/pkg/analytics"
 	"github.com/stawi-opportunities/opportunities/pkg/background"
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/httpx"
@@ -134,6 +135,32 @@ func seedSources(ctx context.Context, cfg *crawlerconfig.CrawlerConfig, dbFn fun
 // recoverAutoPausedSources runs the one-time audited recovery of sources the
 // crawler paused on its own (service.AutoPauseRecovery), after the seeds are
 // loaded. AUTO_PAUSE_RECOVERY_ENABLED=false skips it.
+// retryGivenUpPeels runs the audited campaign returning listings the
+// how-to-apply peel gave up on to its backlog (howtoapply.RetryCampaign).
+// Without a catalog database it is skipped, like the runtime backfill.
+func retryGivenUpPeels(ctx context.Context, cfg *crawlerconfig.CrawlerConfig, dbFn func(context.Context, bool) *gorm.DB, product, crawl *sql.DB) error {
+	log := util.Log(ctx)
+	if !cfg.HowToApplyRetryEnabled {
+		log.Info("how-to-apply retry campaign: disabled")
+		return nil
+	}
+	db, err := howtoapply.ResolveTargetDB(ctx, product, crawl)
+	if err != nil {
+		log.WithError(err).Warn("how-to-apply retry campaign: skipped, no catalog database")
+		return nil
+	}
+	rep, err := howtoapply.RetryCampaign{
+		DB: db, Audit: adminaudit.NewRepository(dbFn),
+		ID: cfg.HowToApplyRetryCampaign, Limit: cfg.HowToApplyRetryLimit,
+	}.Run(ctx)
+	if err != nil {
+		return fmt.Errorf("how-to-apply retry campaign: %w", err)
+	}
+	log.WithField("campaign", cfg.HowToApplyRetryCampaign).WithField("requeued", rep.Requeued).
+		WithField("by_reason", rep.ByReason).Info("how-to-apply retry campaign complete")
+	return nil
+}
+
 func recoverAutoPausedSources(ctx context.Context, cfg *crawlerconfig.CrawlerConfig, dbFn func(context.Context, bool) *gorm.DB, loader *definitions.R2Loader) error {
 	log := util.Log(ctx)
 	if !cfg.AutoPauseRecoveryEnabled {
@@ -271,7 +298,11 @@ func main() {
 		if err := recoverAutoPausedSources(sctx, &cfg, dbFn, loader); err != nil {
 			return err
 		}
-		return releaseReviewedReconciles(sctx, dbFn)
+		if err := releaseReviewedReconciles(sctx, dbFn); err != nil {
+			return err
+		}
+		return retryGivenUpPeels(sctx, &cfg, dbFn,
+			sqlDBFromPool(sctx, svc.DatastoreManager().GetPool(sctx, productPoolName)), sqlDBFromPool(sctx, pool))
 	})
 	if setupmode.ShouldMigrate(&cfg) {
 		if err := svc.RunSetupForProcess(ctx, &cfg); err != nil {
