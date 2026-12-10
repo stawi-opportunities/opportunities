@@ -116,7 +116,7 @@ func TestExternalToVariant_CountryNameWithoutRegionKeepsHardKey(t *testing.T) {
 	if want := domain.BuildHardKey("Bank", "Teller", "SOUTH AFRICA", "z-3|bank.example/jobs/3"); v.HardKey != want {
 		t.Fatalf("hard key changed: got %s want %s", v.HardKey, want)
 	}
-	if v.Country != "ZA" || v.Region != "southern_africa" {
-		t.Fatalf("country/region: got %q/%q", v.Country, v.Region)
+	if v.Country != "ZA" || v.Region != "" {
+		t.Fatalf("country/region: got %q/%q, want ZA and no bucket region", v.Country, v.Region)
 	}
 }

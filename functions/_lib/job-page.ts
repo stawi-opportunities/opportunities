@@ -192,6 +192,25 @@ export function humanizePlace(value: string | undefined): string | undefined {
     .join(' ');
 }
 
+/** Labour-market bucket ids older ingest stored as a region (pkg/locale). */
+const GEO_BUCKETS = new Set(['east_africa', 'west_africa', 'southern_africa', 'north_africa', 'central_africa', 'north_america', 'latin_america', 'western_europe', 'northern_europe', 'southern_europe', 'eastern_europe', 'middle_east', 'south_asia', 'southeast_asia', 'east_asia', 'oceania', 'europe', 'americas', 'asia', 'africa', 'unknown']);
+
+/** A labour-market bucket ("southern_africa", "east-africa"): not a place. */
+function isGeoBucket(value: string): boolean {
+  return GEO_BUCKETS.has(value.trim().replace(/-/g, '_'));
+}
+
+/**
+ * A stored region that is no place to show: a labour-market bucket or a
+ * bare subdivision code ("09", "GP", "C", "ESYE21"; upper-case: "Oyo" is a
+ * name). The API names known
+ * codes; the rest mean nothing to a reader.
+ */
+function notARegion(value: string): boolean {
+  const v = value.trim();
+  return isGeoBucket(v) || /^[A-Z0-9]{1,3}$/.test(v) || (/^[A-Z0-9]{1,8}$/.test(v) && /\d/.test(v));
+}
+
 /** City, region, country with duplicates ("Kenya" region in KE) removed. */
 export function locationParts(snap: JobSnapshot): {
   city?: string;
@@ -202,8 +221,8 @@ export function locationParts(snap: JobSnapshot): {
   const loc = snap.anchor_location ?? {};
   const country = loc.country?.trim().toUpperCase() || undefined;
   const cName = country && /^[A-Z]{2}$/.test(country) ? countryName(country) : country;
-  const city = humanizePlace(loc.city);
-  let region = humanizePlace(loc.region);
+  const city = loc.city && !isGeoBucket(loc.city) ? humanizePlace(loc.city) : undefined;
+  let region = loc.region && !notARegion(loc.region) ? humanizePlace(loc.region) : undefined;
   if (region && (region.toUpperCase() === country || region.toLowerCase() === cName?.toLowerCase() || region === city)) {
     region = undefined;
   }
@@ -533,7 +552,6 @@ export function renderArticle(snap: JobSnapshot, descriptionHtml: string, now: n
   const { city, region, countryName: cName } = locationParts(snap);
   const expired = isExpired(snap, now);
   const route = kindRoute(snap.kind);
-  const loginHref = `/login/?next=${encodeURIComponent(`/${route.prefix}/${snap.slug}/?apply=1`)}`;
   const emp = employmentTypeLabel(attr(snap, 'employment_type'));
   const sen = seniorityLabel(attr(snap, 'seniority'));
   const pay = money(snap);
@@ -583,11 +601,17 @@ export function renderArticle(snap: JobSnapshot, descriptionHtml: string, now: n
 
   // Hire jobs and free posts are applied to here (#apply), never outside.
   const inSite = appliesInSite(snap);
-  const applyBtn = (cls: string) =>
+  // Everyone else goes straight to the employer's or board's listing; no
+  // sign-in first. The server cannot know the session, so it draws the
+  // signed-out line under the link; the island drops it for a signed-in
+  // visitor (OpportunityDetail ApplySavePrompt).
+  const applyUrl = !inSite && !expired ? safeExternalUrl(snap.apply_url) : null;
+  const applyBtn = (cls: string, promptCls: string) =>
     inSite && !expired
       ? `<a href="#apply" class="${cls}" data-testid="apply-in-site">${e(applyCopy('cta.apply'))}</a>`
-      : !inSite && !expired && safeExternalUrl(snap.apply_url)
-      ? `<a href="${e(loginHref)}" class="${cls}" rel="nofollow" data-testid="apply-button"><span class="min-w-0 break-words">${e(applyLabel)}</span></a>`
+      : applyUrl
+      ? `<a href="${e(applyUrl)}" target="_blank" rel="nofollow noopener noreferrer" class="${cls}" data-testid="apply-button"><span class="min-w-0 break-words">${e(applyLabel)}</span><span class="sr-only"> (opens in a new tab)</span></a>` +
+        applySavePromptHtml(`/${route.prefix}/${snap.slug}/`, promptCls)
       : `<a href="/${route.prefix}/" class="${cls}">Browse open ${e(route.plural.toLowerCase())}</a>`;
 
   return [
@@ -631,14 +655,26 @@ export function renderArticle(snap: JobSnapshot, descriptionHtml: string, now: n
     '<div data-slot="after-article"></div>',
     '</article>',
     '<aside class="hidden lg:block" aria-label="Apply"><div class="sticky top-24 flex flex-col gap-6"><div data-slot="apply-card"><div class="flex flex-col gap-3 rounded-leaf bg-surface-muted p-6">',
-    applyBtn('btn-primary btn-block btn-lg h-auto whitespace-normal py-3 text-center leading-snug'),
+    applyBtn('btn-primary btn-block btn-lg h-auto whitespace-normal py-3 text-center leading-snug', 'text-sm text-secondary'),
     '</div></div><div data-slot="aside-extra"></div></div></aside>',
     '</div>',
-    '<div class="fixed inset-x-0 bottom-0 z-30 border-t border-muted bg-surface/95 px-4 pb-[calc(0.75rem+env(safe-area-inset-bottom))] pt-3 shadow-sticky backdrop-blur lg:hidden"><div class="mx-auto flex max-w-container items-center gap-2" data-slot="apply-bar">',
-    applyBtn('btn-primary min-w-0 flex-1 whitespace-normal text-center leading-tight'),
+    '<div class="fixed inset-x-0 bottom-0 z-30 border-t border-muted bg-surface/95 px-4 pb-[calc(0.75rem+env(safe-area-inset-bottom))] pt-3 shadow-sticky backdrop-blur lg:hidden"><div class="mx-auto flex max-w-container flex-wrap items-center gap-2" data-slot="apply-bar">',
+    applyBtn('btn-primary min-w-0 flex-1 whitespace-normal text-center leading-tight', 'basis-full text-center text-sm text-secondary'),
     '</div></div>',
     '</div>',
   ].join('');
+}
+
+/**
+ * The line under a link-out for a signed-out visitor: applying is free and
+ * needs no account; an account keeps track of the applications.
+ */
+export function applySavePromptHtml(back: string, cls: string): string {
+  const e = escapeHtml;
+  return (
+    `<p class="${e(cls)}" data-testid="apply-save-prompt" data-auth="out">Save your applications: ` +
+    `<a href="/login/?next=${e(encodeURIComponent(back))}" class="link" rel="nofollow">create a free account</a></p>`
+  );
 }
 
 /**

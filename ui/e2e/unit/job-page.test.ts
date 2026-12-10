@@ -192,16 +192,40 @@ describe('meta and head', () => {
 });
 
 describe('article and status inputs', () => {
-  it('humanises raw region codes in the place line and JSON-LD', () => {
+  it('never shows a labour-market bucket as a place, in the place line or JSON-LD', () => {
     const s = snap({ anchor_location: { country: 'ZA', region: 'southern_africa', city: '' } });
-    expect(locationParts(s).region).toBe('Southern Africa');
+    expect(locationParts(s).region).toBeUndefined();
     expect(ld(s)!.jobLocation).toEqual({
       '@type': 'Place',
-      address: { '@type': 'PostalAddress', addressRegion: 'Southern Africa', addressCountry: 'ZA' },
+      address: { '@type': 'PostalAddress', addressCountry: 'ZA' },
     });
-    expect(locationParts(snap({ anchor_location: { region: 'east-africa' } })).region).toBe('East Africa');
+    for (const region of ['east-africa', 'west_africa', 'americas', 'europe', 'asia', 'oceania']) {
+      expect(locationParts(snap({ anchor_location: { country: 'NG', region } })).region, region).toBeUndefined();
+    }
     // Real names are left alone.
     expect(locationParts(snap({ anchor_location: { region: 'Rift Valley' } })).region).toBe('Rift Valley');
+    for (const region of ['Oyo', 'Edo', 'Imo']) {
+      expect(locationParts(snap({ anchor_location: { country: 'NG', region } })).region, region).toBe(region);
+    }
+    expect(locationParts(snap({ anchor_location: { region: 'Central Region', city: 'Lilongwe' } })).region).toBe(
+      'Central Region'
+    );
+  });
+
+  it('drops bare subdivision codes', () => {
+    for (const [city, region, country] of [
+      ['Lilongwe', '09', 'MW'],
+      ['Johannesburg', 'GP', 'ZA'],
+      ['Lagos', 'LA', 'NG'],
+      ['Kampala', 'C', 'UG'],
+      ['Doha', 'DA', 'QA'],
+      ['Nairobi', '30', 'KE'],
+      ['Athens', 'ESYE21', 'GR'],
+    ]) {
+      const p = locationParts(snap({ anchor_location: { city, region, country } }));
+      expect(p.region, `${city}, ${region}`).toBeUndefined();
+      expect(p.city).toBe(city);
+    }
   });
 
   it('dedupes a region that repeats the country', () => {
@@ -240,6 +264,56 @@ describe('article and status inputs', () => {
     expect(html).not.toContain('>?</span>');
     expect(html).not.toContain('<span class="min-w-0 break-words"></span>');
     expect(renderArticle(snap(), '<p>d</p>', NOW)).toContain('>Safaricom</span>');
+  });
+});
+
+describe('renderArticle: the link-out apply button (owner decision 2026-12-10)', () => {
+  const buttons = (html: string) => html.match(/<a [^>]*data-testid="apply-button"[^>]*>/g) ?? [];
+
+  it('goes straight to the apply URL in a new tab, never through sign-in', () => {
+    const html = renderArticle(snap(), '<p>d</p>', NOW);
+    const btns = buttons(html);
+    expect(btns).toHaveLength(2);
+    for (const a of btns) {
+      expect(a).toContain('href="https://www.brightermonday.co.ke/listings/x"');
+      expect(a).toContain('target="_blank"');
+      expect(a).toContain('rel="nofollow noopener noreferrer"');
+    }
+    expect(html).not.toContain('apply=1');
+  });
+
+  it('escapes the apply URL in the href', () => {
+    const html = renderArticle(snap({ apply_url: 'https://x.example/a?b=1&c="2"' }), '<p>d</p>', NOW);
+    for (const a of buttons(html)) expect(a).toContain('href="https://x.example/a?b=1&amp;c=%222%22"');
+  });
+
+  it('puts the signed-out save prompt under each apply button, linking to sign-in back to the job', () => {
+    const html = renderArticle(snap(), '<p>d</p>', NOW);
+    const prompts = html.match(/<p [^>]*data-testid="apply-save-prompt"[^>]*>.*?<\/p>/g) ?? [];
+    expect(prompts).toHaveLength(2);
+    for (const p of prompts) {
+      expect(p).toContain('Save your applications: <a href="/login/?next=%2Fjobs%2Fdata-analyst-1%2F" class="link" rel="nofollow">create a free account</a>');
+    }
+    // Directly after the button, in the card and in the phone bar.
+    expect(html).toMatch(/data-testid="apply-button"[^>]*>.*?<\/a><p [^>]*data-testid="apply-save-prompt"/);
+    expect(html).toMatch(/data-slot="apply-bar"><a [^>]*data-testid="apply-button".*?<\/a><p class="basis-full/);
+  });
+
+  it('keeps the link-out for a source that forbids redistribution (no JSON-LD, but the link back stays)', () => {
+    const html = renderArticle(snap({ apply_url: 'https://himalayas.app/companies/acme/jobs/dev' }), '<p>d</p>', NOW);
+    expect(buttons(html)).toHaveLength(2);
+    expect(buttons(html)[0]).toContain('href="https://himalayas.app/companies/acme/jobs/dev"');
+  });
+
+  it.each([
+    ['expired', { deadline: '2026-11-01T00:00:00Z' }],
+    ['no apply URL', { apply_url: undefined }],
+    ['a non-http apply URL', { apply_url: 'javascript:alert(1)' }],
+  ] as const)('%s: no apply link and no save prompt, a way to open listings instead', (_, over) => {
+    const html = renderArticle(snap(over as Partial<JobSnapshot>), '<p>d</p>', NOW);
+    expect(buttons(html)).toHaveLength(0);
+    expect(html).not.toContain('apply-save-prompt');
+    expect(html).toContain('>Browse open jobs</a>');
   });
 });
 

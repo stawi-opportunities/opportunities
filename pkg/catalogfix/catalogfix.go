@@ -34,6 +34,7 @@ type Report struct {
 	Relabelled int `json:"relabelled"`
 	Categories int `json:"categories"`
 	Countries  int `json:"countries"`
+	Regions    int `json:"regions"`
 	// ProcurementNotices counts job rows hidden as procurement notices.
 	ProcurementNotices int `json:"procurement_notices"`
 	// Mojibake counts rows whose double-encoded text was repaired.
@@ -61,6 +62,9 @@ func Run(ctx context.Context, db *gorm.DB) (Report, error) {
 	// usual country from its other rows, which must be codes by then.
 	if rep.Countries, err = fixCountries(db); err != nil {
 		return rep, fmt.Errorf("catalogfix: countries: %w", err)
+	}
+	if rep.Regions, err = FixRegions(ctx, db); err != nil {
+		return rep, err
 	}
 	if rep.Titles, err = fixTitles(db); err != nil {
 		return rep, fmt.Errorf("catalogfix: titles: %w", err)

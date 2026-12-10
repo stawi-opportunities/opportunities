@@ -10,6 +10,7 @@ import (
 	"github.com/pitabwire/frame/v3/tenancy"
 	"gorm.io/gorm"
 
+	"github.com/stawi-opportunities/opportunities/pkg/adminaudit"
 	"github.com/stawi-opportunities/opportunities/pkg/applications"
 	"github.com/stawi-opportunities/opportunities/pkg/billing"
 	"github.com/stawi-opportunities/opportunities/pkg/candidatestore"
@@ -50,6 +51,9 @@ func Models() []any {
 		&jobqueue.OpportunityDedupeKeyRecord{},
 		&jobqueue.OpportunitySourceRecord{},
 		&jobqueue.EmployerListingRecord{},
+		// The audit log of the setup Job's catalog repairs
+		// (catalogquality), beside the rows they change.
+		&adminaudit.Entry{},
 	}
 	models = append(models, matching.Schema()...)
 	models = append(models, applications.Schema()...)

@@ -17,6 +17,7 @@ import (
 
 	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
+	"github.com/stawi-opportunities/opportunities/pkg/geocode"
 )
 
 // searchText is the free-text query of a listing request: the "what" (q)
@@ -190,13 +191,17 @@ func toSearchResults(jobs []job, categoryLabel func(int64) string) []searchResul
 	return out
 }
 
+// buildLocationText is a list card's place: city, subdivision name and
+// country code. The region goes through geocode.RegionName, so a stored
+// labour-market bucket ("southern_africa") or bare code ("09", "GP") never
+// shows, and one that only repeats the city ("Doha, Doha") is left out.
 func buildLocationText(j job) string {
 	parts := make([]string, 0, 3)
 	if j.City != "" {
 		parts = append(parts, j.City)
 	}
-	if j.Region != "" {
-		parts = append(parts, j.Region)
+	if r := geocode.RegionName(j.Country, j.City, j.Region); r != "" && !strings.EqualFold(r, j.City) {
+		parts = append(parts, r)
 	}
 	if j.Country != "" {
 		parts = append(parts, j.Country)

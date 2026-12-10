@@ -198,15 +198,20 @@ const (
 	maxListLimit     = 200
 )
 
+// PageSize is the number of entries List returns at most for f.
+func (f Filter) PageSize() int {
+	switch {
+	case f.Limit <= 0:
+		return defaultListLimit
+	case f.Limit > maxListLimit:
+		return maxListLimit
+	}
+	return f.Limit
+}
+
 // List returns entries newest first.
 func (r *Repository) List(ctx context.Context, f Filter) ([]Entry, error) {
-	limit := f.Limit
-	if limit <= 0 {
-		limit = defaultListLimit
-	}
-	if limit > maxListLimit {
-		limit = maxListLimit
-	}
+	limit := f.PageSize()
 	q := r.db(ctx, true).Model(&Entry{})
 	if f.ResourceType != "" {
 		q = q.Where("resource_type = ?", f.ResourceType)

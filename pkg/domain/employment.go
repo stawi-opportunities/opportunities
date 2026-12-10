@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"sort"
 	"strings"
 	"unicode"
 )
@@ -81,4 +82,25 @@ func employmentKeyWords(s string) []string {
 	return strings.FieldsFunc(strings.ToLower(s), func(r rune) bool {
 		return !unicode.IsLetter(r) && !unicode.IsNumber(r)
 	})
+}
+
+// EmploymentTypeKeys lists the stored keys of the employment types
+// NormalizeEmploymentType knows.
+func EmploymentTypeKeys() []string {
+	seen := map[string]bool{"other": true}
+	keys := []string{"other"}
+	add := func(k string) {
+		if !seen[k] {
+			seen[k] = true
+			keys = append(keys, k)
+		}
+	}
+	for _, k := range employmentWords {
+		add(k)
+	}
+	for _, k := range employmentPairs {
+		add(k)
+	}
+	sort.Strings(keys)
+	return keys
 }

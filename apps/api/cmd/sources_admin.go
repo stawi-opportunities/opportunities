@@ -179,8 +179,10 @@ func registerSourcesAdmin(ctx context.Context, mux *http.ServeMux, cfg *apiConfi
 		return
 	}
 	crawlDB := pool.DB
+	separateCrawlDB := false
 	if cp := svc.DatastoreManager().GetPool(ctx, crawlPoolName); cp != nil {
 		crawlDB = cp.DB
+		separateCrawlDB = true
 		log.Info("source admin: crawl-plane surfaces on CRAWL_DATABASE_URL, catalog on DATABASE_URL")
 	}
 	// Transaction-aware: a crawl-plane change and its audit row commit in one
@@ -298,7 +300,13 @@ func registerSourcesAdmin(ctx context.Context, mux *http.ServeMux, cfg *apiConfi
 
 	// Runtime crawl settings, source health and dry runs, crawl limits,
 	// catalog operations, and the audit log.
-	registerAuditAdmin(mux, auditRepo)
+	// The audit page reads both logs when the catalog has its own database:
+	// the matching setup Job's catalog repairs are audited there.
+	var auditView auditLister = auditRepo
+	if separateCrawlDB {
+		auditView = mergedAuditLister{crawl: auditRepo, product: adminaudit.NewRepository(pool.DB)}
+	}
+	registerAuditAdmin(mux, auditView)
 	registerCrawlControlAdmin(mux, crawlControlDeps{
 		CrawlDB:    crawlDB,
 		ProductDB:  pool.DB,
