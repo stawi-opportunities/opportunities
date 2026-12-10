@@ -58,9 +58,12 @@ const (
 	relatedPartCategory  = "cat"
 )
 
-// relatedCategoryWindow is how many of the newest live listings the
-// other-country branch of the category probe reads, so a rare category
-// cannot turn it into a walk of the whole catalogue.
+// relatedCategoryWindow is how many of the newest live listings each branch
+// of the category probe reads (of the source's kind and country; of any kind
+// elsewhere) before filtering by category, so a rare category cannot turn a
+// request into a walk of a whole country or the whole catalogue. A rare kind
+// may find nothing elsewhere in the window; its neighbours still come from
+// the embedding.
 const relatedCategoryWindow = 2000
 
 // relatedGenericSQL lists genericCategories for a SQL NOT IN.
@@ -110,11 +113,13 @@ var relatedPlaceholderPred = func() string {
 //     newest first), live listings only.
 //   - cat_here and cat_away are the category probe: live listings of the
 //     source's kind with the source's first category, newest first, in the
-//     source's country (an equality probe of opportunities_kind_country_idx,
-//     in last-seen order) and elsewhere (filtered from the
-//     relatedCategoryWindow newest live listings, read by a last_seen_at
-//     index). cat adds each one's distance to the source (a primary-key
-//     probe per row; NULL without a vector). Only for a source with a
+//     source's country (filtered from its relatedCategoryWindow newest live
+//     listings of the kind, an equality probe of
+//     opportunities_kind_country_idx in last-seen order) and elsewhere
+//     (filtered from the relatedCategoryWindow newest live listings, read
+//     by a last_seen_at index). cat adds each one's distance to the source
+//     (a primary-key probe per row; NULL without a vector). Only for a
+//     source with a vector (without one the handler uses the text fallback) and a
 //     specific category: a generic one ("management") or none vouches for
 //     nothing. The embedding of an informal listing can be dominated by a
 //     board's or employer's boilerplate, so its neighbours alone may hold no
@@ -169,11 +174,16 @@ var relatedSQL = `WITH cfg AS MATERIALIZED (
   FROM src s
   CROSS JOIN LATERAL (
     SELECT ` + selectColumns + `
-    FROM opportunities o
-    WHERE s.visibility = 'live' AND s.cat_first IS NOT NULL AND s.country IS NOT NULL
-      AND o.hidden = false AND o.status = 'active'
-      AND o.kind = s.kind AND o.country = s.country
-      AND o.canonical_id <> s.canonical_id
+    FROM (
+      SELECT * FROM opportunities r
+      WHERE s.visibility = 'live' AND s.cat_first IS NOT NULL AND s.embedding IS NOT NULL
+        AND s.country IS NOT NULL
+        AND r.hidden = false AND r.status = 'active'
+        AND r.kind = s.kind AND r.country = s.country
+      ORDER BY r.last_seen_at DESC
+      LIMIT ` + strconv.Itoa(relatedCategoryWindow) + `
+    ) o
+    WHERE o.canonical_id <> s.canonical_id
       AND (o.deadline IS NULL OR o.deadline > now())
       AND lower(btrim(o.attributes->'categories'->>0)) = s.cat_first
     ORDER BY o.last_seen_at DESC
@@ -186,7 +196,7 @@ var relatedSQL = `WITH cfg AS MATERIALIZED (
     SELECT ` + selectColumns + `
     FROM (
       SELECT * FROM opportunities r
-      WHERE s.visibility = 'live' AND s.cat_first IS NOT NULL
+      WHERE s.visibility = 'live' AND s.cat_first IS NOT NULL AND s.embedding IS NOT NULL
         AND r.hidden = false AND r.status = 'active'
       ORDER BY r.last_seen_at DESC
       LIMIT ` + strconv.Itoa(relatedCategoryWindow) + `
@@ -196,6 +206,7 @@ var relatedSQL = `WITH cfg AS MATERIALIZED (
       AND o.canonical_id <> s.canonical_id
       AND (o.deadline IS NULL OR o.deadline > now())
       AND lower(btrim(o.attributes->'categories'->>0)) = s.cat_first
+    ORDER BY o.last_seen_at DESC
     LIMIT $4::int
   ) k
 ), cat AS (

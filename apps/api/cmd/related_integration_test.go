@@ -513,7 +513,7 @@ func TestRelated_PlanUsesIndexes(t *testing.T) {
 	require.Contains(t, plan.String(), "Index Scan using opportunities_embedding_hnsw", "nearest neighbours use the HNSW index:\n%s", plan.String())
 	require.Contains(t, plan.String(), "opportunities_company_idx", "same-employer probe uses the company index:\n%s", plan.String())
 	require.Contains(t, plan.String(), "opportunities_kind_country_idx", "same-country category probe uses the kind/country index:\n%s", plan.String())
-	require.Regexp(t, `Index Scan Backward using (idx_opportunities_last_seen_at|opportunities_active_recent_idx) on opportunities r`, plan.String(), "other-country category probe reads the newest live listings by index:\n%s", plan.String())
+	require.Regexp(t, `Index Scan( Backward)? using (idx_opportunities_last_seen_at|opportunities_active_recent_idx) on opportunities r`, plan.String(), "other-country category probe reads the newest live listings by index:\n%s", plan.String())
 	require.NotRegexp(t, `Seq Scan on opportunities (o|o_\d+|r|e)\s`, plan.String(), "no probe scans the table")
 }
 
