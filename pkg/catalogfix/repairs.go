@@ -83,6 +83,9 @@ func encodeJSON(v any) (json.RawMessage, error) {
 		return nil, nil
 	}
 	if raw, ok := v.(json.RawMessage); ok {
+		if len(raw) == 0 {
+			return nil, nil
+		}
 		return raw, nil
 	}
 	b, err := json.Marshal(v)
