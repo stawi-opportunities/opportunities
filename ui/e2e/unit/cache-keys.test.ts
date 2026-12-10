@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isListVariant, islandSearch, stylesheetPreload } from '../../../functions/_lib/build';
+import { isListVariant, islandSearch, nearCacheKey, stylesheetPreload, visitorNear } from '../../../functions/_lib/build';
 import { categorySlugFromPath } from '../../app/src/components/listing/listingState';
 
 describe('list page cache key params', () => {
@@ -82,5 +82,27 @@ describe('isListVariant', () => {
     expect(c('?kind=scholarship')).toBe(false);
     expect(c('?kind=scholarship&page=2')).toBe(true);
     expect(c('?q=nurse')).toBe(true);
+  });
+});
+
+describe('visitor country in the list cache key', () => {
+  const req = (country?: string) =>
+    new Request('https://x/jobs/', country === undefined ? {} : { headers: { 'CF-IPCountry': country } });
+
+  it('buckets CF-IPCountry: an African country is its own bucket, anything else shares one', () => {
+    expect(visitorNear(req('KE'))).toBe('KE');
+    expect(visitorNear(req('ng'))).toBe('NG');
+    expect(visitorNear(req('US'))).toBe('');
+    expect(visitorNear(req('XX'))).toBe('');
+    expect(visitorNear(req('T1'))).toBe('');
+    expect(visitorNear(req(''))).toBe('');
+    expect(visitorNear(req())).toBe('');
+  });
+
+  it('keys a page by the bucket only when its first request is ordered by it', () => {
+    expect(nearCacheKey({ kind: 'job', sort: 'recent', limit: '25', near: 'KE' })).toBe('&__near=KE');
+    expect(nearCacheKey({ kind: 'job', sort: 'recent', limit: '25' })).toBe('');
+    expect(nearCacheKey({ kind: 'job', category: 'data', sort: 'recent', limit: '25' })).toBe('');
+    expect(nearCacheKey(undefined)).toBe('');
   });
 });

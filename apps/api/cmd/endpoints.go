@@ -52,10 +52,18 @@ func searchHandler(jm JobsBackend, reg *opportunity.Registry, ct *counters.Count
 			}
 		}
 
-		page, err := jm.SearchPage(ctx, searchRequest{
+		r := searchRequest{
 			Q: q, TitleQ: qs.Get("q"), Filter: filter, Sort: sort, Limit: limit, After: after, Offset: offset,
 			Count: true, Facets: true,
-		})
+		}
+		// The unfiltered listing puts the visitor's country, then Africa,
+		// first (local_first.go). near is a URL parameter, not CF-IPCountry,
+		// so the shared cache stays keyed by the URL.
+		if isDefaultBrowse(q, filter, sort) {
+			lf := newLocalFirst(qs.Get("near"), time.Now())
+			r.LocalFirst = &lf
+		}
+		page, err := jm.SearchPage(ctx, r)
 		if errors.Is(err, errBadCursor) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid cursor"})
 			return

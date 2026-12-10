@@ -71,4 +71,38 @@ describe('server renderer (functions import it through entry.js / entry.d.ts)', 
       limit: '25',
     });
   });
+
+  it('orders the default listing by the visitor country the server put on the mount', () => {
+    const env = { pathname: '/jobs/', search: '', dataset: { kind: 'job', near: 'KE' } };
+    const [need] = render.jobListNeeds(env);
+    expect(need!.params).toEqual({ kind: 'job', sort: 'recent', limit: '25', near: 'KE' });
+    expect(need!.key).toContainEqual(expect.objectContaining({ near: 'KE' }));
+    const out = render.renderJobList(env, [
+      { results: [row(1)], total: 1, limit: 25, has_more: false, cursor_next: '' },
+    ]);
+    expect(out.state.queries[0]!.queryKey).toEqual(need!.key);
+  });
+
+  it('sends no visitor country with a filter, a query, another sort or a fixed filter', () => {
+    for (const [search, dataset] of [
+      ['?category=data', { kind: 'job', near: 'KE' }],
+      ['?q=cook', { kind: 'job', near: 'KE' }],
+      ['?sort=closing_soon', { kind: 'job', near: 'KE' }],
+      ['', { kind: 'job', country: 'NG', near: 'KE' }],
+    ] as const) {
+      const [need] = render.jobListNeeds({ pathname: '/jobs/', search, dataset: { ...dataset } });
+      expect(need!.params.near).toBeUndefined();
+    }
+  });
+
+  it('ignores a malformed or non-African visitor country on the mount', () => {
+    for (const near of ['US', 'XX', 'k', "'x"]) {
+      const [need] = render.jobListNeeds({
+        pathname: '/jobs/',
+        search: '',
+        dataset: { kind: 'job', near },
+      });
+      expect(need!.params.near).toBeUndefined();
+    }
+  });
 });

@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { activeFilterCount, readState, writeState } from './listingState';
+import {
+  activeFilterCount,
+  isDefaultListing,
+  nearBucket,
+  readState,
+  writeState,
+} from './listingState';
 
 describe('listing URL state', () => {
   it('reads query, filters, sort and page', () => {
@@ -51,5 +57,46 @@ describe('hiddenParams', () => {
     ]);
     // A fixed filter (country page) is in the path, not the form.
     expect(hiddenParams(s, { country: 'KE' }, ['sort'])).toEqual([['q', 'nurse']]);
+  });
+});
+
+describe('visitor country bucket (CF-IPCountry)', () => {
+  it.each([
+    ['KE', 'KE'],
+    [' ng ', 'NG'],
+    ['za', 'ZA'],
+    ['US', ''],
+    ['DE', ''],
+    ['VE', ''],
+    ['XX', ''],
+    ['T1', ''],
+    ['', ''],
+    [null, ''],
+    [undefined, ''],
+    ['KEN', ''],
+    ['K1', ''],
+    ["'; --", ''],
+  ])('%j -> %j', (raw, want) => expect(nearBucket(raw)).toBe(want));
+});
+
+describe('default listing (the one ordered by the visitor country)', () => {
+  it('is the unfiltered newest-first listing, on any page', () => {
+    expect(isDefaultListing(readState(''))).toBe(true);
+    expect(isDefaultListing(readState('?sort=recent'))).toBe(true);
+    expect(isDefaultListing(readState('?cursor=abc&page=2'))).toBe(true);
+  });
+
+  it.each([
+    '?q=cook',
+    '?l=Nairobi',
+    '?category=data',
+    '?country=KE',
+    '?employment_type=full_time',
+    '?sort=closing_soon',
+  ])('is not %s', (search) => expect(isDefaultListing(readState(search))).toBe(false));
+
+  it('is not a page with a fixed filter (country or category page)', () => {
+    expect(isDefaultListing(readState('', { country: 'KE' }))).toBe(false);
+    expect(isDefaultListing(readState('', { category: 'education' }))).toBe(false);
   });
 });

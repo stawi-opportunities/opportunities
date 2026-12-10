@@ -150,16 +150,20 @@ func orderSignature(keys []sortKey, q, titleQ string) string {
 }
 
 type cursorWire struct {
-	Sig    string   `json:"s"`
+	Sig string `json:"s"`
+	// Order is the order context the keys were built from, when the
+	// request alone does not fix it (the local-first listing: localFirst).
+	Order  string   `json:"o,omitempty"`
 	Values []string `json:"v"`
 }
 
 // errBadCursor is a malformed cursor, or one cut from another order.
 var errBadCursor = errors.New("invalid cursor")
 
-// encodeCursor renders the sort values of a row as an opaque cursor.
-func encodeCursor(sig string, keys []sortKey, vals []any) string {
-	out := cursorWire{Sig: sig, Values: make([]string, len(vals))}
+// encodeCursor renders the sort values of a row as an opaque cursor; order
+// is the order context, "" when the request fixes the order.
+func encodeCursor(sig, order string, keys []sortKey, vals []any) string {
+	out := cursorWire{Sig: sig, Order: order, Values: make([]string, len(vals))}
 	for i, v := range vals {
 		switch x := v.(type) {
 		case time.Time:

@@ -1,4 +1,5 @@
-import { countryName } from '@/utils/countryName';
+// Relative imports only: the Pages Functions import this file (listingState).
+import { countryName } from '../utils/countryName';
 
 /** Onboarding's "Remote (anywhere)" choice: no country, preferred_regions ["remote"]. */
 export const REMOTE_ONLY = 'REMOTE';
@@ -66,6 +67,11 @@ export const REST_OF_AFRICA: { code: string; name: string }[] = [
 ];
 
 const AFRICAN = new Set([...EAST_AFRICA, ...REST_OF_AFRICA].map((c) => c.code));
+
+/** True for an African ISO-2 code (upper case). */
+export function isAfricanCountry(code: string): boolean {
+  return AFRICAN.has(code);
+}
 
 /** Every ISO 3166-1 alpha-2 country outside Africa (names from the browser). */
 const OTHER_CODES = (

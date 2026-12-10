@@ -1,4 +1,4 @@
-import { islandQuery } from '../../ui/app/src/components/listing/listingState';
+import { islandQuery, nearBucket } from '../../ui/app/src/components/listing/listingState';
 
 // Edge-cache key helpers for server-rendered HTML.
 
@@ -59,4 +59,21 @@ export function isListVariant(url: URL, indexed: readonly string[] = []): boolea
 export function isEmptyList(first: unknown): boolean {
   const results = (first as { results?: unknown } | null)?.results;
   return Array.isArray(results) && results.length === 0;
+}
+
+/**
+ * The visitor's country bucket from Cloudflare's CF-IPCountry: the code for
+ * an African country, '' for everyone else (listingState.nearBucket).
+ */
+export function visitorNear(request: Request): string {
+  return nearBucket(request.headers.get('cf-ipcountry'));
+}
+
+/**
+ * Edge-cache key part for a rendered list page: the visitor bucket when the
+ * page's first request is ordered by it (the default listing, params.near),
+ * '' otherwise, so a filtered page stays one entry for every visitor.
+ */
+export function nearCacheKey(params: Record<string, string> | undefined): string {
+  return params?.near ? `&__near=${encodeURIComponent(params.near)}` : '';
 }

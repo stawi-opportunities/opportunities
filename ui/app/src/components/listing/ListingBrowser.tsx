@@ -22,6 +22,8 @@ import {
   type ListingState,
   hiddenParams,
   categorySlugFromPath,
+  isDefaultListing,
+  nearBucket,
 } from './listingState';
 
 // Matches the request list pages preload in <head> (content front matter
@@ -42,10 +44,16 @@ export interface ListingBrowserProps {
   /** The page's query string and path (from the island environment, so SSR works). */
   search?: string;
   pathname?: string;
+  /** Visitor's African country the server rendered the default listing for (data-near). */
+  near?: string;
 }
 
-/** The /api/search request for a list state: one definition for the island and the server renderer. */
-export function searchParamsFor(kind: string, state: ListingState): SearchParams {
+/**
+ * The /api/search request for a list state: one definition for the island and
+ * the server renderer. near (the visitor's African country) goes only with
+ * the default listing, the one the API orders by it.
+ */
+export function searchParamsFor(kind: string, state: ListingState, near = ''): SearchParams {
   const q = [state.q, state.l].filter(Boolean).join(' ') || undefined;
   return {
     kind,
@@ -54,6 +62,7 @@ export function searchParamsFor(kind: string, state: ListingState): SearchParams
     sort: state.sort,
     limit: PAGE_SIZE,
     cursor: state.cursor || undefined,
+    near: near && isDefaultListing(state) ? near : undefined,
   };
 }
 
@@ -85,6 +94,7 @@ export function ListingBrowser({
   typed,
   search = '',
   pathname = '/',
+  near = '',
 }: ListingBrowserProps) {
   const meta = kindMeta(kind);
   // A page's fixed filters never change after mount.
@@ -130,7 +140,10 @@ export function ListingBrowser({
     update({ filters, page: 1 });
   };
 
-  const params = useMemo<SearchParams>(() => searchParamsFor(meta.kind, state), [state, meta.kind]);
+  const params = useMemo<SearchParams>(
+    () => searchParamsFor(meta.kind, state, near),
+    [state, meta.kind, near]
+  );
 
   const query = useQuery({
     queryKey: QUERY_KEYS.SEARCH(params as Record<string, unknown>),
@@ -689,6 +702,7 @@ export function listingConfig(env: IslandEnv): {
   fixed: Partial<Record<FilterKey, string>>;
   search: string;
   titled: boolean;
+  near: string;
 } {
   const d = env.dataset;
   const params = new URLSearchParams(env.search);
@@ -702,7 +716,13 @@ export function listingConfig(env: IslandEnv): {
     const slug = categorySlugFromPath(env.pathname);
     if (slug) fixed.category = slug;
   }
-  return { kind, fixed, search: env.search, titled: !!d.categoryFromPath || !!queryKind };
+  return {
+    kind,
+    fixed,
+    search: env.search,
+    titled: !!d.categoryFromPath || !!queryKind,
+    near: nearBucket(d.near),
+  };
 }
 
 /**
@@ -722,13 +742,13 @@ export function listingHeading(env: IslandEnv): { title: string; crumb: string }
 /** The first-page request the island makes, for the server renderer (ssr/render.tsx). */
 export function listingFirstRequest(env: IslandEnv): SearchParams {
   const c = listingConfig(env);
-  return searchParamsFor(kindMeta(c.kind).kind, readState(c.search, c.fixed));
+  return searchParamsFor(kindMeta(c.kind).kind, readState(c.search, c.fixed), c.near);
 }
 
 /** Island entry: settings come from the island environment (mount data-* and URL). */
 export default function ListingIsland() {
   const env = useIsland();
-  const { kind, fixed, search } = listingConfig(env);
+  const { kind, fixed, search, near } = listingConfig(env);
   useEffect(() => {
     const heading = listingHeading(env);
     if (!heading) return;
@@ -750,6 +770,7 @@ export default function ListingIsland() {
       fixed={fixed}
       search={search}
       pathname={env.pathname}
+      near={near}
       showSearch={env.dataset.search !== '0'}
       typed={typed}
     />

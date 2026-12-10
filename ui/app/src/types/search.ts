@@ -69,6 +69,12 @@ export interface SearchParams {
   limit?: number;
   offset?: number;
   cursor?: string;
+  /**
+   * Visitor's African country (listingState.nearBucket) for the default
+   * listing, which the API orders by it, then Africa. Set by the server from
+   * CF-IPCountry (data-near on the mount); sent only with the default listing.
+   */
+  near?: string;
 }
 
 /** Combine what + where for the jobs API (full-text matches title and location). */

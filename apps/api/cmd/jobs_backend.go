@@ -717,6 +717,10 @@ type searchRequest struct {
 	Count bool
 	// Facets asks for the term aggregations (several more queries).
 	Facets bool
+	// LocalFirst, when set and Q is empty, orders the listing by the
+	// visitor's geography before recency (local_first.go). A cursor cut
+	// from a local-first order resumes that order, whatever LocalFirst says.
+	LocalFirst *localFirst
 }
 
 // searchPage is one page of results. Next is the cursor of the page after
@@ -737,6 +741,7 @@ type searchPlan struct {
 	countArgs  []any
 	keys       []sortKey
 	sig        string
+	order      string // the cursor's order context (cursorWire.Order)
 	limit      int
 	terms      []string
 	anyMode    bool
@@ -774,6 +779,7 @@ func (p *jobsPostgres) planSearch(ctx context.Context, db *sql.DB, r searchReque
 
 	textSearch := q != "" && p.searchBackend != searchBackendPlain
 	var keys []sortKey
+	order := ""
 	// The count shares the match but not the ranking, so its arguments are
 	// taken before the ranking-only ones.
 	countWhere, countArgs, counted := "", []any(nil), false
@@ -781,6 +787,12 @@ func (p *jobsPostgres) planSearch(ctx context.Context, db *sql.DB, r searchReque
 		countWhere, countArgs, counted = where, append([]any{}, args...), true
 	}
 	switch {
+	case q == "" && r.LocalFirst != nil:
+		lf := *r.LocalFirst
+		if c, ok := cursorLocalFirst(r.After); ok {
+			lf = c
+		}
+		keys, order = lf.keys(), lf.String()
 	case q == "":
 		keys = browseKeys(r.Sort)
 	case !textSearch:
@@ -917,7 +929,7 @@ func (p *jobsPostgres) planSearch(ctx context.Context, db *sql.DB, r searchReque
 
 	return searchPlan{
 		query: query, args: args, countWhere: countWhere, countArgs: countArgs,
-		keys: keys, sig: sig, limit: limit, terms: terms, anyMode: anyMode,
+		keys: keys, sig: sig, order: order, limit: limit, terms: terms, anyMode: anyMode,
 	}, nil
 }
 
@@ -979,7 +991,7 @@ func (p *jobsPostgres) SearchPage(ctx context.Context, r searchRequest) (searchP
 			return nil
 		})
 	}
-	hits, next, err := p.scanSearchPage(gctx, db, query, args, keys, sig, limit)
+	hits, next, err := p.scanSearchPage(gctx, db, query, args, keys, sig, plan.order, limit)
 	err = firstRootCause(err, g.Wait())
 	if err != nil {
 		return searchPage{}, err
@@ -991,7 +1003,7 @@ func (p *jobsPostgres) SearchPage(ctx context.Context, r searchRequest) (searchP
 // scanSearchPage runs one page query and reads up to limit hits; the row
 // past the limit only yields the next page's cursor.
 func (p *jobsPostgres) scanSearchPage(ctx context.Context, db *sql.DB, query string, args []any,
-	keys []sortKey, sig string, limit int) ([]job, string, error) {
+	keys []sortKey, sig, order string, limit int) ([]job, string, error) {
 	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, "", fmt.Errorf("postgres: search: %w", err)
@@ -1007,7 +1019,7 @@ func (p *jobsPostgres) scanSearchPage(ctx context.Context, db *sql.DB, query str
 			return nil, "", fmt.Errorf("postgres: search scan: %w", scanErr)
 		}
 		if len(hits) == limit {
-			next = encodeCursor(sig, keys, last)
+			next = encodeCursor(sig, order, keys, last)
 			break
 		}
 		hits = append(hits, j)
