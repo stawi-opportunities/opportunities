@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/stawi-opportunities/opportunities/pkg/brand"
 	"github.com/stawi-opportunities/opportunities/pkg/notify"
 )
 
@@ -92,6 +93,6 @@ func TestCatalog_MatchAlertWithMatchesUnchanged(t *testing.T) {
 			"apply_url": "", "job_url": "https://site.test/jobs/nurse/"}},
 	}
 	require.Equal(t, "A strong new match: Nurse", renderStrict(t, def, "subject", vars))
-	require.Contains(t, renderStrict(t, def, "whatsapp", vars), "You have 1 new job matches")
+	require.Contains(t, renderStrict(t, def, "whatsapp", vars), "You have new job matches on "+brand.Name+" (1).")
 	require.Contains(t, renderStrict(t, def, "text", vars), "- Nurse at Acme (91% fit)")
 }

@@ -112,6 +112,7 @@ func TestLifecycleHandler_Events(t *testing.T) {
 				require.Equal(t, billing.CheckoutMethods(), f.coll.collects[0].Methods)
 				require.Len(t, f.notices, 1)
 				require.Equal(t, "https://pay.test/c/renew1", f.notices[0].PayURL)
+				require.Equal(t, "renew1", f.notices[0].CheckoutRef, "the reference the pay page URL ends with")
 				require.Equal(t, "prof_1", f.notices[0].ProfileID)
 				require.Equal(t, "starter", f.notices[0].PlanCode)
 				require.Empty(t, f.mirror.changes, "payment_failed does not change access")

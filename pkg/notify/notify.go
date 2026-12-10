@@ -44,6 +44,9 @@ const (
 	// one-month pass reminder and expiry emails.
 	DefaultTemplatePassEndingSoon = "template.opportunities.pass.ending_soon"
 	DefaultTemplatePassEnded      = "template.opportunities.pass.ended"
+	// DefaultTemplateRenewalDue is a monthly subscription's "renewal due"
+	// notice with the renewal invoice's pay link.
+	DefaultTemplateRenewalDue = "template.opportunities.renewal.due"
 	// DefaultTemplateATSInterviewProposed asks a candidate to pick a time
 	// for an interview an employer proposed
 	// (apps/ats MESSAGE_TEMPLATE_ATS_INTERVIEW_PROPOSED).

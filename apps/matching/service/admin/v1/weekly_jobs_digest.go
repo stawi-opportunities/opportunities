@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -327,11 +328,13 @@ func sendWeeklyJobs(ctx context.Context, deps WeeklyJobsDigestDeps, c UnpaidCand
 		ProfileID: profileID,
 		Language:  c.Locale,
 		Variables: map[string]any{
-			"candidate_id": c.ID,
-			"country":      c.Country,
-			"jobs":         jobVars,
-			"plans_url":    plans,
-			"count":        float64(len(jobVars)),
+			"candidate_id":      c.ID,
+			"country":           c.Country,
+			"jobs":              jobVars,
+			"plans_url":         plans,
+			"count":             float64(len(jobVars)),
+			notify.WAKeyCount:   strconv.Itoa(len(jobVars)),
+			notify.WAKeyCountry: notify.WAText(digestCountryName(c.Country), notify.WAFallbackCountry),
 		},
 	}); sendErr != nil {
 		log.WithError(sendErr).WithField("candidate_id", c.ID).
@@ -398,6 +401,19 @@ func (l *RepoUnpaidCandidateLister) ListUnpaid(ctx context.Context) ([]UnpaidCan
 		})
 	}
 	return out, nil
+}
+
+// digestCountryName is the country a digest names: the display name of an
+// ISO code, or the stored value when it is already a name.
+func digestCountryName(country string) string {
+	country = strings.TrimSpace(country)
+	if name := matching.CountryName(country); name != "" {
+		return name
+	}
+	if len(country) > 3 {
+		return country
+	}
+	return ""
 }
 
 // primaryCountry picks the first comma-separated entry from
