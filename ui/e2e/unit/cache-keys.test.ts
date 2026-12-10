@@ -5,6 +5,7 @@ import {
   islandSearch,
   nearCacheKey,
   stylesheetPreload,
+  visitorCacheKey,
   visitorNear,
 } from '../../../functions/_lib/build';
 import { categorySlugFromPath } from '../../app/src/components/listing/listingState';
@@ -126,6 +127,16 @@ describe('visitor-ordered pages are never shared by a URL-keyed cache', () => {
     expect(out.headers.get('Cache-Control')).not.toContain('s-maxage');
     expect(out.headers.get('X-Test')).toBe('1');
     expect(await out.text()).toBe('<html></html>');
+  });
+
+  it('keys the default listing by bucket, the generic order included', () => {
+    expect(visitorCacheKey(true, 'KE')).toBe('&__near=KE');
+    expect(visitorCacheKey(true, '')).toBe('&__near=-');
+    expect(visitorCacheKey(false, '')).toBe('');
+    expect(visitorCacheKey(false, 'KE')).toBe('');
+    // The generic default page differs from what an African visitor sees
+    // at the same URL, so it goes out private as well.
+    expect(forVisitor(page(), visitorCacheKey(true, '')).headers.get('Cache-Control')).toMatch(/^private/);
   });
 
   it('leaves every other page public', () => {

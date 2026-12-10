@@ -14,6 +14,8 @@ import { decodeEntities, escapeHtml, jsonForScript } from './job-page';
 import {
   buildId,
   forVisitor,
+  NEAR_PROBE,
+  visitorCacheKey,
   isEmptyList,
   isListVariant,
   islandSearch,
@@ -94,8 +96,19 @@ export async function serveIsland(
     return fallback();
   }
   if (needs.length === 0) return fallback();
-  // Only a page whose request carries near is ordered by it.
-  const nearKey = nearCacheKey(needs[0]?.params);
+  // A page is ordered by the visitor when its request would carry near for
+  // an African visitor (the default listing). A visitor outside Africa gets
+  // that page in the generic order, which an African visitor does not see
+  // at the same URL: it is visitor-ordered too, under the generic bucket.
+  let ordered = !!nearCacheKey(needs[0]?.params);
+  if (!ordered && !near) {
+    try {
+      ordered = !!nearCacheKey(spec.needs({ ...env, dataset: { ...dataset, near: NEAR_PROBE } })[0]?.params);
+    } catch {
+      ordered = false;
+    }
+  }
+  const nearKey = visitorCacheKey(ordered, near);
 
   // Keyed by build (cached HTML must never outlive the bundles it
   // references), by the visitor bucket when the order depends on it, and

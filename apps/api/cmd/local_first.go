@@ -148,6 +148,9 @@ func (o localFirst) keys() []sortKey {
 // bucket nor the window, which moves at UTC midnight, so local-first offset
 // pages could skip or repeat rows.
 func offsetPaged(qs url.Values) bool {
+	if after, _ := pageParams(qs); after != "" {
+		return false // a keyset cursor wins over offset (pageParams)
+	}
 	for _, key := range []string{"offset", "cursor"} {
 		if n, err := strconv.Atoi(strings.TrimSpace(qs.Get(key))); err == nil && n >= 0 {
 			return true

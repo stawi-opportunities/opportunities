@@ -171,6 +171,8 @@ func TestOffsetPaged_NumericPagingIsExplicit(t *testing.T) {
 		{"offset=", false},
 		{"offset=abc", false},
 		{"cursor=-1", false},
+		// A keyset cursor wins over offset (pageParams): the order it carries.
+		{"cursor=eyJzIjoieCJ9&offset=20", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.query, func(t *testing.T) {
