@@ -32,7 +32,7 @@ func (a CandidateAccounts) Lookup(ctx context.Context, s Sender) (Account, error
 	}
 	acc := Account{Known: true, ProfileID: s.ProfileID}
 	var status string
-	err := a.DB.QueryRowContext(ctx, `SELECT status, match_alerts FROM candidate_profiles
+	err := a.DB.QueryRowContext(ctx, `SELECT status, `+domain.MatchAlertsOnSQL+` FROM candidate_profiles
 		WHERE `+domain.CandidateKeyWhere+` `+domain.CandidateKeyPick, s.ProfileID).Scan(&status, &acc.AlertsOn)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
@@ -45,12 +45,13 @@ func (a CandidateAccounts) Lookup(ctx context.Context, s Sender) (Account, error
 }
 
 // SetAlerts turns the seeker's match alerts on or off: the same setting as
-// on the site. It names no channel; service-notification delivers each alert
-// on the channel of the seeker's contact.
+// on the site, recorded as their choice (domain.MatchAlertsOn). It names no
+// channel; service-notification delivers each alert on the channel of the
+// seeker's contact.
 func (a CandidateAccounts) SetAlerts(ctx context.Context, profileID string, on bool) error {
 	// The same row the site's settings change: the profile's key (profile_id,
 	// or a legacy row whose id is the profile id).
-	res, err := a.DB.ExecContext(ctx, `UPDATE candidate_profiles SET match_alerts = $2, updated_at = now()
+	res, err := a.DB.ExecContext(ctx, `UPDATE candidate_profiles SET match_alerts = $2, match_alerts_chosen_at = now(), updated_at = now()
 		WHERE id = (SELECT id FROM candidate_profiles WHERE `+domain.CandidateKeyWhere+` `+domain.CandidateKeyPick+`)`, profileID, on)
 	if err != nil {
 		return fmt.Errorf("whatsappbot: set alerts: %w", err)

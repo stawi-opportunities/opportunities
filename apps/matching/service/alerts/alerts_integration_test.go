@@ -23,6 +23,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/stawi-opportunities/opportunities/apps/matching/service/alerts"
+	"github.com/stawi-opportunities/opportunities/pkg/candidatestore"
 	"github.com/stawi-opportunities/opportunities/pkg/freetier"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
 	"github.com/stawi-opportunities/opportunities/pkg/notify"
@@ -64,8 +65,9 @@ func notifyClient(t *testing.T) (*captureNotify, notificationv1connect.Notificat
 
 func seed(t *testing.T, ctx context.Context, db *sql.DB, cand, subscription string, alertsOn bool, n int) alerts.Alert {
 	t.Helper()
-	_, err := db.ExecContext(ctx, `INSERT INTO candidate_profiles (id, profile_id, subscription, match_alerts) VALUES ($1, $1, $2, $3)`,
-		cand, subscription, alertsOn)
+	// alertsOn is the seeker's choice in Settings (on or off).
+	_, err := db.ExecContext(ctx, `INSERT INTO candidate_profiles (id, profile_id, subscription, match_alerts, match_alerts_chosen_at)
+		VALUES ($1, $1, $2, $3, now())`, cand, subscription, alertsOn)
 	require.NoError(t, err)
 	a := alerts.Alert{CandidateID: cand, BatchID: "batch-" + cand}
 	for i := 1; i <= n; i++ {
@@ -136,8 +138,8 @@ func newDispatcher(t *testing.T, db *sql.DB, limits freetier.Limits) (*captureNo
 		DB:       func(context.Context, bool) *gorm.DB { return g },
 		Country:  func(context.Context, string) string { return "KE" },
 		WantsAlerts: func(ctx context.Context, cand string) bool {
-			var on bool
-			return db.QueryRowContext(ctx, `SELECT match_alerts FROM candidate_profiles WHERE id = $1`, cand).Scan(&on) == nil && on
+			on, err := candidatestore.WantsMatchAlerts(ctx, db, cand)
+			return err == nil && on
 		},
 	}
 }

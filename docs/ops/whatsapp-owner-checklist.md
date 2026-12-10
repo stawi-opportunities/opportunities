@@ -273,9 +273,10 @@ for a while; nothing is lost on the user side except replies.
 
 - Meta charges per message for templates we start (alerts); replies to users inside 24
   hours are free for service conversations. Match alerts follow the normal match alert
-  cadence (opt-in `match_alerts`, free-tier delay), so that cadence sets the cost; there is
-  no separate WhatsApp daily cap.
+  cadence (on for subscribers unless turned off, free-tier delay), so that cadence sets
+  the cost; there is no separate WhatsApp daily cap.
 - New numbers start at a messaging limit (about 250 business-initiated conversations a
-  day) that rises with good quality ratings. Keep the alert opt-in only.
+  day) that rises with good quality ratings. Alerts go only to subscribers with match
+  alerts on (the default; they can turn them off) and, as the delayed teaser, to free seekers.
 - Each user can send 20 messages per 10 minutes and 150 a day to the assistant; beyond
   that they get one "slow down" reply.
