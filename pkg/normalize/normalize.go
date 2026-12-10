@@ -406,6 +406,11 @@ func ExternalToVariant(ext domain.ExternalOpportunity, sourceID string, country,
 	// existing row of an affected listing into a new canonical.
 	title = domain.CleanTitle(title)
 	company = domain.DecodeEntities(company)
+	// "Farm Poultry Attendant at Regal Bablo Farms" in the title, and no
+	// employer (or the same text again): the role and the employer apart.
+	if t, c, ok := domain.SplitTitleEmployer(title, company); ok {
+		title, company = t, c
+	}
 	// Only the board's "Unspecified" pattern is a placeholder: the code with
 	// at most the country's own name as region and no town, from a source
 	// in another country. A listing naming an Andorran town or region, or

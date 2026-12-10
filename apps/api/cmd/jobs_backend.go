@@ -340,13 +340,17 @@ const (
 	visibilityClosed = "closed"
 )
 
+// selectColumns: a listing with no posted date reads its first-seen date
+// (as the sitemap does), so every live listing has the datePosted its
+// JobPosting needs. The output is not named posted_at: ORDER BY posted_at
+// must keep meaning the column (keyset paging and its indexes).
 const selectColumns = `canonical_id, slug, kind,
 	title, description,
 	(how_to_apply IS NOT NULL AND btrim(how_to_apply) <> '') AS has_how_to_apply,
 	issuing_entity,
 	country, region, city,
 	remote, apply_url,
-	posted_at, deadline,
+	COALESCE(posted_at, first_seen_at) AS posted_or_first_seen_at, deadline,
 	currency, amount_min, amount_max,
 	quality_score, attributes, NULL::text AS categories_placeholder,
 	CASE WHEN hidden THEN 'hidden'

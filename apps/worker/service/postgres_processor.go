@@ -15,6 +15,7 @@ import (
 	"github.com/rs/xid"
 
 	"github.com/stawi-opportunities/opportunities/pkg/crawlaccept"
+	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
 )
@@ -210,10 +211,16 @@ func (p *PostgresProcessor) process(ctx context.Context, item jobqueue.Item) err
 	// The enrichment's hold is never ingested, whatever the producer sent:
 	// the upsert merges attributes with ||.
 	delete(a, crawlaccept.ReservedDestinationAttr)
+	// Payloads read by older crawlers may still carry "Title at Employer"
+	// with no employer (or the title again): split as the crawler now does.
+	title, issuer := in.Title, in.IssuingEntity
+	if t, e, ok := domain.SplitTitleEmployer(title, issuer); ok {
+		title, issuer = t, e
+	}
 	c := jobqueue.Canonical{
 		CandidateID: xid.New().String(), HardKey: in.HardKey, Kind: defaultString(in.Kind, "job"),
-		SourceID: in.SourceID, ExternalID: in.ExternalID, Title: in.Title,
-		Description: attrString(a, "description"), HowToApply: howToApply, IssuingEntity: in.IssuingEntity,
+		SourceID: in.SourceID, ExternalID: in.ExternalID, Title: title,
+		Description: attrString(a, "description"), HowToApply: howToApply, IssuingEntity: issuer,
 		Country: in.AnchorCountry, Region: in.AnchorRegion, City: in.AnchorCity,
 		ApplyURL: n.ApplyURL, SourceURL: in.SourceURL, Currency: in.Currency,
 		EmploymentType: attrString(a, "employment_type"), Seniority: attrString(a, "seniority"),

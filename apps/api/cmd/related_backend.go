@@ -48,7 +48,7 @@ const (
 
 // relatedColumns are the selectColumns output names, in scan order.
 const relatedColumns = `canonical_id, slug, kind, title, description, has_how_to_apply,
-	issuing_entity, country, region, city, remote, apply_url, posted_at, deadline,
+	issuing_entity, country, region, city, remote, apply_url, posted_or_first_seen_at, deadline,
 	currency, amount_min, amount_max, quality_score, attributes, categories_placeholder, visibility`
 
 // relatedPlaceholderPred keeps a source whose employer names nobody out of

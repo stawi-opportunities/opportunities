@@ -340,3 +340,20 @@ func TestDetectRegion(t *testing.T) {
 		})
 	}
 }
+
+func TestExternalToVariant_SplitsTitleAtEmployer(t *testing.T) {
+	scrapedAt := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	for _, employer := range []string{"", "Farm Poultry Attendant at Regal Bablo Farms"} {
+		ext := domain.ExternalOpportunity{
+			ExternalID:    "farm-1",
+			Title:         "Farm Poultry Attendant at Regal Bablo Farms",
+			IssuingEntity: employer,
+			Description:   "Feed and water the birds, collect eggs and keep the houses clean.",
+			ApplyURL:      "https://jobs.example.com/roles/farm-1",
+		}
+		v := ExternalToVariant(ext, "src", "ke", "api", "en", scrapedAt)
+		if v.Title != "Farm Poultry Attendant" || v.Company != "Regal Bablo Farms" {
+			t.Fatalf("employer %q: got title %q company %q", employer, v.Title, v.Company)
+		}
+	}
+}

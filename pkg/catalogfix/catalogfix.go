@@ -33,6 +33,8 @@ type Report struct {
 	Relabelled int `json:"relabelled"`
 	Categories int `json:"categories"`
 	Countries  int `json:"countries"`
+	// TitleEmployers counts "Role at Employer" titles split from their employer.
+	TitleEmployers int `json:"title_employers"`
 }
 
 // Run applies every repair to the opportunities table of db.
@@ -55,6 +57,10 @@ func Run(ctx context.Context, db *gorm.DB) (Report, error) {
 	}
 	if rep.Titles, err = fixTitles(db); err != nil {
 		return rep, fmt.Errorf("catalogfix: titles: %w", err)
+	}
+	// After fixTitles: the split reads the cleaned title.
+	if rep.TitleEmployers, err = fixTitleEmployers(db); err != nil {
+		return rep, fmt.Errorf("catalogfix: title employers: %w", err)
 	}
 	if rep.Locations, err = fixPlaceholderCountries(db); err != nil {
 		return rep, fmt.Errorf("catalogfix: locations: %w", err)
