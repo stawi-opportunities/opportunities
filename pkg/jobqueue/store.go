@@ -338,8 +338,12 @@ type Canonical struct {
 	Remote               bool
 	AmountMin, AmountMax float64
 	PostedAt, Deadline   *time.Time
-	SeenAt               time.Time
-	Attributes           map[string]any
+	// PostedAtClamped marks a PostedAt the ingest capped at the read time
+	// (the source said a future date): it is no real posting date, so it
+	// only ever moves a stored date back, never forward.
+	PostedAtClamped bool
+	SeenAt          time.Time
+	Attributes      map[string]any
 	// BoardDefaultDeadline marks a source that stamps a crawl-day + 30
 	// deadline on listings stating none (domain.StampsBoardDefaultDeadline):
 	// when this observation carries no deadline, a stored one matching that
@@ -589,6 +593,10 @@ func (s *Store) CompleteIngest(ctx context.Context, item Item, c Canonical) (Com
 		if c.BoardDefaultDeadline {
 			staleDeadline = staleDeadlineSQL
 		}
+		postedAtSQL := "COALESCE(EXCLUDED.posted_at,opportunities.posted_at)"
+		if c.PostedAtClamped {
+			postedAtSQL = "LEAST(opportunities.posted_at,EXCLUDED.posted_at)"
+		}
 		if err := tx.Exec(`INSERT INTO opportunities (
 			canonical_id, slug, kind, source_id, title, description, how_to_apply, issuing_entity,
 			country, region, city, remote, apply_url, posted_at, deadline, currency,
@@ -610,7 +618,7 @@ func (s *Store) CompleteIngest(ctx context.Context, item Item, c Canonical) (Com
 			region=`+keepDestination("location", "region", "CASE WHEN "+staleRegionSQL+" THEN NULL ELSE COALESCE(EXCLUDED.region,opportunities.region) END")+`,
 			city=`+keepDestination("location", "city", "COALESCE(EXCLUDED.city,opportunities.city)")+`, remote=EXCLUDED.remote,
 			apply_url=`+keepDestination("apply_url", "apply_url", "CASE WHEN "+ownsRowSQL+" THEN COALESCE(NULLIF(EXCLUDED.apply_url,''),opportunities.apply_url) ELSE COALESCE(NULLIF(opportunities.apply_url,''),EXCLUDED.apply_url) END")+`,
-			posted_at=COALESCE(EXCLUDED.posted_at,opportunities.posted_at),
+			posted_at=`+postedAtSQL+`,
 			deadline=`+keepDestination("deadline", "deadline", "CASE WHEN "+staleDeadline+" THEN NULL ELSE COALESCE(EXCLUDED.deadline,opportunities.deadline) END")+`,
 			currency=`+keepDestination("salary", "currency", "COALESCE(EXCLUDED.currency,opportunities.currency)")+`,
 			amount_min=`+keepDestination("salary", "amount_min", "CASE WHEN "+ownerStatesPaySQL+" THEN EXCLUDED.amount_min ELSE GREATEST(COALESCE(EXCLUDED.amount_min,0),COALESCE(opportunities.amount_min,0)) END")+`,

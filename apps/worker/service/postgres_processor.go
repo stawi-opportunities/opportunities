@@ -221,7 +221,7 @@ func (p *PostgresProcessor) process(ctx context.Context, item jobqueue.Item) err
 		AmountMin: in.AmountMin, AmountMax: in.AmountMax, SeenAt: in.ScrapedAt, Attributes: a,
 		HoldReason: jobqueue.HeldHiddenReason(in.HoldReason),
 	}
-	c.PostedAt = n.PostedAt
+	c.PostedAt, c.PostedAtClamped = n.PostedAt, n.PostedAtClamped
 	logIngestCorrections(ctx, in, n)
 	c.Deadline = attrTime(a, "deadline")
 	c.BoardDefaultDeadline = boardDefaultDeadline
