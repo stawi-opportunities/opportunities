@@ -64,6 +64,34 @@ describe('admin panel', () => {
     expect(handle.open.mock.calls).toEqual([[undefined], ['payments']]);
   });
 
+  it('announces when the open panel closes (its hash goes without a hashchange)', async () => {
+    const host = document.createElement('div');
+    host.setAttribute('data-stawi-admin', '');
+    const root = host.attachShadow({ mode: 'open' });
+    document.body.appendChild(host);
+    let open = true;
+    handle.isOpen.mockImplementation(() => open);
+    const closed = vi.fn();
+    window.addEventListener('stawi-admin:closed', closed);
+
+    openAdminPanel('light');
+    await flush();
+    root.appendChild(document.createElement('div')); // a re-render while open
+    await flush();
+    expect(closed).not.toHaveBeenCalled();
+    open = false;
+    root.replaceChildren(); // the panel unmounts
+    await flush();
+    expect(closed).toHaveBeenCalledTimes(1);
+    root.appendChild(document.createElement('span')); // still closed
+    await flush();
+    expect(closed).toHaveBeenCalledTimes(1);
+
+    window.removeEventListener('stawi-admin:closed', closed);
+    handle.isOpen.mockReset();
+    host.remove();
+  });
+
   it('tries again after a failed load', async () => {
     const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     mount.mockImplementationOnce(() => {

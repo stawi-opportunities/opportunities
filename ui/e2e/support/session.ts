@@ -182,11 +182,12 @@ function jwt(claims: Record<string, unknown>): string {
   return `${b64({ alg: 'none', typ: 'JWT' })}.${b64(claims)}.`;
 }
 
-function tokens(roles: string[] = []) {
+function tokens(roles: string[] = [], now = Math.floor(Date.now() / 1000)) {
   const exp = Math.floor(NOW / 1000) + 3600 * 24 * 365 * 5;
   // Issued for a login that just happened (as after a fresh sign-in), so a
-  // step-up sign-in (reauthenticate) is accepted.
-  const now = Math.floor(Date.now() / 1000);
+  // step-up sign-in (reauthenticate) is accepted. `now` is the browser's
+  // clock, which tests may fix (page.clock), so the login age the auth
+  // runtime works out matches what the page sees.
   return {
     // Real access tokens name the partition they were issued for.
     access_token: jwt({
@@ -544,7 +545,10 @@ export async function routeSession(page: Page, state: CandidateState) {
         return route.fulfill({ status: 302, headers: { location: back } });
       }
       if (url.pathname === '/oauth2/token') {
-        return route.fulfill({ status: 200, headers: cors(), json: tokens(state.roles) });
+        const now = await page
+          .evaluate(() => Math.floor(Date.now() / 1000))
+          .catch(() => undefined);
+        return route.fulfill({ status: 200, headers: cors(), json: tokens(state.roles, now) });
       }
       return route.fulfill({ status: 200, headers: cors(), json: {} });
     }

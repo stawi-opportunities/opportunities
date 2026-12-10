@@ -2,12 +2,16 @@ import { expect, test, type Page, type Route } from '@playwright/test';
 import { API, ISSUER, mockBackends } from '../support/mock';
 import { candidateState, signIn } from '../support/session';
 
-// The header's profile widget offers "Admin settings" to owners and admins
-// (token roles) and nothing of it to a seeker. It opens the floating admin
-// panel (@stawi/admin in panel mode) over the page; a #stawi-admin link opens
-// it too. The /admin/ console is still served (admin.spec.ts): the dashboard
-// links owners, admins and moderators to its "Posts to review", and owners
-// and admins to the whole "Operator console".
+// The header's profile widget offers "Admin settings" to owners, admins and
+// platform operators (token roles) and nothing of it to a seeker. It opens
+// the floating admin panel (@stawi/admin in panel mode) over the page; a
+// #stawi-admin[/<section>] link opens it too, and survives sign-in: a
+// signed-out visitor signs in once and comes back to the link, an owner who
+// has not finished onboarding comes back to the panel (and on to onboarding
+// once it closes), and a fresh sign-in for a sensitive save returns to the
+// page the panel was opened on. The /admin/ console is still served
+// (admin.spec.ts): the dashboard links owners, admins and moderators to its
+// "Posts to review", and owners and admins to the whole "Operator console".
 
 test.describe.configure({ timeout: 60_000 });
 test.use({ viewport: { width: 1280, height: 900 } });
@@ -225,6 +229,18 @@ test('an owner who has not finished onboarding signs in straight back to a panel
   // The dashboard did not send the owner to onboarding behind the panel.
   await page.waitForTimeout(1000);
   await expect(page).toHaveURL(/\/dashboard\/#stawi-admin\/payments$/);
+});
+
+test('closing the panel sends an owner who has not finished onboarding on to it', async ({ page }) => {
+  const state = candidateState({
+    roles: ['owner'],
+    onboarding: { complete: false, missing: ['target_job_title', 'country'] },
+  });
+  await signIn(page, state, '/dashboard/#stawi-admin/payments', '/dashboard/', routes);
+  await expect(panel(page)).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(panel(page)).toHaveCount(0);
+  await page.waitForURL((u) => u.pathname === '/onboarding/', { timeout: 20_000 });
 });
 
 test('a fresh sign-in for a sensitive save returns to the panel on the page it was opened on', async ({ page }) => {

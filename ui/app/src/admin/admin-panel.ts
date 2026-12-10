@@ -5,6 +5,7 @@ import { profileWidgetTokens } from '@/theme/profile-widget';
 import { startLoginReturningTo } from '@/auth/startLogin';
 import { hasAdminPanelRole } from '@/auth/tokenRoles';
 import { readSignInAsked, writeSignInAsked } from './sign-in-marker';
+import { ADMIN_PANEL_CLOSED } from './events';
 
 export { SIGN_IN_ASKED_KEY } from './sign-in-marker';
 
@@ -20,6 +21,22 @@ const ADMIN_HASH = /^#stawi-admin(?:\/[\w-]*)?$/;
 
 let panel: Promise<MountHandle> | null = null;
 
+/**
+ * Fires ADMIN_PANEL_CLOSED whenever the open panel closes. The widget has no
+ * close callback; its shadow root re-renders on open and close, so each
+ * change there is a moment to compare.
+ */
+function announceClose(handle: MountHandle): void {
+  const root = document.querySelector('[data-stawi-admin]')?.shadowRoot;
+  if (!root) return;
+  let open = handle.isOpen();
+  new MutationObserver(() => {
+    const now = handle.isOpen();
+    if (open && !now) window.dispatchEvent(new Event(ADMIN_PANEL_CLOSED));
+    open = now;
+  }).observe(root, { childList: true, subtree: true });
+}
+
 function loadPanel(theme: 'light' | 'dark'): Promise<MountHandle> {
   panel ??= import('@stawi/admin')
     .then(({ mount }) =>
@@ -32,6 +49,10 @@ function loadPanel(theme: 'light' | 'dark'): Promise<MountHandle> {
         tokens: profileWidgetTokens,
       })
     )
+    .then((handle) => {
+      announceClose(handle);
+      return handle;
+    })
     .catch((err: unknown) => {
       panel = null;
       throw err;

@@ -2,6 +2,7 @@ import { useEffect, useState, useCallback } from 'react';
 import { PostJobLink } from '@/components/dashboard/PostJobLink';
 import { ReviewPostsLink } from '@/components/dashboard/ReviewPostsLink';
 import { hasAdminPanelRole, isAdminPanelHash, useTokenRoles } from '@/auth/tokenRoles';
+import { useLocationHash } from '@/admin/events';
 import { useAuth } from '@/providers/AuthProvider';
 import { useSubscription } from '@/hooks/useSubscription';
 import { normalizePlan } from '@/utils/plans';
@@ -104,10 +105,12 @@ export default function Dashboard() {
   // The admin settings panel (#stawi-admin…) opens over the dashboard for
   // its roles, onboarding or not; while the roles load, it is not gated.
   const tokenRoles = useTokenRoles();
+  // The hash in state, so closing the panel (which drops the hash without a
+  // hashchange) re-runs the gate: an owner who has not finished onboarding
+  // is then sent on to it.
+  const locationHash = useLocationHash();
   const adminPanelLink =
-    typeof window !== 'undefined' &&
-    isAdminPanelHash(window.location.hash) &&
-    (tokenRoles === null || hasAdminPanelRole(tokenRoles));
+    isAdminPanelHash(locationHash) && (tokenRoles === null || hasAdminPanelRole(tokenRoles));
   const subscriptionGate = useSubscriptionGate({
     onboardingExempt: activeSection === 'settings' || adminPanelLink,
     suppressRedirect: cardSwitch,
