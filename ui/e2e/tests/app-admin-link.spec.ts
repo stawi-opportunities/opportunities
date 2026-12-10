@@ -38,5 +38,12 @@ test('a seeker does not see the Admin Panel link', async ({ page }) => {
   await signIn(page, candidateState(), '/dashboard/', '/dashboard/', profileInfo);
   await openProfileMenu(page);
   await expect(page.getByRole('button', { name: /sign out|log out/i })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Admin Panel' })).toHaveCount(0);
+  // The widget reads the token's roles asynchronously after the card shows,
+  // so absence is checked over a window (the admin test above shows the
+  // link well within it), not once.
+  const link = page.getByRole('link', { name: 'Admin Panel' });
+  for (let i = 0; i < 5; i++) {
+    await expect(link).toHaveCount(0);
+    await page.waitForTimeout(200);
+  }
 });
