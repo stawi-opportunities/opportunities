@@ -12,6 +12,7 @@ vi.mock("@stawi/auth-runtime", () => ({
     return {
       // The runtime joins `${apiBaseUrl}${path}`; echo the URL it would call.
       fetch: async (path: string) => `${cfg.apiBaseUrl}${path}`,
+      upload: async (path: string) => `${cfg.apiBaseUrl}${path}`,
       getRoles: async () => [],
     };
   },

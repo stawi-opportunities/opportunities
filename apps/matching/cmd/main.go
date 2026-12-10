@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+
 	// Embed the IANA tz database: the chainguard/static runtime image ships no
 	// zoneinfo, and DIGEST_TIMEZONE would otherwise silently fall back to UTC.
 	_ "time/tzdata"
@@ -55,6 +56,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/billing"
 	"github.com/stawi-opportunities/opportunities/pkg/candidatestore"
 	"github.com/stawi-opportunities/opportunities/pkg/catalogfix"
+	"github.com/stawi-opportunities/opportunities/pkg/catalogquality"
 	"github.com/stawi-opportunities/opportunities/pkg/chatagentclient"
 	"github.com/stawi-opportunities/opportunities/pkg/chatfix"
 	"github.com/stawi-opportunities/opportunities/pkg/cv"
@@ -98,7 +100,56 @@ func runCatalogFixture(ctx context.Context, dbFn func(context.Context, bool) *go
 	}
 	util.Log(ctx).WithField("titles", rep.Titles).WithField("locations", rep.Locations).
 		WithField("deadlines", rep.Deadlines).WithField("categories", rep.Categories).WithField("countries", rep.Countries).
+		WithField("procurement_notices", rep.ProcurementNotices).
+		WithField("mojibake", rep.Mojibake).
 		Info("catalog data fixture complete")
+}
+
+// runCatalogQualityBackfill repairs, audited (admin_audit_log rows with the
+// before and after values), the catalog rows stored before ingest cleaned
+// them: see catalogquality. Like the catalog fixture, a failure is logged
+// and does not hold back the release; the next setup Job retries it, and a
+// repaired row is never changed twice. CATALOG_QUALITY_BACKFILL_ENABLED=false
+// skips it.
+func runCatalogQualityBackfill(ctx context.Context, cfg *candidatesconfig.CandidatesConfig, dbFn func(context.Context, bool) *gorm.DB) {
+	log := util.Log(ctx)
+	if !cfg.CatalogQualityBackfillEnabled {
+		log.Info("catalog quality backfill: disabled")
+		return
+	}
+	fixCtx := migrate.SystemScope(ctx, "catalog quality backfill")
+	fix := &catalogquality.Backfill{DB: dbFn(fixCtx, false)}
+	rep, err := fix.Run(fixCtx)
+	if err != nil {
+		log.WithError(err).WithField("changed_before_failure", rep.Total()).Error("catalog quality backfill failed")
+		return
+	}
+	entry := log.WithField("posted_at", rep.PostedAt).WithField("employment_type", rep.EmploymentType).
+		WithField("remote", rep.Remote).WithField("country", rep.Country).WithField("failed", rep.Failed).
+		WithField("skipped", rep.Skipped)
+	if rep.Failed > 0 {
+		entry.Warn("catalog quality backfill complete with rows not repaired; the next setup run retries them")
+		return
+	}
+	entry.Info("catalog quality backfill complete")
+}
+
+// runRetentionFixture expires, once and audited (catalog_repairs), the
+// live listings the age retention rule expires (LISTING_RETENTION_*): no
+// deadline, posted (else first seen) over the maximum age ago and not
+// re-confirmed by a crawl lately, or over the ceiling. The worker keeps the
+// rule current afterwards. Idempotent; a failure is logged and the next
+// setup Job retries it.
+func runRetentionFixture(ctx context.Context, dbFn func(context.Context, bool) *gorm.DB, p jobqueue.RetentionPolicy) {
+	fixCtx := migrate.SystemScope(ctx, "listing retention fixture")
+	n, err := catalogfix.ExpireStaleListings(dbFn(fixCtx, false).WithContext(fixCtx), p, time.Now())
+	if err != nil {
+		util.Log(ctx).WithError(err).WithField("expired", n).Error("listing retention fixture failed")
+		return
+	}
+	util.Log(ctx).WithField("expired", n).WithField("max_age", p.MaxAge.String()).
+		WithField("reconfirm_window", p.ReconfirmWindow.String()).WithField("ceiling", p.Ceiling.String()).
+		Info("listing retention fixture complete")
 }
 
 // runChatFixture removes what older job side-chat left in candidate data:
@@ -192,7 +243,11 @@ func main() {
 		return migrate.Run(sctx, svc.DatastoreManager(), cfg.GetDatabaseMigrationPath())
 	})
 	svc.Setup().RegisterFunc(setup.NameBootstrap, func(sctx context.Context) error {
+		// Before the catalog fixture: it would also clear the reserved
+		// country codes, unaudited.
+		runCatalogQualityBackfill(sctx, &cfg, dbFn)
 		runCatalogFixture(sctx, dbFn)
+		runRetentionFixture(sctx, dbFn, cfg.Policy())
 		runChatFixture(sctx, dbFn)
 		// Ensure service-notification templates exist for this product.
 		// Requires NOTIFICATION_SERVICE_URI so TemplateSave can run against
@@ -369,7 +424,7 @@ func main() {
 		if platClients != nil && platClients.Profile != nil {
 			profiles = platClients.Profile
 		}
-		notificationCli = notify.WithMessageChannels(cli,
+		notificationCli = notify.WithMessageChannels(cli, phoneChannelsFromConfig(&cfg),
 			func(ctx context.Context, profileID string) (notify.ChannelPrefs, error) {
 				return notify.MessageChannels(ctx, sqlDB, profileID)
 			},
@@ -395,6 +450,18 @@ func main() {
 		PassEnded:        cfg.MessageTemplatePassEnded,
 
 		WhatsAppFreeTeaser: cfg.WhatsAppTemplateFreeTeaser,
+
+		RenewalDue:                cfg.MessageTemplateRenewalDue,
+		WhatsAppRenewalDue:        cfg.WhatsAppTemplateRenewalDue,
+		WhatsAppPassEnding:        cfg.WhatsAppTemplatePassEnding,
+		WhatsAppPassEnded:         cfg.WhatsAppTemplatePassEnded,
+		WhatsAppATSReport:         cfg.WhatsAppTemplateATSReport,
+		WhatsAppCVUpdate:          cfg.WhatsAppTemplateCVUpdate,
+		WhatsAppInterviewInvite:   cfg.WhatsAppTemplateInterviewInvite,
+		WhatsAppInterviewBooked:   cfg.WhatsAppTemplateInterviewBooked,
+		WhatsAppApplicationUpdate: cfg.WhatsAppTemplateApplicationUpdate,
+		WhatsAppNewJobs:           cfg.WhatsAppTemplateNewJobs,
+		WeeklyJobsDigestEnabled:   cfg.WeeklyJobsDigestEnabled,
 	}
 	// Send asks for a recipient's language only where these templates
 	// have text in it (English otherwise); the catalog says which.
@@ -414,12 +481,8 @@ func main() {
 		if sqlDB == nil || candidateID == "" {
 			return false
 		}
-		var alerts bool
-		err := sqlDB.QueryRowContext(ctx,
-			`SELECT COALESCE(match_alerts, false) FROM candidate_profiles WHERE `+domain.CandidateKeyWhere+` `+domain.CandidateKeyPick,
-			candidateID,
-		).Scan(&alerts)
-		return err == nil && alerts
+		on, err := candidatestore.WantsMatchAlerts(ctx, sqlDB, candidateID)
+		return err == nil && on
 	}
 	entitlementsFor := func(ctx context.Context, candidateID string) billing.Entitlements {
 		if sqlDB == nil || candidateID == "" {
@@ -1217,16 +1280,21 @@ func main() {
 		log.Fatal("billing: payment gateway enabled but BILLING_WEBHOOK_SECRET is empty ΓÇö refusing to start (the activation webhook would be unauthenticated)")
 	}
 
-	// Payment currency + message language on the caller's own profile
-	// (service-profile, read and written with the caller's token). Without
-	// PROFILE_SERVICE_URI prices follow the country only and
-	// /me/preferences answers 503.
+	// Payment currency + message language on the caller's own profile,
+	// read and written with matching's own service-account credentials (a
+	// seeker token lacks the profile audience) on a short-timeout client:
+	// the read sits on the checkout path. Without PROFILE_SERVICE_URI prices
+	// follow the country only and /me/preferences answers 503.
 	var prefs httpv1.CurrencyPreference
-	prefStore := preferences.NewStore(ctx, cfg.ProfileServiceURI)
+	prefStore, prefErr := preferences.NewServiceStore(ctx, &cfg, cfg.ProfileServiceURI)
+	switch {
+	case prefErr != nil:
+		log.WithError(prefErr).Warn("preferences: profile client unavailable — prices follow the country only")
+	case prefStore == nil:
+		log.Info("preferences: PROFILE_SERVICE_URI unset — prices follow the country only")
+	}
 	if prefStore != nil {
 		prefs = prefStore
-	} else {
-		log.Info("preferences: PROFILE_SERVICE_URI unset — prices follow the country only")
 	}
 	var prefHandlerStore httpv1.PreferenceStore
 	if prefStore != nil {
@@ -1444,6 +1512,7 @@ func main() {
 		httpmw.RequireAdmin(adminAuth, adminv1.CVStaleNudgeHandler(adminv1.CVStaleNudgeDeps{
 			Svc:             svc,
 			Lister:          staleLister,
+			Claimer:         staleLister,
 			StaleAfter:      60 * 24 * time.Hour,
 			NotificationCli: notificationCli,
 			Templates:       notifyTemplates,
@@ -1527,6 +1596,7 @@ func main() {
 		}
 		extDeps := &meV1.Deps{
 			DB:               sqlDB,
+			PhoneChannels:    phoneChannelsFromConfig(&cfg),
 			Matches:          matching.NewStore(sqlDB),
 			MatchEvents:      matching.NewEventLog(sqlDB),
 			Rules:            matching.NewRulesStore(sqlDB),
@@ -1611,6 +1681,20 @@ func main() {
 	}
 	if platformFiles != nil {
 		accountSvc.CVFiles = &placement.FilesObjects{Store: platformFiles}
+	}
+	if bucket := strings.TrimSpace(cfg.R2AttachmentsBucket); bucket != "" {
+		blobs, berr := applications.NewR2BlobStore(applications.R2BlobConfig{
+			AccountID: cfg.R2AccountID, AccessKeyID: cfg.R2AccessKeyID, SecretAccessKey: cfg.R2SecretAccessKey, Bucket: bucket,
+		})
+		if berr != nil {
+			log.WithError(berr).Fatal("account: attachments store")
+		}
+		accountSvc.Attachments = blobs
+	}
+	if ats := account.NewATSApplications(ctx, strings.TrimSpace(cfg.ATSServiceURI)); ats != nil {
+		accountSvc.OnSite = ats
+	} else {
+		log.Warn("account: ATS_SERVICE_URI unset; account delete is refused (applications to employers would be left)")
 	}
 	httpv1.AccountRoutes{Seeker: authMW}.Register(mux, accountSvc)
 
@@ -2034,6 +2118,12 @@ func ensureNotificationTemplates(ctx context.Context, cfg *candidatesconfig.Cand
 		Info("setup: notification templates synced")
 }
 
+// phoneChannelsFromConfig is which phone channels service-notification can
+// deliver on.
+func phoneChannelsFromConfig(cfg *candidatesconfig.CandidatesConfig) notify.PhoneChannels {
+	return notify.PhoneChannels{WhatsApp: cfg.NotifyWhatsAppLive, SMS: cfg.NotifySMSLive}
+}
+
 // notifyTemplatesFromConfig is the product's template names (config
 // overrides included).
 func notifyTemplatesFromConfig(cfg *candidatesconfig.CandidatesConfig) notify.Templates {
@@ -2059,5 +2149,17 @@ func notifyTemplatesFromConfig(cfg *candidatesconfig.CandidatesConfig) notify.Te
 		PostExpiring:   cfg.MessageTemplatePostExpiring,
 
 		WhatsAppFreeTeaser: cfg.WhatsAppTemplateFreeTeaser,
+
+		RenewalDue:                cfg.MessageTemplateRenewalDue,
+		WhatsAppRenewalDue:        cfg.WhatsAppTemplateRenewalDue,
+		WhatsAppPassEnding:        cfg.WhatsAppTemplatePassEnding,
+		WhatsAppPassEnded:         cfg.WhatsAppTemplatePassEnded,
+		WhatsAppATSReport:         cfg.WhatsAppTemplateATSReport,
+		WhatsAppCVUpdate:          cfg.WhatsAppTemplateCVUpdate,
+		WhatsAppInterviewInvite:   cfg.WhatsAppTemplateInterviewInvite,
+		WhatsAppInterviewBooked:   cfg.WhatsAppTemplateInterviewBooked,
+		WhatsAppApplicationUpdate: cfg.WhatsAppTemplateApplicationUpdate,
+		WhatsAppNewJobs:           cfg.WhatsAppTemplateNewJobs,
+		WeeklyJobsDigestEnabled:   cfg.WeeklyJobsDigestEnabled,
 	}
 }

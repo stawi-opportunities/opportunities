@@ -4,7 +4,7 @@ seoTitle: "Privacy policy · {brand}"
 description: "What {brand} collects, why, how long we keep it and how to delete your account and data."
 ---
 
-_Last updated: 3 December 2026._
+_Last updated: 10 December 2026._
 
 This policy explains what data {{< brand >}}, a service of Stawi Labs
 Limited ("we", "us"), collects when you
@@ -24,6 +24,11 @@ and what we do with it.
 - **Match feedback** — when you mark a match "Good match" or "Not for me",
   the vote, the reason you pick and any words you add. Only you can read
   your votes.
+- **Applications to employers** — when you apply to a job on {{< brand >}}
+  (the "Apply" button on a job an employer listed with us), the
+  application: which job, the message you wrote to the employer, the
+  consent you gave, and how the employer moved it along (for example
+  screened, interview, hired), with any interview they proposed.
 - **Payment data** — only if you buy a paid product. Card and mobile
   money payments are processed by our payment partner. We store a reference
   to your payment, never card numbers or mobile-money PINs.
@@ -48,8 +53,16 @@ We do not sell your data. We share limited data with:
 - **Cloudflare**, our hosting and CDN provider.
 
 We never share your profile or usage data with employers without your
-explicit action (e.g. clicking "Apply" takes you to the employer's own
-application page, outside our control).
+explicit action:
+
+- **Applying on {{< brand >}}.** When you apply to a job on our site you
+  agree to share your profile with that one employer. They then see your
+  name, your {{< brand >}} profile and CV, the message you wrote, the work
+  photos and experience you added to your profile, and when you applied.
+  Only that employer sees the application; others do not.
+- **Applying on the employer's own site.** Some jobs send you to the
+  employer's own application page. What you give there is between you
+  and the employer and outside our control.
 
 ## Retention
 
@@ -60,6 +73,12 @@ application page, outside our control).
   and deleted with it; any words you added to "Not for me" are deleted
   after 12 months. To improve matching we use votes only in anonymised
   form, never with your name or contact details.
+- Applications to employers: kept while your account is active. When you
+  delete your account, each one is withdrawn and everything about you is
+  removed from it (your name and profile, your message, the consent and
+  the employer's notes on you); the employer keeps only a line saying
+  "Applicant deleted their account" in their hiring list. A copy you or
+  the employer already downloaded or emailed is outside our control.
 - Payment records: kept as required by applicable tax law.
 
 ## Your rights
@@ -67,9 +86,13 @@ application page, outside our control).
 You can, at any time:
 
 - View and edit your profile from your dashboard.
-- Delete your account and all associated data from your dashboard, or by
-  emailing [hello@stawicv.com](mailto:hello@stawicv.com).
-- Request an export of your data.
+- Delete your account and all associated data from your dashboard
+  (Settings, Account), or by emailing
+  [hello@stawicv.com](mailto:hello@stawicv.com). This includes the
+  applications you made on {{< brand >}}, as described under Retention.
+- Download a copy of your data from your dashboard (Settings, Account),
+  including every application you made on {{< brand >}}: the job, the
+  employer, your message and where it stands.
 - Object to processing or withdraw consent (where processing is based on
   consent).
 

@@ -25,6 +25,7 @@ import (
 
 	crawlerconfig "github.com/stawi-opportunities/opportunities/apps/crawler/config"
 	"github.com/stawi-opportunities/opportunities/apps/crawler/service"
+	"github.com/stawi-opportunities/opportunities/pkg/adminaudit"
 	"github.com/stawi-opportunities/opportunities/pkg/analytics"
 	"github.com/stawi-opportunities/opportunities/pkg/background"
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/httpx"
@@ -131,9 +132,45 @@ func seedSources(ctx context.Context, cfg *crawlerconfig.CrawlerConfig, dbFn fun
 	return nil
 }
 
+// retryGivenUpPeels runs the audited campaign returning listings the
+// how-to-apply peel gave up on to its backlog (howtoapply.RetryCampaign).
+// Without a catalog database or a valid config it is skipped, and a failure
+// is logged, never returned: it is best effort and must not block a rollout.
+func retryGivenUpPeels(ctx context.Context, cfg *crawlerconfig.CrawlerConfig, dbFn func(context.Context, bool) *gorm.DB, product, crawl *sql.DB) error {
+	log := util.Log(ctx)
+	if !cfg.HowToApplyRetryEnabled {
+		log.Info("how-to-apply retry campaign: disabled")
+		return nil
+	}
+	db, err := howtoapply.ResolveTargetDB(ctx, product, crawl)
+	if err != nil {
+		log.WithError(err).Warn("how-to-apply retry campaign: skipped, no catalog database")
+		return nil
+	}
+	if strings.TrimSpace(cfg.HowToApplyRetryCampaign) == "" || cfg.HowToApplyRetryLimit <= 0 {
+		log.WithField("campaign", cfg.HowToApplyRetryCampaign).WithField("limit", cfg.HowToApplyRetryLimit).
+			Warn("how-to-apply retry campaign: skipped, needs a campaign name and a positive limit")
+		return nil
+	}
+	rep, err := howtoapply.RetryCampaign{
+		DB: db, Audit: adminaudit.NewRepository(dbFn),
+		ID: cfg.HowToApplyRetryCampaign, Limit: cfg.HowToApplyRetryLimit,
+	}.Run(ctx)
+	if err != nil {
+		// Best effort: the campaign is idempotent, so the next setup run
+		// takes it up again; it never blocks a rollout.
+		log.WithError(err).WithField("campaign", cfg.HowToApplyRetryCampaign).WithField("requeued", rep.Requeued).
+			Error("how-to-apply retry campaign failed")
+		return nil
+	}
+	log.WithField("campaign", cfg.HowToApplyRetryCampaign).WithField("requeued", rep.Requeued).
+		WithField("by_reason", rep.ByReason).Info("how-to-apply retry campaign complete")
+	return nil
+}
+
 // recoverAutoPausedSources runs the one-time audited recovery of sources the
 // crawler paused on its own (service.AutoPauseRecovery), after the seeds are
-// loaded. AUTO_PAUSE_RECOVERY_ENABLED=false skips it.
+// loaded. Off by default; AUTO_PAUSE_RECOVERY_ENABLED=true runs it.
 func recoverAutoPausedSources(ctx context.Context, cfg *crawlerconfig.CrawlerConfig, dbFn func(context.Context, bool) *gorm.DB, loader *definitions.R2Loader) error {
 	log := util.Log(ctx)
 	if !cfg.AutoPauseRecoveryEnabled {
@@ -144,12 +181,17 @@ func recoverAutoPausedSources(ctx context.Context, cfg *crawlerconfig.CrawlerCon
 	if err != nil {
 		return err
 	}
+	dropped, err := seeds.DroppedBoards()
+	if err != nil {
+		return err
+	}
 	// The engines the runtime crawler registers (no requests are made).
 	client := httpx.NewClientFromDoer(httpx.NewPublicClient(time.Duration(cfg.HTTPTimeoutSec)*time.Second), cfg.UserAgent)
 	registry := service.BuildRegistry(ctx, client, loader, nil)
 	recovery := &service.AutoPauseRecovery{
 		DB:          dbFn,
 		PausedSeeds: pausedSeeds,
+		Dropped:     dropped,
 		EngineRegistered: func(t domain.SourceType) bool {
 			_, ok := registry.Get(t)
 			return ok
@@ -163,6 +205,21 @@ func recoverAutoPausedSources(ctx context.Context, cfg *crawlerconfig.CrawlerCon
 	log.WithField("candidates", rep.Candidates).WithField("resumed", rep.Total()).
 		WithField("resumed_by_cause", rep.Resumed).WithField("left_paused", rep.Skipped).
 		Info("auto-pause recovery complete")
+	return nil
+}
+
+// releaseReviewedReconciles releases, once and audited, the parked reconciles
+// an operator reviewed (pkg/jobqueue/released_reconciles.json).
+func releaseReviewedReconciles(ctx context.Context, dbFn func(context.Context, bool) *gorm.DB) error {
+	list, err := jobqueue.ReleasedReconciles()
+	if err != nil {
+		return err
+	}
+	n, err := service.ApplyReleasedReconciles(ctx, dbFn, list)
+	if err != nil {
+		return err
+	}
+	util.Log(ctx).WithField("listed", len(list)).WithField("released", n).Info("reviewed reconcile releases applied")
 	return nil
 }
 
@@ -253,7 +310,14 @@ func main() {
 		if err := seedSources(sctx, &cfg, dbFn, reg); err != nil {
 			return err
 		}
-		return recoverAutoPausedSources(sctx, &cfg, dbFn, loader)
+		if err := recoverAutoPausedSources(sctx, &cfg, dbFn, loader); err != nil {
+			return err
+		}
+		if err := releaseReviewedReconciles(sctx, dbFn); err != nil {
+			return err
+		}
+		return retryGivenUpPeels(sctx, &cfg, dbFn,
+			sqlDBFromPool(sctx, svc.DatastoreManager().GetPool(sctx, productPoolName)), sqlDBFromPool(sctx, pool))
 	})
 	if setupmode.ShouldMigrate(&cfg) {
 		if err := svc.RunSetupForProcess(ctx, &cfg); err != nil {
@@ -476,6 +540,9 @@ func main() {
 		HostLimiter:         hostLimiter,
 	})
 	pageDoneH := service.NewPageCompletedHandler(sourceRepo)
+	pageDoneH.MassFailurePercent = cfg.CrawlMassFailurePercent
+	pageDoneH.MassFailureWindow = cfg.CrawlMassFailureWindow
+	pageDoneH.MassFailureMinSources = cfg.CrawlMassFailureMinSources
 	// Drift-triggered recipe regeneration: when a recipe-driven source's
 	// reject rate crosses the threshold, the page-completed handler emits
 	// recipe.regenerate.v1 so the generator re-synthesises off fresh pages.

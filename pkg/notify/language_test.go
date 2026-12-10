@@ -71,7 +71,7 @@ func TestSend_ResolvesTheTemplateLanguage(t *testing.T) {
 
 	for _, m := range []Message{
 		{Template: DefaultTemplateWeeklyJobsDigest, ProfileID: "p1", Language: "sw"},
-		{Template: DefaultTemplatePostIntakeLink, Phone: "+254700000000", Language: "sw"},
+		{Template: DefaultTemplatePostIntakeLink, ContactID: "c-phone", Language: "sw"},
 		{Template: DefaultTemplateMatchesReady, ProfileID: "p1"},
 	} {
 		if err := Send(context.Background(), cli, m); err != nil {

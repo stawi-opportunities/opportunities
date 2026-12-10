@@ -59,6 +59,7 @@ func (s *ConnectServer) GetPostingConfig(ctx context.Context, _ *atsv1.GetPostin
 		Credits:             credits,
 		Currency:            billing.CurrencyFor(country),
 		UsdCard:             billing.USDCardOffered(country),
+		PaidAvailable:       cfg.PaidAvailable,
 		PostsPerDay:         int32(cfg.Limits.PerPosterPerDay), //nolint:gosec // small configured limit
 		OpenPostsMax:        int32(cfg.Limits.OpenPerPoster),   //nolint:gosec // small configured limit
 		DescriptionMin:      business.PostDescriptionMin,

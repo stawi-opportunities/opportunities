@@ -57,6 +57,15 @@ var countryAliases = map[string]string{
 	"macau":                            "MO",
 	"macao":                            "MO",
 	"macau sar":                        "MO",
+	// Territories with an exceptionally reserved code (notCountries).
+	"ascension island":  "SH",
+	"tristan da cunha":  "SH",
+	"diego garcia":      "IO",
+	"canary islands":    "ES",
+	"ceuta and melilla": "ES",
+	"ceuta":             "ES",
+	"melilla":           "ES",
+	"clipperton island": "FR",
 }
 
 func buildCountryNames() map[string]string {
@@ -87,7 +96,20 @@ func buildCountryNames() map[string]string {
 // validCountry reports whether code parsed as a current ISO-3166 country:
 // not a macro-region (EU), user-assigned code or deprecated code (FX, UK).
 func validCountry(r language.Region, err error, code string) bool {
-	return err == nil && r.IsCountry() && r.String() == code && r.ISO3() != "ZZZ" && r.Canonicalize() == r
+	return err == nil && r.IsCountry() && r.String() == code && r.ISO3() != "ZZZ" && r.Canonicalize() == r &&
+		!notCountries[code]
+}
+
+// notCountries are codes CLDR still parses as regions that are not ISO
+// 3166-1 countries: the exceptionally reserved codes (Ascension, Clipperton,
+// Diego Garcia, Ceuta and Melilla, Canary Islands, Tristan da Cunha) and the
+// deleted ones (Netherlands Antilles, Serbia and Montenegro, French Southern
+// and Antarctic Territories, Neutral Zone, Pacific Islands Trust Territory,
+// USSR, Yugoslavia). No listing is in one; a stored "AC" is a mis-parse.
+// Their territories resolve to the country they belong to (countryAliases).
+var notCountries = map[string]bool{
+	"AC": true, "CP": true, "DG": true, "EA": true, "IC": true, "TA": true,
+	"AN": true, "CS": true, "FQ": true, "NT": true, "PC": true, "SU": true, "YU": true,
 }
 
 // foldCountry lowercases, strips diacritics boards drop inconsistently and

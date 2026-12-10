@@ -214,8 +214,10 @@ func TestProbeSender(t *testing.T) {
 	}
 }
 
-// A recipient without a profile (an invite) is addressed by email.
-func TestSend_EmailRecipient(t *testing.T) {
+// A bare email address or phone number is refused before anything is sent:
+// service-notification accepts it and never delivers ("recipient contact id
+// is empty"). A recipient without a profile is addressed by its contact.
+func TestSend_RefusesABareAddress(t *testing.T) {
 	capture := &recipientCapture{}
 	server := connect.NewServer()
 	notificationv1connect.RegisterNotificationServiceHandler(server, capture)
@@ -224,19 +226,31 @@ func TestSend_EmailRecipient(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	cli := notificationv1connect.NewNotificationServiceClient(connect.NewClient(connecthttp.NewTransport(srv.Client(), srv.URL)))
-	if err := Send(context.Background(), cli, Message{Template: DefaultTemplateATSWorkspaceInvite, Email: "new@example.com"}); err != nil {
-		t.Fatal(err)
+	for _, m := range []Message{
+		{Template: DefaultTemplateATSWorkspaceInvite, Email: "new@example.com"},
+		{Template: DefaultTemplatePostIntakeLink, Phone: "+254712345678", Channel: "whatsapp"},
+	} {
+		if err := Send(context.Background(), cli, m); !errors.Is(err, ErrNoContact) {
+			t.Fatalf("Send(%+v) = %v, want ErrNoContact", m, err)
+		}
 	}
-	if capture.got.GetDetail() != "new@example.com" || capture.got.GetProfileId() != "" {
-		t.Fatalf("recipient = %+v, want the email detail", capture.got)
+	if capture.got != nil {
+		t.Fatalf("nothing may be sent, got %+v", capture.got)
 	}
 	if err := Send(context.Background(), cli, Message{Template: "x"}); err == nil {
 		t.Fatal("a message with no recipient must be refused")
 	}
+	if err := Send(context.Background(), cli, Message{Template: DefaultTemplateATSWorkspaceInvite, ContactID: "c-1", Email: "new@example.com"}); err != nil {
+		t.Fatal(err)
+	}
+	if capture.got.GetContactId() != "c-1" || capture.got.GetDetail() != "" || capture.got.GetProfileId() != "" {
+		t.Fatalf("recipient = %+v, want the contact id only", capture.got)
+	}
 }
 
-// A reply to a message goes to the number on the channel it came in on.
-func TestSend_PhoneRecipientOnItsChannel(t *testing.T) {
+// A reply to a message goes to the sender's contact on the channel it came
+// in on.
+func TestSend_ContactRecipientOnItsChannel(t *testing.T) {
 	capture := &recipientCapture{}
 	server := connect.NewServer()
 	notificationv1connect.RegisterNotificationServiceHandler(server, capture)
@@ -246,12 +260,12 @@ func TestSend_PhoneRecipientOnItsChannel(t *testing.T) {
 	t.Cleanup(srv.Close)
 	cli := notificationv1connect.NewNotificationServiceClient(connect.NewClient(connecthttp.NewTransport(srv.Client(), srv.URL)))
 	if err := Send(context.Background(), cli, Message{
-		Template: DefaultTemplatePostIntakeLink, Phone: "+254712345678", Channel: "whatsapp", Language: "sw",
+		Template: DefaultTemplatePostIntakeLink, ContactID: "c-phone", Channel: "whatsapp", Language: "sw",
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if capture.got.GetDetail() != "+254712345678" || capture.got.GetProfileId() != "" {
-		t.Fatalf("recipient = %+v, want the phone detail", capture.got)
+	if capture.got.GetContactId() != "c-phone" || capture.got.GetDetail() != "" || capture.got.GetProfileId() != "" {
+		t.Fatalf("recipient = %+v, want the contact", capture.got)
 	}
 	if capture.typ != "whatsapp" || capture.lang != "sw" {
 		t.Fatalf("type %q lang %q, want whatsapp sw", capture.typ, capture.lang)

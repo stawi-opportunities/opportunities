@@ -5,6 +5,7 @@ import { JobRow } from './JobRow';
 import type { SearchResult } from '@/types/search';
 import { getVisitorLocale } from '@/utils/locale';
 import { countryName } from '@/utils/listing';
+import { countryJobsHref } from '@/utils/countryPage';
 
 const SAMPLE = 8;
 
@@ -112,7 +113,7 @@ export default function HomeLiveJobs() {
         <h2 id="fresh-h" className="text-4xl">
           {heading}
         </h2>
-        <a href={local ? `/l/${local.toLowerCase()}/` : '/jobs/'} className="link">
+        <a href={local ? countryJobsHref(local) : '/jobs/'} className="link">
           Browse all jobs
         </a>
       </div>

@@ -10,6 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
+	"github.com/stawi-opportunities/opportunities/pkg/billing"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/notify"
 )
@@ -111,6 +114,9 @@ func TestPassReminders_SendsAndReleasesFailures(t *testing.T) {
 		soon.Variables["access_until"] != "29 December 2026" || soon.Variables["plan_name"] == "" {
 		t.Fatalf("reminder vars = %v", soon.Variables)
 	}
+	if soon.Variables[notify.WAKeyPlanName] != "Starter" || soon.Variables[notify.WAKeyAccessUntil] != "29 December 2026" {
+		t.Fatalf("reminder WhatsApp parameters = %v", soon.Variables)
+	}
 	ended := sent[1]
 	if ended.Template != notify.DefaultTemplatePassEnded || ended.ProfileID != "legacy_prof" {
 		t.Fatalf("expiry = %+v (legacy rows: the id is the profile id)", ended)
@@ -163,5 +169,43 @@ func TestPassReminders_CancelledRunClaimsNothingMore(t *testing.T) {
 		httptest.NewRequest(http.MethodPost, "/", nil).WithContext(ctx))
 	if len(store.soon) != 1 {
 		t.Fatalf("left unclaimed = %d, want 1", len(store.soon))
+	}
+}
+
+// A subscription's renewal notice uses its own template, carries the pay link
+// and the checkout reference the WhatsApp button needs, and never leaves a
+// WhatsApp parameter empty.
+func TestRenewalPayReminder_RenewalDueTemplate(t *testing.T) {
+	tests := []struct {
+		name       string
+		notice     billing.RenewalNotice
+		wantPlan   string
+		wantUntil  string
+		wantRef    any
+		wantRefSet bool
+	}{
+		{name: "complete", notice: billing.RenewalNotice{CandidateID: "c1", ProfileID: "p1", PlanCode: "starter",
+			PeriodEnd: time.Date(2026, 12, 29, 8, 0, 0, 0, time.UTC), PayURL: "https://pay.test/c/sess_9", CheckoutRef: "sess_9"},
+			wantPlan: "Starter", wantUntil: "29 December 2026", wantRef: "sess_9", wantRefSet: true},
+		{name: "unknown plan, no period end, no reference", notice: billing.RenewalNotice{CandidateID: "c2", PlanCode: "gone",
+			PayURL: "https://pay.test/x"},
+			wantPlan: notify.WAFallbackPlanName, wantUntil: notify.WAFallbackDate},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var got notify.Message
+			remind := RenewalPayReminder(func(_ context.Context, msg notify.Message) error { got = msg; return nil },
+				notify.Templates{}, "https://site.test")
+			require.NoError(t, remind(context.Background(), tt.notice))
+			require.Equal(t, notify.DefaultTemplateRenewalDue, got.Template)
+			require.Equal(t, tt.notice.PayURL, got.Variables["pay_url"])
+			require.Equal(t, tt.wantPlan, got.Variables[notify.WAKeyPlanName])
+			require.Equal(t, tt.wantUntil, got.Variables[notify.WAKeyAccessUntil])
+			ref, set := got.Variables[notify.WAKeyCheckoutRef]
+			require.Equal(t, tt.wantRefSet, set, "without a reference the template is skipped, not sent empty")
+			if set {
+				require.Equal(t, tt.wantRef, ref)
+			}
+		})
 	}
 }

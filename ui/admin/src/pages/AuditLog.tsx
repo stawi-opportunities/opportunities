@@ -7,7 +7,7 @@ import { jsonDiff, showValue } from "@/utils/diff";
 
 const PAGE = 50;
 const FILTER_KEYS = ["resource_type", "resource_id", "actor", "action"] as const;
-const RESOURCE_TYPES = ["setting", "source", "recipe", "catalog_command", "matches", "how_to_apply"];
+const RESOURCE_TYPES = ["setting", "source", "recipe", "catalog_command", "matches", "how_to_apply", "opportunity", "catalog_quality_campaign"];
 
 export function AuditLog() {
   const [params, setParams] = useSearchParams();

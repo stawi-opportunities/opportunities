@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -15,9 +17,11 @@ import (
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 
+	"github.com/stawi-opportunities/opportunities/pkg/crawlaccept"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
+	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
 	"github.com/stawi-opportunities/opportunities/tests/integration/testhelpers"
 )
 
@@ -302,4 +306,60 @@ func (s *EmbedSkipSuite) TestSetEmbeddingWithoutKeyKeepsStoredKey() {
 	var after string
 	s.Require().NoError(s.product.Raw(`SELECT embedded_content_hash FROM opportunities`).Scan(&after).Error)
 	s.Equal(before, after)
+}
+
+// acceptFutureDated runs one crawl of a board that dates its listing in the
+// future through the crawler's accept step, as of now, and queues it.
+func (s *EmbedSkipSuite) acceptFutureDated(now time.Time) {
+	_, file, _, ok := runtime.Caller(0)
+	s.Require().True(ok)
+	kinds, err := opportunity.LoadFromDir(filepath.Join(filepath.Dir(file), "..", "..", "..", "definitions", "opportunity-kinds"))
+	s.Require().NoError(err)
+	future := time.Date(2027, 11, 30, 0, 0, 0, 0, time.UTC)
+	src := &domain.Source{Type: domain.SourceAPI, Country: "KE", Language: "en", Kinds: []string{"job"}, BaseURL: "https://s1.example.com/"}
+	src.ID = "s1"
+	res := crawlaccept.Accept(crawlaccept.Input{
+		Opp: domain.ExternalOpportunity{
+			Kind: "job", Title: "Backend Engineer", IssuingEntity: "Acme", ExternalID: "e1",
+			Description: "This is a long enough description for the verify gate to accept the job posting fully.",
+			ApplyURL:    "https://jobs.example.com/postings/1", LocationText: "Nairobi", PostedAt: &future,
+		},
+		Source: src, Kinds: kinds, Now: func() time.Time { return now },
+	})
+	s.Require().Nil(res.Rejected)
+	s.Require().NotNil(res.Accepted)
+	s.seq++
+	variant := fmt.Sprintf("v%d", s.seq)
+	res.Accepted.VariantID = variant
+	body, err := json.Marshal(eventsv1.NewEnvelope(eventsv1.TopicVariantsIngested, *res.Accepted))
+	s.Require().NoError(err)
+	s.Require().NoError(s.store.Enqueue(s.ctx, jobqueue.EnqueueRequest{
+		VariantID: variant, SourceID: "s1", IdempotencyKey: variant, Payload: body,
+	}))
+	s.Require().NoError(s.proc.drain(s.ctx))
+}
+
+// A board that keeps dating its listing in the future: crawled on two
+// days, the crawler's accept and the worker's merge store the first read
+// time and keep it, and the second day's crawl is not re-embedded.
+func (s *EmbedSkipSuite) TestFutureDatedListingKeepsItsDateAndEmbedding() {
+	day1 := time.Now().UTC().Add(-48 * time.Hour).Truncate(time.Second)
+	s.acceptFutureDated(day1)
+	jobs := s.embeds.take()
+	s.Require().Len(jobs, 1, "a new listing is embedded")
+	s.storeEmbedding(jobs[0])
+	posted := func() (col time.Time, attr string) {
+		s.Require().NoError(s.product.Raw(`SELECT posted_at FROM opportunities`).Scan(&col).Error)
+		s.Require().NoError(s.product.Raw(`SELECT attributes->>'posted_at' FROM opportunities`).Scan(&attr).Error)
+		return col.UTC(), attr
+	}
+	col, attr := posted()
+	s.True(day1.Equal(col), "the future date is clamped to the first read time, got %s", col)
+	s.Equal(day1.Format(time.RFC3339), attr)
+
+	s.acceptFutureDated(day1.Add(24 * time.Hour))
+	s.Empty(s.embeds.take(), "the next day's crawl changes nothing embedded")
+	col, attr = posted()
+	s.True(day1.Equal(col), "the stored date does not move forward, got %s", col)
+	s.Equal(day1.Format(time.RFC3339), attr, "the attribute agrees with the column")
 }

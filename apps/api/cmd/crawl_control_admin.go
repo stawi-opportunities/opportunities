@@ -713,8 +713,12 @@ func (a *crawlControlAdmin) handleHowToApply(w http.ResponseWriter, r *http.Requ
 	if err != nil {
 		util.Log(r.Context()).WithError(err).Warn("admin how-to-apply: given-up count failed")
 	}
+	byReason, err := howtoapply.CountGivenUpByReason(r.Context(), db)
+	if err != nil {
+		util.Log(r.Context()).WithError(err).Warn("admin how-to-apply: given-up reasons failed")
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"backlog": backlog, "total": backlog.Total(), "given_up": givenUp,
+		"backlog": backlog, "total": backlog.Total(), "given_up": givenUp, "given_up_by_reason": byReason,
 	})
 }
 

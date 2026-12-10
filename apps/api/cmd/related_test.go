@@ -319,13 +319,14 @@ func TestRelatedHandlerContract(t *testing.T) {
 	co := raw["same_company"].(map[string]any)
 	require.Equal(t, "Acme Ltd", co["name"])
 	require.Equal(t, "co1", co["results"].([]any)[0].(map[string]any)["slug"])
-	require.Equal(t, relatedQuery{NeighbourFetch: relatedMinFetch, CompanyLimit: 6}, fake.got, "company over-fetch is 3x limit")
+	require.Equal(t, relatedQuery{NeighbourFetch: relatedMinFetch, CompanyLimit: 6, CategoryFetch: 6}, fake.got, "company over-fetch is 3x limit, category 2x")
 
 	// Bounds on the query parameters.
 	do("?limit=9999&company_limit=9999")
 	require.Equal(t, relatedMaxLimit*4, fake.got.NeighbourFetch, "over-fetch is 4x the largest limit")
 	require.LessOrEqual(t, fake.got.NeighbourFetch, relatedMaxFetch)
 	require.Equal(t, relatedMaxCompanyLimit*3, fake.got.CompanyLimit)
+	require.Equal(t, relatedMaxLimit*2, fake.got.CategoryFetch)
 
 	// Nothing close: empty arrays, never null.
 	fake.rows.Neighbours, fake.rows.SameCompany, fake.rows.CompanyKey = nil, nil, "confidential"
@@ -364,4 +365,120 @@ func TestRelatedFloorDefaultsAgree(t *testing.T) {
 	def, err := strconv.ParseFloat(f.Tag.Get("envDefault"), 64)
 	require.NoError(t, err)
 	require.Equal(t, defaultRelatedMinSimilarity, def, "apiConfig envDefault vs defaultRelatedMinSimilarity")
+}
+
+// catRow is a candidate the category probe found (same kind and category),
+// with its cosine similarity to the source, or none (sim < 0).
+func catRow(slug, title, company, category, country string, sim float64) relatedNeighbour {
+	n := relatedNeighbour{
+		Job:        job{Slug: slug, CanonicalID: "c-" + slug, Title: title, IssuingEntity: company, Category: category, Country: country, Kind: "job"},
+		ByCategory: true,
+	}
+	if sim < 0 {
+		n.NoDistance = true
+	} else {
+		n.Distance = 1 - sim
+	}
+	return n
+}
+
+func nbIn(slug, title, company, category, country string, sim float64) relatedNeighbour {
+	n := nb(slug, title, company, category, sim)
+	n.Job.Country = country
+	return n
+}
+
+// An informal listing's embedding can be dominated by a board's or an
+// employer's boilerplate (a cook posted with an NGO's template sits next to
+// that NGO's director jobs). Similar jobs rank by what the work is and where
+// first: same category and country, then same category elsewhere, then
+// listings the category cannot vouch for, those sharing a word of the
+// occupation first.
+func TestRankRelated_CategoryAndCountryFirst(t *testing.T) {
+	cook := job{Slug: "src", CanonicalID: "c-src", Title: "Cook", IssuingEntity: "St. Mary School", Category: "hospitality", Country: "KE"}
+	cases := []struct {
+		name string
+		src  job
+		in   []relatedNeighbour
+		want []string
+	}{
+		{"same category and country, then same category elsewhere, then unvouched", cook, []relatedNeighbour{
+			nbIn("director", "Country Director", "Relief NGO", "management", "YE", 0.78),
+			nbIn("coord", "Field Coordinator", "Relief NGO 2", "", "YE", 0.77),
+			nbIn("chef-ng", "Chef", "Hotel NG", "hospitality", "NG", 0.70),
+			catRow("chef-ke", "Head Chef", "Hotel KE", "hospitality", "KE", 0.62),
+		}, []string{"chef-ke", "chef-ng", "director", "coord"}},
+		{"a category row has a lower floor", cook, []relatedNeighbour{
+			catRow("waiter", "Waiter", "Cafe KE", "hospitality", "KE", 0.41),
+			catRow("manager", "Hotel General Manager", "Hotel KE", "hospitality", "KE", 0.39),
+			nbIn("director", "Country Director", "Relief NGO", "management", "YE", 0.78),
+		}, []string{"waiter", "director"}},
+		{"only an exact category is vouched for by the probe", job{Slug: "src", CanonicalID: "c-src", Title: "Backend Developer", IssuingEntity: "S", Category: "programming", Country: "KE"}, []relatedNeighbour{
+			catRow("designer", "Product Designer", "D", "design", "KE", 0.45),
+			catRow("dev", "Go Developer", "G", "programming", "KE", 0.45),
+		}, []string{"dev"}},
+		{"a category row without a vector follows the measured ones of its tier", cook, []relatedNeighbour{
+			catRow("novec", "Kitchen Assistant", "Lodge", "hospitality", "KE", -1),
+			catRow("vec", "Cateress", "School 2", "hospitality", "KE", 0.50),
+		}, []string{"vec", "novec"}},
+		{"category rows keep the guards: other field and same employer", cook, []relatedNeighbour{
+			catRow("guard", "Watchman", "Farm", "security", "KE", 0.9),
+			catRow("colleague", "Matron", "St Mary School", "hospitality", "KE", 0.9),
+			catRow("ok", "Cook", "Other School", "hospitality", "KE", 0.45),
+		}, []string{"ok"}},
+		{"a neighbour found twice keeps the category rule", cook, []relatedNeighbour{
+			nbIn("both", "Chef", "Hotel KE", "hospitality", "KE", 0.45),
+			catRow("both", "Chef", "Hotel KE", "hospitality", "KE", 0.45),
+		}, []string{"both"}},
+		{"an unvouched listing sharing a word of the occupation comes first", cook, []relatedNeighbour{
+			nbIn("director", "Country Director", "Relief NGO", "management", "YE", 0.80),
+			nbIn("headcook", "Head Cook", "Camp", "", "UG", 0.62),
+		}, []string{"headcook", "director"}},
+		{"at most two from any one other employer", cook, []relatedNeighbour{
+			nbIn("d1", "Country Director", "Relief NGO", "management", "YE", 0.80),
+			nbIn("d2", "Deputy Director", "Relief NGO", "management", "CD", 0.79),
+			nbIn("d3", "Finance Controller", "Relief NGO", "operations", "FR", 0.78),
+			nbIn("x", "Programme Officer", "Other NGO", "", "NG", 0.70),
+		}, []string{"d1", "d2", "x"}},
+		{"an uncategorised source ranks by closeness", job{Slug: "src", CanonicalID: "c-src", Title: "Helper", IssuingEntity: "Home", Country: "KE"}, []relatedNeighbour{
+			nbIn("b", "Cleaner", "B", "cleaning", "KE", 0.70),
+			nbIn("a", "House Help", "A", "domestic-work", "UG", 0.80),
+		}, []string{"a", "b"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := rankRelated(tc.src, tc.in, 0.55, 8)
+			slugs := make([]string, 0, len(got))
+			for _, g := range got {
+				slugs = append(slugs, g.Slug)
+			}
+			require.Equal(t, tc.want, slugs)
+		})
+	}
+}
+
+func TestRankRelated_SimilarityOmittedWithoutAVector(t *testing.T) {
+	cook := job{Slug: "src", CanonicalID: "c-src", Title: "Cook", IssuingEntity: "S", Category: "hospitality", Country: "KE"}
+	got := rankRelated(cook, []relatedNeighbour{catRow("a", "Chef", "H", "hospitality", "KE", -1)}, 0.55, 8)
+	require.Len(t, got, 1)
+	require.Nil(t, got[0].Similarity, "no vector, no similarity claimed")
+}
+
+func TestOccupationOverlap(t *testing.T) {
+	cases := []struct {
+		a, b string
+		want bool
+	}{
+		{"Cook", "Head Cook", true},
+		{"Cook", "Country Director", false},
+		{"Senior Accountant", "Accountant II", true},
+		{"Senior Accountant", "Senior Designer", false}, // seniority words are not the occupation
+		{"Driver", "Driver/Messenger", true},
+		{"", "Cook", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.a+"/"+tc.b, func(t *testing.T) {
+			require.Equal(t, tc.want, occupationOverlap(tc.a, tc.b))
+		})
+	}
 }
