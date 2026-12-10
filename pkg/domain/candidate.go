@@ -150,6 +150,9 @@ type CandidateProfile struct {
 	// email was sent for: one of each per pass period.
 	PassReminderFor      *time.Time `json:"-"`
 	PassExpiredNoticeFor *time.Time `json:"-"`
+	// CVNudgedAt is when the "update your CV" nudge was last sent: at most
+	// one per seeker every CVNudgeGap.
+	CVNudgedAt *time.Time `gorm:"type:timestamptz" json:"-"`
 
 	// Additional profile fields
 	Languages   string `gorm:"type:text" json:"languages"`

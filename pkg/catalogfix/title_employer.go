@@ -85,6 +85,3 @@ func fixTitleEmployers(db *gorm.DB) (int, error) {
 		}
 	}
 }
-
-// errRowMoved rolls back a claim whose row changed after it was read.
-var errRowMoved = errors.New("catalogfix: row changed since it was read")

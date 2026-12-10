@@ -38,6 +38,30 @@ type Templates struct {
 	// (MetaTemplateFreeTeaser). Empty keeps the approved MetaTemplateMatches,
 	// so WhatsApp delivery never asks Meta for an unapproved template.
 	WhatsAppFreeTeaser string
+	// RenewalDue is the "renewal due, pay now" notice of a monthly
+	// subscription whose renewal could not be charged automatically.
+	RenewalDue string
+
+	// WhatsApp* name the Meta template each notification is sent as on
+	// WhatsApp, once the owner has it approved and sets its
+	// WHATSAPP_TEMPLATE_* variable (MetaTemplate* are the names submitted).
+	// Empty (the default) names no template: see whatsAppTemplate.
+	WhatsAppRenewalDue        string
+	WhatsAppPassEnding        string
+	WhatsAppPassEnded         string
+	WhatsAppATSReport         string
+	WhatsAppCVUpdate          string
+	WhatsAppInterviewInvite   string
+	WhatsAppInterviewBooked   string
+	WhatsAppApplicationUpdate string
+	// WhatsAppNewJobs is used only while WeeklyJobsDigestEnabled.
+	WhatsAppNewJobs         string
+	WeeklyJobsDigestEnabled bool
+}
+
+// RenewalDueTemplate returns the subscription "renewal due" template.
+func (t Templates) RenewalDueTemplate() string {
+	return OrDefault(t.RenewalDue, DefaultTemplateRenewalDue)
 }
 
 // Ready returns the matches-ready template (every-match alert).

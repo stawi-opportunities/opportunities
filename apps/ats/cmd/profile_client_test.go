@@ -39,10 +39,10 @@ func TestNewProfileClient_NeverForwardsTheCallersToken(t *testing.T) {
 	require.False(t, strings.Contains(tokens[0], appToken), "the caller's token is never forwarded")
 }
 
-func TestSetupProfileEmails_RequiredWithJWT(t *testing.T) {
-	_, err := setupProfileEmails(context.Background(), &atsconfig.Config{AuthRequireJWT: true})
+func TestSetupProfileClient_RequiredWithJWT(t *testing.T) {
+	_, err := setupProfileClient(context.Background(), &atsconfig.Config{AuthRequireJWT: true})
 	require.Error(t, err)
-	emails, err := setupProfileEmails(context.Background(), &atsconfig.Config{})
+	cli, err := setupProfileClient(context.Background(), &atsconfig.Config{})
 	require.NoError(t, err)
-	require.Nil(t, emails, "dev without service-profile: no verifier")
+	require.Nil(t, cli, "dev without service-profile: no client")
 }

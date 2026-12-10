@@ -19,6 +19,7 @@ import (
 
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/frametest"
+	"github.com/stawi-opportunities/opportunities/pkg/notify"
 )
 
 // digestCollector mirrors the pattern in cv_stale_nudge_test.go: a
@@ -301,9 +302,13 @@ func TestWeeklyJobsDigest_GateClaimAndSendErrors(t *testing.T) {
 	}
 	capture.mu.Lock()
 	n := len(capture.got)
+	payload := capture.got[0].GetPayload().AsMap()
 	capture.mu.Unlock()
 	if n != 1 {
 		t.Fatalf("sent %d, want 1", n)
+	}
+	if payload[notify.WAKeyCount] != "1" || payload[notify.WAKeyCountry] != "Kenya" {
+		t.Fatalf("WhatsApp parameters = %v, want count 1 and the country's name", payload)
 	}
 
 	deps.NotificationCli = notifyClient(t, failingNotify{})

@@ -208,6 +208,13 @@ type CandidatesConfig struct {
 	// email. Off: free seekers get no automatic matching or digests, only
 	// the single delayed match teaser (owner decision 2026-12-09).
 	WeeklyJobsDigestEnabled bool `env:"WEEKLY_JOBS_DIGEST_ENABLED" envDefault:"false"`
+
+	// CatalogQualityBackfillEnabled runs, in the setup Job, the audited
+	// repair of catalog rows stored before ingest cleaned them (future
+	// posted_at, employment-type spellings, a remote flag on on-site
+	// occupations, country codes that are no country): see catalogquality.
+	// A repaired row no longer matches, so later runs change nothing.
+	CatalogQualityBackfillEnabled bool `env:"CATALOG_QUALITY_BACKFILL_ENABLED" envDefault:"true"`
 	// Semantic-first reverse-KNN knobs (MatchInvoke / GapFill).
 	// MATCHING_SEMANTIC_RECALL: HNSW neighbour count (default 250).
 	// MATCHING_SEMANTIC_MAX_DISTANCE: cosine distance ceiling 0–2 (default 0.90).
@@ -319,6 +326,25 @@ type CandidatesConfig struct {
 	// (docs/ops/whatsapp-owner-checklist.md 8.5): empty keeps the approved
 	// stawi_job_matches.
 	WhatsAppTemplateFreeTeaser string `env:"WHATSAPP_TEMPLATE_FREE_TEASER" envDefault:""`
+	// WhatsAppTemplate* name the Meta template each notification is sent as
+	// on WhatsApp. Leave each empty until Meta approves it
+	// (docs/ops/whatsapp-owner-checklist.md 8.6 onwards), then set it and
+	// re-run the matching setup Job. While empty, the notification goes out
+	// on WhatsApp as free-form text and service-notification falls back to
+	// the seeker's email address when Meta refuses it.
+	WhatsAppTemplateRenewalDue        string `env:"WHATSAPP_TEMPLATE_RENEWAL_DUE" envDefault:""`
+	WhatsAppTemplatePassEnding        string `env:"WHATSAPP_TEMPLATE_PASS_ENDING" envDefault:""`
+	WhatsAppTemplatePassEnded         string `env:"WHATSAPP_TEMPLATE_PASS_ENDED" envDefault:""`
+	WhatsAppTemplateATSReport         string `env:"WHATSAPP_TEMPLATE_ATS_REPORT" envDefault:""`
+	WhatsAppTemplateCVUpdate          string `env:"WHATSAPP_TEMPLATE_CV_UPDATE" envDefault:""`
+	WhatsAppTemplateInterviewInvite   string `env:"WHATSAPP_TEMPLATE_INTERVIEW_INVITE" envDefault:""`
+	WhatsAppTemplateInterviewBooked   string `env:"WHATSAPP_TEMPLATE_INTERVIEW_BOOKED" envDefault:""`
+	WhatsAppTemplateApplicationUpdate string `env:"WHATSAPP_TEMPLATE_APPLICATION_UPDATE" envDefault:""`
+	// WhatsAppTemplateNewJobs applies only while WEEKLY_JOBS_DIGEST_ENABLED.
+	WhatsAppTemplateNewJobs string `env:"WHATSAPP_TEMPLATE_NEW_JOBS" envDefault:""`
+	// MessageTemplateRenewalDue is a monthly subscription's "renewal due,
+	// pay now" notice (the pass reminders' sibling with the pay link).
+	MessageTemplateRenewalDue string `env:"MESSAGE_TEMPLATE_RENEWAL_DUE" envDefault:"template.opportunities.renewal.due"`
 	// NotifyWhatsAppLive / NotifySMSLive say whether service-notification can
 	// deliver on WhatsApp (a live tx route) and SMS (a provider). A channel
 	// that is not live is never chosen: alerts go to the seeker's email, and

@@ -221,14 +221,15 @@ func (p *PostgresProcessor) process(ctx context.Context, item jobqueue.Item) err
 		CandidateID: xid.New().String(), HardKey: in.HardKey, Kind: defaultString(in.Kind, "job"),
 		SourceID: in.SourceID, ExternalID: in.ExternalID, Title: title,
 		Description: attrString(a, "description"), HowToApply: howToApply, IssuingEntity: issuer,
-		Country: in.AnchorCountry, Region: in.AnchorRegion, City: in.AnchorCity,
+		Country: n.Country, Region: in.AnchorRegion, City: in.AnchorCity,
 		ApplyURL: n.ApplyURL, SourceURL: in.SourceURL, Currency: in.Currency,
 		EmploymentType: attrString(a, "employment_type"), Seniority: attrString(a, "seniority"),
-		GeoScope: attrString(a, "geo_scope"), Remote: in.Remote || attrString(a, "remote_type") == "remote",
+		GeoScope: attrString(a, "geo_scope"), Remote: n.Remote,
 		AmountMin: in.AmountMin, AmountMax: in.AmountMax, SeenAt: in.ScrapedAt, Attributes: a,
 		HoldReason: jobqueue.HeldHiddenReason(in.HoldReason),
 	}
-	c.PostedAt = attrTime(a, "posted_at")
+	c.PostedAt, c.PostedAtClamped = n.PostedAt, n.PostedAtClamped
+	logIngestCorrections(ctx, in, n)
 	c.Deadline = attrTime(a, "deadline")
 	c.BoardDefaultDeadline = boardDefaultDeadline
 	res, err := p.store.CompleteIngest(ctx, item, c)
@@ -238,6 +239,9 @@ func (p *PostgresProcessor) process(ctx context.Context, item jobqueue.Item) err
 	p.reapplyStopIfNeeded(ctx, item)
 	// Queue the embed for any committed change, even when the ack failed: the
 	// redelivery sees the new content hash as unchanged and would skip it.
+	if res.PostedAt != nil {
+		c.PostedAt = res.PostedAt
+	}
 	if res.Committed && !res.EmbeddingCurrent && !res.Hidden {
 		p.publishEmbed(ctx, res.CanonicalID, c)
 	}
@@ -295,6 +299,26 @@ func (p *PostgresProcessor) reapplyStopIfNeeded(ctx context.Context, item jobque
 	}
 	util.Log(ctx).WithField("source_id", item.SourceID).WithField("ingest_id", item.ID).
 		Warn("postgres worker: wrote catalog for a source stopped meanwhile; deactivation re-queued")
+}
+
+// logIngestCorrections records, at debug, what the merge corrected in a
+// producer's values: a future posting date, a remote flag on an on-site
+// job, an anchor country that is not a country.
+func logIngestCorrections(ctx context.Context, in eventsv1.VariantIngestedV1, n Normalized) {
+	if !n.PostedAtClamped && !n.RemoteDropped && (n.Country != "" || strings.TrimSpace(in.AnchorCountry) == "") {
+		return
+	}
+	log := util.Log(ctx).WithField("variant_id", in.VariantID).WithField("source_id", in.SourceID)
+	if n.PostedAtClamped {
+		log.WithField("posted_at", in.Attributes["posted_at"]).WithField("scraped_at", in.ScrapedAt).
+			Debug("postgres worker: future posted_at replaced by the read time")
+	}
+	if n.RemoteDropped {
+		log.WithField("title", in.Title).Debug("postgres worker: remote flag dropped for an on-site occupation")
+	}
+	if n.Country == "" && strings.TrimSpace(in.AnchorCountry) != "" {
+		log.WithField("anchor_country", in.AnchorCountry).Debug("postgres worker: invalid anchor country not stored")
+	}
 }
 
 func attrString(a map[string]any, key string) string {
