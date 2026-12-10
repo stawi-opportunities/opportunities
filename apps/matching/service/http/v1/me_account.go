@@ -54,6 +54,11 @@ func MeDeleteAccountHandler(svc AccountService) http.HandlerFunc {
 			httpmw.ProblemJSON(w, http.StatusConflict, "payment_pending",
 				"A payment is still being processed. Try again in an hour, or contact us.")
 			return
+		case errors.Is(err, account.ErrAttachmentsUnavailable):
+			util.Log(ctx).WithError(err).WithField("profile_id", profileID).Error("me/delete: attachment files cannot be removed")
+			httpmw.ProblemJSON(w, http.StatusServiceUnavailable, "attachments_unavailable",
+				"We could not remove the files you attached to your applications just now, so nothing was deleted. Please contact us.")
+			return
 		case errors.Is(err, account.ErrOnSiteUnavailable):
 			util.Log(ctx).WithError(err).WithField("profile_id", profileID).Error("me/delete: applications to employers not removed")
 			httpmw.ProblemJSON(w, http.StatusServiceUnavailable, "employer_applications_unavailable",

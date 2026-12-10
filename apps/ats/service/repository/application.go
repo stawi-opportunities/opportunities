@@ -230,15 +230,27 @@ func (r *applicationRepository) EraseCandidate(ctx context.Context, profileID st
 		for _, a := range apps {
 			placeholder := models.DeletedApplicantPrefix + a.ID
 			updates := map[string]any{
-				"profile_id": placeholder, "candidate_id": "", "cover_note": "", "consent_text": "",
+				"profile_id": placeholder, "candidate_id": "", "cover_note": "", "consent_text": "", "consent_at": nil,
 				"summary": "", "score": 0, "source_ref": "", "applicant_deleted_at": now,
 				"modified_at": now, "version": gorm.Expr("version + 1"),
 			}
 			if a.Status == models.AppStatusActive {
 				updates["status"], updates["stage"] = models.AppStatusWithdrawn, models.StageWithdrawn
 			}
-			if err := tx.Table(models.Application{}.TableName()).Where("id = ?", a.ID).Updates(updates).Error; err != nil {
-				return fmt.Errorf("ats: anonymise application: %w", err)
+			// On the version read: an employer's concurrent advance or hire
+			// makes this fail with ErrConflict (the caller retries) instead of
+			// being overwritten with a stale status.
+			res := tx.Table(models.Application{}.TableName()).Where("id = ? AND version = ?", a.ID, a.Version).Updates(updates)
+			if res.Error != nil {
+				return fmt.Errorf("ats: anonymise application: %w", res.Error)
+			}
+			if res.RowsAffected == 0 {
+				return fmt.Errorf("%w: application changed while it was being anonymised", models.ErrConflict)
+			}
+			// Notes written about the person on the stage history go too.
+			if err := tx.Table(models.StageEvent{}.TableName()).Where("application_id = ?", a.ID).
+				Updates(map[string]any{"note": "", "modified_at": now}).Error; err != nil {
+				return fmt.Errorf("ats: clear stage notes: %w", err)
 			}
 			ev := &models.StageEvent{
 				ApplicationID: a.ID, FromStage: a.Stage, ToStage: models.StageWithdrawn,
@@ -261,7 +273,17 @@ func (r *applicationRepository) EraseCandidate(ctx context.Context, profileID st
 				Updates(map[string]any{"profile_id": placeholder, "modified_at": now}).Error; err != nil {
 				return fmt.Errorf("ats: anonymise hire outcome: %w", err)
 			}
-			res := tx.Table(models.Interview{}.TableName()).
+			// Stored replies (idempotency) and queued or sent messages carry
+			// the application with the candidate's note and profile id.
+			like := "%" + a.ID + "%"
+			if err := tx.Unscoped().Where("response LIKE ?", like).Delete(&models.IdempotencyRecord{}).Error; err != nil {
+				return fmt.Errorf("ats: drop stored replies: %w", err)
+			}
+			if err := tx.Unscoped().Where("payload_json LIKE ? AND status <> ?", like, models.OutboxSending).
+				Delete(&models.OutboxMessage{}).Error; err != nil {
+				return fmt.Errorf("ats: drop messages: %w", err)
+			}
+			res = tx.Table(models.Interview{}.TableName()).
 				Where("application_id = ? AND status IN ? AND deleted_at IS NULL", a.ID,
 					[]string{models.InterviewProposed, models.InterviewScheduled}).
 				Updates(map[string]any{"status": models.InterviewCanceled, "modified_at": now})

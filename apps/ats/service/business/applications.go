@@ -440,9 +440,17 @@ func (s *Service) DeleteMyApplications(ctx context.Context) (repository.Candidat
 	if err != nil {
 		return repository.CandidateErasure{}, err
 	}
-	res, err := s.Applications.EraseCandidate(ctx, profileID, time.Now().UTC())
-	if err != nil {
-		return repository.CandidateErasure{}, err
+	// An employer's concurrent change to one of the applications rolls the
+	// erase back (ErrConflict); it is simply run again on the new state.
+	var res repository.CandidateErasure
+	for attempt := 1; ; attempt++ {
+		res, err = s.Applications.EraseCandidate(ctx, profileID, time.Now().UTC())
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, models.ErrConflict) || attempt == 3 {
+			return repository.CandidateErasure{}, err
+		}
 	}
 	util.Log(ctx).WithField("applications", res.Applications).WithField("interviews_canceled", res.InterviewsCanceled).
 		Info("ats: candidate deleted their account; applications anonymised")

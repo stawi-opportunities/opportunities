@@ -1571,6 +1571,15 @@ func main() {
 	if platformFiles != nil {
 		accountSvc.CVFiles = &placement.FilesObjects{Store: platformFiles}
 	}
+	if bucket := strings.TrimSpace(cfg.R2AttachmentsBucket); bucket != "" {
+		blobs, berr := applications.NewR2BlobStore(applications.R2BlobConfig{
+			AccountID: cfg.R2AccountID, AccessKeyID: cfg.R2AccessKeyID, SecretAccessKey: cfg.R2SecretAccessKey, Bucket: bucket,
+		})
+		if berr != nil {
+			log.WithError(berr).Fatal("account: attachments store")
+		}
+		accountSvc.Attachments = blobs
+	}
 	if ats := account.NewATSApplications(ctx, strings.TrimSpace(cfg.ATSServiceURI)); ats != nil {
 		accountSvc.OnSite = ats
 	} else {

@@ -4,12 +4,14 @@ import (
 	"context"
 	"strings"
 
+	"github.com/pitabwire/frame/v3/datastore"
 	"github.com/pitabwire/util"
 	"github.com/stretchr/testify/require"
 
 	atsv1 "github.com/stawi-opportunities/opportunities/apps/ats/gen/ats/v1"
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/business"
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/models"
+	"github.com/stawi-opportunities/opportunities/apps/ats/service/repository"
 )
 
 // A candidate who deletes their account: every application of theirs, at
@@ -55,6 +57,14 @@ func (s *WorkspaceSuite) TestDeleteMyApplications_AnonymisesAtEveryEmployer() {
 	// Alpha: an open application at interview with a proposed interview.
 	open := apply(alpha, seeker, "I cook for 40 people daily")
 	advance(alpha, open.ID, models.StageScreen, models.StageInterview)
+	_, err := deps.Svc.Advance(alpha.ctx, open.ID, models.StageOffer, "Lives in Kibera, asked for 30k")
+	require.NoError(t, err)
+	db := deps.Frame.DatastoreManager().GetPool(ctx, datastore.DefaultPoolName).DB(repository.SystemScope(ctx, "test"), false)
+	// A stored apply reply (idempotency) holds the application and its note.
+	stored := &models.IdempotencyRecord{Key: "k-" + open.ID, Route: "ApplyToJob",
+		Response: `{"application":{"id":"` + open.ID + `","coverNote":"I cook for 40 people daily"}}`}
+	stored.TenantID, stored.PartitionID = "stawicv-tenant", "stawicv-partition"
+	require.NoError(t, db.Create(stored).Error)
 	iv, err := deps.Svc.ProposeInterview(alpha.ctx, business.ProposeInterviewInput{ApplicationID: open.ID, DurationMin: 30})
 	require.NoError(t, err)
 	// Beta: a hired application (kept as hired, anonymised).
@@ -123,6 +133,23 @@ func (s *WorkspaceSuite) TestDeleteMyApplications_AnonymisesAtEveryEmployer() {
 	require.NoError(t, err)
 	require.Zero(t, again.GetApplications())
 	require.Zero(t, again.GetInterviewsCanceled())
+
+	// Nothing about the person is left behind the employer's view either.
+	var notes []string
+	require.NoError(t, db.Model(&models.StageEvent{}).Where("application_id = ? AND note <> ''", open.ID).Pluck("note", &notes).Error)
+	require.Equal(t, []string{"Applicant deleted their account"}, notes)
+	var actors int64
+	require.NoError(t, db.Model(&models.StageEvent{}).Where("actor_profile_id = ?", seeker).Count(&actors).Error)
+	require.Zero(t, actors)
+	var replies, messages int64
+	require.NoError(t, db.Unscoped().Model(&models.IdempotencyRecord{}).Where("response LIKE ?", "%"+open.ID+"%").Count(&replies).Error)
+	require.Zero(t, replies)
+	require.NoError(t, db.Unscoped().Model(&models.OutboxMessage{}).Where("payload_json LIKE ?", "%"+open.ID+"%").Count(&messages).Error)
+	require.Zero(t, messages)
+	var hire models.HireOutcome
+	require.NoError(t, db.Where("application_id = ?", hired.ID).First(&hire).Error)
+	require.Equal(t, models.DeletedApplicantPrefix+hired.ID, hire.ProfileID)
+	require.Nil(t, gotAlpha[open.ID].ConsentAt)
 
 	// The other candidate still sees their application.
 	theirsNow, err := srv.as(other, "").ListMyApplications(ctx, &atsv1.ListMyApplicationsRequest{})

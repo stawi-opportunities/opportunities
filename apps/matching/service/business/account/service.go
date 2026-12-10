@@ -87,10 +87,16 @@ type Service struct {
 	// not configured (then a delete is refused: employers would keep them).
 	OnSite OnSiteApplications
 	// Attachments deletes the files attached to tracked applications; nil
-	// when that store is not configured (the files are then reported left).
+	// when that store is not configured (a delete is then refused while
+	// such files exist).
 	Attachments Blobs
 	Now         func() time.Time
 }
+
+// ErrAttachmentsUnavailable refuses a delete while files attached to tracked
+// applications exist and no attachments store is configured to delete
+// them, so they are never orphaned.
+var ErrAttachmentsUnavailable = errors.New("account: application attachment files cannot be removed right now")
 
 // ErrOnSiteUnavailable refuses a delete while the seeker's applications to
 // employers cannot be removed, so they are never left behind.
@@ -136,6 +142,30 @@ func (s *Service) Delete(ctx context.Context, profileID string) (*Deleted, error
 		return nil, err
 	}
 
+	removed := map[string]int64{}
+	// Everything that can refuse comes first, so a refusal removes nothing.
+	if s.OnSite == nil {
+		return nil, ErrOnSiteUnavailable
+	}
+	attachments, err := s.Store.AttachmentKeys(ctx, keys)
+	if err != nil {
+		return nil, fmt.Errorf("account delete: %w", err)
+	}
+	if len(attachments) > 0 && s.Attachments == nil {
+		log.WithField("files", len(attachments)).
+			Error("account delete: attachments store not configured (R2_ATTACHMENTS_BUCKET); refusing rather than orphan the files")
+		return nil, ErrAttachmentsUnavailable
+	}
+
+	// Employers' copies next: a failure here leaves everything in place for
+	// a retry, and nothing of the seeker's is left at an employer once the
+	// rest is gone.
+	n, err := s.OnSite.Delete(ctx, profileID)
+	if err != nil {
+		return nil, fmt.Errorf("account delete: applications to employers: %w: %w", ErrOnSiteUnavailable, err)
+	}
+	removed["employer_applications_anonymised"] = n
+
 	for _, row := range rows {
 		ref, ok := filesRef(row.CVStorageURI)
 		if !ok {
@@ -151,30 +181,7 @@ func (s *Service) Delete(ctx context.Context, profileID string) (*Deleted, error
 		}
 	}
 
-	removed := map[string]int64{}
-	// Employers' copies first: a failure here leaves everything in place for
-	// a retry, and nothing of the seeker's is left at an employer once the
-	// rest is gone.
-	if s.OnSite == nil {
-		return nil, ErrOnSiteUnavailable
-	}
-	n, err := s.OnSite.Delete(ctx, profileID)
-	if err != nil {
-		return nil, fmt.Errorf("account delete: applications to employers: %w: %w", ErrOnSiteUnavailable, err)
-	}
-	removed["employer_applications_anonymised"] = n
-
-	attachments, err := s.Store.AttachmentKeys(ctx, keys)
-	if err != nil {
-		return nil, fmt.Errorf("account delete: %w", err)
-	}
 	for _, key := range attachments {
-		if s.Attachments == nil {
-			log.WithField("files", len(attachments)).
-				Error("account delete: attachments store not configured; application attachment files left")
-			removed["application_attachment_files_left"] = int64(len(attachments))
-			break
-		}
 		if err := s.Attachments.Delete(ctx, key); err != nil {
 			return nil, fmt.Errorf("account delete: application attachment file: %w", err)
 		}

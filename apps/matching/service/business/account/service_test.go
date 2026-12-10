@@ -142,10 +142,12 @@ func TestDelete_EmployerApplications(t *testing.T) {
 		require.ErrorIs(t, err, ErrOnSiteUnavailable)
 		require.False(t, store.erased)
 	})
-	t.Run("ATS fails: refused, nothing removed", func(t *testing.T) {
-		store := &fakeStore{rows: seeker}
-		_, err := (&Service{Store: store, OnSite: &fakeOnSite{err: errors.New("unavailable")}}).Delete(context.Background(), "p1")
+	t.Run("ATS fails: refused, nothing removed, the CV file kept", func(t *testing.T) {
+		store := &fakeStore{rows: []domain.CandidateProfile{{BaseModel: domain.BaseModel{ID: "c1"}, ProfileID: "p1", CVStorageURI: "media1"}}}
+		files := &failingFiles{}
+		_, err := (&Service{Store: store, CVFiles: files, OnSite: &fakeOnSite{err: errors.New("unavailable")}}).Delete(context.Background(), "p1")
 		require.ErrorIs(t, err, ErrOnSiteUnavailable)
+		require.Empty(t, files.refs, "the CV is not touched before the employers' copies are gone")
 		require.False(t, store.erased)
 	})
 	t.Run("anonymised at the employers before the rows go", func(t *testing.T) {
@@ -178,11 +180,21 @@ func TestDelete_ApplicationAttachmentFiles(t *testing.T) {
 		require.Error(t, err)
 		require.False(t, store.erased)
 	})
-	t.Run("no attachments store: reported left", func(t *testing.T) {
-		store := &fakeStore{rows: seeker, attachments: []string{"att/1"}}
-		out, err := (&Service{Store: store, OnSite: &fakeOnSite{}}).Delete(context.Background(), "p1")
+	t.Run("no attachments store: refused before anything is removed", func(t *testing.T) {
+		store := &fakeStore{rows: []domain.CandidateProfile{{BaseModel: domain.BaseModel{ID: "c1"}, ProfileID: "p1", CVStorageURI: "media1"}},
+			attachments: []string{"att/1"}}
+		ats, files := &fakeOnSite{}, &failingFiles{}
+		_, err := (&Service{Store: store, OnSite: ats, CVFiles: files}).Delete(context.Background(), "p1")
+		require.ErrorIs(t, err, ErrAttachmentsUnavailable)
+		require.Empty(t, ats.deleted)
+		require.Empty(t, files.refs)
+		require.False(t, store.erased)
+	})
+	t.Run("no attachments and no store: fine", func(t *testing.T) {
+		store := &fakeStore{rows: seeker}
+		_, err := (&Service{Store: store, OnSite: &fakeOnSite{}}).Delete(context.Background(), "p1")
 		require.NoError(t, err)
-		require.Equal(t, int64(1), out.Removed["application_attachment_files_left"])
+		require.True(t, store.erased)
 	})
 }
 
