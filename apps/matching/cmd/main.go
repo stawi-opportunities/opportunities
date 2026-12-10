@@ -12,6 +12,9 @@ import (
 	"sort"
 	"strings"
 	"time"
+	// Embed the IANA tz database: the chainguard/static runtime image ships no
+	// zoneinfo, and DIGEST_TIMEZONE would otherwise silently fall back to UTC.
+	_ "time/tzdata"
 
 	"buf.build/gen/go/antinvestor/notification/connectrpc/go/v2/notification/v1/notificationv1connect"
 	apis "github.com/antinvestor/common/v3"

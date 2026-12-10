@@ -10,6 +10,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	// Embed the IANA tz database: the chainguard/static runtime image ships no
+	// zoneinfo, and pdf_adverts profiles load their time_zone by name.
+	_ "time/tzdata"
 
 	"github.com/pitabwire/frame/v3"
 	"github.com/pitabwire/frame/v3/datastore"

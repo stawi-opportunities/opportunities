@@ -5,6 +5,9 @@ import (
 	"errors"
 	"os"
 	"time"
+	// Embed the IANA tz database so availability demand timezones resolve
+	// (e.g. Africa/Nairobi) whatever zoneinfo the runtime base image ships.
+	_ "time/tzdata"
 
 	"github.com/pitabwire/frame/v3"
 	"github.com/pitabwire/frame/v3/datastore"

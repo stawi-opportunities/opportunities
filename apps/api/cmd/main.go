@@ -13,6 +13,9 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	// Embed the IANA tz database: the chainguard/static runtime image ships no
+	// zoneinfo, and pdf_adverts profile validation loads time_zone names.
+	_ "time/tzdata"
 
 	env "github.com/caarlos0/env/v11"
 	"github.com/pitabwire/frame/v3"
