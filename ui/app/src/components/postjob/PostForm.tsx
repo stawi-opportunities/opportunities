@@ -11,6 +11,8 @@ import {
   costNote,
   costOf,
   leakWarning,
+  offeredDays,
+  offeredOr,
   startBounds,
   validate,
   type FieldName,
@@ -59,7 +61,13 @@ export function PostForm({
   onSubmit: (f: Form, currency?: string) => void;
   onCancel?: () => void;
 }) {
-  const [f, setF] = useState<Form>(initial);
+  // While paid posting is off only the free length (or one the poster has
+  // an unused paid post of) is offered; start on one that is.
+  const offered = offeredDays(config, { newPost: true });
+  const [f, setF] = useState<Form>(() => ({
+    ...initial,
+    durationDays: offeredOr(initial.durationDays, offered),
+  }));
   const [errors, setErrors] = useState<FormErrors>({});
   const [showBusiness, setShowBusiness] = useState(Boolean(initial.businessName));
   const id = useId();
@@ -303,12 +311,12 @@ export function PostForm({
         )}
       </fieldset>
 
-      {mode === 'create' && (
+      {mode === 'create' && offered.length > 0 && (
         <div className="flex flex-col gap-2">
           <Choices
             label={c('run.title')}
             value={String(f.durationDays)}
-            options={config.durationDays.map((d) => ({
+            options={offered.map((d) => ({
               value: String(d),
               label: <DaysLabel days={d} tag={costLabel(costOf(config, d, { newPost: true }))} />,
             }))}

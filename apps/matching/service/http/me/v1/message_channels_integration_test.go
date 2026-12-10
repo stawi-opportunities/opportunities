@@ -9,6 +9,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	v1 "github.com/stawi-opportunities/opportunities/apps/matching/service/http/me/v1"
+	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
 	"github.com/stawi-opportunities/opportunities/pkg/notify"
 )
 
@@ -36,6 +38,8 @@ func TestNotifications_MessageChannelsRoundTrip(t *testing.T) {
 	require.Equal(t, false, got["channels_chosen"])
 	require.Equal(t, true, got["whatsapp"])
 	require.Equal(t, true, got["sms"])
+	require.Equal(t, false, got["whatsapp_available"], "no phone channel configured live")
+	require.Equal(t, false, got["sms_available"])
 
 	body := map[string]any{
 		"email_digest": "weekly", "match_alerts": true, "weekly_summary": true, "marketing_emails": false,
@@ -88,4 +92,33 @@ func TestNotifications_ChannelFieldsAreAllOrNothing(t *testing.T) {
 	prefs, err := notify.MessageChannels(ctx, db, cand)
 	require.NoError(t, err)
 	require.Equal(t, notify.ChannelPrefs{Found: true, WhatsApp: true}, prefs, "the refused PUT changed nothing")
+}
+
+// /me/notifications reports which phone channels can deliver, for an
+// existing seeker, a new account and the PUT answer.
+func TestNotifications_ReportsLivePhoneChannels(t *testing.T) {
+	_, db, ctx := setupExtensionEnv(t)
+	const cand = "u_channels_live"
+	seedProfile(t, db, ctx, cand, "free", "")
+	mux := http.NewServeMux()
+	h := v1.NotificationsHandler(&v1.Deps{DB: db, PhoneChannels: notify.PhoneChannels{WhatsApp: true}})
+	auth := httpmw.NewCandidateAuth(nil)
+	mux.Handle("GET /api/me/notifications", auth(h))
+	mux.Handle("PUT /api/me/notifications", auth(h))
+
+	for _, who := range []string{cand, "u_no_row_yet"} {
+		w := doMe(t, mux, "GET", "/api/me/notifications", nil, who, "")
+		require.Equal(t, http.StatusOK, w.Code, "body=%s", w.Body.String())
+		got := getPrefs(t, w.Body)
+		require.Equal(t, true, got["whatsapp_available"], who)
+		require.Equal(t, false, got["sms_available"], who)
+	}
+
+	w := doMe(t, mux, "PUT", "/api/me/notifications", map[string]any{
+		"email_digest": "weekly", "match_alerts": true, "weekly_summary": true, "marketing_emails": false,
+	}, cand, "idem-live-1")
+	require.Equal(t, http.StatusOK, w.Code, "body=%s", w.Body.String())
+	put := getPrefs(t, w.Body)
+	require.Equal(t, true, put["whatsapp_available"])
+	require.Equal(t, false, put["sms_available"])
 }

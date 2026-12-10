@@ -270,6 +270,39 @@ test.describe('posting a job', () => {
   }
 });
 
+test.describe('paid posting', () => {
+  test('signed out: the pricing page shows the free first post, not the post prices', async ({ page }) => {
+    await mockBackends(page);
+    await page.goto('/pricing/');
+    const section = page.getByTestId('posting-prices');
+    await expect(section).toContainText('first post is free');
+    await expect(section.getByRole('table')).toBeHidden();
+    await expect(section.getByText(/you pay once per post/)).toBeHidden();
+  });
+
+  test('paid posts available: the pricing page shows the post prices', async ({ page }) => {
+    await signedIn(page, { paid: true }, '/post-job/');
+    await expect(page.getByTestId('post-form').getByRole('radio', { name: /^30 days/ })).toBeVisible();
+    await page.goto('/pricing/');
+    const section = page.getByTestId('posting-prices');
+    await expect(section.getByRole('table')).toBeVisible();
+    await expect(section.locator('tr[data-days="14"]')).toBeVisible();
+  });
+
+  test('not available yet: no post prices, and the form offers only the free post', async ({ page }) => {
+    const backend = await signedIn(page, { paid: false }, '/post-job/');
+    const form = page.getByTestId('post-form');
+    await expect(form.getByRole('radio', { name: /^7 days/ })).toBeVisible();
+    await expect(form.getByRole('radio', { name: /^(14|30) days/ })).toHaveCount(0);
+    await expect(page.getByTestId('post-packs')).toHaveCount(0);
+    expect(backend.calls.some((c) => c.method === 'GetPostingConfig')).toBe(true);
+    await page.goto('/pricing/');
+    const section = page.getByTestId('posting-prices');
+    await expect(section).toContainText('first post is free');
+    await expect(section.getByRole('table')).toBeHidden();
+  });
+});
+
 test.describe('applying on a post\'s page', () => {
   test.beforeEach(async ({ page }) => {
     await page.clock.setFixedTime(new Date(NOW));
