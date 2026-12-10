@@ -201,7 +201,7 @@ local Starter price as `{{1}}`..`{{3}}`.
 "2 days" is the free-tier alert delay (`ui/data/free_tier.json` `alertDelayHours` 48); if that
 changes, submit a new version of this template.
 
-### 8.6 onwards — account, CV and application notices (from the "Stawi CV" number)
+### 8.6 onwards — account, CV, application and job post notices (from the "Stawi CV" number)
 
 These templates carry the notices a seeker gets about their account, CV and applications.
 Each one is **off until you switch it on**: once Meta approves a template, set its variable
@@ -227,6 +227,8 @@ template, and those go by email.
 | `stawi_interview_booked` | `WHATSAPP_TEMPLATE_INTERVIEW_BOOKED=stawi_interview_booked` |
 | `stawi_application_update` | `WHATSAPP_TEMPLATE_APPLICATION_UPDATE=stawi_application_update` |
 | `stawi_new_jobs` | `WHATSAPP_TEMPLATE_NEW_JOBS=stawi_new_jobs` (used only while `WEEKLY_JOBS_DIGEST_ENABLED=true`) |
+| `stawi_post_live` | `WHATSAPP_TEMPLATE_POST_LIVE=stawi_post_live` |
+| `stawi_post_not_approved` | `WHATSAPP_TEMPLATE_POST_NOT_APPROVED=stawi_post_not_approved` |
 
 #### 8.6 `stawi_renewal_due` — a monthly renewal could not be charged
 
@@ -354,6 +356,35 @@ Sent as `template.opportunities.weekly_jobs.digest`, only while the weekly diges
 | Sample for {{2}} | `Kenya` |
 | Footer | `Reply STOP to stop these messages` |
 | Button | Visit website — `See jobs`, static URL `https://stawicv.com/dashboard/` |
+
+#### 8.15 `stawi_post_live` — a held job post was approved
+
+Sent as `template.opportunities.post.review.released` to the poster when a moderator releases a
+held free post. A post without a title goes by email.
+
+| Field | English (`en`) |
+|---|---|
+| Category | Utility |
+| Header | none |
+| Body | `Your job post {{1}} is now live on Stawi CV. Applicants can find and apply to it.` |
+| Sample for {{1}} | `House help` |
+| Footer | `Never ask an applicant for money.` |
+| Button | Visit website — `My posts`, static URL `https://stawicv.com/post-job/#mine` |
+
+#### 8.16 `stawi_post_not_approved` — a held job post was rejected
+
+Sent as `template.opportunities.post.review.rejected`. `{{2}}` is the moderator's public reason,
+or "it does not meet our posting rules" when there is none.
+
+| Field | English (`en`) |
+|---|---|
+| Category | Utility |
+| Header | none |
+| Body | `Your job post {{1}} was not approved: {{2}}. You can edit it and post again.` |
+| Sample for {{1}} | `House help` |
+| Sample for {{2}} | `it asks applicants for a fee` |
+| Footer | none |
+| Button | Visit website — `My posts`, static URL `https://stawicv.com/post-job/#mine` |
 
 ## 9. Secrets (done 2026-12-03)
 

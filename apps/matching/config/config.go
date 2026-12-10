@@ -347,6 +347,8 @@ type CandidatesConfig struct {
 	WhatsAppTemplateInterviewInvite   string `env:"WHATSAPP_TEMPLATE_INTERVIEW_INVITE" envDefault:""`
 	WhatsAppTemplateInterviewBooked   string `env:"WHATSAPP_TEMPLATE_INTERVIEW_BOOKED" envDefault:""`
 	WhatsAppTemplateApplicationUpdate string `env:"WHATSAPP_TEMPLATE_APPLICATION_UPDATE" envDefault:""`
+	WhatsAppTemplatePostLive          string `env:"WHATSAPP_TEMPLATE_POST_LIVE" envDefault:""`
+	WhatsAppTemplatePostNotApproved   string `env:"WHATSAPP_TEMPLATE_POST_NOT_APPROVED" envDefault:""`
 	// WhatsAppTemplateNewJobs applies only while WEEKLY_JOBS_DIGEST_ENABLED.
 	WhatsAppTemplateNewJobs string `env:"WHATSAPP_TEMPLATE_NEW_JOBS" envDefault:""`
 	// MessageTemplateRenewalDue is a monthly subscription's "renewal due,

@@ -20,8 +20,9 @@ const (
 )
 
 // PostReviewCatalog is the post review templates; the matching setup Job
-// saves them (SyncCatalog).
-func PostReviewCatalog() []Definition {
+// saves them (SyncCatalog). The poster's notices name their Meta template
+// once cfg sets it (WHATSAPP_TEMPLATE_POST_LIVE / _POST_NOT_APPROVED).
+func PostReviewCatalog(cfg Templates) []Definition {
 	short := brand.Name + " moderation: a job post{{if .job_title}} \"{{.job_title}}\"{{end}} is waiting for review" +
 		"{{if .reason}} ({{.reason}}){{end}}. Review it: {{.review_url}}"
 	released := brand.Name + ": your job post{{if .job_title}} \"{{.job_title}}\"{{end}} is now live. See it: {{.job_url}} " +
@@ -32,6 +33,7 @@ func PostReviewCatalog() []Definition {
 		{
 			Name: DefaultTemplatePostReviewReleased, LanguageCode: "en",
 			Description: "Post review: a moderator released a held free job post (to the poster; variables job_title, job_url).",
+			Extra:       whatsAppTemplate(cfg.WhatsAppPostLive, []string{WAKeyJobTitle}),
 			Data: map[string]string{
 				"subject": "Your job post{{if .job_title}} \"{{.job_title}}\"{{end}} is live",
 				"html": `<!DOCTYPE html>
@@ -49,6 +51,7 @@ func PostReviewCatalog() []Definition {
 		{
 			Name: DefaultTemplatePostReviewRejected, LanguageCode: "en",
 			Description: "Post review: a moderator rejected a held free job post (to the poster; variables job_title, reason).",
+			Extra:       whatsAppTemplate(cfg.WhatsAppPostNotApproved, []string{WAKeyJobTitle, WAKeyReason}),
 			Data: map[string]string{
 				"subject": "Your job post{{if .job_title}} \"{{.job_title}}\"{{end}} was not approved",
 				"html": `<!DOCTYPE html>

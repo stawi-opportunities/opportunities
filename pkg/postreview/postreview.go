@@ -265,12 +265,19 @@ func Message(row NoticeRecord, site string) (notify.Message, bool) {
 			return notify.Message{}, false
 		}
 		vars := map[string]any{"job_title": row.Title}
+		// A post without a title skips the WhatsApp template (the notice
+		// goes by email): "Your job post  is now live" would read wrong.
+		if title := notify.WAText(row.Title, ""); title != "" {
+			vars[notify.WAKeyJobTitle] = title
+		}
 		template := notify.DefaultTemplatePostReviewReleased
 		if row.Kind == KindReleased {
 			vars["job_url"] = JobURL(site, row.Slug)
 		} else {
 			template = notify.DefaultTemplatePostReviewRejected
-			vars["reason"] = PublicReason(row.Reason)
+			reason := PublicReason(row.Reason)
+			vars["reason"] = reason
+			vars[notify.WAKeyReason] = notify.WAText(reason, notify.WAFallbackReason)
 		}
 		// No channel is named: the poster's own channel choice applies.
 		return notify.Message{

@@ -23,6 +23,8 @@ const (
 	MetaTemplateInterviewBooked   = "stawi_interview_booked"
 	MetaTemplateApplicationUpdate = "stawi_application_update"
 	MetaTemplateNewJobs           = "stawi_new_jobs"
+	MetaTemplatePostLive          = "stawi_post_live"
+	MetaTemplatePostNotApproved   = "stawi_post_not_approved"
 )
 
 // Payload keys holding WhatsApp template parameters. Meta rejects an empty
@@ -41,6 +43,7 @@ const (
 	WAKeySlotLocal    = "slot_local"
 	WAKeyCount        = "wa_count"
 	WAKeyCountry      = "wa_country"
+	WAKeyReason       = "wa_reason"
 )
 
 // Fallbacks for WhatsApp parameters the data does not have.
@@ -50,6 +53,7 @@ const (
 	WAFallbackEmployer = "An employer"
 	WAFallbackJobTitle = "a role"
 	WAFallbackCountry  = "your area"
+	WAFallbackReason   = "it does not meet our posting rules"
 )
 
 // WAText is value on one line with single spaces (Meta rejects a parameter

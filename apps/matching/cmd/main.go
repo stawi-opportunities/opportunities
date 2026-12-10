@@ -461,6 +461,8 @@ func main() {
 		WhatsAppInterviewInvite:   cfg.WhatsAppTemplateInterviewInvite,
 		WhatsAppInterviewBooked:   cfg.WhatsAppTemplateInterviewBooked,
 		WhatsAppApplicationUpdate: cfg.WhatsAppTemplateApplicationUpdate,
+		WhatsAppPostLive:          cfg.WhatsAppTemplatePostLive,
+		WhatsAppPostNotApproved:   cfg.WhatsAppTemplatePostNotApproved,
 		WhatsAppNewJobs:           cfg.WhatsAppTemplateNewJobs,
 		WeeklyJobsDigestEnabled:   cfg.WeeklyJobsDigestEnabled,
 	}
@@ -2160,6 +2162,8 @@ func notifyTemplatesFromConfig(cfg *candidatesconfig.CandidatesConfig) notify.Te
 		WhatsAppInterviewInvite:   cfg.WhatsAppTemplateInterviewInvite,
 		WhatsAppInterviewBooked:   cfg.WhatsAppTemplateInterviewBooked,
 		WhatsAppApplicationUpdate: cfg.WhatsAppTemplateApplicationUpdate,
+		WhatsAppPostLive:          cfg.WhatsAppTemplatePostLive,
+		WhatsAppPostNotApproved:   cfg.WhatsAppTemplatePostNotApproved,
 		WhatsAppNewJobs:           cfg.WhatsAppTemplateNewJobs,
 		WeeklyJobsDigestEnabled:   cfg.WeeklyJobsDigestEnabled,
 	}

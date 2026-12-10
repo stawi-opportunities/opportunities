@@ -40,7 +40,7 @@ func SyncCatalog(cfg Templates) []Definition {
 	defs := Catalog(cfg)
 	defs = append(defs, escapeHTML(IntakeCatalog(cfg.PostIntakeLink, cfg.PostIntakeHelp))...)
 	defs = append(defs, escapeHTML(PostingCatalog(cfg.PostIntakePay, cfg.PostExpiring))...)
-	return append(defs, escapeHTML(PostReviewCatalog())...)
+	return append(defs, escapeHTML(PostReviewCatalog(cfg))...)
 }
 
 // escapeHTML escapes the variables of every html body in defs.

@@ -89,6 +89,36 @@ func TestMessage_ReleasedNoticeTellsThePosterItIsLive(t *testing.T) {
 	require.Equal(t, "Cook needed", msg.Variables["job_title"])
 	require.Equal(t, "https://stawicv.test/jobs/cook-needed-ab12/", msg.Variables["job_url"])
 	require.Empty(t, msg.Channel, "a poster is a user: their own channel choice applies, as for other user notices")
+	require.Equal(t, "Cook needed", msg.Variables[notify.WAKeyJobTitle], "the WhatsApp template's {{1}}")
+}
+
+// The poster's WhatsApp parameters are never empty (Meta rejects an empty
+// one): no reason reads as the posting rules; a post without a title has no
+// title parameter, so the notice goes by email instead of reading wrong.
+func TestMessage_PosterNoticeWhatsAppParams(t *testing.T) {
+	tests := []struct {
+		name       string
+		row        postreview.NoticeRecord
+		wantTitle  any
+		wantReason any
+	}{
+		{name: "rejected with a reason",
+			row:       postreview.NoticeRecord{ID: "a", Kind: postreview.KindRejected, ProfileID: "p", Title: "Cook\n(night)", Reason: "rejected: asks for a fee"},
+			wantTitle: "Cook (night)", wantReason: "asks for a fee"},
+		{name: "rejected without a public reason",
+			row:       postreview.NoticeRecord{ID: "b", Kind: postreview.KindRejected, ProfileID: "p", Title: "Cook", Reason: "operator_removed"},
+			wantTitle: "Cook", wantReason: notify.WAFallbackReason},
+		{name: "released without a title",
+			row: postreview.NoticeRecord{ID: "c", Kind: postreview.KindReleased, ProfileID: "p", Slug: "x"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			msg, ok := postreview.Message(tt.row, "https://stawicv.test")
+			require.True(t, ok)
+			require.Equal(t, tt.wantTitle, msg.Variables[notify.WAKeyJobTitle])
+			require.Equal(t, tt.wantReason, msg.Variables[notify.WAKeyReason])
+		})
+	}
 }
 
 func TestMessage_RejectedNoticeGivesThePosterTheReason(t *testing.T) {

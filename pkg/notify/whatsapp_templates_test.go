@@ -24,6 +24,8 @@ func approvedTemplates() notify.Templates {
 		WhatsAppInterviewBooked:   notify.MetaTemplateInterviewBooked,
 		WhatsAppApplicationUpdate: notify.MetaTemplateApplicationUpdate,
 		WhatsAppNewJobs:           notify.MetaTemplateNewJobs,
+		WhatsAppPostLive:          notify.MetaTemplatePostLive,
+		WhatsAppPostNotApproved:   notify.MetaTemplatePostNotApproved,
 		WeeklyJobsDigestEnabled:   true,
 	}
 }
@@ -53,9 +55,12 @@ func TestWhatsAppTemplates_NamedOnceApproved(t *testing.T) {
 			[]any{notify.WAKeyJobTitle, notify.WAKeyEmployerName}, nil},
 		{notify.DefaultTemplateWeeklyJobsDigest, notify.MetaTemplateNewJobs,
 			[]any{notify.WAKeyCount, notify.WAKeyCountry}, nil},
+		{notify.DefaultTemplatePostReviewReleased, notify.MetaTemplatePostLive, []any{notify.WAKeyJobTitle}, nil},
+		{notify.DefaultTemplatePostReviewRejected, notify.MetaTemplatePostNotApproved,
+			[]any{notify.WAKeyJobTitle, notify.WAKeyReason}, nil},
 	}
-	approved := catalogByName(approvedTemplates())
-	pending := catalogByName(notify.Templates{})
+	approved := syncCatalogByName(approvedTemplates())
+	pending := syncCatalogByName(notify.Templates{})
 	for _, tt := range tests {
 		t.Run(tt.notification, func(t *testing.T) {
 			def, ok := approved[tt.notification]
@@ -154,4 +159,12 @@ func TestLocalSlot(t *testing.T) {
 			require.Equal(t, tt.want, notify.LocalSlot(slot, tt.zone, tt.country))
 		})
 	}
+}
+
+func syncCatalogByName(cfg notify.Templates) map[string]notify.Definition {
+	out := map[string]notify.Definition{}
+	for _, d := range notify.SyncCatalog(cfg) {
+		out[d.Name] = d
+	}
+	return out
 }

@@ -54,6 +54,10 @@ type Templates struct {
 	WhatsAppInterviewInvite   string
 	WhatsAppInterviewBooked   string
 	WhatsAppApplicationUpdate string
+	// WhatsAppPostLive / WhatsAppPostNotApproved: the poster's notice that
+	// a held free post was released / rejected by a moderator.
+	WhatsAppPostLive        string
+	WhatsAppPostNotApproved string
 	// WhatsAppNewJobs is used only while WeeklyJobsDigestEnabled.
 	WhatsAppNewJobs         string
 	WeeklyJobsDigestEnabled bool
