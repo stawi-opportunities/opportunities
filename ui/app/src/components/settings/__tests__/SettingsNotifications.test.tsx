@@ -109,7 +109,7 @@ describe('SettingsNotifications — messages on your phone', () => {
     vi.mocked(api.fetchNotificationPrefs).mockResolvedValue(prefs({ match_alerts: true }));
     renderSettings();
 
-    const alerts = await screen.findByRole('switch', { name: 'Notify on every match' });
+    const alerts = await screen.findByRole('switch', { name: 'Instant match alerts' });
     await waitFor(() => expect(alerts).toHaveAttribute('aria-checked', 'true'));
     expect(screen.getByRole('switch', { name: 'Job / match summaries' })).toBeInTheDocument();
     expect(screen.getByRole('switch', { name: 'Marketing emails' })).toBeInTheDocument();
@@ -150,5 +150,79 @@ describe('SettingsNotifications — messages on your phone', () => {
     );
     expect(wa).toBeDisabled();
     expect(screen.getByRole('switch', { name: 'SMS (text message)' })).toBeDisabled();
+  });
+});
+
+describe('SettingsNotifications — instant match alerts', () => {
+  it('shows a subscriber’s alerts on by default and says they are on for subscribers', async () => {
+    // The server reports the setting in effect: on for a subscriber who
+    // never chose.
+    vi.mocked(api.fetchNotificationPrefs).mockResolvedValue(prefs({ match_alerts: true }));
+    renderSettings();
+
+    const alerts = await screen.findByRole('switch', { name: 'Instant match alerts' });
+    await waitFor(() => expect(alerts).toHaveAttribute('aria-checked', 'true'));
+    expect(alerts).toHaveAccessibleDescription(/On for subscribers/);
+    expect(alerts).toHaveAccessibleDescription(/best 2/);
+  });
+
+  it('does not send the alerts setting when the seeker did not flip it', async () => {
+    vi.mocked(api.fetchNotificationPrefs).mockResolvedValue(prefs({ match_alerts: false }));
+    renderSettings();
+
+    const save = await screen.findByRole('button', { name: 'Save preferences' });
+    await waitFor(() => expect(save).toBeEnabled());
+    fireEvent.click(screen.getByRole('switch', { name: 'Marketing emails' }));
+    fireEvent.click(save);
+
+    await waitFor(() => expect(api.updateNotificationPrefs).toHaveBeenCalled());
+    const sent = vi.mocked(api.updateNotificationPrefs).mock.calls[0]![0];
+    expect(sent).toMatchObject({ marketing_emails: true });
+    expect(sent).not.toHaveProperty('match_alerts');
+  });
+
+  it('shows a free seeker’s alerts off', async () => {
+    vi.mocked(api.fetchNotificationPrefs).mockResolvedValue(prefs({ match_alerts: false }));
+    renderSettings();
+
+    const alerts = await screen.findByRole('switch', { name: 'Instant match alerts' });
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Save preferences' })).toBeEnabled()
+    );
+    expect(alerts).toHaveAttribute('aria-checked', 'false');
+  });
+
+  it('saves a subscriber’s choice to turn alerts off, and keeps it off', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    vi.mocked(api.fetchNotificationPrefs).mockResolvedValue(prefs({ match_alerts: true }));
+    vi.mocked(api.updateNotificationPrefs).mockResolvedValue({
+      ok: true,
+      ...prefs({ match_alerts: false }),
+    });
+    const first = renderSettings(client);
+
+    const alerts = await screen.findByRole('switch', { name: 'Instant match alerts' });
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Save preferences' })).toBeEnabled()
+    );
+    fireEvent.click(alerts);
+    expect(alerts).toHaveAttribute('aria-checked', 'false');
+    fireEvent.click(screen.getByRole('button', { name: 'Save preferences' }));
+    await waitFor(() =>
+      expect(api.updateNotificationPrefs).toHaveBeenCalledWith(
+        expect.objectContaining({ match_alerts: false })
+      )
+    );
+    await waitFor(() =>
+      expect(toast).toHaveBeenCalledWith('Notification preferences saved.', 'success')
+    );
+    first.unmount();
+
+    renderSettings(client);
+    const again = await screen.findByRole('switch', { name: 'Instant match alerts' });
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Save preferences' })).toBeEnabled()
+    );
+    expect(again).toHaveAttribute('aria-checked', 'false');
   });
 });

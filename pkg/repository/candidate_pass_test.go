@@ -286,6 +286,37 @@ func TestSaveOnboarding_MinimumAndOptionalAnswers(t *testing.T) {
 	require.Equal(t, []string{"contact_1"}, []string(got.CVContactIDs))
 }
 
+// The onboarding "job alerts on WhatsApp" opt-in is the seeker's choice to
+// have match alerts on; a resubmit without it leaves the choice alone, and
+// a row without it has made no choice.
+func TestSaveOnboarding_AlertsOptInIsAChoice(t *testing.T) {
+	e := newPassEnv(t)
+	quiet := e.seed("prof_noalerts")
+	c := e.seed("prof_alerts")
+
+	q := e.row(quiet.ID)
+	q.TargetJobTitle = "Cook"
+	require.NoError(t, e.repo.SaveOnboarding(e.ctx, q))
+	require.Nil(t, e.row(quiet.ID).MatchAlertsChosenAt, "no opt-in, no choice")
+
+	first := e.row(c.ID)
+	first.TargetJobTitle = "Cook"
+	first.MatchAlerts = true
+	require.NoError(t, e.repo.SaveOnboarding(e.ctx, first))
+	got := e.row(c.ID)
+	require.True(t, got.MatchAlerts)
+	require.NotNil(t, got.MatchAlertsChosenAt)
+	chosenAt := *got.MatchAlertsChosenAt
+
+	again := e.row(c.ID)
+	again.MatchAlerts = false
+	require.NoError(t, e.repo.SaveOnboarding(e.ctx, again))
+	got = e.row(c.ID)
+	require.True(t, got.MatchAlerts, "a resubmit without the opt-in keeps it")
+	require.True(t, got.MatchAlertsOn())
+	require.WithinDuration(t, chosenAt, *got.MatchAlertsChosenAt, time.Millisecond)
+}
+
 func TestListPaidActiveAfter_PagesEntitledOnly(t *testing.T) {
 	e := newPassEnv(t)
 	e.exec(`INSERT INTO candidate_profiles (id, profile_id, status, subscription) VALUES

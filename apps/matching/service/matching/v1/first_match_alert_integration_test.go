@@ -94,8 +94,8 @@ func newFirstMatchEnv(t *testing.T) *firstMatchEnv {
 			KNN: matching.NewKNN(db), Store: store, EventLog: matching.NewEventLog(db), DB: db, DefaultMinScore: 0.70,
 			Alerts: &alerts.Dispatcher{Notify: cli, FreeTier: gate, Claims: store, DB: func(context.Context, bool) *gorm.DB { return g },
 				WantsAlerts: func(ctx context.Context, cand string) bool {
-					var on bool
-					return db.QueryRowContext(ctx, `SELECT match_alerts FROM candidate_profiles WHERE id = $1`, cand).Scan(&on) == nil && on
+					on, err := candidatestore.WantsMatchAlerts(ctx, db, cand)
+					return err == nil && on
 				},
 				WantsTeaser: func(ctx context.Context, cand string) bool {
 					ok, err := candidatestore.AcceptsEmail(ctx, db, cand)
@@ -111,6 +111,13 @@ func (e *firstMatchEnv) seed(t *testing.T, cand, subscription, digest string, em
 	require.NoError(t, err)
 	require.NoError(t, e.index.Upsert(e.ctx, matching.CandidateIndex{CandidateID: cand, Embedding: emb, MinScore: 0.45,
 		DailyCap: 25, WeeklyCap: 100, Kinds: []string{"job"}, Enabled: true}))
+}
+
+// alertsOff records that the candidate turned match alerts off in Settings.
+func (e *firstMatchEnv) alertsOff(t *testing.T, cand string) {
+	t.Helper()
+	_, err := e.db.ExecContext(e.ctx, `UPDATE candidate_profiles SET match_alerts = false, match_alerts_chosen_at = now() WHERE id = $1`, cand)
+	require.NoError(t, err)
 }
 
 // fanOut publishes one new listing near axis 0 and returns its id.
@@ -194,9 +201,10 @@ func TestFanOut_FirstMatchIsEmailedOnceAndOnlyWhenPromised(t *testing.T) {
 		VALUES ('m-racer', 'racer', 'other', 'new', 0.95)`)
 	require.NoError(t, err)
 	// Existing users at rollout: never saw the empty state (rows default to
-	// not owed), with or without matches, with match_alerts off.
+	// not owed), with or without matches, with match alerts off.
 	e.seed(t, "existing", "free", "weekly", axis(0))
 	e.seed(t, "existingfull", "paid", "weekly", axis(0))
+	e.alertsOff(t, "existingfull")
 	for i := 0; i < 3; i++ {
 		_, err = e.db.ExecContext(e.ctx, `INSERT INTO candidate_matches (match_id, candidate_id, opportunity_id, status, score)
 			VALUES ($1, 'existingfull', 'other', 'new', 0.95) ON CONFLICT DO NOTHING`, fmt.Sprintf("m-full-%d", i))
@@ -218,11 +226,13 @@ func TestFanOut_FirstMatchIsEmailedOnceAndOnlyWhenPromised(t *testing.T) {
 	require.Equal(t, 1, e.outboxCount(t, "existing"), "one teaser per delay window")
 }
 
-// A paid candidate's first-match alert goes out at once; when the send
-// fails the promise is restored, so the next match keeps it.
+// A paid candidate's first-match alert (match alerts turned off) goes out at
+// once; when the send fails the promise is restored, so the next match keeps
+// it.
 func TestFanOut_FirstMatchPaidImmediateAndFailedSendRestoresThePromise(t *testing.T) {
 	e := newFirstMatchEnv(t)
 	e.seed(t, "paid1", "paid", "weekly", axis(0))
+	e.alertsOff(t, "paid1")
 	e.owe(t, "paid1")
 
 	e.notify.fail = true
@@ -245,6 +255,7 @@ func TestFanOut_FirstMatchPaidImmediateAndFailedSendRestoresThePromise(t *testin
 func TestFanOut_ConcurrentFirstMatchesSendOnce(t *testing.T) {
 	e := newFirstMatchEnv(t)
 	e.seed(t, "paid2", "paid", "weekly", axis(0))
+	e.alertsOff(t, "paid2")
 	e.owe(t, "paid2")
 	e.seed(t, "free2", "free", "weekly", axis(0))
 	e.owe(t, "free2")
@@ -290,11 +301,13 @@ func TestFanOut_NotForMeIsCheckedOnlyForAlertsAndBeforeTheFirstMatchClaim(t *tes
 	fb := &countingFeedback{inner: matching.NewFeedbackStore(e.db)}
 	e.consumer.deps.Feedback = fb
 	e.seed(t, "owed", "paid", "weekly", axis(0))
+	e.alertsOff(t, "owed")
 	e.owe(t, "owed")
 	e.seed(t, "alerts", "paid", "weekly", axis(0))
 	_, err := e.db.ExecContext(e.ctx, `UPDATE candidate_profiles SET match_alerts = true WHERE id = 'alerts'`)
 	require.NoError(t, err)
-	e.seed(t, "quiet", "paid", "weekly", axis(0)) // no alerts, nothing owed
+	e.seed(t, "quiet", "paid", "weekly", axis(0)) // alerts off, nothing owed
+	e.alertsOff(t, "quiet")
 
 	id := "nfm1"
 	body := e.publish(t, id)
@@ -323,6 +336,7 @@ func TestFanOut_NotForMeIsCheckedOnlyForAlertsAndBeforeTheFirstMatchClaim(t *tes
 func TestFanOut_PaidFirstMatchIsSentPastRejectedHigherMatches(t *testing.T) {
 	e := newFirstMatchEnv(t)
 	e.seed(t, "paidrej", "paid", "weekly", axis(0))
+	e.alertsOff(t, "paidrej")
 	e.owe(t, "paidrej")
 	visible := max(freetier.Default().VisibleMatches, 1)
 	fs := matching.NewFeedbackStore(e.db)
@@ -342,4 +356,29 @@ func TestFanOut_PaidFirstMatchIsSentPastRejectedHigherMatches(t *testing.T) {
 	e.fanOut(t)
 	require.Len(t, e.notify.got, 1, "the promised first-match email goes out")
 	require.False(t, e.owed(t, "paidrej"))
+}
+
+// Match alerts are on by default for subscribers: a new strong match is sent
+// at once to a subscriber who never chose, never to one who turned alerts
+// off, and a free seeker still gets only the delayed teaser.
+func TestFanOut_MatchAlertsDefaultOnForSubscribers(t *testing.T) {
+	e := newFirstMatchEnv(t)
+	e.seed(t, "subdefault", "paid", "weekly", axis(0))
+	e.seed(t, "suboff", "paid", "weekly", axis(0))
+	e.alertsOff(t, "suboff")
+	e.seed(t, "freedefault", "free", "weekly", axis(0))
+
+	e.fanOut(t)
+
+	e.notify.mu.Lock()
+	got := e.notify.got
+	e.notify.mu.Unlock()
+	require.Len(t, got, 1, "only the subscriber who never chose is alerted now")
+	var to []string
+	for _, n := range got {
+		to = append(to, n.GetPayload().GetFields()["candidate_id"].GetStringValue())
+	}
+	require.Equal(t, []string{"subdefault"}, to)
+	require.Equal(t, map[string]string{"freedefault": "false"}, e.queued(t), "the free seeker gets the delayed teaser, as before")
+	require.Zero(t, e.outboxCount(t, "suboff"))
 }

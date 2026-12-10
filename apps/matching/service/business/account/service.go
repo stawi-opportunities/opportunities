@@ -285,6 +285,9 @@ type OnSiteApplication struct {
 // Profile is the seeker's profile row.
 type Profile struct {
 	*domain.CandidateProfile
+	// MatchAlerts is the setting in effect (domain.MatchAlertsOn), not the
+	// stored choice, so it agrees with Notifications.
+	MatchAlerts bool `json:"match_alerts"`
 	// OnboardingDraft is the unfinished sign-up answers, if any.
 	OnboardingDraft json.RawMessage `json:"onboarding_draft,omitempty"`
 }
@@ -361,9 +364,9 @@ func (s *Service) Export(ctx context.Context, profileID string) (*Bundle, error)
 		}
 	}
 	if live != nil {
-		b.Profile = &Profile{CandidateProfile: live, OnboardingDraft: jsonOrNil(live.OnboardingDraft)}
+		b.Profile = &Profile{CandidateProfile: live, MatchAlerts: live.MatchAlertsOn(), OnboardingDraft: jsonOrNil(live.OnboardingDraft)}
 		b.Notifications = &Notifications{
-			EmailDigest: live.EmailDigest, MatchAlerts: live.MatchAlerts, WeeklySummary: live.WeeklySummary,
+			EmailDigest: live.EmailDigest, MatchAlerts: live.MatchAlertsOn(), WeeklySummary: live.WeeklySummary,
 			MarketingEmails: live.MarketingEmails, Email: live.CommEmail, WhatsApp: live.CommWhatsapp,
 			SMS: live.CommSMS, Telegram: live.CommTelegram,
 		}
