@@ -22,6 +22,8 @@ func TestListingTitle_DropsEmployerMentionAndFiller(t *testing.T) {
 		{"at a place is kept", "Teacher at Home", "Bright Kids", "teacher at home"},
 		{"employer-only title stays", "Victory Farms", "Victory Farms", "victory farms"},
 		{"empty", "", "Acme", ""},
+		{"one-word employer needs a connector", "Customer Care", "Care", "customer care"},
+		{"one-word employer after at", "Cook at Serena", "Serena", "cook"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

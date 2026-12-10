@@ -325,22 +325,19 @@ func MergeDuplicate(tx *gorm.DB, dup, survivor string) error {
 	return nil
 }
 
-// RegisterListingKey records the canonical's listing key, computed from the
-// stored row (the creator's title, the merged employer and country), or
-// drops it when the row no longer qualifies.
-func RegisterListingKey(tx *gorm.DB, canonicalID string) error {
-	var r struct {
-		Kind          string
-		Title         string
-		IssuingEntity *string
-		Country       *string
-		SourceID      *string
-	}
-	if err := tx.Raw(`SELECT kind, title, issuing_entity, country, source_id FROM opportunities WHERE canonical_id = ?`,
-		canonicalID).Scan(&r).Error; err != nil {
-		return fmt.Errorf("read listing key row: %w", err)
-	}
-	return SetListingKey(tx, canonicalID, ListingKeyOf(deref(r.SourceID), r.Kind, r.Title, deref(r.IssuingEntity), deref(r.Country)))
+// storedListing is the stored row's identity after an upsert (RETURNING):
+// the creator's title, the merged employer and country.
+type storedListing struct {
+	Kind          string
+	Title         string
+	IssuingEntity *string
+	Country       *string
+	SourceID      *string
+}
+
+// listingKey is the canonical's listing key, computed from the stored row.
+func (r storedListing) listingKey() string {
+	return ListingKeyOf(deref(r.SourceID), r.Kind, r.Title, deref(r.IssuingEntity), deref(r.Country))
 }
 
 // SetListingKey stores key as the canonical's listing key, or removes it

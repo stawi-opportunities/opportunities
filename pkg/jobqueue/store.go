@@ -614,7 +614,8 @@ func (s *Store) CompleteIngest(ctx context.Context, item Item, c Canonical) (Com
 		if c.PostedAtClamped {
 			postedAtSQL = "LEAST(opportunities.posted_at,EXCLUDED.posted_at)"
 		}
-		if err := tx.Exec(`INSERT INTO opportunities (
+		var stored storedListing
+		if err := tx.Raw(`INSERT INTO opportunities (
 			canonical_id, slug, kind, source_id, title, description, how_to_apply, issuing_entity,
 			country, region, city, remote, apply_url, posted_at, deadline, currency,
 			amount_min, amount_max, employment_type, seniority, geo_scope, status,
@@ -649,12 +650,13 @@ func (s *Store) CompleteIngest(ctx context.Context, item Item, c Canonical) (Com
 				- CASE WHEN `+staleRegionSQL+` THEN 'region' ELSE '' END) || EXCLUDED.attributes,
 			hidden=(opportunities.source_id IS NOT DISTINCT FROM ?) OR `+moderatedSQL("opportunities")+`,
 			hidden_reason=CASE WHEN `+moderatedSQL("opportunities")+` THEN opportunities.hidden_reason ELSE NULL END,
-			updated_at=now()`,
+			updated_at=now()
+		RETURNING kind, title, issuing_entity, country, source_id`,
 			canonicalID, slug, c.Kind, c.SourceID, c.Title, description, c.HowToApply, c.IssuingEntity,
 			c.Country, c.Region, c.City, c.Remote, c.ApplyURL, c.PostedAt, c.Deadline, c.Currency,
 			c.AmountMin, c.AmountMax, c.EmploymentType, c.Seniority, c.GeoScope,
 			c.SeenAt, c.SeenAt, string(rowAttrs), c.SourceID == SmokeTestSourceID || c.HoldReason != "", c.HoldReason,
-			c.SourceID, c.SourceID, c.SourceID, c.SourceID, c.SourceID, SmokeTestSourceID).Error; err != nil {
+			c.SourceID, c.SourceID, c.SourceID, c.SourceID, c.SourceID, SmokeTestSourceID).Scan(&stored).Error; err != nil {
 			return fmt.Errorf("upsert opportunity: %w", err)
 		}
 		if override {
@@ -695,7 +697,7 @@ func (s *Store) CompleteIngest(ctx context.Context, item Item, c Canonical) (Com
 		if err := registerDedupeKey(tx, key, legacyDedupeKey(c, key), canonicalID, c.HardKey); err != nil {
 			return err
 		}
-		return RegisterListingKey(tx, canonicalID)
+		return SetListingKey(tx, canonicalID, stored.listingKey())
 	}
 
 	ackCrawl := func(tx *gorm.DB) error {

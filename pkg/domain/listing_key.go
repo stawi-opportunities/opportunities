@@ -86,12 +86,15 @@ func dropReferences(tokens []string) []string {
 }
 
 // trimEmployer removes the employer's tokens (and any legal-form tokens
-// after them) from the end of the title.
+// after them) from the end of the title. A one-word employer is only taken
+// as named when a connector ("at", "Job") precedes it or a legal form
+// follows it: "Customer Care" at employer "Care" keeps its title.
 func trimEmployer(title, emp []string) ([]string, bool) {
 	end := len(title)
 	for end > 0 && EmployerLegalSuffixes[title[end-1]] {
 		end--
 	}
+	legalForm := end < len(title)
 	if end < len(emp) {
 		return nil, false
 	}
@@ -100,7 +103,11 @@ func trimEmployer(title, emp []string) ([]string, bool) {
 			return nil, false
 		}
 	}
-	return title[:end-len(emp)], true
+	rest := title[:end-len(emp)]
+	if len(emp) == 1 && !legalForm && (len(rest) == 0 || !employerConnector[rest[len(rest)-1]]) {
+		return nil, false
+	}
+	return rest, true
 }
 
 // SameEmployer reports whether two employer names name one employer for the
