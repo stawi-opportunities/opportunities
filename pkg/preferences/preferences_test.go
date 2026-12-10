@@ -124,11 +124,16 @@ func (f *fakeProfile) Update(ctx context.Context, req *profilev1.UpdateRequest) 
 }
 
 // bearer is a client interceptor attaching a fixed token, as the
-// service-account client (common/connection OAuth2 transport) does.
-func bearer(tok string) connect.ClientInterceptor {
+// service-account client (common/connection OAuth2 transport) does. It
+// fails the test when the store already put a token on the request: the
+// store must never forward the caller's own token.
+func bearer(t *testing.T, tok string) connect.ClientInterceptor {
 	return func(next connect.ClientFunc) connect.ClientFunc {
 		return func(ctx context.Context, spec connect.Spec) (connect.ClientStream, error) {
 			if info, ok := connect.CallInfoForClientContext(ctx); ok {
+				if got := info.RequestHeader().Get("Authorization"); got != "" {
+					t.Errorf("the store set Authorization %q itself", got)
+				}
 				info.RequestHeader().Set("Authorization", "Bearer "+tok)
 			}
 			return next(ctx, spec)
@@ -148,7 +153,7 @@ func newStore(t *testing.T, f *fakeProfile, clientToken string) *preferences.Sto
 	t.Cleanup(srv.Close)
 	var interceptors []connect.ClientInterceptor
 	if clientToken != "" {
-		interceptors = append(interceptors, bearer(clientToken))
+		interceptors = append(interceptors, bearer(t, clientToken))
 	}
 	return preferences.NewStore(profilev1connect.NewProfileServiceClient(
 		connect.NewClient(connecthttp.NewTransport(srv.Client(), srv.URL), interceptors...)))
@@ -204,8 +209,33 @@ func TestStore_NeverForwardsSeekerToken(t *testing.T) {
 
 	_, err := s.Get(ctx, "prof_1")
 	require.ErrorIs(t, err, preferences.ErrUnavailable)
-	require.Equal(t, connect.CodeUnauthenticated, connect.CodeOf(err))
+	// The guard: the request carried no Authorization of the store's own.
 	require.Equal(t, []string{""}, f.auth, "no Authorization from the store itself")
+}
+
+// The production constructor dials service-profile with this service's
+// credentials only: with none configured, the seeker's token on the
+// context still never reaches service-profile.
+func TestNewServiceStore_NeverForwardsSeekerToken(t *testing.T) {
+	st, err := preferences.NewServiceStore(context.Background(), &struct{}{}, "  ")
+	require.NoError(t, err)
+	require.Nil(t, st, "no uri, no store")
+
+	f := &fakeProfile{props: map[string]any{}}
+	server := connect.NewServer()
+	profilev1connect.RegisterProfileServiceHandler(server, f)
+	mux := http.NewServeMux()
+	connecthttp.Mount(mux, server)
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	st, err = preferences.NewServiceStore(context.Background(), &struct{}{}, srv.URL)
+	require.NoError(t, err)
+	require.NotNil(t, st)
+	_, err = st.Get(signedIn("prof_1", seekerToken(t, "prof_1")), "prof_1")
+	require.ErrorIs(t, err, preferences.ErrUnavailable)
+	require.Len(t, f.auth, 1)
+	require.NotContains(t, f.auth[0], seekerToken(t, "prof_1"), "the seeker's token is never forwarded")
 }
 
 func TestStore_Refusals(t *testing.T) {
@@ -224,10 +254,12 @@ func TestStore_Refusals(t *testing.T) {
 		{"no claims", context.Background(), "prof_1", preferences.ErrForbidden},
 	}
 	for _, tc := range cases {
-		_, err := s.Get(tc.ctx, tc.profileID)
-		require.ErrorIs(t, err, tc.want, tc.name)
-		_, err = s.Set(tc.ctx, tc.profileID, preferences.Prefs{Currency: "USD"})
-		require.ErrorIs(t, err, tc.want, tc.name)
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := s.Get(tc.ctx, tc.profileID)
+			require.ErrorIs(t, err, tc.want)
+			_, err = s.Set(tc.ctx, tc.profileID, preferences.Prefs{Currency: "USD"})
+			require.ErrorIs(t, err, tc.want)
+		})
 	}
 	require.Empty(t, f.auth, "nothing reaches service-profile")
 

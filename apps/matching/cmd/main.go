@@ -1190,19 +1190,20 @@ func main() {
 	}
 
 	// Payment currency + message language on the caller's own profile,
-	// read and written with matching's service-profile client (its own
-	// service-account credentials; a seeker token lacks the profile
-	// audience). Without PROFILE_SERVICE_URI prices follow the country only
-	// and /me/preferences answers 503.
+	// read and written with matching's own service-account credentials (a
+	// seeker token lacks the profile audience) on a short-timeout client:
+	// the read sits on the checkout path. Without PROFILE_SERVICE_URI prices
+	// follow the country only and /me/preferences answers 503.
 	var prefs httpv1.CurrencyPreference
-	var prefStore *preferences.Store
-	if platClients != nil && platClients.Profile != nil {
-		prefStore = preferences.NewStore(platClients.Profile)
+	prefStore, prefErr := preferences.NewServiceStore(ctx, &cfg, cfg.ProfileServiceURI)
+	switch {
+	case prefErr != nil:
+		log.WithError(prefErr).Warn("preferences: profile client unavailable — prices follow the country only")
+	case prefStore == nil:
+		log.Info("preferences: PROFILE_SERVICE_URI unset — prices follow the country only")
 	}
 	if prefStore != nil {
 		prefs = prefStore
-	} else {
-		log.Info("preferences: PROFILE_SERVICE_URI unset — prices follow the country only")
 	}
 	var prefHandlerStore httpv1.PreferenceStore
 	if prefStore != nil {
