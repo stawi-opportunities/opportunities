@@ -5,14 +5,17 @@
 //
 // Run is a setup-Job step of the matching service, which owns the
 // opportunities table. Each change is a conditional update (the row still
-// holds the value read) and an admin_audit_log row with the before and after
-// values, in one short transaction per batch. A repaired row no longer
-// matches, so a second run changes nothing and audits nothing.
+// holds every value read) and an admin_audit_log row with the before and
+// after values, under a savepoint inside one short transaction per batch. A
+// repaired row no longer matches, so a second run changes nothing and
+// audits nothing. The audit rows live in the product database's
+// admin_audit_log (append-only, like the crawl database's).
 package catalogquality
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -52,12 +55,14 @@ type Backfill struct {
 	Now func() time.Time
 }
 
-// Report counts the rows each repair changed.
+// Report counts the rows each repair changed, and the rows whose write
+// failed (left for the next run).
 type Report struct {
 	PostedAt       int `json:"posted_at"`
 	EmploymentType int `json:"employment_type"`
 	Remote         int `json:"remote"`
 	Country        int `json:"country"`
+	Failed         int `json:"failed"`
 }
 
 // Total is the number of rows changed.
@@ -66,8 +71,9 @@ func (r Report) Total() int { return r.PostedAt + r.EmploymentType + r.Remote + 
 // change is one row's repair: a conditional update and its audit row.
 type change struct {
 	id, action, reason string
-	// set is the "col = ?, ..." list with args; where holds the predicate
-	// (after canonical_id) that the row still has the value read.
+	// set is the "col = ?, ..." list with args (empty when only attributes
+	// change); where holds the predicate (after canonical_id) that the row
+	// still has every value read.
 	set       string
 	setArgs   []any
 	where     string
@@ -78,23 +84,28 @@ type change struct {
 	after     map[string]any
 }
 
-// Run applies every repair.
+// Run applies every repair. The repairs are independent: one that fails
+// does not stop the others, and their errors are joined.
 func (b *Backfill) Run(ctx context.Context) (Report, error) {
 	var rep Report
-	var err error
-	if rep.PostedAt, err = b.fixPostedAt(ctx); err != nil {
-		return rep, fmt.Errorf("catalog quality: posted_at: %w", err)
+	var errs []error
+	for _, r := range []struct {
+		name  string
+		count *int
+		run   func(context.Context, *int) (int, error)
+	}{
+		{"posted_at", &rep.PostedAt, b.fixPostedAt},
+		{"employment_type", &rep.EmploymentType, b.fixEmploymentType},
+		{"remote", &rep.Remote, b.fixRemote},
+		{"country", &rep.Country, b.fixCountry},
+	} {
+		n, err := r.run(ctx, &rep.Failed)
+		*r.count = n
+		if err != nil {
+			errs = append(errs, fmt.Errorf("catalog quality: %s: %w", r.name, err))
+		}
 	}
-	if rep.EmploymentType, err = b.fixEmploymentType(ctx); err != nil {
-		return rep, fmt.Errorf("catalog quality: employment_type: %w", err)
-	}
-	if rep.Remote, err = b.fixRemote(ctx); err != nil {
-		return rep, fmt.Errorf("catalog quality: remote: %w", err)
-	}
-	if rep.Country, err = b.fixCountry(ctx); err != nil {
-		return rep, fmt.Errorf("catalog quality: country: %w", err)
-	}
-	return rep, nil
+	return rep, errors.Join(errs...)
 }
 
 func (b *Backfill) batch() int {
@@ -113,7 +124,9 @@ func (b *Backfill) now() time.Time {
 
 // scan reads the candidates of one repair in keyset batches (canonical_id
 // order) and applies the changes plan returns for each batch.
-func scan[T any](ctx context.Context, b *Backfill, query string, args []any, id func(T) string, plan func(T) *change) (int, error) {
+func scan[T any](ctx context.Context, b *Backfill, failed *int, query string, args []any,
+	id func(T) string, plan func(T) *change,
+) (int, error) {
 	db := b.DB.WithContext(ctx)
 	changed, after := 0, ""
 	for {
@@ -132,52 +145,71 @@ func scan[T any](ctx context.Context, b *Backfill, query string, args []any, id 
 				changes = append(changes, c)
 			}
 		}
-		n, err := apply(ctx, db, changes)
+		n, bad, err := apply(ctx, db, changes)
 		changed += n
+		*failed += bad
 		if err != nil {
 			return changed, err
 		}
 	}
 }
 
-// apply writes one batch of changes, each with its audit row, in one
-// transaction. A row whose value changed since it was read (an ingest
-// meanwhile) is skipped; the next run sees it again.
-func apply(ctx context.Context, db *gorm.DB, changes []*change) (int, error) {
+// apply writes one batch of changes, each with its audit row under its own
+// savepoint, in one transaction. A row whose value changed since it was read
+// (an ingest meanwhile) is skipped; a row whose write fails is rolled back
+// to its savepoint, logged and counted. The next run sees both again.
+func apply(ctx context.Context, db *gorm.DB, changes []*change) (applied, failed int, err error) {
 	if len(changes) == 0 {
-		return 0, nil
+		return 0, 0, nil
 	}
-	applied := 0
-	err := db.Transaction(func(tx *gorm.DB) error {
-		applied = 0
+	err = db.Transaction(func(tx *gorm.DB) error {
+		applied, failed = 0, 0
 		for _, c := range changes {
-			ok, err := update(tx, c)
+			if err := tx.SavePoint("catalog_quality_row").Error; err != nil {
+				return err
+			}
+			ok, err := applyOne(tx, c)
 			if err != nil {
-				return fmt.Errorf("update %s: %w", c.id, err)
+				if rbErr := tx.RollbackTo("catalog_quality_row").Error; rbErr != nil {
+					return errors.Join(err, rbErr)
+				}
+				util.Log(ctx).WithError(err).WithField("canonical_id", c.id).WithField("action", c.action).
+					Warn("catalog quality: row not repaired; left for the next run")
+				failed++
+				continue
 			}
 			if !ok {
 				util.Log(ctx).WithField("canonical_id", c.id).WithField("action", c.action).
 					Debug("catalog quality: row changed since read; left for the next run")
 				continue
 			}
-			entry, err := adminaudit.NewEntry(adminaudit.Change{
-				ActorID: Actor, Action: c.action, ResourceType: "opportunity", ResourceID: c.id,
-				Before: c.before, After: c.after, Reason: c.reason,
-			})
-			if err != nil {
-				return err
-			}
-			if err := adminaudit.RecordTx(tx, entry); err != nil {
-				return err
-			}
 			applied++
 		}
 		return nil
 	})
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
-	return applied, nil
+	return applied, failed, nil
+}
+
+// applyOne writes one change and its audit row.
+func applyOne(tx *gorm.DB, c *change) (bool, error) {
+	ok, err := update(tx, c)
+	if err != nil || !ok {
+		return false, err
+	}
+	entry, err := adminaudit.NewEntry(adminaudit.Change{
+		ActorID: Actor, Action: c.action, ResourceType: "opportunity", ResourceID: c.id,
+		Before: c.before, After: c.after, Reason: c.reason,
+	})
+	if err != nil {
+		return false, err
+	}
+	if err := adminaudit.RecordTx(tx, entry); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // update applies c's column changes and merges its attribute patch (after
@@ -199,9 +231,13 @@ func update(tx *gorm.DB, c *change) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	set := ""
+	if c.set != "" {
+		set = c.set + ", "
+	}
 	args := append(append([]any{}, c.setArgs...), string(rawDrop), string(rawPatch), c.id)
 	args = append(args, c.whereArgs...)
-	res := tx.Exec(`UPDATE opportunities SET `+c.set+`,
+	res := tx.Exec(`UPDATE opportunities SET `+set+`
 		attributes = (COALESCE(attributes, '{}'::jsonb) - ARRAY(SELECT jsonb_array_elements_text(?::jsonb))) || ?::jsonb,
 		updated_at = now()
 		WHERE canonical_id = ? AND `+c.where, args...)
@@ -214,21 +250,23 @@ func update(tx *gorm.DB, c *change) (bool, error) {
 type postedRow struct {
 	CanonicalID string
 	PostedAt    time.Time
-	FirstSeenAt *time.Time
+	FirstSeenAt time.Time
+	AttrPosted  *string
 }
 
 // fixPostedAt replaces a future posting date with the listing's first
-// sighting (no later than now): the date it was first read, the bound the
-// ingest now applies (normalize.ClampPostedAt).
-func (b *Backfill) fixPostedAt(ctx context.Context) (int, error) {
+// sighting (now when that is itself ahead): the date it was first read,
+// the bound the ingest now applies (normalize.ClampPostedAt).
+func (b *Backfill) fixPostedAt(ctx context.Context, failed *int) (int, error) {
 	now := b.now()
-	return scan(ctx, b, `SELECT canonical_id, posted_at, first_seen_at FROM opportunities
+	return scan(ctx, b, failed, `SELECT canonical_id, posted_at, first_seen_at, attributes->>'posted_at' AS attr_posted
+		FROM opportunities
 		WHERE canonical_id > ? AND posted_at > ?
 		ORDER BY canonical_id LIMIT ?`, []any{now},
 		func(r postedRow) string { return r.CanonicalID },
 		func(r postedRow) *change {
 			readAt := now
-			if r.FirstSeenAt != nil && !r.FirstSeenAt.IsZero() && r.FirstSeenAt.Before(now) {
+			if !r.FirstSeenAt.IsZero() && r.FirstSeenAt.Before(now) {
 				readAt = r.FirstSeenAt.UTC()
 			}
 			to, clamped := normalize.ClampPostedAt(&r.PostedAt, readAt)
@@ -240,10 +278,10 @@ func (b *Backfill) fixPostedAt(ctx context.Context) (int, error) {
 				reason: fmt.Sprintf("posted_at %s is in the future; replaced by the first sighting %s",
 					r.PostedAt.UTC().Format(time.RFC3339), to.Format(time.RFC3339)),
 				set: "posted_at = ?", setArgs: []any{*to},
-				where: "posted_at = ?", whereArgs: []any{r.PostedAt},
+				where: "posted_at = ? AND attributes->>'posted_at' IS NOT DISTINCT FROM ?", whereArgs: []any{r.PostedAt, r.AttrPosted},
 				patch:  map[string]any{"posted_at": to.Format(time.RFC3339)},
-				before: map[string]any{"posted_at": r.PostedAt.UTC()},
-				after:  map[string]any{"posted_at": *to},
+				before: map[string]any{"posted_at": r.PostedAt.UTC(), "attributes.posted_at": deref(r.AttrPosted)},
+				after:  map[string]any{"posted_at": *to, "attributes.posted_at": to.Format(time.RFC3339)},
 			}
 		})
 }
@@ -255,26 +293,33 @@ type employmentRow struct {
 }
 
 // fixEmploymentType stores the employment type, column and attribute, as
-// its key (domain.NormalizeEmploymentType), as ingest now does.
-func (b *Backfill) fixEmploymentType(ctx context.Context) (int, error) {
-	return scan(ctx, b, `SELECT canonical_id, employment_type, attributes->>'employment_type' AS attr_employment
+// its key (domain.NormalizeEmploymentType), as ingest now does. Rows
+// already holding a known key are not read.
+func (b *Backfill) fixEmploymentType(ctx context.Context, failed *int) (int, error) {
+	keys := domain.EmploymentTypeKeys()
+	return scan(ctx, b, failed, `SELECT canonical_id, employment_type, attributes->>'employment_type' AS attr_employment
 		FROM opportunities
-		WHERE canonical_id > ? AND (COALESCE(employment_type, '') <> '' OR COALESCE(attributes->>'employment_type', '') <> '')
-		ORDER BY canonical_id LIMIT ?`, nil,
+		WHERE canonical_id > ?
+		  AND ((employment_type <> '' AND employment_type NOT IN ?)
+		    OR (attributes->>'employment_type' <> '' AND attributes->>'employment_type' NOT IN ?))
+		ORDER BY canonical_id LIMIT ?`, []any{keys, keys},
 		func(r employmentRow) string { return r.CanonicalID },
 		func(r employmentRow) *change {
-			col, attr := deref(r.EmploymentType), deref(r.AttrEmployment)
+			col, attr := raw(r.EmploymentType), raw(r.AttrEmployment)
 			newCol, newAttr := domain.NormalizeEmploymentType(col), domain.NormalizeEmploymentType(attr)
 			if newCol == col && newAttr == attr {
 				return nil
 			}
 			c := &change{
 				id: r.CanonicalID, action: ActionEmploymentType,
-				reason: fmt.Sprintf("employment type %q stored as its key %q", firstNonEmpty(col, attr), firstNonEmpty(newCol, newAttr)),
-				set:    "employment_type = NULLIF(?, '')", setArgs: []any{newCol},
-				where: "employment_type IS NOT DISTINCT FROM ?", whereArgs: []any{r.EmploymentType},
-				before: map[string]any{"employment_type": col, "attributes.employment_type": attr},
-				after:  map[string]any{"employment_type": newCol, "attributes.employment_type": newAttr},
+				reason:    fmt.Sprintf("employment type %q stored as its key %q", firstNonEmpty(col, attr), firstNonEmpty(newCol, newAttr)),
+				where:     "employment_type IS NOT DISTINCT FROM ? AND attributes->>'employment_type' IS NOT DISTINCT FROM ?",
+				whereArgs: []any{r.EmploymentType, r.AttrEmployment},
+				before:    map[string]any{"employment_type": col, "attributes.employment_type": attr},
+				after:     map[string]any{"employment_type": newCol, "attributes.employment_type": newAttr},
+			}
+			if newCol != col {
+				c.set, c.setArgs = "employment_type = NULLIF(?, '')", []any{newCol}
 			}
 			if newAttr != attr {
 				c.patch = map[string]any{"employment_type": newAttr}
@@ -284,27 +329,32 @@ func (b *Backfill) fixEmploymentType(ctx context.Context) (int, error) {
 }
 
 type remoteRow struct {
-	CanonicalID string
-	Kind        string
-	Title       string
-	Remote      bool
-	GeoScope    *string
-	RemoteType  *string
-	AttrGeo     *string
-	Occupation  *string
+	CanonicalID  string
+	Kind         string
+	Title        string
+	Remote       bool
+	GeoScope     *string
+	RemoteType   *string
+	AttrGeo      *string
+	Occupation   *string
+	LocationText *string
 }
 
 // fixRemote clears a remote flag on a job in an on-site occupation whose
-// title does not say it is remote (opportunity.RemoteImplausible), as
-// ingest now does: the remote column, a "remote" remote_type and a
-// "remote" geo_scope. Every other remote listing is left alone.
-func (b *Backfill) fixRemote(ctx context.Context) (int, error) {
-	return scan(ctx, b, `SELECT canonical_id, kind, title, remote, geo_scope,
+// title and location text do not say it is remote
+// (opportunity.RemoteImplausible, opportunity.ExplicitRemote), as ingest
+// now does: the remote column, a "remote" remote_type and a "remote"
+// geo_scope (column and attribute). Listings whose title or location text
+// names remote work are not read.
+func (b *Backfill) fixRemote(ctx context.Context, failed *int) (int, error) {
+	return scan(ctx, b, failed, `SELECT canonical_id, kind, title, remote, geo_scope,
 			attributes->>'remote_type' AS remote_type, attributes->>'geo_scope' AS attr_geo,
-			attributes->>'occupation' AS occupation
+			attributes->>'occupation' AS occupation, attributes->>'location_text' AS location_text
 		FROM opportunities
 		WHERE canonical_id > ? AND kind = 'job'
 		  AND (remote OR geo_scope = 'remote' OR attributes->>'remote_type' = 'remote' OR attributes->>'geo_scope' = 'remote')
+		  AND title !~* '(remote|wfh|from[ -]*home|home[ -]*based)'
+		  AND COALESCE(attributes->>'location_text', '') !~* '(remote|wfh|from[ -]*home|home[ -]*based)'
 		ORDER BY canonical_id LIMIT ?`, nil,
 		func(r remoteRow) string { return r.CanonicalID },
 		func(r remoteRow) *change {
@@ -312,30 +362,35 @@ func (b *Backfill) fixRemote(ctx context.Context) (int, error) {
 			if r.Occupation != nil {
 				attrs["occupation"] = *r.Occupation
 			}
-			if !opportunity.RemoteImplausible(r.Kind, r.Title, attrs) {
+			if opportunity.ExplicitRemote(raw(r.LocationText)) || !opportunity.RemoteImplausible(r.Kind, r.Title, attrs) {
 				return nil
 			}
-			geo := deref(r.GeoScope)
-			newGeo := geo
+			geo, rt, attrGeo := raw(r.GeoScope), raw(r.RemoteType), raw(r.AttrGeo)
+			newGeo, newRT, newAttrGeo := geo, rt, attrGeo
 			if strings.EqualFold(geo, "remote") {
 				newGeo = ""
 			}
+			if strings.EqualFold(rt, "remote") {
+				newRT = ""
+			}
 			c := &change{
 				id: r.CanonicalID, action: ActionRemote,
-				reason: fmt.Sprintf("%q is an on-site occupation and its title does not say remote; remote flag cleared", r.Title),
+				reason: fmt.Sprintf("%q is an on-site occupation and neither its title nor its location says remote; remote flag cleared", r.Title),
 				set:    "remote = false, geo_scope = NULLIF(?, '')", setArgs: []any{newGeo},
-				where: "title = ? AND remote = ? AND geo_scope IS NOT DISTINCT FROM ?", whereArgs: []any{r.Title, r.Remote, r.GeoScope},
-				patch:  map[string]any{},
-				before: map[string]any{"remote": r.Remote, "geo_scope": geo, "attributes.remote_type": deref(r.RemoteType)},
-				after:  map[string]any{"remote": false, "geo_scope": newGeo, "attributes.remote_type": deref(r.RemoteType)},
+				where: `title = ? AND remote = ? AND geo_scope IS NOT DISTINCT FROM ?
+					AND attributes->>'remote_type' IS NOT DISTINCT FROM ? AND attributes->>'geo_scope' IS NOT DISTINCT FROM ?`,
+				whereArgs: []any{r.Title, r.Remote, r.GeoScope, r.RemoteType, r.AttrGeo},
+				patch:     map[string]any{},
 			}
-			if strings.EqualFold(deref(r.RemoteType), "remote") {
-				c.patch["remote_type"] = ""
-				c.after["attributes.remote_type"] = ""
+			if newRT != rt {
+				c.patch["remote_type"] = newRT
 			}
-			if strings.EqualFold(deref(r.AttrGeo), "remote") {
+			if strings.EqualFold(attrGeo, "remote") {
+				newAttrGeo = ""
 				c.drop = []string{"geo_scope"}
 			}
+			c.before = map[string]any{"remote": r.Remote, "geo_scope": geo, "attributes.remote_type": rt, "attributes.geo_scope": attrGeo}
+			c.after = map[string]any{"remote": false, "geo_scope": newGeo, "attributes.remote_type": newRT, "attributes.geo_scope": newAttrGeo}
 			return c
 		})
 }
@@ -343,34 +398,40 @@ func (b *Backfill) fixRemote(ctx context.Context) (int, error) {
 type countryRow struct {
 	CanonicalID  string
 	Country      string
+	AttrCountry  *string
 	City         *string
 	Region       *string
 	LocationText *string
 }
 
-// fixCountry replaces a two-letter country that is no country (the
-// exceptionally reserved "AC", an unassigned "XX") with the one the
-// listing's city, region or location text names, else clears it, as ingest
-// now does (locale.CountryCode). Country names and other forms are
+// fixCountry replaces a two-letter country that is not a stored ISO
+// 3166-1 code with the code it stands for ("UK", "uk" → GB), else the one
+// the listing's city, region or location text names, else clears it (the
+// exceptionally reserved "AC", an unassigned "XX"), as ingest now does
+// (normalize.ResolveCountry). Country names and other forms are
 // catalogfix's.
-func (b *Backfill) fixCountry(ctx context.Context) (int, error) {
-	return scan(ctx, b, `SELECT canonical_id, country, city, region, attributes->>'location_text' AS location_text
+func (b *Backfill) fixCountry(ctx context.Context, failed *int) (int, error) {
+	return scan(ctx, b, failed, `SELECT canonical_id, country, attributes->>'country' AS attr_country, city, region,
+			attributes->>'location_text' AS location_text
 		FROM opportunities
-		WHERE canonical_id > ? AND length(btrim(country)) = 2 AND upper(btrim(country)) NOT IN ?
+		WHERE canonical_id > ? AND length(btrim(country)) = 2 AND country NOT IN ?
 		ORDER BY canonical_id LIMIT ?`, []any{locale.ValidCountryCodes()},
 		func(r countryRow) string { return r.CanonicalID },
 		func(r countryRow) *change {
-			anchor := &domain.Location{City: deref(r.City), Region: deref(r.Region)}
+			anchor := &domain.Location{Country: r.Country, City: deref(r.City), Region: deref(r.Region)}
 			code := normalize.ResolveCountry(anchor, deref(r.LocationText), "")
+			if code == r.Country {
+				return nil
+			}
 			c := &change{
 				id: r.CanonicalID, action: ActionCountry,
 				set: "country = NULLIF(?, '')", setArgs: []any{code},
-				where: "country = ?", whereArgs: []any{r.Country},
-				before: map[string]any{"country": r.Country},
-				after:  map[string]any{"country": code},
+				where: "country = ? AND attributes->>'country' IS NOT DISTINCT FROM ?", whereArgs: []any{r.Country, r.AttrCountry},
+				before: map[string]any{"country": r.Country, "attributes.country": raw(r.AttrCountry)},
+				after:  map[string]any{"country": code, "attributes.country": code},
 			}
 			if code != "" {
-				c.reason = fmt.Sprintf("country %q is not an ISO 3166-1 country; %q from the listing's location", r.Country, code)
+				c.reason = fmt.Sprintf("country %q is not a stored ISO 3166-1 code; %q", r.Country, code)
 				c.patch = map[string]any{"country": code}
 			} else {
 				c.reason = fmt.Sprintf("country %q is not an ISO 3166-1 country and the location names none; cleared", r.Country)
@@ -380,11 +441,13 @@ func (b *Backfill) fixCountry(ctx context.Context) (int, error) {
 		})
 }
 
-func deref(s *string) string {
+func deref(s *string) string { return strings.TrimSpace(raw(s)) }
+
+func raw(s *string) string {
 	if s == nil {
 		return ""
 	}
-	return strings.TrimSpace(*s)
+	return *s
 }
 
 func firstNonEmpty(vals ...string) string {

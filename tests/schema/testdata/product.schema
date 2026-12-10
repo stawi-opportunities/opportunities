@@ -536,6 +536,7 @@ con placement_reembed_outbox placement_reembed_outbox_pkey PRIMARY KEY (id)
 con whatsapp_inbound_messages whatsapp_inbound_messages_pkey PRIMARY KEY (message_id)
 con whatsapp_sessions whatsapp_sessions_pkey PRIMARY KEY (contact_id)
 ext vector
+fn admin_audit_log_guard() 32742446218662d4d234ef18666a6c8d
 fn app_tenancy_bound() 4a203355b4daddf1548361875bd633ac
 fn app_tenancy_matches(row_tenant_id text, row_partition_id text) 8c1bb6fe843548547f6c2c428de1a5be
 fn append_only_guard() 7a41ebaef2ce145960e31dc1c4a6a080
@@ -689,6 +690,8 @@ pol candidate_portfolio_items candidate_portfolio_items_read PERMISSIVE SELECT p
 pol candidate_portfolio_items candidate_portfolio_items_update PERMISSIVE UPDATE public USING (((profile_id)::text = ( SELECT NULLIF(current_setting('stawi.portfolio_owner'::text, true), ''::text) AS "nullif")) OR ( SELECT (COALESCE(current_setting('stawi.portfolio_scope'::text, true), ''::text) = 'admin'::text))) CHECK (((profile_id)::text = ( SELECT NULLIF(current_setting('stawi.portfolio_owner'::text, true), ''::text) AS "nullif")) OR ( SELECT (COALESCE(current_setting('stawi.portfolio_scope'::text, true), ''::text) = 'admin'::text)))
 rls candidate_match_feedback force
 rls candidate_portfolio_items force
+trg CREATE TRIGGER admin_audit_log_append_only BEFORE DELETE OR UPDATE ON public.admin_audit_log FOR EACH ROW EXECUTE FUNCTION admin_audit_log_guard()
+trg CREATE TRIGGER admin_audit_log_no_truncate BEFORE TRUNCATE ON public.admin_audit_log FOR EACH STATEMENT EXECUTE FUNCTION admin_audit_log_guard()
 trg CREATE TRIGGER application_events_append_only BEFORE DELETE OR UPDATE ON public.application_events FOR EACH ROW EXECUTE FUNCTION append_only_guard()
 trg CREATE TRIGGER application_events_no_truncate BEFORE TRUNCATE ON public.application_events FOR EACH STATEMENT EXECUTE FUNCTION append_only_guard()
 trg CREATE TRIGGER candidate_match_events_append_only BEFORE DELETE OR UPDATE ON public.candidate_match_events FOR EACH ROW EXECUTE FUNCTION append_only_guard()

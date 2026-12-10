@@ -120,7 +120,7 @@ func runCatalogQualityBackfill(ctx context.Context, cfg *candidatesconfig.Candid
 		return
 	}
 	log.WithField("posted_at", rep.PostedAt).WithField("employment_type", rep.EmploymentType).
-		WithField("remote", rep.Remote).WithField("country", rep.Country).
+		WithField("remote", rep.Remote).WithField("country", rep.Country).WithField("failed", rep.Failed).
 		Info("catalog quality backfill complete")
 }
 

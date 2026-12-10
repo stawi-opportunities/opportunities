@@ -69,3 +69,14 @@ func TestNormalizeEmploymentType_Idempotent(t *testing.T) {
 		require.Equal(t, once, NormalizeEmploymentType(once), in)
 	}
 }
+
+// The stored keys are exactly the values NormalizeEmploymentType returns
+// for the types it knows, so a backfill can skip rows already holding one.
+func TestEmploymentTypeKeys_AreTheirOwnKey(t *testing.T) {
+	keys := EmploymentTypeKeys()
+	require.ElementsMatch(t, []string{"full_time", "part_time", "contract", "temporary", "internship",
+		"volunteer", "freelance", "apprenticeship", "per_diem", "casual", "other"}, keys)
+	for _, k := range keys {
+		require.Equal(t, k, NormalizeEmploymentType(k))
+	}
+}
