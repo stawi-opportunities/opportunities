@@ -54,7 +54,8 @@ func Normalize(in eventsv1.VariantIngestedV1) Normalized {
 	if rt == "" {
 		loc, _ := attrs["location_text"].(string)
 		switch {
-		case strings.Contains(strings.ToLower(loc), "remote"), strings.Contains(strings.ToLower(loc), "anywhere"), strings.Contains(strings.ToLower(loc), "worldwide"):
+		// "Remote" as remote work, not a remote place ("Remote areas, Turkana").
+		case opportunity.ExplicitRemote(loc), strings.Contains(strings.ToLower(loc), "anywhere"), strings.Contains(strings.ToLower(loc), "worldwide"):
 			rt = "remote"
 		case strings.Contains(strings.ToLower(loc), "hybrid"):
 			rt = "hybrid"

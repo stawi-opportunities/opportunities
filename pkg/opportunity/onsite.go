@@ -17,11 +17,17 @@ var onSiteCategories = map[string]bool{
 // that can be remote (telehealth, medical writing).
 var careWork = regexp.MustCompile(`(?i)\b(care ?givers?|care workers?|care assistants?|carers?|home care|elderly care)\b`)
 
+// frenchOnSite is on-site work as francophone boards title it (the job
+// taxonomy is English and Swahili): a guard, a cleaner, a site or kitchen
+// chef.
+var frenchOnSite = regexp.MustCompile(`(?i)\bagents?\s+(de\s+|d['’]\s*)(s[ée]curit[ée]|entretien|nettoyage|gardiennage|surveillance)|\bchef\s+de\s+(cuisine|partie|rang|chantier)\b`)
+
 // remoteCapableRole marks a title in an on-site category whose role can be
-// done remotely: a software or device driver engineer, a travel consultant,
-// an intelligence analyst, a dispatcher, an agronomist, a French "chef de
-// projet".
-var remoteCapableRole = regexp.MustCompile(`(?i)\b(software|developer|engineer|engineering|programmer|firmware|kernel|device|analyst|consultant|agents?|intelligence|dispatchers?|detective|agronomist|extension officer|agricultural officer|cctv|chef de)\b`)
+// done remotely: a software or device driver engineer, a travel consultant
+// or reservations agent, an intelligence analyst, a dispatcher, an agronomist, a French
+// "chef de projet". A security agent, a CCTV operator or a "chef de
+// cuisine" is on-site work and is not listed.
+var remoteCapableRole = regexp.MustCompile(`(?i)\b(software|developer|engineer|engineering|programmer|firmware|kernel|device|analyst|consultant|(travel|reservations?|booking|ticketing|special) agents?|intelligence|dispatchers?|detective|agronomist|extension officer|agricultural officer|chef de projets?)\b`)
 
 // remotePlace is a remote place, not remote work ("Driver - Remote Areas").
 var remotePlace = regexp.MustCompile(`(?i)\bremote\s+(areas?|locations?|sites?|camps?|regions?|villages?|places?|parts?|counties|county|districts?)\b`)
@@ -49,7 +55,7 @@ func OnSiteOccupation(title string, attrs map[string]any) bool {
 		if strings.TrimSpace(text) == "" || remoteCapableRole.MatchString(text) {
 			continue
 		}
-		if careWork.MatchString(text) || onSiteCategories[ClassifyCategory("job", text)] {
+		if careWork.MatchString(text) || frenchOnSite.MatchString(text) || onSiteCategories[ClassifyCategory("job", text)] {
 			return true
 		}
 	}
