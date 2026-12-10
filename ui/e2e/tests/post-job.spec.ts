@@ -139,7 +139,9 @@ test.describe('posting a job', () => {
 
     const done = page.getByTestId('post-done');
     await expect(done.getByRole('heading')).toHaveText('Your job is in review');
-    await expect(done).toContainText('Applicants will appear in Stawi CV Hire');
+    // The review promises a message, not a speed.
+    await expect(done).toContainText('We will message you when it is live');
+    await expect(done).toContainText('applicants will appear in Stawi CV Hire');
     const create = backend.calls.find((c) => c.method === 'CreatePost')!;
     expect(create.headers['idempotency-key']).toMatch(/^post_/);
     expect(create.headers['connect-protocol-version']).toBe('1');
