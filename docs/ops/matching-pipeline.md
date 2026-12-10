@@ -6,7 +6,7 @@
 
 | Path | Trigger | Action | User notification |
 |------|---------|--------|-------------------|
-| **A FanOut** | Opportunity embed succeeds | Reverse-KNN → score → `candidate_matches` | Optional `Send` when `match_alerts=true` |
+| **A FanOut** | Opportunity embed succeeds | Reverse-KNN → score → `candidate_matches` | `Send` when match alerts are on (`domain.MatchAlertsOn`) |
 | **C Index-only** | Persona/CV embedding event | Upsert `candidate_match_indexes` only — **no auto gap-fill** | None |
 | **MatchInvoke** (`user_refresh`) | `POST /me/matches/refresh` (“Find matches”) | Shared `MatchInvoke` KNN + score ≥ floor → upsert | In-app only (no every-match email) |
 | **MatchInvoke** (`digest`) | Trustage paid match-digest cron | `MatchInvoke` then top-**3 unseen** with receipts | Always `Send` (`matches.digest`) when ≥1 eligible |
@@ -47,8 +47,10 @@ constructs as **service-profile**:
 Domain events on the matching bus remain for analytics/bridges only.
 
 Default UX: **invoke on demand; digest on schedule**. Real-time every-match
-send remains opt-in via Settings → “Notify on every match” (`match_alerts`)
-and only applies if Path A (or another live generator) is enabled.
+send is on for subscribers until they turn it off in Settings → “Instant
+match alerts” (`domain.MatchAlertsOn`: `match_alerts` and
+`match_alerts_chosen_at`), and only applies if Path A (or another live
+generator) is enabled.
 
 ## Scoring
 

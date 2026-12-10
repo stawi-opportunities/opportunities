@@ -197,6 +197,12 @@ export interface PostingConfig {
   currency: string;
   /** The caller may pay by card in USD (usdCents) instead: send currency "USD". */
   usdCard: boolean;
+  /**
+   * Paid posting (longer lengths, packs, renewals) can be bought. False
+   * (also when an older backend omits it): only the free post and the
+   * caller's unused paid posts are offered, and prices is empty.
+   */
+  paidAvailable: boolean;
 }
 
 /** One posting product: `posts` posts of `days` days each. */
@@ -319,6 +325,7 @@ const PAYMENT_STATUSES: PaymentStatus[] = ['pending', 'paid', 'failed', 'refunde
 
 export function toConfig(w: Wire<PostingConfig> | undefined): PostingConfig {
   const c = w ?? {};
+  const paidAvailable = c.paidAvailable === true;
   const durations = (Array.isArray(c.durationDays) ? c.durationDays : [])
     .map(num)
     .filter((d) => d > 0);
@@ -334,7 +341,8 @@ export function toConfig(w: Wire<PostingConfig> | undefined): PostingConfig {
     descriptionMax: num(c.descriptionMax) || CONFIG_DEFAULTS.descriptionMax,
     freePostAvailable: c.freePostAvailable === true,
     freePostDays: num(c.freePostDays) || CONFIG_DEFAULTS.freePostDays,
-    prices: list(c.prices)
+    // Nothing is for sale while paid posting is off.
+    prices: (paidAvailable ? list(c.prices) : [])
       .map((p) => ({
         productId: str(p.productId),
         days: num(p.days),
@@ -351,6 +359,7 @@ export function toConfig(w: Wire<PostingConfig> | undefined): PostingConfig {
       .filter((p) => p.days > 0 && p.count > 0),
     currency: str(c.currency) || 'USD',
     usdCard: c.usdCard === true,
+    paidAvailable,
   };
 }
 

@@ -749,12 +749,25 @@ pages:
 	// An unreadable opt-out list (nothing fetched) backs off the same way.
 	rateLimited := waitCode == "" && (errors.Is(iterErr, crawlpolicy.ErrRateLimited) ||
 		errors.Is(iterErr, crawlpolicy.ErrOptOutUnavailable))
+	// A failure of the crawler's own network (the cluster resolver answering
+	// SERVFAIL while the node's uplink is down) is not the source's: the run
+	// backs off and resumes like a rate-limited one. A run that has seen
+	// nothing else for longer than rateLimitMaxRunAge fails as an ordinary
+	// failure (infraExpired), so a site whose DNS is broken for good is still
+	// counted, once per run.
+	infra := waitCode == "" && !rateLimited && isInfraFailure(iterErr)
+	infraExpired := infra && run != nil && !progressed && time.Since(run.LastProgressAt) > rateLimitMaxRunAge
+	if infraExpired {
+		infra = false
+	}
 	switch {
 	case waitCode != "":
 		log.WithField("state", waitCode).WithField("recheck_after", SourceWaitRecheck.String()).
 			Info("crawl.request: source waiting; rechecking later")
 	case rateLimited:
 		log.WithError(iterErr).Info("crawl.request: host rate-limited the crawler; backing off")
+	case infra:
+		log.WithError(iterErr).Warn("crawl.request: crawler network unavailable; backing off without blaming the source")
 	case iterErr != nil:
 		log.WithError(iterErr).Warn("crawl.request: iterator failed")
 	}
@@ -790,7 +803,11 @@ pages:
 			if e := h.deps.RunRepo.Fail(ctx, run.ID, owner, CodeRateLimited, iterErr.Error(), jobsFound, jobsEmitted, jobsRejected); e != nil {
 				log.WithError(e).Warn("crawl.request: run Fail (rate-limited too long) failed")
 			}
-		case rateLimited:
+		case infraExpired:
+			if e := h.deps.RunRepo.Fail(ctx, run.ID, owner, CodeIteratorFailed, iterErr.Error(), jobsFound, jobsEmitted, jobsRejected); e != nil {
+				log.WithError(e).Warn("crawl.request: run Fail (crawler network unavailable too long) failed")
+			}
+		case rateLimited || infra:
 			// Release the run with a jittered back-off as its lease: the
 			// watchdog re-drives it from its cursor once that lapses. Not a
 			// failed attempt, and not progress either (attempt and
@@ -857,6 +874,7 @@ pages:
 	completed := eventsv1.CrawlPageCompletedV1{
 		RequestID:    req.RequestID,
 		SourceID:     src.ID,
+		RunID:        runID(run),
 		URL:          src.BaseURL,
 		HTTPStatus:   status,
 		JobsFound:    jobsFound,
@@ -872,6 +890,9 @@ pages:
 	case rateLimited:
 		completed.ErrorCode = CodeRateLimited
 		completed.ErrorMessage = iterErr.Error()
+	case infra:
+		completed.ErrorCode = CodeInfraUnavailable
+		completed.ErrorMessage = iterErr.Error()
 	case iterErr != nil:
 		completed.ErrorCode = CodeIteratorFailed
 		completed.ErrorMessage = iterErr.Error()
@@ -883,6 +904,8 @@ pages:
 		telemetry.RecordCrawlCompletion(waitCode)
 	case rateLimited:
 		telemetry.RecordCrawlCompletion(CodeRateLimited)
+	case infra:
+		telemetry.RecordCrawlCompletion(CodeInfraUnavailable)
 	case iterErr != nil:
 		telemetry.RecordCrawlCompletion("failure")
 	default:
@@ -901,6 +924,8 @@ pages:
 				errorCode = waitCode
 			case rateLimited:
 				errorCode = CodeRateLimited
+			case infra:
+				errorCode = CodeInfraUnavailable
 			}
 			errorMessage = iterErr.Error()
 		}

@@ -28,6 +28,7 @@ var selfService = map[string]struct{}{
 	atsv1connect.AtsServiceAcceptInviteProcedure:         {},
 	atsv1connect.AtsServiceApplyToJobProcedure:           {},
 	atsv1connect.AtsServiceListMyApplicationsProcedure:   {},
+	atsv1connect.AtsServiceDeleteMyApplicationsProcedure: {},
 	atsv1connect.AtsServiceListMyInterviewsProcedure:     {},
 	atsv1connect.AtsServiceListMyInterviewSlotsProcedure: {},
 	atsv1connect.AtsServiceBookMyInterviewProcedure:      {},

@@ -26,6 +26,10 @@ type CandidatesConfig struct {
 	R2SecretAccessKey string `env:"R2_SECRET_ACCESS_KEY" envDefault:""`
 	R2Endpoint        string `env:"R2_ENDPOINT"          envDefault:""`
 	R2ArchiveBucket   string `env:"R2_ARCHIVE_BUCKET"    envDefault:"product-opportunities-archive"`
+	// R2AttachmentsBucket is the applications app's attachments bucket: the
+	// account delete removes a seeker's attachment files from it. Unset: a
+	// delete is refused while the seeker has attachment files.
+	R2AttachmentsBucket string `env:"R2_ATTACHMENTS_BUCKET" envDefault:""`
 
 	// AI inference back-end (OpenAI-compatible).
 	// InferenceProvider: nvidia | google | custom (see pkg/extraction).
@@ -287,6 +291,11 @@ type CandidatesConfig struct {
 	// When set, CV-discovered emails/phones are Ensure'd onto the profile
 	// (canonical contact store for checkout, notify, login). Empty skips sync.
 	ProfileServiceURI string `env:"PROFILE_SERVICE_URI" envDefault:""`
+	// ATSServiceURI is the Stawi CV Hire ATS (opportunities-ats). The account
+	// delete withdraws and anonymises the seeker's applications to employers
+	// there, and the export lists them, with the seeker's own token (no
+	// service credentials). Unset: account delete is refused.
+	ATSServiceURI string `env:"ATS_SERVICE_URI" envDefault:""`
 	// NotificationServiceURI is service-notification. Candidate-facing
 	// messages use NotificationService.Send (same client setup as profile).
 	NotificationServiceURI string `env:"NOTIFICATION_SERVICE_URI" envDefault:""`
@@ -309,7 +318,14 @@ type CandidatesConfig struct {
 	// as on WhatsApp. Leave it empty until Meta approves stawi_free_match
 	// (docs/ops/whatsapp-owner-checklist.md 8.5): empty keeps the approved
 	// stawi_job_matches.
-	WhatsAppTemplateFreeTeaser      string `env:"WHATSAPP_TEMPLATE_FREE_TEASER" envDefault:""`
+	WhatsAppTemplateFreeTeaser string `env:"WHATSAPP_TEMPLATE_FREE_TEASER" envDefault:""`
+	// NotifyWhatsAppLive / NotifySMSLive say whether service-notification can
+	// deliver on WhatsApp (a live tx route) and SMS (a provider). A channel
+	// that is not live is never chosen: alerts go to the seeker's email, and
+	// Settings shows the toggle as coming soon. Set NOTIFY_WHATSAPP_LIVE from
+	// the same switch that turns the WhatsApp routes on.
+	NotifyWhatsAppLive              bool   `env:"NOTIFY_WHATSAPP_LIVE" envDefault:"false"`
+	NotifySMSLive                   bool   `env:"NOTIFY_SMS_LIVE" envDefault:"false"`
 	MessageTemplateWeeklyJobsDigest string `env:"MESSAGE_TEMPLATE_WEEKLY_JOBS_DIGEST" envDefault:"template.opportunities.weekly_jobs.digest"`
 	MessageTemplateCVStaleNudge     string `env:"MESSAGE_TEMPLATE_CV_STALE_NUDGE" envDefault:"template.opportunities.cv.stale_nudge"`
 	// MessageTemplateATSReport is the paid $2 CV ATS report email (HTML attachment).

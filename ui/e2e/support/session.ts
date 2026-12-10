@@ -110,6 +110,8 @@ export interface CandidateState {
   deleteError?: { status: number; body: Record<string, unknown> };
   /** Set once DELETE /me succeeded. */
   deleted?: boolean;
+  /** Token roles (e.g. ['admin']); a seeker has none. */
+  roles?: string[];
 }
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -180,10 +182,10 @@ function jwt(claims: Record<string, unknown>): string {
   return `${b64({ alg: 'none', typ: 'JWT' })}.${b64(claims)}.`;
 }
 
-function tokens() {
+function tokens(roles: string[] = []) {
   const exp = Math.floor(NOW / 1000) + 3600 * 24 * 365 * 5;
   return {
-    access_token: jwt({ sub: 'cand-1', exp }),
+    access_token: jwt({ sub: 'cand-1', exp, ...(roles.length ? { roles } : {}) }),
     refresh_token: 'refresh-fixture',
     id_token: jwt({ iss: ISSUER, sub: 'cand-1', email: 'amina@example.test', name: 'Amina W', exp }),
     token_type: 'Bearer',
@@ -531,7 +533,7 @@ export async function routeSession(page: Page, state: CandidateState) {
         return route.fulfill({ status: 302, headers: { location: back } });
       }
       if (url.pathname === '/oauth2/token') {
-        return route.fulfill({ status: 200, headers: cors(), json: tokens() });
+        return route.fulfill({ status: 200, headers: cors(), json: tokens(state.roles) });
       }
       return route.fulfill({ status: 200, headers: cors(), json: {} });
     }

@@ -110,7 +110,7 @@ func whatsAppTemplateLanguages() map[string]any {
 // matchesWhatsAppBody is the "whatsapp" body of the match alert templates: the
 // text of MetaTemplateMatches, which is what a WhatsApp recipient reads. It is
 // also their "sms" body, for a seeker who chose SMS over WhatsApp.
-const matchesWhatsAppBody = "Hi! You have {{printf \"%.0f\" .count}} new job matches on " + brand.Name + ". See them: {{.dashboard_url}}"
+const matchesWhatsAppBody = "Hi! You have {{with index . \"count\"}}{{printf \"%.0f\" .}} {{end}}new job matches on " + brand.Name + ". See them: {{.dashboard_url}}"
 
 // freeTeaserWhatsAppBody is the "whatsapp" body of the free teaser, read by a
 // recipient inside the 24-hour window; outside it the Meta template is sent.
@@ -130,12 +130,12 @@ func catalog(cfg Templates) []Definition {
 			Description:  "Paid every-match alert: at most 2 matches at or above MATCHING_ALERT_MIN_SCORE, best first, never one already alerted (variables count, several, matches[title, company, fit_pct, apply_url, job_url], dashboard_url).",
 			Extra:        matchesWhatsApp(),
 			Data: map[string]string{
-				"subject": "{{if .several}}Your 2 best new matches{{else}}A strong new match{{end}}: {{(index .matches 0).title}}",
+				"subject": "{{if index . \"several\"}}Your 2 best new matches{{else}}A strong new match{{end}}{{with index . \"matches\"}}: {{(index . 0).title}}{{end}}",
 				"html": `<!DOCTYPE html>
 <html><body style="font-family:system-ui,sans-serif;line-height:1.5;color:#0f172a">
-  <p>{{if .several}}Your best 2 new matches, the moment they appeared:{{else}}A strong new match, the moment it appeared:{{end}}</p>
+  <p>{{if index . "several"}}Your best 2 new matches, the moment they appeared:{{else}}A strong new match, the moment it appeared:{{end}}</p>
   <ul style="padding-left:18px">
-  {{range .matches}}
+  {{range index . "matches"}}
     <li style="margin-bottom:12px">
       <strong>{{.title}}</strong>{{if .company}} at {{.company}}{{end}} <span style="color:#219c3f">{{printf "%.0f" .fit_pct}}% fit</span><br/>
       {{if .apply_url}}<a href="{{.apply_url}}">Apply</a> · {{end}}<a href="{{.job_url}}">See the job</a>
@@ -145,7 +145,7 @@ func catalog(cfg Templates) []Definition {
   <p><a href="{{.dashboard_url}}" style="display:inline-block;padding:10px 16px;background:#219c3f;color:#fff;text-decoration:none;border-radius:8px">All your matches</a></p>
   <p style="font-size:12px;color:#94a3b8">` + brand.Name + ` · We only alert you to matches we think are a very strong fit.</p>
 </body></html>`,
-				"text":     "{{if .several}}Your best 2 new matches:{{else}}A strong new match:{{end}}\n{{range .matches}}- {{.title}}{{if .company}} at {{.company}}{{end}} ({{printf \"%.0f\" .fit_pct}}% fit)\n  {{if .apply_url}}Apply: {{.apply_url}}{{else}}See the job: {{.job_url}}{{end}}\n{{end}}All your matches: {{.dashboard_url}}\n",
+				"text":     "{{if index . \"several\"}}Your best 2 new matches:{{else}}A strong new match:{{end}}\n{{range index . \"matches\"}}- {{.title}}{{if .company}} at {{.company}}{{end}} ({{printf \"%.0f\" .fit_pct}}% fit)\n  {{if .apply_url}}Apply: {{.apply_url}}{{else}}See the job: {{.job_url}}{{end}}\n{{end}}All your matches: {{.dashboard_url}}\n",
 				"whatsapp": matchesWhatsAppBody,
 				"sms":      matchesWhatsAppBody,
 			},
@@ -179,12 +179,12 @@ func catalog(cfg Templates) []Definition {
 			Description:  "Paid match digest: at most 2 unalerted matches at or above MATCHING_ALERT_MIN_SCORE; not sent when none qualify.",
 			Extra:        matchesWhatsApp(),
 			Data: map[string]string{
-				"subject": "{{if .several}}Your 2 best new matches{{else}}A strong new match for you{{end}}",
+				"subject": "{{if index . \"several\"}}Your 2 best new matches{{else}}A strong new match for you{{end}}",
 				"html": `<!DOCTYPE html>
 <html><body style="font-family:system-ui,sans-serif;line-height:1.5;color:#0f172a">
-  <p>{{if .several}}Your best 2 new matches:{{else}}Your best new match:{{end}}</p>
+  <p>{{if index . "several"}}Your best 2 new matches:{{else}}Your best new match:{{end}}</p>
   <ul style="padding-left:18px">
-  {{range .matches}}
+  {{range index . "matches"}}
     <li style="margin-bottom:12px">
       <strong>{{.title}}</strong>{{if .company}} at {{.company}}{{end}} <span style="color:#219c3f">{{printf "%.0f" .fit_pct}}% fit</span><br/>
       {{if .apply_url}}<a href="{{.apply_url}}">Apply</a> · {{end}}<a href="{{.job_url}}">See the job</a>
@@ -194,7 +194,7 @@ func catalog(cfg Templates) []Definition {
   <p><a href="{{.dashboard_url}}" style="display:inline-block;padding:10px 16px;background:#219c3f;color:#fff;text-decoration:none;border-radius:8px">All your matches</a></p>
   <p style="font-size:12px;color:#94a3b8">` + brand.Name + ` · You can change digest frequency in Settings</p>
 </body></html>`,
-				"text":     "{{if .several}}Your best 2 new matches:{{else}}Your best new match:{{end}}\n{{range .matches}}- {{.title}}{{if .company}} at {{.company}}{{end}} ({{printf \"%.0f\" .fit_pct}}% fit)\n  {{if .apply_url}}Apply: {{.apply_url}}{{else}}See the job: {{.job_url}}{{end}}\n{{end}}All your matches: {{.dashboard_url}}\n",
+				"text":     "{{if index . \"several\"}}Your best 2 new matches:{{else}}Your best new match:{{end}}\n{{range index . \"matches\"}}- {{.title}}{{if .company}} at {{.company}}{{end}} ({{printf \"%.0f\" .fit_pct}}% fit)\n  {{if .apply_url}}Apply: {{.apply_url}}{{else}}See the job: {{.job_url}}{{end}}\n{{end}}All your matches: {{.dashboard_url}}\n",
 				"whatsapp": matchesWhatsAppBody,
 				"sms":      matchesWhatsAppBody,
 			},

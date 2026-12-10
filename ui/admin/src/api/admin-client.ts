@@ -1,5 +1,6 @@
 import { createAuthRuntime, type AuthRuntime } from "@stawi/auth-runtime";
 import { adminAPIBase, getConfig } from "@/utils/config";
+import { guardAdminRuntime } from "@/api/access-denied";
 
 // Module-level singleton — same pattern as ui/app/src/auth/runtime.ts.
 // One auth runtime across the SPA so React components and any
@@ -15,7 +16,7 @@ export const opportunitiesAdminAuthScopes = [
 export function authRuntime(): AuthRuntime {
   if (instance) return instance;
   const cfg = getConfig();
-  instance = createAuthRuntime({
+  const rt = createAuthRuntime({
     clientId: cfg.oidcClientID,
     installationId: cfg.oidcInstallationID,
     idpBaseUrl: cfg.oidcIssuer,
@@ -29,6 +30,8 @@ export function authRuntime(): AuthRuntime {
     scopes: [...opportunitiesAdminAuthScopes],
     skipFedCM: true,
   });
+  // A 403 from any admin call switches the console to the no-access page.
+  instance = guardAdminRuntime(rt);
   return instance;
 }
 

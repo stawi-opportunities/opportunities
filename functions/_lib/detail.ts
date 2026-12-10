@@ -136,7 +136,7 @@ async function handle(ctx: Ctx, pageKind: ListingKind): Promise<Response> {
       expired || route.kind !== 'job'
         ? null
         : buildJobPosting(snap, { url: canonical, descriptionHtml: description, now, siteUrl: site });
-    const crumbs = buildBreadcrumbs(site, cleanTitle(snap), canonical, route.kind);
+    const crumbs = buildBreadcrumbs(site, cleanTitle(snap), canonical, route.kind, snap);
     // The client renders the sanitised description too.
     const embedded = { ...snap, description, description_html: undefined };
     article = renderArticle(snap, description, now);

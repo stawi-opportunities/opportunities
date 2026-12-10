@@ -59,6 +59,10 @@ type ApplicationRepository interface {
 	// hire is set, records the hire outcome. ErrConflict when a changed
 	// since it was read (a concurrent advance), so no update is lost.
 	Transition(ctx context.Context, a *models.Application, fields []string, ev *models.StageEvent, hire *models.HireOutcome) error
+	// EraseCandidate withdraws and anonymises every application of
+	// profileID in every partition, in one transaction: see
+	// business.Service.DeleteMyApplications.
+	EraseCandidate(ctx context.Context, profileID string, now time.Time) (CandidateErasure, error)
 	// RecordCandidateApply stores the candidate's consent, note and source
 	// on an application already in the pipeline (in the job's partition).
 	RecordCandidateApply(ctx context.Context, a *models.Application) error
