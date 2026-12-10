@@ -1,11 +1,12 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { authRuntime, getRoles } from "@/api/admin-client";
+import { onAccessDenied } from "@/api/access-denied";
 import { Button, LoadingSkeleton } from "@/components/ui";
 import { BRAND } from "@design/brand";
 
 export function AppGate({ children }: { children: ReactNode }) {
   const [state, setState] = useState<
-    "checking" | "ok" | "denied" | "signed-out" | "error"
+    "checking" | "ok" | "denied" | "refused" | "signed-out" | "error"
   >("checking");
   const [attempt, setAttempt] = useState(0);
   const [signInError, setSignInError] = useState("");
@@ -29,6 +30,11 @@ export function AppGate({ children }: { children: ReactNode }) {
       cancelled = true;
     };
   }, [attempt]);
+
+  // The role check passes for any owner or admin, but the api also needs the
+  // Stawi CV operator tenancy and the crawl-operator permission. Its 403 is
+  // final for this page load: show the no-access page, not broken panels.
+  useEffect(() => onAccessDenied(() => setState("refused")), []);
 
   if (state === "checking")
     return (
@@ -81,10 +87,26 @@ export function AppGate({ children }: { children: ReactNode }) {
             )}
           </>
         )}
-        {state === "denied" && (
+        {(state === "denied" || state === "refused") && (
           <>
-            <h1 className="mt-4 text-2xl">This account is not an admin</h1>
-            <p className="mt-2 text-secondary">Ask an owner of the Stawi CV partition to give you the admin role.</p>
+            <h1 className="mt-4 text-2xl">You don&apos;t have access to this admin area</h1>
+            <p className="mt-2 text-secondary">
+              {state === "denied"
+                ? "This account is not an admin of the Stawi CV partition."
+                : "This account is signed in, but it is not an operator of the Stawi CV admin."}{" "}
+              Ask an owner of the Stawi CV partition to give you access.
+            </p>
+            <Button
+              variant="outline"
+              className="mt-6"
+              onClick={() => {
+                void authRuntime()
+                  .logout({ redirectToIdP: true })
+                  .catch(() => undefined);
+              }}
+            >
+              Sign out
+            </Button>
           </>
         )}
         <p className="mt-6 text-sm">
