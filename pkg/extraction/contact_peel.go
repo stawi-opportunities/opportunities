@@ -206,7 +206,7 @@ func PublicSnippetText(description string, maxRunes int) string {
 		// Cut at a line, tag or sentence end; with none, read it all.
 		head := src[:snippetSourceBytes]
 		if i := max(strings.LastIndexAny(head, "\n>"), strings.LastIndex(head, ". ")); i > 0 {
-			src = head[:i+1]
+			src = redact.TrimTrailingNumber(head[:i+1])
 		}
 	}
 	public, _ := DeterministicPeel(src)

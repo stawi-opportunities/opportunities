@@ -59,6 +59,10 @@ func TestContacts_RemovesContactDetails(t *testing.T) {
 		{name: "markup inside a number", in: "Call <b>0722</b> 123<br>456 now", gone: []string{"0722", "123"}, kept: []string{"now"}},
 		{name: "markdown escaped email", in: `Email john\_doe@acme.com`, gone: []string{"john", "acme.com"}},
 		{name: "kenya cc dashed with keyword", in: "call 254-722-123-456", gone: []string{"254-722"}},
+		{name: "kenya cc spaced", in: "254 722 123 456", gone: []string{"722 123 456"}},
+		{name: "kenya cc dashed", in: "254-722-123-456", gone: []string{"722-123"}},
+		{name: "nigeria cc spaced", in: "234 803 123 4567", gone: []string{"803 123"}},
+		{name: "long styled tag inside a number", in: `Call 0722 <span style="font-weight:bold;color:#123456;font-size:14px">123</span> 456`, gone: []string{"0722"}},
 		{name: "telegram link", in: "Message t.me/acmejobs", gone: []string{"t.me/acmejobs"}},
 	}
 	for _, tc := range cases {
@@ -100,6 +104,9 @@ func TestContacts_KeepsNonContactNumbers(t *testing.T) {
 		{name: "six digit salary range compact", in: "Pay 250000-300000 per month"},
 		{name: "six digit salary range", in: "TZS 200000-260000"},
 		{name: "year triple", in: "Seasons 2019-2021-2022"},
+		{name: "number in a url path", in: `<a href="https://acme.com/jobs/0123456789">Job</a>`},
+		{name: "number in an image name", in: `<img src="/uploads/0123456789.png">`},
+		{name: "reference id", in: "Ref REF0012345678 applies"},
 		{name: "keyword inside a word", in: "Engineering 2018 2019 2020"},
 		{name: "offering years", in: "offering 2018 2019 2020 bonuses"},
 		{name: "plain text", in: "House help needed in Kilimani, must cook and clean."},
@@ -137,4 +144,19 @@ func FuzzContacts(f *testing.F) {
 			t.Fatalf("Contacts(%q) = %q still holds a contact", s, got)
 		}
 	})
+}
+
+func TestTrimTrailingNumber(t *testing.T) {
+	cases := map[string]string{
+		"Call 0722 123<br>":     "Call",
+		"Call 0722 123":         "Call",
+		"Salary 25,000. Cook":   "Salary 25,000. Cook",
+		"Ends with a year 2024": "Ends with a year 2024",
+		"":                      "",
+	}
+	for in, want := range cases {
+		if got := TrimTrailingNumber(in); got != want {
+			t.Errorf("TrimTrailingNumber(%q) = %q, want %q", in, got, want)
+		}
+	}
 }

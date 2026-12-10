@@ -32,7 +32,7 @@ var (
 	// with spaces (also no-break, thin and narrow spaces, &nbsp;), dots,
 	// hyphens and dashes, parentheses and inline tags (<b>0722</b> 123),
 	// optionally led by "+" or "(". validPhone decides.
-	phoneCandidateRe = regexp.MustCompile(`\(?\+?\(?\d(?:[\s\x{a0}\x{2007}\x{2009}\x{2010}-\x{2015}\x{202f}().\-]|&nbsp;|&#0*160;|<[^<>]{0,40}>|\d){5,}\d`)
+	phoneCandidateRe = regexp.MustCompile(`\(?\+?\(?\d(?:[\s\x{a0}\x{2007}\x{2009}\x{2010}-\x{2015}\x{202f}().\-]|&nbsp;|&#0*160;|<[^<>]{0,120}>|\d){5,}\d`)
 	// runTagRe: an inline tag inside a candidate run.
 	runTagRe = regexp.MustCompile(`<[^<>]*>`)
 	// dashRe: a hyphen or dash inside a run, which joins ranges (salary
@@ -109,12 +109,38 @@ func contactSpans(s string) [][2]int {
 		return spans
 	}
 	for _, m := range phoneCandidateRe.FindAllStringIndex(s, -1) {
+		if m[0] > 0 && partOfToken(s[m[0]-1]) {
+			// Inside a word, path or identifier (/jobs/0123456789,
+			// REF0012345678): not written as a number to call.
+			continue
+		}
 		from := max(0, m[0]-phoneContextBytes)
 		if validPhone(s[m[0]:m[1]], s[from:m[0]]) {
 			spans = append(spans, [2]int{m[0], m[1]})
 		}
 	}
 	return spans
+}
+
+// partOfToken reports whether b continues a word, URL path or identifier.
+func partOfToken(b byte) bool {
+	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' ||
+		b == '/' || b == '=' || b == '_' || b == '-' || b == '#'
+}
+
+// trailingNumberRe is a run of digits and number separators (and inline
+// tags) at the end of a text.
+var trailingNumberRe = regexp.MustCompile(`(?:[\d\s\x{a0}\x{2007}\x{2009}\x{2010}-\x{2015}\x{202f}().+\-]|&nbsp;|<[^<>]{0,120}>)+$`)
+
+// TrimTrailingNumber drops a run of 5+ digits that ends a text cut from a
+// longer one: what is left of a number the cut split may be too short to be
+// recognised, yet still give most of it away.
+func TrimTrailingNumber(s string) string {
+	loc := trailingNumberRe.FindStringIndex(s)
+	if loc == nil || len(digitRe.FindAllString(s[loc[0]:], -1)) < 5 {
+		return s
+	}
+	return s[:loc[0]]
 }
 
 func containsAny(s string, subs []string) bool {
@@ -143,14 +169,14 @@ func validPhone(run, before string) bool {
 		// run is two numbers written one after the other.
 		return n >= 9
 	}
-	// No "+" or trunk 0: ranges and years look the same, so a run of years
-	// is never a number, and a bare country code (254722123456) counts
-	// only written as one group of digits.
+	// No "+" or trunk 0: ranges and years look the same, so a run of years,
+	// or two 5+ digit groups joined by a dash (a salary range), is never a
+	// number.
 	if yearGroupsRe.MatchString(strings.TrimSpace(run)) {
 		return false
 	}
 	switch {
-	case n >= 11 && n <= 13 && africanCCRe.MatchString(digits) && strings.TrimSpace(run) == digits:
+	case n >= 11 && n <= 13 && africanCCRe.MatchString(digits) && !rangeLike(run):
 		return true
 	case n >= 9 && n <= 15 && phoneKeywordRe.MatchString(before) && !rangeLike(run):
 		return true

@@ -111,3 +111,12 @@ func TestBuildSnippet_CutsRunes(t *testing.T) {
 		t.Fatalf("snippet is not valid UTF-8: %q", got)
 	}
 }
+
+func TestPublicSnippet_PeeledCutNeverLeavesPartOfANumber(t *testing.T) {
+	// Short, tag-heavy text: the cut after <br> would leave "0722 123".
+	desc := "<p>Cook.<br>Call 0722 123<br>" + strings.Repeat("<i></i>", peeledSnippetSourceBytes/7) + "456</p>"
+	j := job{Description: desc, Attributes: map[string]any{jobqueue.PeelMarkKey: jobqueue.PeelNone}}
+	if got := publicSnippet(j); strings.Contains(got, "0722") {
+		t.Fatalf("snippet holds part of the number: %q", got)
+	}
+}

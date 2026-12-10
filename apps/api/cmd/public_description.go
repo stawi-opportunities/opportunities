@@ -63,7 +63,7 @@ func publicSnippet(j job) string {
 			// half; with none, mask it all.
 			head := src[:peeledSnippetSourceBytes]
 			if i := max(strings.LastIndexAny(head, "\n>"), strings.LastIndex(head, ". ")); i > 0 {
-				src = head[:i+1]
+				src = redact.TrimTrailingNumber(head[:i+1])
 			}
 		}
 		return buildSnippet(redact.Contacts(src))
