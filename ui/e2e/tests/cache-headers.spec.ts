@@ -43,3 +43,30 @@ test('server-rendered pages preload the stylesheet in a Link header (Early Hints
     expect(res.headers()['link'], path).toMatch(/^<\/css\/main\.css\?v=[0-9a-f]+>; rel=preload; as=style/);
   }
 });
+
+// The default listing is ordered by the visitor's country: every copy of
+// it (an African bucket, or the generic order) goes out private, so no
+// URL-keyed shared cache serves one order to everyone. Only an African
+// visitor's copy carries data-near; a filtered page stays public.
+test('the visitor-ordered listing is private; filtered pages stay public', async ({ request }) => {
+  const generic = await request.get('/jobs/', { headers: { 'x-e2e-cache-ns': `near-${Date.now()}` } });
+  expect(generic.status()).toBe(200);
+  expect(generic.headers()['cache-control']).toMatch(/^private/);
+  const genericBody = await generic.text();
+  expect(genericBody).toContain('</html>');
+  expect(genericBody).not.toContain('data-near=');
+
+  const kenya = await request.get('/jobs/', {
+    headers: { 'cf-ipcountry': 'KE', 'x-e2e-cache-ns': `near-ke-${Date.now()}` },
+  });
+  expect(kenya.status()).toBe(200);
+  expect(kenya.headers()['cache-control']).toMatch(/^private/);
+  expect(await kenya.text()).toContain('data-near="KE"');
+
+  const filtered = await request.get('/jobs/?q=driver', {
+    headers: { 'cf-ipcountry': 'KE', 'x-e2e-cache-ns': `near-q-${Date.now()}` },
+  });
+  expect(filtered.status()).toBe(200);
+  expect(filtered.headers()['cache-control'] ?? '').not.toMatch(/^private/);
+  expect(await filtered.text()).not.toContain('data-near=');
+});

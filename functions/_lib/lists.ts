@@ -168,7 +168,8 @@ export async function serveIsland(
       element: (el) => {
         el.setInnerContent(rendered.html, { html: true });
         // The browser island orders its own requests by the same visitor country.
-        if (nearKey) el.setAttribute('data-near', dataset.near!);
+        // Only on a page cached per bucket, and only an African bucket.
+        if (near && nearKey) el.setAttribute('data-near', near);
       },
     })
     // Category pages: the real name in the h1, breadcrumb and <title>.
