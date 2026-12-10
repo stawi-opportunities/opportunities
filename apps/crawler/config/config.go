@@ -19,11 +19,13 @@ type CrawlerConfig struct {
 	// AutoPauseRecoveryEnabled runs, in the setup Job, the one-time audited
 	// recovery of sources the crawler paused on its own for a cause that is
 	// gone (robots.txt unreachable, an unregistered engine, a cluster DNS
-	// failure): see service.AutoPauseRecovery. It never resumes a source
-	// twice, so leaving it on is safe; on for the 2026-12 recovery release,
-	// to be turned off (or removed) afterwards. AutoPauseRecoverySpacing
-	// separates the resumed sources' next crawls.
-	AutoPauseRecoveryEnabled bool          `env:"AUTO_PAUSE_RECOVERY_ENABLED" envDefault:"true"`
+	// failure): see service.AutoPauseRecovery. It ran with v8.3.27/v8.3.28
+	// and is off by default since: it never resumes a source twice, so it
+	// cannot undo a later outage, and the failure breaker no longer pauses
+	// for one (infra_unavailable back-off, one failure per run, the
+	// mass-failure valve). AutoPauseRecoverySpacing separates the resumed
+	// sources' next crawls.
+	AutoPauseRecoveryEnabled bool          `env:"AUTO_PAUSE_RECOVERY_ENABLED" envDefault:"false"`
 	AutoPauseRecoverySpacing time.Duration `env:"AUTO_PAUSE_RECOVERY_SPACING" envDefault:"3m"`
 
 	// Source discovery (pkg/sourcediscovery): POST /admin/sources/discovery/run

@@ -133,7 +133,7 @@ func seedSources(ctx context.Context, cfg *crawlerconfig.CrawlerConfig, dbFn fun
 
 // recoverAutoPausedSources runs the one-time audited recovery of sources the
 // crawler paused on its own (service.AutoPauseRecovery), after the seeds are
-// loaded. AUTO_PAUSE_RECOVERY_ENABLED=false skips it.
+// loaded. Off by default; AUTO_PAUSE_RECOVERY_ENABLED=true runs it.
 func recoverAutoPausedSources(ctx context.Context, cfg *crawlerconfig.CrawlerConfig, dbFn func(context.Context, bool) *gorm.DB, loader *definitions.R2Loader) error {
 	log := util.Log(ctx)
 	if !cfg.AutoPauseRecoveryEnabled {
