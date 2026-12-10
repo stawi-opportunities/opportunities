@@ -423,7 +423,7 @@ func TestSourcesAdmin_AuditTrail(t *testing.T) {
 	}
 	status := func(v any) domain.SourceStatus {
 		b, _ := json.Marshal(v)
-		var s sourceAuditView
+		var s adminaudit.SourceView
 		_ = json.Unmarshal(b, &s)
 		return s.Status
 	}

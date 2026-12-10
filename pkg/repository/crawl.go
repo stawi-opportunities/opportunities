@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/rs/xid"
@@ -128,4 +129,41 @@ func (r *CrawlRepository) LastCrawlAt(ctx context.Context) (time.Time, error) {
 		return time.Time{}, err
 	}
 	return *row.Last, nil
+}
+
+// LastCountedFailure returns the most recent failed crawl job of a source
+// whose error code is not in ignore (codes the failure breaker does not
+// count, such as a rate-limited slice), or nil when there is none. Slices of
+// one run share their scheduled tick, so jobs are ordered by when they were
+// written.
+func (r *CrawlRepository) LastCountedFailure(ctx context.Context, sourceID string, ignore []string) (*domain.CrawlJob, error) {
+	q := r.db(ctx, true).Where("source_id = ? AND status = ?", sourceID, domain.CrawlFailed)
+	if len(ignore) > 0 {
+		q = q.Where("COALESCE(error_code, '') NOT IN ?", ignore)
+	}
+	var jobs []domain.CrawlJob
+	if err := q.Order("created_at DESC, id DESC").Limit(1).Find(&jobs).Error; err != nil {
+		return nil, fmt.Errorf("last counted failure of %s: %w", sourceID, err)
+	}
+	if len(jobs) == 0 {
+		return nil, nil
+	}
+	return &jobs[0], nil
+}
+
+// HasCrawlHistory reports whether a source has ever opened a crawl run or a
+// crawl job (within retention).
+func (r *CrawlRepository) HasCrawlHistory(ctx context.Context, sourceID string) (bool, error) {
+	var jobs int64
+	if err := r.db(ctx, true).Model(&domain.CrawlJob{}).Where("source_id = ?", sourceID).Limit(1).Count(&jobs).Error; err != nil {
+		return false, fmt.Errorf("crawl jobs of %s: %w", sourceID, err)
+	}
+	if jobs > 0 {
+		return true, nil
+	}
+	var runs int64
+	if err := r.db(ctx, true).Unscoped().Model(&domain.CrawlRun{}).Where("source_id = ?", sourceID).Limit(1).Count(&runs).Error; err != nil {
+		return false, fmt.Errorf("crawl runs of %s: %w", sourceID, err)
+	}
+	return runs > 0, nil
 }

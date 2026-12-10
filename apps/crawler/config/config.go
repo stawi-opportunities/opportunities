@@ -16,6 +16,16 @@ type CrawlerConfig struct {
 
 	SeedsDir string `env:"SEEDS_DIR" envDefault:"/seeds"`
 
+	// AutoPauseRecoveryEnabled runs, in the setup Job, the one-time audited
+	// recovery of sources the crawler paused on its own for a cause that is
+	// gone (robots.txt unreachable, an unregistered engine, a cluster DNS
+	// failure): see service.AutoPauseRecovery. It never resumes a source
+	// twice, so leaving it on is safe; on for the 2026-12 recovery release,
+	// to be turned off (or removed) afterwards. AutoPauseRecoverySpacing
+	// separates the resumed sources' next crawls.
+	AutoPauseRecoveryEnabled bool          `env:"AUTO_PAUSE_RECOVERY_ENABLED" envDefault:"true"`
+	AutoPauseRecoverySpacing time.Duration `env:"AUTO_PAUSE_RECOVERY_SPACING" envDefault:"3m"`
+
 	// Source discovery (pkg/sourcediscovery): POST /admin/sources/discovery/run
 	// (Trustage, definitions/trustage/sources-discovery.json) starts one
 	// bounded run that proposes ATS boards and employer career sites as

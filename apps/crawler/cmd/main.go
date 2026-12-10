@@ -32,6 +32,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/crawlsettings"
 	"github.com/stawi-opportunities/opportunities/pkg/definitions"
 	"github.com/stawi-opportunities/opportunities/pkg/destination"
+	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/extraction"
 	"github.com/stawi-opportunities/opportunities/pkg/frontier"
@@ -130,6 +131,41 @@ func seedSources(ctx context.Context, cfg *crawlerconfig.CrawlerConfig, dbFn fun
 	return nil
 }
 
+// recoverAutoPausedSources runs the one-time audited recovery of sources the
+// crawler paused on its own (service.AutoPauseRecovery), after the seeds are
+// loaded. AUTO_PAUSE_RECOVERY_ENABLED=false skips it.
+func recoverAutoPausedSources(ctx context.Context, cfg *crawlerconfig.CrawlerConfig, dbFn func(context.Context, bool) *gorm.DB, loader *definitions.R2Loader) error {
+	log := util.Log(ctx)
+	if !cfg.AutoPauseRecoveryEnabled {
+		log.Info("auto-pause recovery: disabled")
+		return nil
+	}
+	pausedSeeds, err := seeds.PausedSeeds(cfg.SeedsDir)
+	if err != nil {
+		return err
+	}
+	// The engines the runtime crawler registers (no requests are made).
+	client := httpx.NewClientFromDoer(httpx.NewPublicClient(time.Duration(cfg.HTTPTimeoutSec)*time.Second), cfg.UserAgent)
+	registry := service.BuildRegistry(ctx, client, loader, nil)
+	recovery := &service.AutoPauseRecovery{
+		DB:          dbFn,
+		PausedSeeds: pausedSeeds,
+		EngineRegistered: func(t domain.SourceType) bool {
+			_, ok := registry.Get(t)
+			return ok
+		},
+		Spacing: cfg.AutoPauseRecoverySpacing,
+	}
+	rep, err := recovery.Run(ctx)
+	if err != nil {
+		return fmt.Errorf("auto-pause recovery: %w", err)
+	}
+	log.WithField("candidates", rep.Candidates).WithField("resumed", rep.Total()).
+		WithField("resumed_by_cause", rep.Resumed).WithField("left_paused", rep.Skipped).
+		Info("auto-pause recovery complete")
+	return nil
+}
+
 func main() {
 	ctx := context.Background()
 
@@ -214,7 +250,10 @@ func main() {
 		if err := syncTrustageWorkflows(sctx, &cfg); err != nil {
 			return err
 		}
-		return seedSources(sctx, &cfg, dbFn, reg)
+		if err := seedSources(sctx, &cfg, dbFn, reg); err != nil {
+			return err
+		}
+		return recoverAutoPausedSources(sctx, &cfg, dbFn, loader)
 	})
 	if setupmode.ShouldMigrate(&cfg) {
 		if err := svc.RunSetupForProcess(ctx, &cfg); err != nil {

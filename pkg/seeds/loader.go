@@ -94,30 +94,64 @@ func LoadAndInsert(ctx context.Context, seedsDir string, repo *repository.Source
 	return LoadAndInsertWithRecipes(ctx, seedsDir, repo, reg, nil)
 }
 
-// LoadAndInsertWithRecipes is LoadAndInsert plus stock-recipe attach: when
-// recipes is non-nil, a source that has never had a recipe gets the stock
-// recipe the seed names (or that matches its base_url host).
-func LoadAndInsertWithRecipes(ctx context.Context, seedsDir string, repo *repository.SourceRepository, reg *opportunity.Registry, recipes *repository.RecipeRepository) (Report, error) {
-	var rep Report
-
-	err := filepath.WalkDir(seedsDir, func(path string, d fs.DirEntry, walkErr error) error {
+// walkSeedFiles reads every .json file under seedsDir (recursively) and
+// hands its entries to fn.
+func walkSeedFiles(seedsDir string, fn func(path string, entries []SeedEntry) error) error {
+	return filepath.WalkDir(seedsDir, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
 		if d.IsDir() || !strings.EqualFold(filepath.Ext(path), ".json") {
 			return nil
 		}
-
 		data, err := os.ReadFile(path)
 		if err != nil {
 			return fmt.Errorf("read %s: %w", path, err)
 		}
-
 		var entries []SeedEntry
 		if err := json.Unmarshal(data, &entries); err != nil {
 			return fmt.Errorf("unmarshal %s: %w", path, err)
 		}
+		return fn(path, entries)
+	})
+}
 
+// SeedKey names a seeded source: its engine type and base URL.
+type SeedKey struct {
+	Type    domain.SourceType
+	BaseURL string
+}
+
+// PausedSeeds returns every seed entry seeded paused (a board held for an
+// operator's review, such as seeds/policy/formerly-excluded-2026-12.json),
+// mapped to the seed file that holds it relative to seedsDir.
+func PausedSeeds(seedsDir string) (map[SeedKey]string, error) {
+	out := map[SeedKey]string{}
+	err := walkSeedFiles(seedsDir, func(path string, entries []SeedEntry) error {
+		rel, err := filepath.Rel(seedsDir, path)
+		if err != nil {
+			rel = path
+		}
+		for _, e := range entries {
+			if strings.EqualFold(strings.TrimSpace(e.Status), string(domain.SourcePaused)) {
+				out[SeedKey{Type: e.SourceType, BaseURL: e.BaseURL}] = rel
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("paused seeds in %s: %w", seedsDir, err)
+	}
+	return out, nil
+}
+
+// LoadAndInsertWithRecipes is LoadAndInsert plus stock-recipe attach: when
+// recipes is non-nil, a source that has never had a recipe gets the stock
+// recipe the seed names (or that matches its base_url host).
+func LoadAndInsertWithRecipes(ctx context.Context, seedsDir string, repo *repository.SourceRepository, reg *opportunity.Registry, recipes *repository.RecipeRepository) (Report, error) {
+	var rep Report
+
+	err := walkSeedFiles(seedsDir, func(path string, entries []SeedEntry) error {
 		for i, e := range entries {
 			prio, err := e.Priority.toDomain()
 			if err != nil {

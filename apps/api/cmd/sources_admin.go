@@ -1146,5 +1146,5 @@ func (a *sourcesAdmin) logSource(r *http.Request, action, id string, before *dom
 	if a.repo != nil {
 		after, _ = a.repo.GetByID(r.Context(), id)
 	}
-	recordAudit(r, adminAudit, "source."+action, "source", id, sourceSnapshot(before), sourceSnapshot(after))
+	recordAudit(r, adminAudit, "source."+action, "source", id, adminaudit.SourceSnapshot(before), adminaudit.SourceSnapshot(after))
 }

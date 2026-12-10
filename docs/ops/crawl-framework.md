@@ -1022,10 +1022,20 @@ Never invent apply URLs from the board homepage. Never emit title-empty URL stub
 
 ### Setup steps
 
-The crawler setup Job registers two Frame steps: `migrate` (GORM schema) and `bootstrap` (Trustage workflow sync, then seeds). Matching's `bootstrap` step is its catalog data fixture (`catalogfix`) and notification templates.
+The crawler setup Job registers two Frame steps: `migrate` (GORM schema) and `bootstrap` (Trustage workflow sync, seeds, then the auto-pause recovery below). Matching's `bootstrap` step is its catalog data fixture (`catalogfix`) and notification templates.
 
 - Job args `["migrate"]` (legacy), `["setup"]` and an unset task list run every step.
 - **Naming steps skips the others.** `setup migrate` or `FRAME_SETUP_TASKS=migrate` runs only the schema step: no seeds, no Trustage workflow sync, no catalog fixture. Use it only for a schema-only run, and run a full `setup` afterwards (or when a release changes seeds, workflows or the fixture).
+
+### Auto-pause recovery (one-time, audited)
+
+After the seeds, `bootstrap` resumes the sources the crawler paused on its own for a cause that is gone (`apps/crawler/service/auto_pause_recovery.go`). The 2026-12-02..07 cluster DNS failures (the resolver answering SERVFAIL, "server misbehaving") failed fetches across the fleet, and robots.txt reads in the same window; five failures in a row pause a source (one crawl run re-driven by the watchdog can count five), so most crawling sources were paused by 2026-12-08. A source is resumed only when all of these hold:
+
+- the crawler paused it: status `paused`, `last_stopped_by` empty (no stop, no seed retirement), not a discovery waiting for review, not seeded `paused` for review (any seed with `"status": "paused"`, such as `seeds/policy/`), and the latest operator change in `admin_audit_log` did not leave it paused;
+- its cause is gone: the failure breaker paused it (`consecutive_failures` >= 5) and its last counted failure (rate-limited slices do not count) is `robots_unreachable` (robots.txt no longer gates crawling since v8.3.25) or an `iterator_failed` DNS resolver failure (`lookup ... server misbehaving`); or it was paused for `connector_not_registered` (one failure, never a crawl run or job, an engine that needs no recipe) and the engine is registered now (v8.3.26 restored `pdf_adverts`);
+- its site is not on the opt-out list.
+
+Each resume is the operator resume's change (`SourceRepository.EnableSource`'s fields: `active`, failures reset, waiting state cleared) plus a staggered `next_crawl_at`, and writes an `admin_audit_log` row (`actor_id` `system:auto-pause-recovery`, action `source.resume`, before and after, the cause in the reason) in the same transaction. A source with such a row is never resumed again, so a re-run, or a recovered source the breaker pauses later, changes nothing. Resumed sources are due `AUTO_PAUSE_RECOVERY_SPACING` (3m) apart, sources of one host as far apart as possible; the schedule reconcile (every 10 minutes) creates their Trustage schedules and the overdue sweep takes them in turn. `AUTO_PAUSE_RECOVERY_ENABLED=false` skips the step (on for the recovery release; turn it off or remove it afterwards). The step logs `auto-pause recovery complete` with what it resumed by cause and what it left paused by reason; list the rows with `GET /admin/audit?actor=system:auto-pause-recovery`.
 
 ### Re-crawl freshness (embed and fan-out)
 

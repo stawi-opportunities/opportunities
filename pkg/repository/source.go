@@ -471,8 +471,12 @@ func (r *SourceRepository) RecordSuccess(ctx context.Context, id string, healthS
 		}).Error
 }
 
+// AutoPauseFailures is the consecutive-failure count at which RecordFailure
+// pauses a crawling source on its own (the failure breaker).
+const AutoPauseFailures = 5
+
 // RecordFailure increments failures, drops health, transitions status:
-// active (3 failures) → degraded (5 failures) → paused
+// active (3 failures) → degraded (AutoPauseFailures) → paused
 func (r *SourceRepository) RecordFailure(ctx context.Context, id string, healthScore float64, consecutiveFailures int) error {
 	updates := map[string]any{
 		"health_score":         healthScore,
@@ -482,7 +486,7 @@ func (r *SourceRepository) RecordFailure(ctx context.Context, id string, healthS
 	// notably an operator-stopped (disabled) source — keeps its status, so
 	// failure bookkeeping can never undo an operator decision.
 	var target domain.SourceStatus
-	if consecutiveFailures >= 5 {
+	if consecutiveFailures >= AutoPauseFailures {
 		target = domain.SourcePaused
 	} else if consecutiveFailures >= 3 {
 		target = domain.SourceDegraded
@@ -510,11 +514,51 @@ func (r *SourceRepository) PauseSource(ctx context.Context, id string) error {
 		Updates(withWaitCleared(map[string]any{"status": domain.SourcePaused})).Error
 }
 
+// resumeFields is the change every resume makes: the source crawls again
+// (active), its failure count starts over, the waiting state is cleared and
+// a pending discovery review counts as accepted.
+func resumeFields() map[string]any {
+	return withReview(withWaitCleared(map[string]any{"status": domain.SourceActive, "consecutive_failures": 0}),
+		domain.DiscoveryReviewAccepted)
+}
+
 // EnableSource re-enables a paused or disabled source.
 func (r *SourceRepository) EnableSource(ctx context.Context, id string) error {
-	return r.db(ctx, false).Model(&domain.Source{}).Where("id = ?", id).
-		Updates(withReview(withWaitCleared(map[string]any{"status": domain.SourceActive, "consecutive_failures": 0}),
-			domain.DiscoveryReviewAccepted)).Error
+	return r.db(ctx, false).Model(&domain.Source{}).Where("id = ?", id).Updates(resumeFields()).Error
+}
+
+// ResumeAutoPaused resumes a source the crawler paused on its own, with the
+// same change as EnableSource, and sets when it is next due. Compare-and-set:
+// only a source still paused, not stopped (last_stopped_by empty) and not
+// waiting for a discovery review changes, so a concurrent operator decision
+// is never overwritten. Reports whether the row changed.
+func (r *SourceRepository) ResumeAutoPaused(ctx context.Context, id string, nextCrawlAt time.Time) (bool, error) {
+	fields := resumeFields()
+	fields["next_crawl_at"] = nextCrawlAt
+	res := r.db(ctx, false).Model(&domain.Source{}).
+		Where("id = ? AND status = ? AND last_stopped_by = ? AND discovery_review <> ?",
+			id, domain.SourcePaused, "", domain.DiscoveryReviewPending).
+		Updates(fields)
+	if res.Error != nil {
+		return false, fmt.Errorf("resume auto-paused source %s: %w", id, res.Error)
+	}
+	return res.RowsAffected == 1, nil
+}
+
+// ListAutoPauseCandidates lists the paused sources nobody stopped and that
+// are not waiting for a discovery review: the sources the crawler may have
+// paused on its own, oldest first.
+func (r *SourceRepository) ListAutoPauseCandidates(ctx context.Context) ([]*domain.Source, error) {
+	var out []*domain.Source
+	err := r.db(ctx, true).
+		Where("status = ? AND last_stopped_by = ? AND discovery_review <> ?",
+			domain.SourcePaused, "", domain.DiscoveryReviewPending).
+		Order("created_at ASC, id ASC").
+		Find(&out).Error
+	if err != nil {
+		return nil, fmt.Errorf("list auto-pause candidates: %w", err)
+	}
+	return out, nil
 }
 
 // ListHealthReport returns all sources with health info ordered by worst first.
