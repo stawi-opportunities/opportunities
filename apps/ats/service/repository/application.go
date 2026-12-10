@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/pitabwire/frame/v3/data"
@@ -197,4 +198,83 @@ func NewStageEventRepository(ctx context.Context, dbPool pool.Pool, workMan work
 			ctx, dbPool, workMan, func() *models.StageEvent { return &models.StageEvent{} },
 		),
 	}
+}
+
+// CandidateErasure counts what EraseCandidate changed.
+type CandidateErasure struct {
+	Applications       int64
+	InterviewsCanceled int64
+}
+
+// eraseNote is the stage history entry an employer reads.
+const eraseNote = "Applicant deleted their account"
+
+// EraseCandidate withdraws and anonymises every application of profileID in
+// every employer partition (including soft-deleted rows): an active one is
+// withdrawn, the candidate's note, the consent text, the employer's summary
+// and score and any source reference are cleared, the profile id becomes
+// models.DeletedApplicantPrefix plus the application id, stage events the
+// candidate made and hire outcomes are moved to that placeholder, and open
+// interviews are canceled. A second call finds nothing (idempotent).
+func (r *applicationRepository) EraseCandidate(ctx context.Context, profileID string, now time.Time) (CandidateErasure, error) {
+	var out CandidateErasure
+	if profileID == "" || strings.HasPrefix(profileID, models.DeletedApplicantPrefix) {
+		return out, fmt.Errorf("%w: profile id required", models.ErrInvalid)
+	}
+	db := r.Pool().DB(SystemScope(ctx, "candidate: delete account"), false)
+	err := db.Transaction(func(tx *gorm.DB) error {
+		var apps []*models.Application
+		if err := tx.Unscoped().Where("profile_id = ?", profileID).Find(&apps).Error; err != nil {
+			return fmt.Errorf("ats: find applications to erase: %w", err)
+		}
+		for _, a := range apps {
+			placeholder := models.DeletedApplicantPrefix + a.ID
+			updates := map[string]any{
+				"profile_id": placeholder, "candidate_id": "", "cover_note": "", "consent_text": "",
+				"summary": "", "score": 0, "source_ref": "", "applicant_deleted_at": now,
+				"modified_at": now, "version": gorm.Expr("version + 1"),
+			}
+			if a.Status == models.AppStatusActive {
+				updates["status"], updates["stage"] = models.AppStatusWithdrawn, models.StageWithdrawn
+			}
+			if err := tx.Table(models.Application{}.TableName()).Where("id = ?", a.ID).Updates(updates).Error; err != nil {
+				return fmt.Errorf("ats: anonymise application: %w", err)
+			}
+			ev := &models.StageEvent{
+				ApplicationID: a.ID, FromStage: a.Stage, ToStage: models.StageWithdrawn,
+				ActorProfileID: placeholder, Note: eraseNote,
+			}
+			if a.Status != models.AppStatusActive {
+				ev.ToStage = a.Stage
+			}
+			ev.TenantID, ev.PartitionID = a.TenantID, a.PartitionID
+			if err := tx.Create(ev).Error; err != nil {
+				return fmt.Errorf("ats: record account deletion: %w", err)
+			}
+			if err := tx.Table(models.StageEvent{}.TableName()).
+				Where("application_id = ? AND actor_profile_id = ?", a.ID, profileID).
+				Update("actor_profile_id", placeholder).Error; err != nil {
+				return fmt.Errorf("ats: anonymise stage events: %w", err)
+			}
+			if err := tx.Table(models.HireOutcome{}.TableName()).
+				Where("application_id = ? AND profile_id = ?", a.ID, profileID).
+				Updates(map[string]any{"profile_id": placeholder, "modified_at": now}).Error; err != nil {
+				return fmt.Errorf("ats: anonymise hire outcome: %w", err)
+			}
+			res := tx.Table(models.Interview{}.TableName()).
+				Where("application_id = ? AND status IN ? AND deleted_at IS NULL", a.ID,
+					[]string{models.InterviewProposed, models.InterviewScheduled}).
+				Updates(map[string]any{"status": models.InterviewCanceled, "modified_at": now})
+			if res.Error != nil {
+				return fmt.Errorf("ats: cancel interviews: %w", res.Error)
+			}
+			out.InterviewsCanceled += res.RowsAffected
+			out.Applications++
+		}
+		return nil
+	})
+	if err != nil {
+		return CandidateErasure{}, err
+	}
+	return out, nil
 }

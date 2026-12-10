@@ -306,6 +306,16 @@ service AtsService {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
 
+  // DeleteMyApplications is part of deleting the caller's Stawi CV account:
+  // every application of theirs, at every employer, is withdrawn and
+  // anonymised (cover note, consent text, employer summary and score
+  // cleared; the profile id replaced by a placeholder) and its open
+  // interviews are canceled. Employers then see "Applicant deleted their
+  // account". Calling it again removes nothing more and succeeds.
+  rpc DeleteMyApplications(DeleteMyApplicationsRequest) returns (DeleteMyApplicationsResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+
   // Candidate side (self-service, no workspace): the interviews an employer
   // proposed on one of the caller's own applications, their open times,
   // and booking one. The application must be the caller's (one they made
@@ -429,6 +439,10 @@ message Application {
   // consent_at: RFC3339 time the candidate consented to share their profile
   // with this employer (empty for a profile a recruiter added by hand).
   string consent_at = 16;
+  // applicant_deleted: the candidate deleted their Stawi CV account. The
+  // application is withdrawn and holds nothing about them any more
+  // (profile_id is a placeholder, cover_note and summary are empty).
+  bool applicant_deleted = 17;
 }
 
 message Interview {
@@ -753,6 +767,14 @@ message ListMyApplicationsResponse {
   repeated Application applications = 1;
   // Set when more applications follow; pass it back as page_token.
   string next_page_token = 2;
+}
+
+message DeleteMyApplicationsRequest {}
+message DeleteMyApplicationsResponse {
+  // Applications anonymised by this call.
+  int32 applications = 1;
+  // Proposed or scheduled interviews canceled by this call.
+  int32 interviews_canceled = 2;
 }
 
 message ApplyToJobRequest {

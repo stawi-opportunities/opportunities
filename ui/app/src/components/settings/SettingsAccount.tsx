@@ -16,6 +16,7 @@ const REMOVED = [
   'Your job matches, saved jobs and match feedback',
   'Your applications, notes and reminders',
   'Your work photos, past work and links',
+  'Your name, message and CV on every job you applied to here. The employer only sees "Applicant deleted their account".',
 ];
 
 /** What a delete keeps. */
@@ -59,6 +60,7 @@ function deleteErrorOf(err: unknown): DeleteError {
     };
   }
   if (p.status === 409 && p.detail) return { message: p.detail, planLink: false };
+  if (p.status === 503 && p.detail) return { message: p.detail, planLink: false };
   if (p.status === 401) {
     return { message: 'You are signed out. Sign in again, then try once more.', planLink: false };
   }
@@ -135,8 +137,8 @@ export function SettingsAccount({ t }: { t: (k: StringKey, fallback?: string) =>
       <Panel title={t('settings.dataExport', 'Your data')}>
         <p className="text-sm text-secondary">
           Get a copy of everything we keep about you for finding jobs: your profile, preferences, CV
-          details, saved jobs, applications, matches and work photos. It downloads as one file you
-          can keep.
+          details, saved jobs, applications, matches and work photos, and every job you applied to
+          here with the message the employer received. It downloads as one file you can keep.
         </p>
         <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center">
           <Button

@@ -54,6 +54,11 @@ func MeDeleteAccountHandler(svc AccountService) http.HandlerFunc {
 			httpmw.ProblemJSON(w, http.StatusConflict, "payment_pending",
 				"A payment is still being processed. Try again in an hour, or contact us.")
 			return
+		case errors.Is(err, account.ErrOnSiteUnavailable):
+			util.Log(ctx).WithError(err).WithField("profile_id", profileID).Error("me/delete: applications to employers not removed")
+			httpmw.ProblemJSON(w, http.StatusServiceUnavailable, "employer_applications_unavailable",
+				"We could not remove your applications to employers just now, so nothing was deleted. Please try again in a few minutes.")
+			return
 		case err != nil:
 			util.Log(ctx).WithError(err).WithField("profile_id", profileID).Error("me/delete: account delete failed")
 			httpmw.ProblemJSON(w, http.StatusBadGateway, "delete_failed",

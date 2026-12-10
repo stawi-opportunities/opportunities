@@ -40,6 +40,22 @@ type Store interface {
 	Candidates(ctx context.Context, profileID string) ([]domain.CandidateProfile, seekerdata.Keys, error)
 	Export(ctx context.Context, keys seekerdata.Keys, lim seekerdata.Limits) (*seekerdata.Data, error)
 	Erase(ctx context.Context, keys seekerdata.Keys) (seekerdata.Erased, error)
+	AttachmentKeys(ctx context.Context, keys seekerdata.Keys) ([]string, error)
+}
+
+// OnSiteApplications are the seeker's applications made on Stawi CV to an
+// employer's job, held by the ATS (ATSApplications).
+type OnSiteApplications interface {
+	// List returns them all (at most maxOnSite), and whether there were more.
+	List(ctx context.Context, profileID string) ([]OnSiteApplication, bool, error)
+	// Delete withdraws and anonymises them at every employer; returns how
+	// many it changed.
+	Delete(ctx context.Context, profileID string) (int64, error)
+}
+
+// Blobs deletes stored objects by key (the application attachments store).
+type Blobs interface {
+	Delete(ctx context.Context, key string) error
 }
 
 // Payments lists the seeker's checkouts (billing.Store).
@@ -67,8 +83,18 @@ type Service struct {
 	// CVFiles deletes CVs held in the platform files service; nil when the
 	// service is not configured.
 	CVFiles Files
-	Now     func() time.Time
+	// OnSite is the seeker's applications in the ATS; nil when the ATS is
+	// not configured (then a delete is refused: employers would keep them).
+	OnSite OnSiteApplications
+	// Attachments deletes the files attached to tracked applications; nil
+	// when that store is not configured (the files are then reported left).
+	Attachments Blobs
+	Now         func() time.Time
 }
+
+// ErrOnSiteUnavailable refuses a delete while the seeker's applications to
+// employers cannot be removed, so they are never left behind.
+var ErrOnSiteUnavailable = errors.New("account: applications to employers cannot be removed right now")
 
 func (s *Service) now() time.Time {
 	if s.Now != nil {
@@ -90,6 +116,7 @@ type Deleted struct {
 // keptAfterDelete is what a delete leaves, for the response and the UI.
 var keptAfterDelete = []string{
 	"Your sign-in account (it is shared with other apps and is managed separately).",
+	"Applications you made on Stawi CV stay in each employer's hiring list as \"Applicant deleted their account\": withdrawn, with your name, message and CV removed from them.",
 	"Payment records the law requires us to keep, with your name removed from them.",
 	"Our internal logs of which jobs were shown to you and how applications moved. They cannot be edited and hold an id number, not your name, phone or CV.",
 	"Phone numbers and emails read from your CV that were saved in the sign-in contacts service.",
@@ -125,6 +152,35 @@ func (s *Service) Delete(ctx context.Context, profileID string) (*Deleted, error
 	}
 
 	removed := map[string]int64{}
+	// Employers' copies first: a failure here leaves everything in place for
+	// a retry, and nothing of the seeker's is left at an employer once the
+	// rest is gone.
+	if s.OnSite == nil {
+		return nil, ErrOnSiteUnavailable
+	}
+	n, err := s.OnSite.Delete(ctx, profileID)
+	if err != nil {
+		return nil, fmt.Errorf("account delete: applications to employers: %w: %w", ErrOnSiteUnavailable, err)
+	}
+	removed["employer_applications_anonymised"] = n
+
+	attachments, err := s.Store.AttachmentKeys(ctx, keys)
+	if err != nil {
+		return nil, fmt.Errorf("account delete: %w", err)
+	}
+	for _, key := range attachments {
+		if s.Attachments == nil {
+			log.WithField("files", len(attachments)).
+				Error("account delete: attachments store not configured; application attachment files left")
+			removed["application_attachment_files_left"] = int64(len(attachments))
+			break
+		}
+		if err := s.Attachments.Delete(ctx, key); err != nil {
+			return nil, fmt.Errorf("account delete: application attachment file: %w", err)
+		}
+		removed["application_attachment_files"]++
+	}
+
 	if s.Portfolio != nil {
 		n, err := s.Portfolio.Erase(ctx, profileID)
 		if err != nil {
@@ -186,20 +242,37 @@ func (s *Service) checkBilling(ctx context.Context, rows []domain.CandidateProfi
 
 // Bundle is the seeker's data export.
 type Bundle struct {
-	ExportedAt        time.Time                     `json:"exported_at"`
-	About             string                        `json:"about"`
-	Profile           *Profile                      `json:"profile"`
-	Preferences       *seekerdata.Preferences       `json:"preferences"`
-	CV                *CV                           `json:"cv"`
-	SavedJobs         []seekerdata.SavedJob         `json:"saved_jobs"`
-	Applications      []seekerdata.Application      `json:"applications"`
-	Matches           []seekerdata.Match            `json:"matches"`
-	Feedback          []seekerdata.Feedback         `json:"match_feedback"`
-	NotificationsSent []seekerdata.NotificationSent `json:"notifications_sent"`
-	Portfolio         *portfolio.View               `json:"portfolio"`
-	Notifications     *Notifications                `json:"notifications"`
-	Subscription      *Subscription                 `json:"subscription"`
-	Truncated         []string                      `json:"truncated,omitempty"`
+	ExportedAt   time.Time                `json:"exported_at"`
+	About        string                   `json:"about"`
+	Profile      *Profile                 `json:"profile"`
+	Preferences  *seekerdata.Preferences  `json:"preferences"`
+	CV           *CV                      `json:"cv"`
+	SavedJobs    []seekerdata.SavedJob    `json:"saved_jobs"`
+	Applications []seekerdata.Application `json:"applications"`
+	// OnSiteApplications are the applications made on Stawi CV to an
+	// employer's job, as the employer received them.
+	OnSiteApplications []OnSiteApplication           `json:"onsite_applications"`
+	Matches            []seekerdata.Match            `json:"matches"`
+	Feedback           []seekerdata.Feedback         `json:"match_feedback"`
+	NotificationsSent  []seekerdata.NotificationSent `json:"notifications_sent"`
+	Portfolio          *portfolio.View               `json:"portfolio"`
+	Notifications      *Notifications                `json:"notifications"`
+	Subscription       *Subscription                 `json:"subscription"`
+	Truncated          []string                      `json:"truncated,omitempty"`
+}
+
+// OnSiteApplication is one application to an employer made on Stawi CV.
+type OnSiteApplication struct {
+	ID           string     `json:"id"`
+	JobID        string     `json:"job_id"`
+	JobTitle     string     `json:"job_title,omitempty"`
+	Employer     string     `json:"employer,omitempty"`
+	Stage        string     `json:"stage"`
+	Status       string     `json:"status"`
+	CoverNote    string     `json:"cover_note,omitempty"`
+	ConsentAt    *time.Time `json:"consent_at,omitempty"`
+	AppliedAt    *time.Time `json:"applied_at,omitempty"`
+	LastChangeAt *time.Time `json:"last_change_at,omitempty"`
 }
 
 // Profile is the seeker's profile row.
@@ -250,7 +323,8 @@ type Payment struct {
 	PaidAt      *time.Time `json:"paid_at,omitempty"`
 }
 
-const exportAbout = "Everything Stawi CV holds about you for job matching, as of exported_at. " +
+const exportAbout = "Everything Stawi CV holds about you for job matching, as of exported_at, " +
+	"and the applications you made on Stawi CV to employers (onsite_applications: what each employer received). " +
 	"Your sign-in account (name, phone, email) is kept by the sign-in service and is not in this file. " +
 	"Lists longer than 2000 items hold the newest 2000 and are named in truncated."
 
@@ -304,6 +378,17 @@ func (s *Service) Export(ctx context.Context, profileID string) (*Bundle, error)
 		for _, c := range checkouts {
 			b.Subscription.Payments = append(b.Subscription.Payments, Payment{Reference: c.PromptID, PlanID: c.PlanID,
 				Status: string(c.Status), AmountCents: c.AmountCents, Currency: c.Currency, CreatedAt: c.CreatedAt, PaidAt: c.PaidAt})
+		}
+	}
+	b.OnSiteApplications = []OnSiteApplication{}
+	if s.OnSite != nil {
+		apps, more, err := s.OnSite.List(ctx, profileID)
+		if err != nil {
+			return nil, fmt.Errorf("account export: applications to employers: %w", err)
+		}
+		b.OnSiteApplications = apps
+		if more {
+			b.Truncated = append(b.Truncated, "onsite_applications")
 		}
 	}
 	if s.Portfolio != nil {

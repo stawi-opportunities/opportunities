@@ -12,8 +12,45 @@ import (
 )
 
 type fakeStore struct {
-	rows   []domain.CandidateProfile
-	erased bool
+	rows        []domain.CandidateProfile
+	attachments []string
+	erased      bool
+}
+
+func (f *fakeStore) AttachmentKeys(context.Context, seekerdata.Keys) ([]string, error) {
+	return f.attachments, nil
+}
+
+// fakeOnSite stands in for the ATS.
+type fakeOnSite struct {
+	apps    []OnSiteApplication
+	err     error
+	deleted []string
+}
+
+func (f *fakeOnSite) List(context.Context, string) ([]OnSiteApplication, bool, error) {
+	return f.apps, false, f.err
+}
+
+func (f *fakeOnSite) Delete(_ context.Context, profileID string) (int64, error) {
+	if f.err != nil {
+		return 0, f.err
+	}
+	f.deleted = append(f.deleted, profileID)
+	return int64(len(f.apps)), nil
+}
+
+type recordingBlobs struct {
+	keys []string
+	err  error
+}
+
+func (b *recordingBlobs) Delete(_ context.Context, key string) error {
+	if b.err != nil {
+		return b.err
+	}
+	b.keys = append(b.keys, key)
+	return nil
 }
 
 func (f *fakeStore) Candidates(_ context.Context, profileID string) ([]domain.CandidateProfile, seekerdata.Keys, error) {
@@ -43,7 +80,7 @@ func (f *failingFiles) DeleteObject(_ context.Context, ref string) error {
 func TestDelete_FilesFailureStopsBeforeAnyRowIsRemoved(t *testing.T) {
 	store := &fakeStore{rows: []domain.CandidateProfile{{BaseModel: domain.BaseModel{ID: "c1"}, ProfileID: "p1", CVStorageURI: "media1"}}}
 	files := &failingFiles{}
-	svc := &Service{Store: store, CVFiles: files}
+	svc := &Service{Store: store, CVFiles: files, OnSite: &fakeOnSite{}}
 
 	_, err := svc.Delete(context.Background(), "p1")
 
@@ -85,7 +122,7 @@ func TestDelete_PlanRenewalRules(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.profile.ID, tc.profile.ProfileID = "c1", "p1"
 			store := &fakeStore{rows: []domain.CandidateProfile{tc.profile}}
-			_, err := (&Service{Store: store}).Delete(context.Background(), "p1")
+			_, err := (&Service{Store: store, OnSite: &fakeOnSite{}}).Delete(context.Background(), "p1")
 			if tc.wantErr != nil {
 				require.ErrorIs(t, err, tc.wantErr)
 				require.False(t, store.erased)
@@ -95,4 +132,69 @@ func TestDelete_PlanRenewalRules(t *testing.T) {
 			require.True(t, store.erased)
 		})
 	}
+}
+
+func TestDelete_EmployerApplications(t *testing.T) {
+	seeker := []domain.CandidateProfile{{BaseModel: domain.BaseModel{ID: "c1"}, ProfileID: "p1"}}
+	t.Run("ATS not configured: refused, nothing removed", func(t *testing.T) {
+		store := &fakeStore{rows: seeker}
+		_, err := (&Service{Store: store}).Delete(context.Background(), "p1")
+		require.ErrorIs(t, err, ErrOnSiteUnavailable)
+		require.False(t, store.erased)
+	})
+	t.Run("ATS fails: refused, nothing removed", func(t *testing.T) {
+		store := &fakeStore{rows: seeker}
+		_, err := (&Service{Store: store, OnSite: &fakeOnSite{err: errors.New("unavailable")}}).Delete(context.Background(), "p1")
+		require.ErrorIs(t, err, ErrOnSiteUnavailable)
+		require.False(t, store.erased)
+	})
+	t.Run("anonymised at the employers before the rows go", func(t *testing.T) {
+		store := &fakeStore{rows: seeker}
+		ats := &fakeOnSite{apps: []OnSiteApplication{{ID: "a1"}, {ID: "a2"}}}
+		out, err := (&Service{Store: store, OnSite: ats}).Delete(context.Background(), "p1")
+		require.NoError(t, err)
+		require.Equal(t, []string{"p1"}, ats.deleted)
+		require.Equal(t, int64(2), out.Removed["employer_applications_anonymised"])
+		require.True(t, store.erased)
+		require.Contains(t, out.Kept[1], "Applicant deleted their account")
+	})
+}
+
+func TestDelete_ApplicationAttachmentFiles(t *testing.T) {
+	seeker := []domain.CandidateProfile{{BaseModel: domain.BaseModel{ID: "c1"}, ProfileID: "p1"}}
+	t.Run("deleted before the rows", func(t *testing.T) {
+		store := &fakeStore{rows: seeker, attachments: []string{"att/1", "att/2"}}
+		blobs := &recordingBlobs{}
+		out, err := (&Service{Store: store, OnSite: &fakeOnSite{}, Attachments: blobs}).Delete(context.Background(), "p1")
+		require.NoError(t, err)
+		require.Equal(t, []string{"att/1", "att/2"}, blobs.keys)
+		require.Equal(t, int64(2), out.Removed["application_attachment_files"])
+		require.True(t, store.erased)
+	})
+	t.Run("a failed file delete keeps the rows for a retry", func(t *testing.T) {
+		store := &fakeStore{rows: seeker, attachments: []string{"att/1"}}
+		_, err := (&Service{Store: store, OnSite: &fakeOnSite{}, Attachments: &recordingBlobs{err: errors.New("r2 down")}}).
+			Delete(context.Background(), "p1")
+		require.Error(t, err)
+		require.False(t, store.erased)
+	})
+	t.Run("no attachments store: reported left", func(t *testing.T) {
+		store := &fakeStore{rows: seeker, attachments: []string{"att/1"}}
+		out, err := (&Service{Store: store, OnSite: &fakeOnSite{}}).Delete(context.Background(), "p1")
+		require.NoError(t, err)
+		require.Equal(t, int64(1), out.Removed["application_attachment_files_left"])
+	})
+}
+
+func TestExport_IncludesEmployerApplications(t *testing.T) {
+	store := &fakeStore{}
+	ats := &fakeOnSite{apps: []OnSiteApplication{{ID: "a1", JobTitle: "Cook", Employer: "Hotel", CoverNote: "Hello"}}}
+	b, err := (&Service{Store: store, OnSite: ats}).Export(context.Background(), "p1")
+	require.NoError(t, err)
+	require.Equal(t, ats.apps, b.OnSiteApplications)
+
+	b, err = (&Service{Store: store}).Export(context.Background(), "p1")
+	require.NoError(t, err)
+	require.NotNil(t, b.OnSiteApplications, "always a list in the file")
+	require.Empty(t, b.OnSiteApplications)
 }

@@ -430,6 +430,25 @@ func (s *Service) MyApplications(ctx context.Context, pageSize int32, pageToken 
 	return out, next, nil
 }
 
+// DeleteMyApplications withdraws and anonymises every application of the
+// signed-in candidate at every employer, as part of deleting their Stawi CV
+// account (opportunities-matching calls it with the candidate's own token).
+// Employers keep the row, marked "Applicant deleted their account", with
+// nothing about the person left on it. Safe to call again.
+func (s *Service) DeleteMyApplications(ctx context.Context) (repository.CandidateErasure, error) {
+	profileID, err := callerProfile(ctx)
+	if err != nil {
+		return repository.CandidateErasure{}, err
+	}
+	res, err := s.Applications.EraseCandidate(ctx, profileID, time.Now().UTC())
+	if err != nil {
+		return repository.CandidateErasure{}, err
+	}
+	util.Log(ctx).WithField("applications", res.Applications).WithField("interviews_canceled", res.InterviewsCanceled).
+		Info("ats: candidate deleted their account; applications anonymised")
+	return res, nil
+}
+
 // Application update kinds (the template's status variable).
 const (
 	ApplicationReceived = "received"

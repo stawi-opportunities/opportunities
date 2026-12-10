@@ -281,6 +281,11 @@ type CandidatesConfig struct {
 	// When set, CV-discovered emails/phones are Ensure'd onto the profile
 	// (canonical contact store for checkout, notify, login). Empty skips sync.
 	ProfileServiceURI string `env:"PROFILE_SERVICE_URI" envDefault:""`
+	// ATSServiceURI is the Stawi CV Hire ATS (opportunities-ats). The account
+	// delete withdraws and anonymises the seeker's applications to employers
+	// there, and the export lists them, with the seeker's own token (no
+	// service credentials). Unset: account delete is refused.
+	ATSServiceURI string `env:"ATS_SERVICE_URI" envDefault:""`
 	// NotificationServiceURI is service-notification. Candidate-facing
 	// messages use NotificationService.Send (same client setup as profile).
 	NotificationServiceURI string `env:"NOTIFICATION_SERVICE_URI" envDefault:""`

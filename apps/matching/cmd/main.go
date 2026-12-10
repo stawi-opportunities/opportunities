@@ -1571,6 +1571,11 @@ func main() {
 	if platformFiles != nil {
 		accountSvc.CVFiles = &placement.FilesObjects{Store: platformFiles}
 	}
+	if ats := account.NewATSApplications(ctx, strings.TrimSpace(cfg.ATSServiceURI)); ats != nil {
+		accountSvc.OnSite = ats
+	} else {
+		log.Warn("account: ATS_SERVICE_URI unset; account delete is refused (applications to employers would be left)")
+	}
 	httpv1.AccountRoutes{Seeker: authMW}.Register(mux, accountSvc)
 
 	// definitions.changed.v1 broadcast ΓÇö invalidates the loader cache
