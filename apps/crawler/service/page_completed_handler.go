@@ -11,6 +11,7 @@ import (
 
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
+	"github.com/stawi-opportunities/opportunities/pkg/repository"
 	"github.com/stawi-opportunities/opportunities/pkg/telemetry"
 )
 
@@ -20,7 +21,12 @@ import (
 type SourceHealthRepo interface {
 	GetByID(ctx context.Context, id string) (*domain.Source, error)
 	RecordSuccess(ctx context.Context, id string, newHealth float64) error
-	RecordFailure(ctx context.Context, id string, newHealth float64, consecutive int) error
+	// RecordFailure counts a failed run once (runKey), pausing the source
+	// when pause is set; counted is false for a run already counted.
+	RecordFailure(ctx context.Context, id, runKey string, newHealth float64, consecutive int, pause bool) (counted bool, err error)
+	// FailureShare counts the other sources with a crawl outcome since
+	// since, and how many of them are failing.
+	FailureShare(ctx context.Context, since time.Time, excludeID string) (failing, crawled int64, err error)
 	FlagNeedsTuning(ctx context.Context, id string, flag bool) error
 	UpdateNextCrawl(ctx context.Context, id string, next, verified time.Time, health float64) error
 	// ScheduleNextCrawl sets next_crawl_at without moving last_seen_at.
@@ -37,14 +43,13 @@ type SourceHealthRepo interface {
 	TransitionStatus(ctx context.Context, id string, from []domain.SourceStatus, to domain.SourceStatus) (bool, error)
 }
 
-// DegradeAfterFailures is the consecutive-failure count at which an
-// active source is automatically demoted to degraded. Degraded sources
-// still crawl (scheduleActive includes them) — the demotion exists so
-// persistently-failing sources are visible in /admin/sources/health and
-// the crawl.source.health metric instead of silently burning crawl
-// budget at health 0 forever. A later success at recovered health
-// promotes the source back to active.
-const DegradeAfterFailures = 5
+// Defaults of the failure breaker's mass-failure valve
+// (PageCompletedHandler.MassFailure*).
+const (
+	DefaultMassFailurePercent    = 30
+	DefaultMassFailureWindow     = time.Hour
+	DefaultMassFailureMinSources = 10
+)
 
 // WaitEscalateRuns is how many consecutive unproductive crawls (waiting or
 // failed) a waiting source may have before it is demoted to degraded, so a
@@ -72,11 +77,25 @@ type PageCompletedHandler struct {
 	// rejectRate >= RegenRejectRate. Zero RegenRejectRate disables it.
 	RegenRejectRate float64
 	RegenMinPages   int
+
+	// The mass-failure valve: when more than MassFailurePercent of the
+	// sources with a crawl outcome in the last MassFailureWindow are failing
+	// (and at least MassFailureMinSources had one), the problem is most
+	// likely ours, not theirs. The breaker then counts the failure but pauses
+	// nobody. Zero MassFailurePercent disables the valve.
+	MassFailurePercent    float64
+	MassFailureWindow     time.Duration
+	MassFailureMinSources int
 }
 
 // NewPageCompletedHandler wires the handler.
 func NewPageCompletedHandler(repo SourceHealthRepo) *PageCompletedHandler {
-	return &PageCompletedHandler{repo: repo}
+	return &PageCompletedHandler{
+		repo:                  repo,
+		MassFailurePercent:    DefaultMassFailurePercent,
+		MassFailureWindow:     DefaultMassFailureWindow,
+		MassFailureMinSources: DefaultMassFailureMinSources,
+	}
 }
 
 // Name implements frame.EventI.
@@ -104,6 +123,34 @@ func unproductiveKey(env eventsv1.Envelope[eventsv1.CrawlPageCompletedV1]) strin
 		return env.EventID
 	}
 	return env.Payload.RequestID
+}
+
+// failureKey identifies the failed crawl an event reports, for counting it
+// once against the source: its run (every re-drive of a run reports the
+// same one), else the event.
+func failureKey(env eventsv1.Envelope[eventsv1.CrawlPageCompletedV1]) string {
+	if env.Payload.RunID != "" {
+		return env.Payload.RunID
+	}
+	return unproductiveKey(env)
+}
+
+// massFailure reports whether, counting this failure, more than
+// MassFailurePercent of the sources with a crawl outcome in the last
+// MassFailureWindow are failing.
+func (h *PageCompletedHandler) massFailure(ctx context.Context, sourceID string, now time.Time) (mass bool, failing, crawled int64, err error) {
+	if h.MassFailurePercent <= 0 || h.MassFailureWindow <= 0 {
+		return false, 0, 0, nil
+	}
+	failing, crawled, err = h.repo.FailureShare(ctx, now.Add(-h.MassFailureWindow), sourceID)
+	if err != nil {
+		return false, 0, 0, err
+	}
+	failing, crawled = failing+1, crawled+1
+	if crawled < int64(h.MassFailureMinSources) {
+		return false, failing, crawled, nil
+	}
+	return float64(failing)*100 > h.MassFailurePercent*float64(crawled), failing, crawled, nil
 }
 
 // Execute applies success/failure bookkeeping and stamps next_crawl_at.
@@ -150,11 +197,13 @@ func (h *PageCompletedHandler) Execute(ctx context.Context, payload any) error {
 	// A rate-limited slice (HTTP 429) is the host asking the crawler to
 	// slow down: the run backs off and resumes; nothing about the source's
 	// health, failures or waiting state changes.
-	if p.ErrorCode == CodeRateLimited {
+	// A slice that failed on the crawler's own network (infra_unavailable)
+	// is treated the same way: the problem is ours, not the source's.
+	if p.ErrorCode == CodeRateLimited || p.ErrorCode == CodeInfraUnavailable {
 		// Surfaced in source health reporting (the health-event metric),
 		// without touching the source's score.
-		telemetry.RecordSourceHealthEvent(CodeRateLimited)
-		log.Debug("page-completed: rate-limited slice; no health bookkeeping")
+		telemetry.RecordSourceHealthEvent(p.ErrorCode)
+		log.WithField("error_code", p.ErrorCode).Debug("page-completed: back-off slice; no health bookkeeping")
 		return nil
 	}
 	if p.ErrorCode == "source_not_eligible" {
@@ -224,33 +273,57 @@ func (h *PageCompletedHandler) Execute(ctx context.Context, payload any) error {
 		return nil
 
 	case p.ErrorCode != "":
-		// Connection/iterator failure — circuit-breaker style decay.
-		telemetry.RecordSourceHealthEvent("failure")
+		// A failed run: circuit-breaker style decay, counted once per run.
+		// The watchdog re-drives a failing run up to its stuck ceiling and
+		// every slice reports the failure; only the first counts.
+		key := failureKey(env)
+		if key != "" && key == src.FailureRun {
+			telemetry.RecordSourceHealthEvent("failure_same_run")
+			log.WithField("run_id", p.RunID).Debug("page-completed: failure of a run already counted")
+			return nil
+		}
 		newHealth := src.HealthScore - 0.2
 		if newHealth < 0 {
 			newHealth = 0
 		}
 		consecutive := src.ConsecutiveFailures + 1
-		if err := h.repo.RecordFailure(ctx, src.ID, newHealth, consecutive); err != nil {
-			log.WithError(err).Warn("page-completed: RecordFailure failed")
-		}
-		// Persistent failure → demote to degraded so the source shows up
-		// in health reporting instead of failing invisibly forever. Still
-		// crawled (scheduleActive includes degraded); recovery is automatic
-		// on the success path below.
-		if consecutive >= DegradeAfterFailures && src.Status == domain.SourceActive {
-			telemetry.RecordSourceHealthEvent("degraded")
-			log.WithField("consecutive_failures", consecutive).
-				Error("page-completed: source demoted to degraded after persistent failures")
-			if _, err := h.repo.TransitionStatus(ctx, src.ID,
-				[]domain.SourceStatus{domain.SourceActive}, domain.SourceDegraded); err != nil {
-				log.WithError(err).Warn("page-completed: degrade transition failed")
+		// The breaker pauses a crawling source at AutoPauseFailures, unless
+		// so many sources are failing at once that the fault is most likely
+		// ours (an outage the crawler did not recognise as one).
+		pause, suppressed := false, false
+		var failing, crawled int64
+		if consecutive >= repository.AutoPauseFailures &&
+			(src.Status == domain.SourceActive || src.Status == domain.SourceDegraded) {
+			mass, f, c, err := h.massFailure(ctx, src.ID, now)
+			if err != nil {
+				return fmt.Errorf("page-completed: mass-failure check: %w", err)
 			}
+			pause, suppressed, failing, crawled = !mass, mass, f, c
 		}
-		// Phase 4 deliberately does not apply exponential backoff on
-		// failure. Health-score decay (−0.2 above) is the gating signal;
-		// the full per-topic drain-time policy lands in Phase 6 (design §8.3).
-		// A failed run observed nothing reliable: last_seen_at stays.
+		counted, err := h.repo.RecordFailure(ctx, src.ID, key, newHealth, consecutive, pause)
+		if err != nil {
+			return fmt.Errorf("page-completed: record failure: %w", err)
+		}
+		if !counted {
+			telemetry.RecordSourceHealthEvent("failure_same_run")
+			log.WithField("run_id", p.RunID).Debug("page-completed: failure of a run already counted")
+			return nil
+		}
+		telemetry.RecordSourceHealthEvent("failure")
+		switch {
+		case pause:
+			telemetry.RecordSourceHealthEvent("paused")
+			log.WithField("consecutive_failures", consecutive).WithField("error_message", p.ErrorMessage).
+				Error("page-completed: source paused by the failure breaker after persistent failures")
+		case suppressed:
+			telemetry.RecordSourceHealthEvent("pause_suppressed_mass_failure")
+			log.WithField("consecutive_failures", consecutive).
+				WithField("failing_sources", failing).WithField("crawled_sources", crawled).
+				WithField("threshold_percent", h.MassFailurePercent).WithField("window", h.MassFailureWindow.String()).
+				Error("page-completed: mass crawl failure; the failure breaker pauses no source (the fault is likely ours)")
+		}
+		// No exponential backoff on failure: health decay is the gating
+		// signal. A failed run observed nothing reliable: last_seen_at stays.
 		if err := h.repo.ScheduleNextCrawl(ctx, src.ID, next, newHealth); err != nil {
 			log.WithError(err).Warn("page-completed: ScheduleNextCrawl failed (err path)")
 		}

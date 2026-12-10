@@ -23,6 +23,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/freetier"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
+	"github.com/stawi-opportunities/opportunities/pkg/notify"
 	"github.com/stawi-opportunities/opportunities/pkg/placement"
 	"github.com/stawi-opportunities/opportunities/pkg/profilecontacts"
 )
@@ -73,6 +74,9 @@ type Deps struct {
 	// Feedback reads and resets the location nudge (match feedback); nil
 	// leaves /me/location-nudge unavailable (503).
 	Feedback *matching.FeedbackStore
+	// PhoneChannels is which phone channels can deliver; Settings shows the
+	// others as coming soon (messages go to email meanwhile).
+	PhoneChannels notify.PhoneChannels
 
 	Now   func() time.Time
 	NewID func() string
@@ -996,27 +1000,34 @@ func firstNonEmpty(vals ...string) string {
 // ---- GET/PUT /api/me/notifications (and /me/notifications) ----
 
 type notificationPrefsResp struct {
-	EmailDigest     string `json:"email_digest"`
-	MatchAlerts     bool   `json:"match_alerts"`
-	WeeklySummary   bool   `json:"weekly_summary"`
-	MarketingEmails bool   `json:"marketing_emails"`
+	EmailDigest string `json:"email_digest"`
+	// MatchAlerts is the setting in effect (domain.MatchAlertsOn): on for a
+	// subscriber until they turn it off.
+	MatchAlerts     bool `json:"match_alerts"`
+	WeeklySummary   bool `json:"weekly_summary"`
+	MarketingEmails bool `json:"marketing_emails"`
 	// WhatsApp and SMS are the "messages on your phone" channels.
 	// ChannelsChosen is false until the seeker sets them; until then they
 	// report what happens today (messageChannels).
 	WhatsApp       bool `json:"whatsapp"`
 	SMS            bool `json:"sms"`
 	ChannelsChosen bool `json:"channels_chosen"`
+	// WhatsAppAvailable / SMSAvailable are false while the channel cannot
+	// deliver: Settings shows it as coming soon and messages go to email.
+	WhatsAppAvailable bool `json:"whatsapp_available"`
+	SMSAvailable      bool `json:"sms_available"`
 }
 
 // notificationPrefsReq is the PUT body. WhatsApp and SMS are sent together
 // or not at all: a client that omits both leaves the choice as it is.
 type notificationPrefsReq struct {
-	EmailDigest     string `json:"email_digest"`
-	MatchAlerts     bool   `json:"match_alerts"`
-	WeeklySummary   bool   `json:"weekly_summary"`
-	MarketingEmails bool   `json:"marketing_emails"`
-	WhatsApp        *bool  `json:"whatsapp"`
-	SMS             *bool  `json:"sms"`
+	EmailDigest string `json:"email_digest"`
+	// MatchAlerts left out keeps the setting as it is.
+	MatchAlerts     *bool `json:"match_alerts"`
+	WeeklySummary   bool  `json:"weekly_summary"`
+	MarketingEmails bool  `json:"marketing_emails"`
+	WhatsApp        *bool `json:"whatsapp"`
+	SMS             *bool `json:"sms"`
 }
 
 // messageChannels is what the seeker's phone messages do: their choice once
@@ -1030,12 +1041,14 @@ func messageChannels(chosen, whatsapp, sms bool) (bool, bool) {
 	return true, !whatsapp
 }
 
-// defaultNotificationPrefs is a new account's settings.
-func defaultNotificationPrefs() notificationPrefsResp {
+// defaultNotificationPrefs is a new account's settings (not subscribed, so
+// match alerts are off: domain.MatchAlertsOn).
+func defaultNotificationPrefs(live notify.PhoneChannels) notificationPrefsResp {
 	wa, sms := messageChannels(false, false, false)
 	return notificationPrefsResp{
 		EmailDigest: matching.DigestWeekly, MatchAlerts: false, WeeklySummary: true,
 		WhatsApp: wa, SMS: sms,
+		WhatsAppAvailable: live.WhatsApp, SMSAvailable: live.SMS,
 	}
 }
 
@@ -1070,7 +1083,7 @@ func getNotifications(d *Deps) http.HandlerFunc {
 		)
 		err := d.DB.QueryRowContext(r.Context(), `
 SELECT COALESCE(email_digest, 'weekly'),
-       COALESCE(match_alerts, false),
+       `+domain.MatchAlertsOnSQL+`,
        COALESCE(weekly_summary, true),
        COALESCE(marketing_emails, false),
        COALESCE(comm_whatsapp, false),
@@ -1081,7 +1094,7 @@ FROM candidate_profiles WHERE `+domain.CandidateKeyWhere+` `+domain.CandidateKey
 		if errors.Is(err, sql.ErrNoRows) {
 			// New account defaults — still return a valid prefs object.
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(defaultNotificationPrefs())
+			_ = json.NewEncoder(w).Encode(defaultNotificationPrefs(d.PhoneChannels))
 			return
 		}
 		if err != nil {
@@ -1098,6 +1111,9 @@ FROM candidate_profiles WHERE `+domain.CandidateKeyWhere+` `+domain.CandidateKey
 			WhatsApp:        whatsapp,
 			SMS:             sms,
 			ChannelsChosen:  channelsChosen,
+
+			WhatsAppAvailable: d.PhoneChannels.WhatsApp,
+			SMSAvailable:      d.PhoneChannels.SMS,
 		})
 	}
 }
@@ -1125,12 +1141,25 @@ func putNotifications(d *Deps) http.HandlerFunc {
 			whatsapp, sms = *body.WhatsApp, *body.SMS
 		}
 		var (
-			outWA, outSMS, chosen bool
+			outWA, outSMS, chosen, matchAlerts bool
 		)
+		// match_alerts is recorded as the seeker's choice only when it is
+		// sent and differs from the setting in effect, or they chose before.
+		// The page sends it only when the seeker flips the switch; an older
+		// client sends the value it shows, so saving the other settings must
+		// not turn a subscriber's default into a choice (nor a free seeker's
+		// off into one that outlives a subscription).
+		setAlerts := body.MatchAlerts != nil
+		var alertsOn bool
+		if setAlerts {
+			alertsOn = *body.MatchAlerts
+		}
+		alertsChoice := `($9 AND (match_alerts_chosen_at IS NOT NULL OR $3 <> ` + domain.MatchAlertsOnSQL + `))`
 		err := d.DB.QueryRowContext(r.Context(), `
 UPDATE candidate_profiles SET
   email_digest = $2,
-  match_alerts = $3,
+  match_alerts = CASE WHEN `+alertsChoice+` THEN $3 ELSE match_alerts END,
+  match_alerts_chosen_at = CASE WHEN `+alertsChoice+` THEN NOW() ELSE match_alerts_chosen_at END,
   weekly_summary = $4,
   marketing_emails = $5,
   comm_whatsapp = CASE WHEN $6 THEN $7 ELSE comm_whatsapp END,
@@ -1138,9 +1167,9 @@ UPDATE candidate_profiles SET
   message_channels_chosen_at = CASE WHEN $6 THEN NOW() ELSE message_channels_chosen_at END,
   updated_at = NOW()
 WHERE `+domain.CandidateKeyWhere+`
-RETURNING comm_whatsapp, comm_sms, message_channels_chosen_at IS NOT NULL`,
-			cand, digest, body.MatchAlerts, body.WeeklySummary, body.MarketingEmails, setChannels, whatsapp, sms).
-			Scan(&outWA, &outSMS, &chosen)
+RETURNING comm_whatsapp, comm_sms, message_channels_chosen_at IS NOT NULL, `+domain.MatchAlertsOnSQL,
+			cand, digest, alertsOn, body.WeeklySummary, body.MarketingEmails, setChannels, whatsapp, sms, setAlerts).
+			Scan(&outWA, &outSMS, &chosen, &matchAlerts)
 		if errors.Is(err, sql.ErrNoRows) {
 			httpmw.ProblemJSON(w, http.StatusNotFound, "not_found", "profile not found")
 			return
@@ -1154,12 +1183,15 @@ RETURNING comm_whatsapp, comm_sms, message_channels_chosen_at IS NOT NULL`,
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"ok":               true,
 			"email_digest":     digest,
-			"match_alerts":     body.MatchAlerts,
+			"match_alerts":     matchAlerts,
 			"weekly_summary":   body.WeeklySummary,
 			"marketing_emails": body.MarketingEmails,
 			"whatsapp":         outWA,
 			"sms":              outSMS,
 			"channels_chosen":  chosen,
+
+			"whatsapp_available": d.PhoneChannels.WhatsApp,
+			"sms_available":      d.PhoneChannels.SMS,
 		})
 	}
 }

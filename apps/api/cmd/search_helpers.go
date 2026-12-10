@@ -167,7 +167,7 @@ func toSearchResult(j job, categoryLabel func(int64) string) searchResult {
 		Currency:       j.Currency,
 		PostedAt:       j.PostedAt,
 		Deadline:       j.Deadline,
-		Snippet:        buildSnippet(j.Description),
+		Snippet:        publicSnippet(j),
 		Kind:           j.Kind,
 
 		RedistributionForbidden: crawlpolicy.RedistributionForbidden(j.Attributes, j.ApplyURL),
@@ -226,11 +226,12 @@ func deriveRemoteType(j job) string {
 func buildSnippet(desc string) string {
 	desc = stripTagsForSnippet(desc)
 	const max = 280
-	if len(desc) <= max {
+	r := []rune(desc)
+	if len(r) <= max {
 		return desc
 	}
-	cut := desc[:max]
-	if i := strings.LastIndex(cut, " "); i > max/2 {
+	cut := string(r[:max])
+	if i := strings.LastIndex(cut, " "); i > len(cut)/2 {
 		cut = cut[:i]
 	}
 	return cut + "…"

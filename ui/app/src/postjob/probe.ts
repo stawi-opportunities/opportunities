@@ -14,12 +14,20 @@ import { useAuth } from '@/providers/AuthProvider';
  * data-post-job-link; CSS shows them only under html[data-post-job]
  * (assets/css/main.css). head.html sets that attribute before first paint
  * from the cached answer, so a returning page does not flash.
+ *
+ * Paid posting (longer lengths, packs, renewals) is a second answer from the
+ * same call (paidAvailable): html[data-post-paid] shows what carries
+ * data-post-paid-only (the pricing page's post price table), hidden until
+ * the backend says paid posts can be bought.
  */
 
 export const PROBE_KEY = 'stawi.postJob';
 /** A "no" is re-asked after this long (the backend may have shipped). */
 export const NEGATIVE_TTL_MS = 15 * 60 * 1000;
 export const HTML_FLAG = 'data-post-job';
+/** sessionStorage "1" while paid posting is available (read by head.html). */
+export const PAID_KEY = 'stawi.postPaid';
+export const PAID_FLAG = 'data-post-paid';
 
 interface Cached {
   enabled: boolean;
@@ -40,25 +48,39 @@ function readCache(now: number): boolean | null {
   }
 }
 
-function writeCache(enabled: boolean, now: number) {
+function readPaid(): boolean {
+  try {
+    return sessionStorage.getItem(PAID_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function writeCache(enabled: boolean, paid: boolean, now: number) {
   try {
     // "1" is what head.html reads before first paint.
     sessionStorage.setItem(PROBE_KEY, enabled ? '1' : JSON.stringify({ enabled, at: now }));
+    if (enabled && paid) sessionStorage.setItem(PAID_KEY, '1');
+    else sessionStorage.removeItem(PAID_KEY);
   } catch {
     /* storage blocked: probe again next page */
   }
 }
 
 /** Remember an answer read elsewhere (the /post-job/ page's own config). */
-export function recordPosting(enabled: boolean, now: number = Date.now()) {
-  writeCache(enabled, now);
-  applyPostingFlag(enabled);
+export function recordPosting(
+  c: Pick<PostingConfig, 'enabled' | 'paidAvailable'>,
+  now: number = Date.now()
+) {
+  writeCache(c.enabled, c.paidAvailable, now);
+  applyPostingFlag(c.enabled, c.paidAvailable);
 }
 
-/** Show or hide the Hugo-rendered entry points. */
-export function applyPostingFlag(enabled: boolean) {
+/** Show or hide the Hugo-rendered entry points (and the paid-post ones). */
+export function applyPostingFlag(enabled: boolean, paid = false) {
   if (typeof document === 'undefined') return;
   document.documentElement.toggleAttribute(HTML_FLAG, enabled);
+  document.documentElement.toggleAttribute(PAID_FLAG, enabled && paid);
 }
 
 /** Forget the answer (sign-out: the next person may not have access). */
@@ -68,6 +90,7 @@ export function resetPostingProbe() {
   config = null;
   try {
     sessionStorage.removeItem(PROBE_KEY);
+    sessionStorage.removeItem(PAID_KEY);
   } catch {
     /* ignore */
   }
@@ -94,7 +117,7 @@ export function probePosting(
 ): Promise<boolean> {
   const cached = readCache(now);
   if (cached !== null) {
-    applyPostingFlag(cached);
+    applyPostingFlag(cached, readPaid());
     return Promise.resolve(cached);
   }
   if (inflight) return inflight;
@@ -103,8 +126,8 @@ export function probePosting(
     (c) => {
       if (gen !== generation) return false;
       config = c;
-      writeCache(c.enabled, now);
-      applyPostingFlag(c.enabled);
+      writeCache(c.enabled, c.paidAvailable, now);
+      applyPostingFlag(c.enabled, c.paidAvailable);
       return c.enabled;
     },
     (e: unknown) => {
@@ -113,7 +136,7 @@ export function probePosting(
       // next page instead of remembering "no" for 15 minutes.
       const code = toRpcError(e).code;
       if (code === 'unavailable' || code === 'unauthenticated') inflight = null;
-      else writeCache(false, now);
+      else writeCache(false, false, now);
       applyPostingFlag(false);
       return false;
     }

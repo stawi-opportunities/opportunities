@@ -65,6 +65,7 @@ describe('wire mapping', () => {
   it('reads the free post, prices and paid posts left (ints as numbers or strings)', () => {
     const c = toConfig({
       enabled: true,
+      paidAvailable: true,
       freePostAvailable: true,
       freePostDays: 7,
       prices: [
@@ -99,7 +100,9 @@ describe('wire mapping', () => {
       },
     ]);
     expect(c.credits).toEqual([{ days: 14, count: 2 }]);
+    expect(c.paidAvailable).toBe(true);
     expect(toConfig({ enabled: true })).toMatchObject({
+      paidAvailable: false,
       freePostAvailable: false,
       freePostDays: 7,
       prices: [],
@@ -108,9 +111,26 @@ describe('wire mapping', () => {
       usdCard: false,
     });
   });
+  it('sells nothing while paid posting is off or not said (an older backend)', () => {
+    const wire = {
+      enabled: true,
+      freePostAvailable: true,
+      prices: [{ productId: 'post_7d', days: 7, posts: 1, usdCents: 500 }],
+      credits: [{ days: 14, count: 2 }],
+    };
+    for (const paidAvailable of [false, undefined, 'true', 1]) {
+      const c = toConfig({ ...wire, paidAvailable } as Parameters<typeof toConfig>[0]);
+      expect(c.paidAvailable, String(paidAvailable)).toBe(false);
+      expect(c.prices, String(paidAvailable)).toEqual([]);
+      // Paid posts already bought can still be used.
+      expect(c.credits).toEqual([{ days: 14, count: 2 }]);
+    }
+    expect(toConfig({ ...wire, paidAvailable: true }).prices).toHaveLength(1);
+  });
   it('reads local prices (int64 amount_minor as a string) and the USD card option', () => {
     const c = toConfig({
       enabled: true,
+      paidAvailable: true,
       currency: 'KES',
       usdCard: true,
       prices: [

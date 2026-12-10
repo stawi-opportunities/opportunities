@@ -1,0 +1,8 @@
+[
+  {
+    "command_id": "dcb12udljkmg00b88lh0",
+    "source_id": "dc871pdpv27000ckoceg",
+    "reviewed_at": "2026-12-10",
+    "reason": "jobs.sasol.com: the 10 listings the reconcile would hide (last seen 2026-12-02/03) were checked at the origin on 2026-12-10 with the crawler's user agent: each job page answers 'Sorry, this position has been filled.' with no apply button, and none is in https://jobs.sasol.com/sitemap.xml any more. The parking complete passes (2026-12-05 to 2026-12-07) all finished without error, so the breaker parked a genuine clean-up (10 of 22 is over 30%)."
+  }
+]

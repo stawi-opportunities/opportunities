@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -15,7 +14,6 @@ import (
 
 	"github.com/stawi-opportunities/opportunities/apps/matching/service/alerts"
 	"github.com/stawi-opportunities/opportunities/pkg/candidatestore"
-	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/freetier"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
@@ -33,7 +31,7 @@ type OpportunityFanOutConsumerDeps struct {
 	DailyCap matching.DailyCapQuery
 	// Svc emits domain events for bus consumers / analytics.
 	Svc *frame.Service
-	// DB looks up match_alerts / profile_id.
+	// DB looks up the match alert setting / profile_id.
 	DB *sql.DB
 	// NotificationCli is the platform notification service client (profile-style).
 	NotificationCli notificationv1connect.NotificationServiceClient
@@ -174,7 +172,7 @@ func (c *OpportunityFanOutConsumer) Handle(ctx context.Context, _ map[string]str
 		WithField("new", len(res.NewMatches)).
 		Info("opportunity_fanout: path A complete")
 
-	// Collect always; user notify only when match_alerts (digests cover the rest).
+	// Collect always; user notify only with match alerts on (digests cover the rest).
 	// Delivery is always NotificationService.Send — never product-side email.
 	// A replay (operator re-fan-out after a rule change) only refreshes the
 	// match rows; it never alerts.
@@ -211,18 +209,19 @@ func (c *OpportunityFanOutConsumer) notifyMatches(ctx context.Context, res match
 		}
 
 		// Per-match user notification: an every-match alert for a paid
-		// candidate who opted into match_alerts, the first match of one whose
-		// shortlist was empty (the empty state promised an email when one
-		// fits), or, for a free candidate, the delayed teaser. The dispatcher
+		// candidate with match alerts on (domain.MatchAlertsOn: on unless
+		// they turned them off), the first match of one whose shortlist was
+		// empty (the empty state promised an email when one fits), or, for a
+		// free candidate, the delayed teaser. The dispatcher
 		// decides which by tier; only a match strong enough to be alerted
 		// goes further.
 		if c.deps.DB == nil || !c.deps.Alerts.Qualifies(row.Score) {
 			continue
 		}
-		ok, err := candidateWantsMatchAlerts(ctx, c.deps.DB, m.CandidateID)
+		ok, err := candidatestore.WantsMatchAlerts(ctx, c.deps.DB, m.CandidateID)
 		if err != nil {
 			util.Log(ctx).WithError(err).WithField("candidate_id", m.CandidateID).
-				Warn("fanout: match-alert opt-in lookup failed; alert not sent")
+				Warn("fanout: match-alert setting lookup failed; alert not sent")
 			continue
 		}
 		first := false
@@ -295,24 +294,6 @@ func (c *OpportunityFanOutConsumer) markedNotForMe(ctx context.Context, candidat
 	}
 	f, ok := fb[opportunityID]
 	return ok && f.Vote == matching.VoteNotForMe
-}
-
-// candidateWantsMatchAlerts is true only when match_alerts is explicitly true.
-// Default is false — digests cover summaries unless the user opts into
-// every-match alerts.
-func candidateWantsMatchAlerts(ctx context.Context, db *sql.DB, candidateID string) (bool, error) {
-	var alerts bool
-	err := db.QueryRowContext(ctx,
-		`SELECT COALESCE(match_alerts, false) FROM candidate_profiles WHERE `+domain.CandidateKeyWhere+` `+domain.CandidateKeyPick,
-		candidateID,
-	).Scan(&alerts)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, fmt.Errorf("match alerts opt-in for %s: %w", candidateID, err)
-	}
-	return alerts, nil
 }
 
 // firstMatch reports whether the candidate is owed the empty shortlist's
