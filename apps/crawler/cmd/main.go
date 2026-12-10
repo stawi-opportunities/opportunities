@@ -144,12 +144,17 @@ func recoverAutoPausedSources(ctx context.Context, cfg *crawlerconfig.CrawlerCon
 	if err != nil {
 		return err
 	}
+	dropped, err := seeds.DroppedBoards()
+	if err != nil {
+		return err
+	}
 	// The engines the runtime crawler registers (no requests are made).
 	client := httpx.NewClientFromDoer(httpx.NewPublicClient(time.Duration(cfg.HTTPTimeoutSec)*time.Second), cfg.UserAgent)
 	registry := service.BuildRegistry(ctx, client, loader, nil)
 	recovery := &service.AutoPauseRecovery{
 		DB:          dbFn,
 		PausedSeeds: pausedSeeds,
+		Dropped:     dropped,
 		EngineRegistered: func(t domain.SourceType) bool {
 			_, ok := registry.Get(t)
 			return ok

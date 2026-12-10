@@ -82,6 +82,9 @@ type AutoPauseRecovery struct {
 	DB func(ctx context.Context, readOnly bool) *gorm.DB
 	// PausedSeeds are the seed entries seeded paused for review.
 	PausedSeeds map[seeds.SeedKey]string
+	// Dropped are the boards a dropped seed retirement gave up for good
+	// (seeds.DroppedBoards): never resumed, whatever paused them.
+	Dropped seeds.Dropped
 	// EngineRegistered reports whether the crawler has an engine for a
 	// source type.
 	EngineRegistered func(domain.SourceType) bool
@@ -187,6 +190,12 @@ func (a *AutoPauseRecovery) classify(
 	}
 	if _, ok := a.PausedSeeds[seeds.SeedKey{Type: src.Type, BaseURL: src.BaseURL}]; ok {
 		return SkipSeededPaused, "", nil
+	}
+	// A dropped retirement gave the board up: a retirement that found it
+	// already paused records it without pausing it, so PausedBy below
+	// does not know it.
+	if _, ok := a.Dropped.Match(src.Type, src.BaseURL); ok {
+		return SkipSeedRetired, "", nil
 	}
 	// A seed retirement paused it (the marker in last_stopped_by is cleared
 	// by any later status bookkeeping, the record is not).
