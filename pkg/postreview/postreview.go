@@ -7,9 +7,9 @@
 // in the same transaction as the change they report (the catalog worker
 // holding a post, the admin api releasing or rejecting it), so a notice
 // exists exactly when its change committed. For a hold the worker writes
-// one row with no recipient (a parent); the matching service, which owns
-// the moderator list (POST_REVIEW_MODERATOR_CONTACT_IDS), turns it into one
-// row per moderator when it drains (DrainHandler, fired by the Trustage
+// one row with no recipient (a parent); the matching service turns it into
+// one row per alert contact of the Stawi CV partition (set in the admin;
+// POST_REVIEW_MODERATOR_CONTACT_IDS while there are none) when it drains (DrainHandler, fired by the Trustage
 // workflow posts-review-notices). A release or rejection is one row
 // addressed to the poster's profile, sent as is. Rows are delivered through
 // service-notification; a row id is its notification id, so a retried
@@ -27,6 +27,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"buf.build/gen/go/antinvestor/notification/connectrpc/go/v2/notification/v1/notificationv1connect"
@@ -291,9 +292,37 @@ type Sender struct {
 	DB      func(ctx context.Context, readOnly bool) *gorm.DB
 	Notify  notificationv1connect.NotificationServiceClient
 	SiteURL string
-	// Moderators are the profile-service contact ids a hold is sent to
-	// (POST_REVIEW_MODERATOR_CONTACT_IDS). None leaves the holds pending.
+	// AlertContacts reads the Stawi CV partition's alert contacts, managed
+	// in the admin (pkg/moderation). When it returns any, a hold is sent to
+	// them.
+	AlertContacts func(ctx context.Context) ([]string, error)
+	// Moderators are the profile-service contact ids a hold is sent to when
+	// there are no alert contacts (POST_REVIEW_MODERATOR_CONTACT_IDS; kept
+	// for one release). None leaves the holds pending.
 	Moderators []string
+}
+
+// envFallbackWarned makes the env-list fallback warn once per process.
+var envFallbackWarned sync.Once
+
+// moderators is who a hold goes to: the alert contacts, else the env list.
+func (s *Sender) moderators(ctx context.Context) []string {
+	if s.AlertContacts != nil {
+		ids, err := s.AlertContacts(ctx)
+		if err != nil {
+			util.Log(ctx).WithError(err).Warn("postreview: alert contacts unreadable; using POST_REVIEW_MODERATOR_CONTACT_IDS")
+		} else if ids = ContactIDs(ids); len(ids) > 0 {
+			return ids
+		}
+	}
+	env := ContactIDs(s.Moderators)
+	if len(env) > 0 {
+		envFallbackWarned.Do(func() {
+			util.Log(ctx).Warn("postreview: no alert contacts set in the admin; held posts go to " +
+				"POST_REVIEW_MODERATOR_CONTACT_IDS, which is deprecated: add alert contacts under Users & settings")
+		})
+	}
+	return env
 }
 
 // DrainResult is what one Drain did.
@@ -333,7 +362,9 @@ func (s *Sender) Drain(ctx context.Context, limit int) (DrainResult, error) {
 		return res, fmt.Errorf("postreview: %w", err)
 	}
 	res.Claimed = len(rows)
-	moderators := ContactIDs(s.Moderators)
+	// Read once per drain, and only when a hold needs addressing.
+	var moderators []string
+	resolved := false
 	for _, row := range rows {
 		if err := ctx.Err(); err != nil {
 			return res, err
@@ -343,6 +374,9 @@ func (s *Sender) Drain(ctx context.Context, limit int) (DrainResult, error) {
 		}
 		log := util.Log(ctx).WithField("notice_id", row.ID).WithField("kind", row.Kind).WithField("job_id", row.JobID)
 		if row.Kind == KindHeld && row.ContactID == "" {
+			if !resolved {
+				moderators, resolved = s.moderators(ctx), true
+			}
 			n, err := fanOut(ctx, db, row, token, moderators)
 			if err != nil {
 				log.WithError(err).Warn("postreview: hold not addressed to the moderators")
@@ -380,7 +414,7 @@ func (s *Sender) Drain(ctx context.Context, limit int) (DrainResult, error) {
 func fanOut(ctx context.Context, db *gorm.DB, parent NoticeRecord, token string, moderators []string) (int, error) {
 	if len(moderators) == 0 {
 		util.Log(ctx).WithField("notice_id", parent.ID).WithField("job_id", parent.JobID).
-			Warn("postreview: POST_REVIEW_MODERATOR_CONTACT_IDS unset; a held post waits with no moderator told")
+			Warn("postreview: no alert contacts and POST_REVIEW_MODERATOR_CONTACT_IDS unset; a held post waits with no moderator told")
 		wait := min(max(time.Since(parent.CreatedAt)/4, retryBase), awaitModeratorsCap)
 		if err := outbox.Defer(db, parent.ID, token, wait); err != nil {
 			return 0, fmt.Errorf("defer: %w", err)

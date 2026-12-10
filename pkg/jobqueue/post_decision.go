@@ -33,6 +33,14 @@ type VisibilityChange struct {
 	Changed bool
 }
 
+// WasHeld: the listing was held for review when this request read it.
+func (c VisibilityChange) WasHeld() bool { return c.PriorHidden && isHeldReason(c.PriorReason) }
+
+// IsHeld: a listing with this visibility is held for review.
+func IsHeld(hidden bool, reason *string) bool {
+	return hidden && reason != nil && isHeldReason(*reason)
+}
+
 // SetListingVisibilityDB hides the listing with slug for reason (hide) or
 // makes it visible, on db (the caller's transaction). ErrListingNotFound
 // for an unknown slug.

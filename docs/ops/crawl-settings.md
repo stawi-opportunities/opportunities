@@ -358,6 +358,15 @@ tenancy access screens, and removing that role removes the access. There is no s
 Keto tuple. A token keeps the roles it was issued with, so a role change shows in the admin UI after the operator
 signs in again; the Keto check follows the change on the next request.
 
+Moderators review posts held for review and nothing else. The `moderator` role on the Stawi CV partition (given under
+Users & settings) maps to `service_opportunities#moderation_manage`, which owners and admins also hold.
+`requireModerator` admits a verified token with the moderator, owner or admin role, issued for the operator tenancy,
+whose profile holds `moderation_manage` there in Keto. A moderator's `GET /admin/opportunities` lists the held posts
+only (whatever the query); `GET /admin/opportunities/{slug}`, `DELETE` (reject) and `POST .../unhide` (release) work
+on a held post only (refused with 403 otherwise, checked in the change's transaction). Every other route stays
+owner/admin only. The alert contacts told of a hold are set in the `stawi_cv` wizard (OpportunitiesAdminService on the
+api, `moderation_manage`); `POST_REVIEW_MODERATOR_CONTACT_IDS` is used only while there are none.
+
 Every change is written to `admin_audit_log` with the operator, the time, the values before and after, and the
 operator's reason: a top-level `"reason"` in the JSON body (or `?reason=` on DELETE; definitions take `?reason=` only,
 their body is never touched). A change to the crawl database (sources, recipes, crawl runs, frontier, catalog commands,

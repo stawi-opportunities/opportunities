@@ -335,6 +335,23 @@ func requireModerator(h http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+// adminOrModerator serves a route owners and admins use in full (adminH,
+// behind requireAdmin) and moderators in part (modH, behind
+// requireModerator). A verified token with the moderator role and neither
+// owner nor admin goes to modH; every other request to adminH. The token's
+// roles only pick the gate; each gate then checks Keto.
+func adminOrModerator(adminH, modH http.HandlerFunc) http.HandlerFunc {
+	admin, moderator := requireAdmin(adminH), requireModerator(modH)
+	return func(w http.ResponseWriter, r *http.Request) {
+		r, claims := adminGate.verifiedClaims(r)
+		if claims != nil && !hasAnyRole(claims.Roles, adminRoles) && containsRole(claims.Roles, "moderator") {
+			moderator(w, r)
+			return
+		}
+		admin(w, r)
+	}
+}
+
 // adminActor is the operator's profile id from the verified JWT (the audit
 // log's "who"). Empty outside the gate.
 func adminActor(r *http.Request) string {

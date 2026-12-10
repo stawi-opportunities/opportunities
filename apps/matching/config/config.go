@@ -269,7 +269,10 @@ type CandidatesConfig struct {
 	TalentServiceCallers string `env:"TALENT_SERVICE_CALLERS" envDefault:"service_ats"`
 	// PostReviewModeratorContactIDs are the profile-service contact ids of
 	// the moderators told when a post is held for review (comma-separated),
-	// read when the review notices are sent (pkg/postreview). They should
+	// read when the review notices are sent (pkg/postreview). Deprecated:
+	// the Stawi CV partition's alert contacts (admin Users & settings, the
+	// stawi_cv wizard) win; this list is used only while there are none,
+	// for one release. They should
 	// be email contacts (a phone contact is sent an SMS, never WhatsApp).
 	// Empty tells no one: each hold waits, its notice pending, and the
 	// moderation_review_notices_oldest_pending_age_seconds gauge grows.

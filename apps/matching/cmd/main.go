@@ -68,6 +68,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
+	"github.com/stawi-opportunities/opportunities/pkg/moderation"
 	"github.com/stawi-opportunities/opportunities/pkg/notify"
 	"github.com/stawi-opportunities/opportunities/pkg/oidcboot"
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
@@ -1489,17 +1490,28 @@ func main() {
 			ClearOldReasonText: feedbackStore.ClearOldReasonText,
 		})))
 	// Moderators are told of posts held for review: the notices the catalog
-	// worker queues are addressed to POST_REVIEW_MODERATOR_CONTACT_IDS and
-	// sent on each Trustage fire
-	// (definitions/trustage/posts-review-notices.json).
+	// worker queues are addressed to the Stawi CV partition's alert contacts
+	// (set in the admin; the partition is NOTIFICATION_SENDER_*_ID), else to
+	// POST_REVIEW_MODERATOR_CONTACT_IDS (deprecated, one release), and sent
+	// on each Trustage fire (definitions/trustage/posts-review-notices.json).
 	moderators := postreview.ContactIDs(cfg.PostReviewModeratorContactIDs)
-	if len(moderators) == 0 {
-		log.Warn("matching: POST_REVIEW_MODERATOR_CONTACT_IDS unset — held posts wait with no moderator told " +
-			"(their notices stay pending)")
+	alertContacts := moderation.NewAlertContactRepository(ctx, pool, svc.WorkManager())
+	alertTenant, alertPartition := cfg.NotificationSenderTenantID, cfg.NotificationSenderPartitionID
+	if alertTenant == "" || alertPartition == "" {
+		log.Warn("matching: NOTIFICATION_SENDER_TENANT_ID / _PARTITION_ID unset — held-post alerts use " +
+			"POST_REVIEW_MODERATOR_CONTACT_IDS only")
 	}
 	mux.Handle("POST /_admin/posts/review-notices/drain",
 		httpmw.RequireAdmin(adminAuth, postreview.DrainHandler(&postreview.Sender{
 			DB: dbFn, Notify: notificationCli, SiteURL: cfg.PublicSiteURL, Moderators: moderators,
+			AlertContacts: func(ctx context.Context) ([]string, error) {
+				if alertTenant == "" || alertPartition == "" {
+					return nil, nil
+				}
+				// A claimless drain: the alert contacts table is tenanted.
+				return alertContacts.ContactIDsFor(migrate.SystemScope(ctx, "post review alert contacts"),
+					alertTenant, alertPartition)
+			},
 		})))
 	mux.Handle("GET /_admin/matches/supply-gaps",
 		httpmw.RequireAdmin(adminAuth, adminv1.SupplyGapsHandler(adminv1.SupplyGapsDeps{
