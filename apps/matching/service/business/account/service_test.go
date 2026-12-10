@@ -2,6 +2,7 @@ package account
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 
@@ -93,6 +94,32 @@ func TestDelete_PlanRenewalRules(t *testing.T) {
 			}
 			require.NoError(t, err)
 			require.True(t, store.erased)
+		})
+	}
+}
+
+// The export reports the match alert setting in effect, as Settings shows it.
+func TestExport_NotificationsShowMatchAlertsInEffect(t *testing.T) {
+	cases := []struct {
+		name string
+		row  domain.CandidateProfile
+		want bool
+	}{
+		{name: "subscriber who never chose", row: domain.CandidateProfile{Subscription: domain.SubscriptionPaid}, want: true},
+		{name: "free seeker who never chose", row: domain.CandidateProfile{Subscription: domain.SubscriptionFree}, want: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.row.ID, tc.row.ProfileID = "c1", "p1"
+			b, err := (&Service{Store: &fakeStore{rows: []domain.CandidateProfile{tc.row}}}).Export(context.Background(), "p1")
+			require.NoError(t, err)
+			require.NotNil(t, b.Notifications)
+			require.Equal(t, tc.want, b.Notifications.MatchAlerts)
+			raw, err := json.Marshal(b.Profile)
+			require.NoError(t, err)
+			var prof map[string]any
+			require.NoError(t, json.Unmarshal(raw, &prof))
+			require.Equal(t, tc.want, prof["match_alerts"], "the profile shows the same value")
 		})
 	}
 }
