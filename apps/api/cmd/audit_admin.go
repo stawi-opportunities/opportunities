@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sort"
 	"strconv"
 	"time"
 
@@ -268,4 +269,41 @@ func (a *auditAdmin) handleList(w http.ResponseWriter, r *http.Request) {
 		next, nextID = last.CreatedAt.UTC().Format(time.RFC3339Nano), last.ID
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"entries": entries, "next_before": next, "next_before_id": nextID})
+}
+
+// mergedAuditLister reads the audit log of both databases: the crawl
+// database's (admin changes) and the product database's (the matching
+// setup Job's catalog repairs, pkg/catalogquality, written beside the rows
+// they change). Both are listed newest first under the same keyset
+// (created_at, id), so the merge of each one's first page is the first
+// page of the union, and next_before / next_before_id page both.
+type mergedAuditLister struct {
+	crawl, product auditLister
+}
+
+func (m mergedAuditLister) List(ctx context.Context, f adminaudit.Filter) ([]adminaudit.Entry, error) {
+	crawl, err := m.crawl.List(ctx, f)
+	if err != nil {
+		return nil, err
+	}
+	product, err := m.product.List(ctx, f)
+	if err != nil {
+		// The crawl database's log still answers; the product database's
+		// table is created by the matching setup Job.
+		util.Log(ctx).WithError(err).Warn("admin audit: product database audit log not read")
+		return crawl, nil
+	}
+	limit := f.PageSize()
+	out := make([]adminaudit.Entry, 0, len(crawl)+len(product))
+	out = append(append(out, crawl...), product...)
+	sort.SliceStable(out, func(i, j int) bool {
+		if !out[i].CreatedAt.Equal(out[j].CreatedAt) {
+			return out[i].CreatedAt.After(out[j].CreatedAt)
+		}
+		return out[i].ID > out[j].ID
+	})
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
 }

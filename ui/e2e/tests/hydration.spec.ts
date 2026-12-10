@@ -81,12 +81,14 @@ test('job page: the server article (and its heading) stays; the island adds the 
   await expect(page.locator('#mount-job-detail h1')).toHaveCount(1);
   // The island's parts are in the article's slots.
   const card = page.locator('#mount-job-detail [data-slot="apply-card"]');
-  await expect(card.locator('button[data-testid="apply-button"]')).toHaveCount(1);
-  await expect(card.locator('a[data-testid="apply-button"]')).toHaveCount(0);
+  await expect(card.locator('a[data-testid="apply-button"]')).toHaveCount(1);
+  await expect(card.locator('button[data-testid="apply-button"]')).toHaveCount(0);
+  await expect(card.locator('[data-testid="apply-save-prompt"]')).toHaveCount(1);
   // (CSS locators: the card is hidden on phones and the bar on desktops.)
   await expect(card.locator('button', { hasText: 'Save' })).toHaveCount(1);
   const bar = page.locator('#mount-job-detail [data-slot="apply-bar"]');
-  await expect(bar.locator('button[data-testid="apply-button"]')).toHaveCount(1);
+  await expect(bar.locator('a[data-testid="apply-button"]')).toHaveCount(1);
+  await expect(bar.locator('[data-testid="apply-save-prompt"]')).toHaveCount(1);
   await expect(bar.locator('button[aria-label="Ask about this job"]')).toHaveCount(1);
   // DescriptionBody's outline pass ran on the server's description.
   await expect(page.locator('#mount-job-detail .prose-job h2', { hasText: 'The role entails' })).toHaveCount(1);

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { ISSUER, mockBackends } from '../support/mock';
+import { mockBackends } from '../support/mock';
 // @ts-ignore -- plain ESM fixture module
 import { EXPIRED_SLUG, JOBS, MISSING_SLUG, NOW, SCHOLARSHIP_SLUG, XSS_SLUG } from '../fixtures/data.mjs';
 
@@ -24,7 +24,8 @@ test.describe('search → job → apply', () => {
 
     const apply = page.getByTestId('apply-button').filter({ visible: true });
     await expect(apply).toHaveCount(1);
-    await expect(apply).toHaveText('Apply on brightermonday.co.ke');
+    await expect(apply).toHaveText('Apply on brightermonday.co.ke (opens in a new tab)');
+    await expect(apply).toHaveAccessibleName('Apply on brightermonday.co.ke (opens in a new tab)');
     // Phones get the sticky bar; desktops the apply card.
     // The island may swap the server markup while hydrating, so the box can
     // briefly be null: poll until the bar is laid out.
@@ -37,9 +38,10 @@ test.describe('search → job → apply', () => {
         .toBeGreaterThan(viewport!.height - 90);
     }
 
-    // Signed out: applying goes through sign-in and remembers the intent.
-    await apply.click();
-    await page.waitForURL((u) => u.origin === ISSUER && u.pathname === '/oauth2/auth');
+    // Signed out: the button is a plain link to the employer's listing
+    // (apply-linkout.spec.ts follows it).
+    await expect(apply).toHaveAttribute('href', JOB.apply_url);
+    await expect(apply).toHaveAttribute('target', '_blank');
   });
 
   test('a javascript: apply link is never offered, before or after hydration', async ({ page }) => {

@@ -3,7 +3,7 @@
 // countries stored as names or missing, a board's placeholder country
 // (Andorra for "no location"), a board's
 // synthetic deadline (crawl day + 30), job rows with no category, and
-// procurement notices stored as jobs.
+// procurement notices stored as jobs, and text a feed double-encoded.
 //
 // Run is an idempotent data fixture. The product setup Job runs it after
 // the schema migration, so every release repairs whatever older code left
@@ -34,8 +34,11 @@ type Report struct {
 	Relabelled int `json:"relabelled"`
 	Categories int `json:"categories"`
 	Countries  int `json:"countries"`
+	Regions    int `json:"regions"`
 	// ProcurementNotices counts job rows hidden as procurement notices.
 	ProcurementNotices int `json:"procurement_notices"`
+	// Mojibake counts rows whose double-encoded text was repaired.
+	Mojibake int `json:"mojibake"`
 	// Duplicates counts listings merged into another copy of their opening.
 	Duplicates int `json:"duplicates"`
 }
@@ -45,7 +48,11 @@ func Run(ctx context.Context, db *gorm.DB) (Report, error) {
 	db = db.WithContext(ctx)
 	var rep Report
 	var err error
-	// Categories first: a shouted title classifies on its original casing
+	// Double-encoded text first: every later repair reads the text.
+	if rep.Mojibake, err = repairMojibake(db); err != nil {
+		return rep, fmt.Errorf("catalogfix: mojibake: %w", err)
+	}
+	// Categories next: a shouted title classifies on its original casing
 	// (an all-capitals "IT" is read in context), before fixTitles recases it.
 	if rep.Relabelled, err = fixCategoryLabels(db); err != nil {
 		return rep, fmt.Errorf("catalogfix: category labels: %w", err)
@@ -57,6 +64,9 @@ func Run(ctx context.Context, db *gorm.DB) (Report, error) {
 	// usual country from its other rows, which must be codes by then.
 	if rep.Countries, err = fixCountries(db); err != nil {
 		return rep, fmt.Errorf("catalogfix: countries: %w", err)
+	}
+	if rep.Regions, err = FixRegions(ctx, db); err != nil {
+		return rep, err
 	}
 	if rep.Titles, err = fixTitles(db); err != nil {
 		return rep, fmt.Errorf("catalogfix: titles: %w", err)
