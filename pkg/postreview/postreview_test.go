@@ -1,7 +1,9 @@
 package postreview_test
 
 import (
+	"strconv"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -27,11 +29,25 @@ func TestContactIDs_TrimsDropsBlanksAndDuplicates(t *testing.T) {
 	}
 }
 
-func TestHeldDedupeKey_OnePerHoldAndModerator(t *testing.T) {
-	a := postreview.HeldDedupeKey("job1", 3, "c1")
-	require.Equal(t, a, postreview.HeldDedupeKey("job1", 3, "c1"), "a redelivered hold maps to the same key")
-	require.NotEqual(t, a, postreview.HeldDedupeKey("job1", 3, "c2"), "each moderator gets their own notice")
-	require.NotEqual(t, a, postreview.HeldDedupeKey("job1", 5, "c1"), "a later hold of the same post is a new notice")
+func TestHeldDedupeKey_OnePerHold(t *testing.T) {
+	at := time.Date(2026, 12, 10, 9, 30, 0, 123456000, time.UTC)
+	later := at.Add(time.Microsecond)
+	key := postreview.HeldDedupeKey("job1", &at, 3)
+	require.Equal(t, "held|job1|"+strconv.FormatInt(at.UnixMicro(), 10), key)
+	require.Equal(t, key, postreview.HeldDedupeKey("job1", &at, 7), "a redelivery at another revision is the same hold")
+	require.Equal(t, key, postreview.HeldDedupeKey("job1", &at, 0))
+	require.NotEqual(t, key, postreview.HeldDedupeKey("job1", &later, 3), "held again later (same revision) is a new hold")
+	require.NotEqual(t, key, postreview.HeldDedupeKey("job2", &at, 3))
+
+	// Without held_at the revision keys it, never colliding with a time.
+	require.Equal(t, "held|job1|r3", postreview.HeldDedupeKey("job1", nil, 3))
+	require.Equal(t, "held|job1|r3", postreview.HeldDedupeKey("job1", &time.Time{}, 3))
+}
+
+func TestModeratorDedupeKey_OnePerHoldAndModerator(t *testing.T) {
+	parent := postreview.HeldDedupeKey("job1", nil, 1)
+	require.Equal(t, parent+"|c1", postreview.ModeratorDedupeKey(parent, "c1"))
+	require.NotEqual(t, postreview.ModeratorDedupeKey(parent, "c1"), postreview.ModeratorDedupeKey(parent, "c2"))
 }
 
 func TestMessage_HeldNoticeAddressesTheModeratorContact(t *testing.T) {
@@ -46,6 +62,8 @@ func TestMessage_HeldNoticeAddressesTheModeratorContact(t *testing.T) {
 	require.Equal(t, "contact-9", msg.ContactID)
 	require.Empty(t, msg.ProfileID, "a moderator is addressed by contact id only")
 	require.Empty(t, msg.Email)
+	require.Equal(t, notify.ChannelSMS, msg.Channel,
+		"never free-form WhatsApp: an email contact still gets email, a phone contact an SMS")
 	require.Equal(t, "House help needed", msg.Variables["job_title"])
 	require.Equal(t, "new poster review", msg.Variables["reason"])
 	require.Equal(t, "https://stawicv.test/admin/jobs?review=posts", msg.Variables["review_url"])

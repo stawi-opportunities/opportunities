@@ -229,6 +229,17 @@ func main() {
 	}, nil, jobqueue.HeldQueuePosts, jobqueue.HeldQueueCrawled); err != nil {
 		log.WithError(err).Warn("candidates: held queue gauges not registered")
 	}
+	// Review notice outbox gauges (pending, failed, oldest pending age),
+	// read the same way.
+	if _, err := telemetry.RegisterReviewNoticeGauges(func(ctx context.Context) (telemetry.ReviewNoticeReading, error) {
+		st, err := postreview.ReadStats(ctx, dbFn(ctx, true))
+		if err != nil {
+			return telemetry.ReviewNoticeReading{}, err
+		}
+		return telemetry.ReviewNoticeReading{Pending: st.Pending, Failed: st.Failed, OldestPending: st.OldestPending}, nil
+	}, nil); err != nil {
+		log.WithError(err).Warn("candidates: review notice gauges not registered")
+	}
 
 	// --- Archive (raw CV bytes ΓåÆ R2) ---
 	// Same R2 account token used by the rest of the platform; only
@@ -1408,11 +1419,17 @@ func main() {
 			ClearOldReasonText: feedbackStore.ClearOldReasonText,
 		})))
 	// Moderators are told of posts held for review: the notices the catalog
-	// worker queues are sent on each Trustage fire
+	// worker queues are addressed to POST_REVIEW_MODERATOR_CONTACT_IDS and
+	// sent on each Trustage fire
 	// (definitions/trustage/posts-review-notices.json).
+	moderators := postreview.ContactIDs(cfg.PostReviewModeratorContactIDs)
+	if len(moderators) == 0 {
+		log.Warn("matching: POST_REVIEW_MODERATOR_CONTACT_IDS unset — held posts wait with no moderator told " +
+			"(their notices stay pending)")
+	}
 	mux.Handle("POST /_admin/posts/review-notices/drain",
 		httpmw.RequireAdmin(adminAuth, postreview.DrainHandler(&postreview.Sender{
-			DB: dbFn, Notify: notificationCli, SiteURL: cfg.PublicSiteURL,
+			DB: dbFn, Notify: notificationCli, SiteURL: cfg.PublicSiteURL, Moderators: moderators,
 		})))
 	mux.Handle("GET /_admin/matches/supply-gaps",
 		httpmw.RequireAdmin(adminAuth, adminv1.SupplyGapsHandler(adminv1.SupplyGapsDeps{

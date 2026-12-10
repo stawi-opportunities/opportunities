@@ -44,8 +44,6 @@ type Store struct {
 	// postTrustedAfterApprovals is WithPostTrustedAfterApprovals; nil uses
 	// DefaultPostTrustedAfterApprovals.
 	postTrustedAfterApprovals *int
-	// postReviewModerators is WithPostReviewModerators.
-	postReviewModerators []string
 }
 
 // lineageUpsertSQL upserts one opportunity_sources row; %[1]s and %[2]s

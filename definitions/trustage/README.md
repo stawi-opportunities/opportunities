@@ -58,7 +58,7 @@ Weekly summary toggle and email channel also gate delivery. Optional body
 
 | Definition | Default cron (UTC) | Target |
 |------------|--------------------|--------|
-| `posts-review-notices.json` | `*/2 * * * *` | Moderators (worker `POST_REVIEW_MODERATOR_CONTACT_IDS`) told of each free post held for review, through service-notification (matching `POST /_admin/posts/review-notices/drain`) |
+| `posts-review-notices.json` | `*/2 * * * *` | Moderators (matching `POST_REVIEW_MODERATOR_CONTACT_IDS`) told of each free post held for review, through service-notification (matching `POST /_admin/posts/review-notices/drain`; 503 when notification is unconfigured) |
 
 ### Billing
 

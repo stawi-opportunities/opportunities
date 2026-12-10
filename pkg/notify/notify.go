@@ -77,11 +77,14 @@ type Message struct {
 	// message the number sent (ContactLink.Detail). Used when ProfileID and
 	// Email are empty.
 	Phone string
-	// Channel restricts delivery to one channel ("whatsapp", "sms"). Only a
+	// Channel restricts delivery to one channel ("whatsapp", "sms"). A
 	// reply to a message someone sent sets it (the channel that message came
-	// in on, e.g. the ATS post-intake replies). Everything else leaves it
-	// empty: service-notification picks the channel from the recipient's
-	// contact (WhatsApp for a phone, email for an email address).
+	// in on, e.g. the ATS post-intake replies). Otherwise it is empty, and
+	// service-notification picks the channel from the recipient's contact
+	// (WhatsApp for a phone, email for an email address), except where a
+	// message must never go out as free-form WhatsApp: "sms" keeps a phone
+	// contact on SMS, while an email contact (which cannot take SMS) still
+	// gets email (the post review notices, pkg/postreview).
 	Channel string
 	// ProfileID is the recipient profile (ContactLink.ProfileId). Required
 	// unless Email or Phone is set.

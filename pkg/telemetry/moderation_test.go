@@ -62,3 +62,62 @@ func TestHeldQueueGauges_ObservedOnCollection(t *testing.T) {
 	require.NoError(t, reader.Collect(context.Background(), &rm))
 	require.Empty(t, gaugePoints[int64](t, rm, telemetry.MetricHeldListings))
 }
+
+// labelPoints reads the named gauge's value per label key (an unlabelled
+// point is under "").
+func labelPoints[N int64 | float64](t *testing.T, rm metricdata.ResourceMetrics, name, key string) map[string]N {
+	t.Helper()
+	out := map[string]N{}
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			if m.Name != name {
+				continue
+			}
+			g, ok := m.Data.(metricdata.Gauge[N])
+			require.True(t, ok, "%s is a gauge", name)
+			for _, dp := range g.DataPoints {
+				v, _ := dp.Attributes.Value(attribute.Key(key))
+				out[v.AsString()] = dp.Value
+			}
+		}
+	}
+	return out
+}
+
+func TestReviewNoticeGauges_ObservedOnCollection(t *testing.T) {
+	reader := testReader(t)
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	calls := 0
+	reading := telemetry.ReviewNoticeReading{Pending: 2, Failed: 1, OldestPending: now.Add(-45 * time.Minute)}
+	var fail bool
+	reg, err := telemetry.RegisterReviewNoticeGauges(func(context.Context) (telemetry.ReviewNoticeReading, error) {
+		calls++
+		if fail {
+			return telemetry.ReviewNoticeReading{}, errors.New("db down")
+		}
+		return reading, nil
+	}, func() time.Time { return now })
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = reg.Unregister() })
+	require.Zero(t, calls, "nothing is read until metrics are collected")
+
+	var rm metricdata.ResourceMetrics
+	require.NoError(t, reader.Collect(context.Background(), &rm))
+	require.Equal(t, 1, calls)
+	require.Equal(t, map[string]int64{"pending": 2, "failed": 1},
+		labelPoints[int64](t, rm, telemetry.MetricReviewNotices, "status"))
+	require.Equal(t, map[string]float64{"": 45 * 60},
+		labelPoints[float64](t, rm, telemetry.MetricReviewNoticesOldestPendingAge, "status"))
+
+	// Nothing pending reads 0 age, so a stuck alert clears.
+	reading = telemetry.ReviewNoticeReading{Failed: 1}
+	rm = metricdata.ResourceMetrics{}
+	require.NoError(t, reader.Collect(context.Background(), &rm))
+	require.Equal(t, map[string]float64{"": 0},
+		labelPoints[float64](t, rm, telemetry.MetricReviewNoticesOldestPendingAge, "status"))
+
+	fail = true
+	rm = metricdata.ResourceMetrics{}
+	require.NoError(t, reader.Collect(context.Background(), &rm))
+	require.Empty(t, labelPoints[int64](t, rm, telemetry.MetricReviewNotices, "status"))
+}
