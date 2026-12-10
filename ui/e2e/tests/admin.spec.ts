@@ -42,8 +42,17 @@ test('signed out: a sign-in screen, not "access denied"', async ({ page }) => {
 test('signed in without the admin role: told plainly, with a way back', async ({ page }) => {
   await signInAdmin(page, []);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText("You don't have access to this admin area");
-  await expect(page.getByText('not an admin of the Stawi CV partition')).toBeVisible();
+  await expect(page.getByText('not an admin or moderator of the Stawi CV partition')).toBeVisible();
   await expect(page.getByRole('link', { name: /^Back to / })).toHaveAttribute('href', '/');
+});
+
+test('a moderator gets Posts to review and nothing else', async ({ page }) => {
+  await signInAdmin(page, ['moderator']);
+  await expect(page).toHaveURL(/\/admin\/jobs\?review=posts$/);
+  // The sidebar (a closed drawer on phones) lists one section.
+  await expect(page.locator('#sidebar nav[aria-label="Admin sections"] a')).toHaveText(['Posts to review']);
+  await page.goto('/admin/sources');
+  await expect(page).toHaveURL(/\/admin\/jobs\?review=posts$/);
 });
 
 test('admin role but the api refuses (403): the no-access page, not broken panels', async ({ page }) => {
