@@ -133,7 +133,7 @@ func seedSources(ctx context.Context, cfg *crawlerconfig.CrawlerConfig, dbFn fun
 
 // recoverAutoPausedSources runs the one-time audited recovery of sources the
 // crawler paused on its own (service.AutoPauseRecovery), after the seeds are
-// loaded. AUTO_PAUSE_RECOVERY_ENABLED=false skips it.
+// loaded. Off by default; AUTO_PAUSE_RECOVERY_ENABLED=true runs it.
 func recoverAutoPausedSources(ctx context.Context, cfg *crawlerconfig.CrawlerConfig, dbFn func(context.Context, bool) *gorm.DB, loader *definitions.R2Loader) error {
 	log := util.Log(ctx)
 	if !cfg.AutoPauseRecoveryEnabled {
@@ -144,12 +144,17 @@ func recoverAutoPausedSources(ctx context.Context, cfg *crawlerconfig.CrawlerCon
 	if err != nil {
 		return err
 	}
+	dropped, err := seeds.DroppedBoards()
+	if err != nil {
+		return err
+	}
 	// The engines the runtime crawler registers (no requests are made).
 	client := httpx.NewClientFromDoer(httpx.NewPublicClient(time.Duration(cfg.HTTPTimeoutSec)*time.Second), cfg.UserAgent)
 	registry := service.BuildRegistry(ctx, client, loader, nil)
 	recovery := &service.AutoPauseRecovery{
 		DB:          dbFn,
 		PausedSeeds: pausedSeeds,
+		Dropped:     dropped,
 		EngineRegistered: func(t domain.SourceType) bool {
 			_, ok := registry.Get(t)
 			return ok
@@ -494,6 +499,9 @@ func main() {
 		HostLimiter:         hostLimiter,
 	})
 	pageDoneH := service.NewPageCompletedHandler(sourceRepo)
+	pageDoneH.MassFailurePercent = cfg.CrawlMassFailurePercent
+	pageDoneH.MassFailureWindow = cfg.CrawlMassFailureWindow
+	pageDoneH.MassFailureMinSources = cfg.CrawlMassFailureMinSources
 	// Drift-triggered recipe regeneration: when a recipe-driven source's
 	// reject rate crosses the threshold, the page-completed handler emits
 	// recipe.regenerate.v1 so the generator re-synthesises off fresh pages.

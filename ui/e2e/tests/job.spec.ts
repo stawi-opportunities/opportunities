@@ -68,7 +68,7 @@ test.describe('search → job → apply', () => {
     );
   });
 
-  test('"More from" the employer sits above similar jobs; a job is never in both', async ({ page }) => {
+  test('similar jobs come before "More from" the employer; a job is never in both', async ({ page }) => {
     await mockBackends(page);
     await page.goto(`/jobs/${JOB.slug}/`);
     // The heading uses the API's employer name, entity-decoded (fixture: 'Canonical &amp; Co').
@@ -78,6 +78,9 @@ test.describe('search → job → apply', () => {
     await expect(similar.getByRole('link')).toHaveCount(3);
     const sameTitle = await more.getByRole('link').first().textContent();
     await expect(similar.getByRole('link', { name: sameTitle ?? '' })).toHaveCount(0);
+    const headings = await page.getByRole('heading', { level: 2 }).allTextContents();
+    expect(headings.indexOf('Similar jobs')).toBeGreaterThanOrEqual(0);
+    expect(headings.indexOf('Similar jobs')).toBeLessThan(headings.indexOf('More from Canonical & Co'));
   });
 
   test('an API without the split lists: only "Similar jobs", no empty employer section', async ({ page }) => {

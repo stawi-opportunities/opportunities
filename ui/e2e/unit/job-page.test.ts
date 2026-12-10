@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   SITE_NAME,
+  buildBreadcrumbs,
   buildJobPosting,
   buildMeta,
   applyPanelHtml,
@@ -323,6 +324,48 @@ describe('renderArticle: the article the job island keeps (enhance mode)', () =>
     const bare = renderArticle(snap({ anchor_location: { country: 'Kenya' } }), '<p>d</p>', NOW);
     expect(bare.slice(bare.indexOf('<nav'), bare.indexOf('</nav>'))).not.toContain('/l/');
     expect(bare.slice(bare.indexOf('<nav'), bare.indexOf('</nav>'))).not.toContain('/categories/');
+  });
+
+  it.each([
+    ['SA', '/jobs/?country=SA', 'Saudi Arabia'],
+    ['AE', '/jobs/?country=AE', 'United Arab Emirates'],
+    ['CD', '/jobs/?country=CD', ''],
+    ['ss', '/jobs/?country=SS', ''],
+  ])('a country with no /l/ page (%s) links to the filtered job list, never /l/<cc>/', (cc, href, name) => {
+    const html = renderArticle(snap({ anchor_location: { country: cc } }), '<p>d</p>', NOW);
+    const nav = html.slice(html.indexOf('<nav aria-label="Breadcrumb"'), html.indexOf('</nav>'));
+    expect(nav).toContain(`href="${href}"`);
+    if (name) expect(nav).toContain(`>${name}</a>`);
+    expect(nav).not.toContain('/l/');
+  });
+
+  it('BreadcrumbList JSON-LD follows the visible trail: Home, Jobs, country, category, listing', () => {
+    const site = 'https://stawicv.com';
+    const items = (s: Partial<JobSnapshot>) =>
+      (buildBreadcrumbs(site, 'Data Analyst', URL_, 'job', snap(s)).itemListElement as {
+        position: number;
+        name: string;
+        item: string;
+      }[]).map(({ position, name, item }) => [position, name, item]);
+
+    expect(items({ categories: ['data_science'] })).toEqual([
+      [1, 'Home', `${site}/`],
+      [2, 'Jobs', `${site}/jobs/`],
+      [3, 'Kenya', `${site}/l/ke/`],
+      [4, 'Data Science & Analytics', `${site}/categories/data_science/`],
+      [5, 'Data Analyst', URL_],
+    ]);
+    // No /l/sa/ page: the country item points at the filtered list.
+    expect(items({ anchor_location: { country: 'SA' } })[2]).toEqual([3, 'Saudi Arabia', `${site}/jobs/?country=SA`]);
+    // No usable country or category: Home, Jobs, listing.
+    expect(items({ anchor_location: { country: 'Kenya' } })).toEqual([
+      [1, 'Home', `${site}/`],
+      [2, 'Jobs', `${site}/jobs/`],
+      [3, 'Data Analyst', URL_],
+    ]);
+    // Other kinds keep the three-item trail, whatever the snapshot holds.
+    const tender = buildBreadcrumbs(site, 'Supply of desks', 'https://stawicv.com/tenders/x/', 'tender', snap({ kind: 'tender' }));
+    expect((tender.itemListElement as unknown[]).length).toBe(3);
   });
 
   it('lists required and nice-to-have skills, escaped', () => {

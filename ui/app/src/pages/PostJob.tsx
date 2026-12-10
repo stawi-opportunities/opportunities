@@ -30,6 +30,7 @@ import {
   mapServerError,
   needsVerification,
   newIdempotencyKey,
+  offeredDays,
   packPrices,
   priceText,
   takeParam,
@@ -85,7 +86,7 @@ function SignedInPostJob({ draftToken }: { draftToken: string | null }) {
     staleTime: 5 * 60_000,
   });
   useEffect(() => {
-    if (cfgQ.data) recordPosting(cfgQ.data.enabled);
+    if (cfgQ.data) recordPosting(cfgQ.data);
     // Posting off: the draft link cannot be used here; do not keep it.
     if (cfgQ.data && !cfgQ.data.enabled) clearDraftToken();
   }, [cfgQ.data]);
@@ -307,9 +308,11 @@ function Poster({ config, draftToken }: { config: PostingConfig; draftToken: str
         ) : (
           <section aria-labelledby="post-heading">
             <header className="mb-6">
-              <p className="eyebrow">
-                {config.freePostAvailable ? c('page.free') : c('page.paid')}
-              </p>
+              {(config.freePostAvailable || config.paidAvailable) && (
+                <p className="eyebrow">
+                  {config.freePostAvailable ? c('page.free') : c('page.paid')}
+                </p>
+              )}
               <h1 id="post-heading" className="mt-1 text-3xl sm:text-4xl">
                 {view.kind === 'edit'
                   ? c('form.editTitle')
@@ -331,6 +334,12 @@ function Poster({ config, draftToken }: { config: PostingConfig; draftToken: str
             )}
             {view.kind === 'form' && draftQ.isLoading ? (
               <div aria-busy="true" aria-label={c('draft.loading')} className="skeleton h-96" />
+            ) : view.kind === 'form' && offeredDays(config, { newPost: true }).length === 0 ? (
+              // Paid posting off and nothing free left: say so up front
+              // instead of after the poster fills in the whole form.
+              <p className="callout" role="status" data-testid="paid-off">
+                {c('page.paidOff')}
+              </p>
             ) : (
               <PostForm
                 key={

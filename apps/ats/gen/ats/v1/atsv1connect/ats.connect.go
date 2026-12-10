@@ -103,6 +103,9 @@ const (
 	// AtsServiceListMyApplicationsProcedure is the procedure name of the AtsService's
 	// ListMyApplications RPC.
 	AtsServiceListMyApplicationsProcedure = "/ats.v1.AtsService/ListMyApplications"
+	// AtsServiceDeleteMyApplicationsProcedure is the procedure name of the AtsService's
+	// DeleteMyApplications RPC.
+	AtsServiceDeleteMyApplicationsProcedure = "/ats.v1.AtsService/DeleteMyApplications"
 	// AtsServiceListMyInterviewsProcedure is the procedure name of the AtsService's ListMyInterviews
 	// RPC.
 	AtsServiceListMyInterviewsProcedure = "/ats.v1.AtsService/ListMyInterviews"
@@ -390,6 +393,14 @@ var (
 			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
+	atsServiceDeleteMyApplicationsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_ats_v1_ats_proto.Services().ByName("AtsService").Methods().ByName("DeleteMyApplications"),
+			Procedure:        AtsServiceDeleteMyApplicationsProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
 	atsServiceListMyInterviewsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType:       connect.StreamTypeUnary,
@@ -561,6 +572,13 @@ type AtsServiceClient interface {
 	// ListMyApplications is the caller's applications across every employer,
 	// newest first. Employer notes (summary, score) are not included.
 	ListMyApplications(context.Context, *v1.ListMyApplicationsRequest) (*v1.ListMyApplicationsResponse, error)
+	// DeleteMyApplications is part of deleting the caller's Stawi CV account:
+	// every application of theirs, at every employer, is withdrawn and
+	// anonymised (cover note, consent text, employer summary and score
+	// cleared; the profile id replaced by a placeholder) and its open
+	// interviews are canceled. Employers then see "Applicant deleted their
+	// account". Calling it again removes nothing more and succeeds.
+	DeleteMyApplications(context.Context, *v1.DeleteMyApplicationsRequest) (*v1.DeleteMyApplicationsResponse, error)
 	// Candidate side (self-service, no workspace): the interviews an employer
 	// proposed on one of the caller's own applications, their open times,
 	// and booking one. The application must be the caller's (one they made
@@ -683,6 +701,13 @@ type AtsServiceHandler interface {
 	// ListMyApplications is the caller's applications across every employer,
 	// newest first. Employer notes (summary, score) are not included.
 	ListMyApplications(context.Context, *v1.ListMyApplicationsRequest) (*v1.ListMyApplicationsResponse, error)
+	// DeleteMyApplications is part of deleting the caller's Stawi CV account:
+	// every application of theirs, at every employer, is withdrawn and
+	// anonymised (cover note, consent text, employer summary and score
+	// cleared; the profile id replaced by a placeholder) and its open
+	// interviews are canceled. Employers then see "Applicant deleted their
+	// account". Calling it again removes nothing more and succeeds.
+	DeleteMyApplications(context.Context, *v1.DeleteMyApplicationsRequest) (*v1.DeleteMyApplicationsResponse, error)
 	// Candidate side (self-service, no workspace): the interviews an employer
 	// proposed on one of the caller's own applications, their open times,
 	// and booking one. The application must be the caller's (one they made
@@ -771,6 +796,7 @@ func RegisterAtsServiceHandler(server *connect.Server, svc AtsServiceHandler) {
 		connect.Method{Spec: atsServiceRemoveMemberSpec(), Handler: adapter.removeMember},
 		connect.Method{Spec: atsServiceApplyToJobSpec(), Handler: adapter.applyToJob},
 		connect.Method{Spec: atsServiceListMyApplicationsSpec(), Handler: adapter.listMyApplications},
+		connect.Method{Spec: atsServiceDeleteMyApplicationsSpec(), Handler: adapter.deleteMyApplications},
 		connect.Method{Spec: atsServiceListMyInterviewsSpec(), Handler: adapter.listMyInterviews},
 		connect.Method{Spec: atsServiceListMyInterviewSlotsSpec(), Handler: adapter.listMyInterviewSlots},
 		connect.Method{Spec: atsServiceBookMyInterviewSpec(), Handler: adapter.bookMyInterview},
@@ -925,6 +951,10 @@ func (UnimplementedAtsServiceHandler) ApplyToJob(context.Context, *v1.ApplyToJob
 
 func (UnimplementedAtsServiceHandler) ListMyApplications(context.Context, *v1.ListMyApplicationsRequest) (*v1.ListMyApplicationsResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "ats.v1.AtsService.ListMyApplications is not implemented")
+}
+
+func (UnimplementedAtsServiceHandler) DeleteMyApplications(context.Context, *v1.DeleteMyApplicationsRequest) (*v1.DeleteMyApplicationsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "ats.v1.AtsService.DeleteMyApplications is not implemented")
 }
 
 func (UnimplementedAtsServiceHandler) ListMyInterviews(context.Context, *v1.ListMyInterviewsRequest) (*v1.ListMyInterviewsResponse, error) {
@@ -1254,6 +1284,14 @@ func (c *atsServiceClient) ApplyToJob(ctx context.Context, req *v1.ApplyToJobReq
 func (c *atsServiceClient) ListMyApplications(ctx context.Context, req *v1.ListMyApplicationsRequest) (*v1.ListMyApplicationsResponse, error) {
 	var res v1.ListMyApplicationsResponse
 	if err := c.client.CallUnary(ctx, atsServiceListMyApplicationsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *atsServiceClient) DeleteMyApplications(ctx context.Context, req *v1.DeleteMyApplicationsRequest) (*v1.DeleteMyApplicationsResponse, error) {
+	var res v1.DeleteMyApplicationsResponse
+	if err := c.client.CallUnary(ctx, atsServiceDeleteMyApplicationsSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -1775,6 +1813,18 @@ func (h atsServiceHandler) listMyApplications(ctx context.Context, _ connect.Spe
 		return err
 	}
 	res, err := h.svc.ListMyApplications(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h atsServiceHandler) deleteMyApplications(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.DeleteMyApplicationsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.DeleteMyApplications(ctx, &req)
 	if err != nil {
 		return err
 	}
