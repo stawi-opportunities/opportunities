@@ -52,9 +52,11 @@ const (
 	WAFallbackCountry  = "your area"
 )
 
-// WAText is value trimmed, or fallback when that is empty.
+// WAText is value on one line with single spaces (Meta rejects a parameter
+// with a newline, a tab or four spaces in a row), or fallback when that is
+// empty.
 func WAText(value, fallback string) string {
-	if v := strings.TrimSpace(value); v != "" {
+	if v := strings.Join(strings.Fields(value), " "); v != "" {
 		return v
 	}
 	return fallback

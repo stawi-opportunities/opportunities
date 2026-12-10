@@ -129,6 +129,8 @@ func TestCatalog_InterviewBookedShowsLocalTime(t *testing.T) {
 func TestWAText_NeverEmpty(t *testing.T) {
 	require.Equal(t, "Gold", notify.WAText(" Gold ", notify.WAFallbackPlanName))
 	require.Equal(t, "Starter", notify.WAText("  ", notify.WAFallbackPlanName))
+	require.Equal(t, "Head cook (night shift)", notify.WAText("Head  cook\n\t(night     shift)", notify.WAFallbackJobTitle),
+		"Meta rejects newlines, tabs and runs of spaces")
 	require.Equal(t, "soon", notify.WADate(time.Time{}))
 	require.Equal(t, "29 December 2026", notify.WADate(time.Date(2026, 12, 29, 23, 0, 0, 0, time.UTC)))
 	require.Equal(t, "73", notify.WANumber(72.6))

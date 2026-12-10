@@ -211,8 +211,10 @@ goes out: to a seeker with an email address by email; to a phone-only seeker on 
 plain text, which Meta only delivers within 24 hours of their last message to us (outside it
 service-notification sends it by email if the profile has one, and otherwise records the
 message as undeliverable). Submit them in English (`en`) only, with the names and `{{n}}`
-order exactly as below. Every parameter is always filled (the services send a fallback such
-as "Starter", "soon", "An employer" or "your area" when the data is missing).
+order exactly as below. The services fill every parameter, with a fallback such as "Starter",
+"soon", "An employer" or "your area" when the data is missing; only an ATS report without a
+score, an interview without a booked time and a renewal without a checkout reference skip the
+template, and those go by email.
 
 | Template | Set on matching once approved |
 |---|---|
