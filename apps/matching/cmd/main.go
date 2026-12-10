@@ -104,6 +104,7 @@ func runCatalogFixture(ctx context.Context, dbFn func(context.Context, bool) *go
 		WithField("regions", rep.Regions).
 		WithField("procurement_notices", rep.ProcurementNotices).
 		WithField("mojibake", rep.Mojibake).WithField("ad_scripts", rep.AdScripts).WithField("duplicates", rep.Duplicates).
+		WithField("duplicate_references", rep.DuplicateReferences).
 		Info("catalog data fixture complete")
 }
 

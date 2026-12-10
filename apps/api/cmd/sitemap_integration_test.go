@@ -48,6 +48,11 @@ func TestSitemapFeed_PagesEveryLiveListingOnce(t *testing.T) {
 		('x1', 's-x1', 'job', 'Expired', 'https://x.test/x1', false, 'active', now() - interval '1 day'),
 		('i1', 's-i1', 'job', 'Closed', 'https://x.test/i1', false, 'inactive', NULL)`)
 	require.NoError(t, err)
+	// A merged duplicate is hidden: its URL redirects to the survivor, which
+	// the sitemap already lists.
+	_, err = db.ExecContext(ctx, `INSERT INTO opportunities (canonical_id, slug, kind, title, apply_url, hidden, hidden_reason)
+		VALUES ('d1', 's-d1', 'job', 'Duplicate', 'https://x.test/d1', true, 'duplicate of c000')`)
+	require.NoError(t, err)
 
 	h := sitemapHandler(jm)
 	get := func(target string) (sitemapWire, *httptest.ResponseRecorder) {
@@ -102,7 +107,7 @@ func TestSitemapFeed_PagesEveryLiveListingOnce(t *testing.T) {
 		require.False(t, seen[s], "%s twice", s)
 		seen[s] = true
 	}
-	for _, s := range []string{"s-h1", "s-x1", "s-i1"} {
+	for _, s := range []string{"s-h1", "s-x1", "s-i1", "s-d1"} {
 		require.False(t, seen[s], "%s is not live", s)
 	}
 

@@ -38,8 +38,8 @@ export async function mockBackends(
           return r.fulfill({ status: 200, headers: cors(), json: opts.feedOverride(url) });
         }
         if (url.pathname.startsWith('/opportunities/')) {
-          const { status, body } = fixtureRoute(url.pathname, url.searchParams);
-          return r.fulfill({ status, headers: cors(), json: body });
+          const { status, body, headers } = fixtureRoute(url.pathname, url.searchParams);
+          return r.fulfill({ status, headers: { ...cors(), ...headers }, json: body });
         }
         // The ATS (Connect) before a test mocks it: an unknown procedure is a
         // 404, as from a backend without that RPC (e.g. free posts not shipped).

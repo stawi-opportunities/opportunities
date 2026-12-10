@@ -13,7 +13,11 @@
 // or a listing whose deadline has passed → 410, still showing the closed
 // listing; API outage → 503 with the client-side shell so visitors still get
 // the page and crawlers retry later. A listing reached under another type's
-// prefix, or by canonical id, 301s to its one canonical URL.
+// prefix, or by canonical id, 301s to its one canonical URL. So does a
+// listing merged into another copy of the same opening: the API answers its
+// slug with a 301 to the survivor (apps/api/cmd redirectToSurvivor), the
+// subrequest follows it, and the survivor's slug differs from the one asked
+// for. A survivor that has closed answers 410, as above.
 
 import { kindRoute, type ListingKind } from '../../ui/app/src/utils/opportunityHref';
 import { apiGet, cacheNamespace, isPreviewHost, serverNow, siteUrl, type Env } from './env';
@@ -115,7 +119,8 @@ async function handle(ctx: Ctx, pageKind: ListingKind): Promise<Response> {
   // may still hold contact attributes: none reaches the HTML or JSON-LD.
   snap = withoutContact(snap);
   const route = kindRoute(snap.kind);
-  // One URL per listing: wrong type prefix, canonical id or another spelling.
+  // One URL per listing: wrong type prefix, canonical id, another spelling,
+  // or a merged duplicate (its API answer is the survivor's record).
   if (snap.slug !== slug || route.kind !== pageKind) {
     return redirect(`/${route.prefix}/${encodeURIComponent(snap.slug)}/`, 301);
   }

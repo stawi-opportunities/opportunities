@@ -87,6 +87,12 @@ export const SCHOLARSHIP_SLUG = 'daad-masters-scholarship-2027-abcdef01';
 export const MISSING_SLUG = 'no-such-job-at-nowhere-deadbeef';
 /** The API answers 410 Gone (backend: expired/removed listing). */
 export const GONE_SLUG = 'removed-role-at-old-co-11111111';
+/**
+ * A listing merged into JOBS[0] (another copy of the same opening): the API
+ * answers 301 with a Location relative to the detail path, as
+ * apps/api/cmd redirectToSurvivor does.
+ */
+export const DUPLICATE_SLUG = 'fleet-lead-copy-at-victory-farms-77777777';
 /** The API answers 500 (outage). */
 export const BOOM_SLUG = 'boom-api-error-22222222';
 /** A job whose scraped description carries XSS payloads. */
@@ -484,6 +490,14 @@ export function route(pathname, params) {
   }
   if ((m = p.match(/^\/api\/(?:opportunities|jobs)\/([^/]+)$/)) && decodeURIComponent(m[1]) === GONE_SLUG) {
     return { status: 410, body: { error: 'gone' } };
+  }
+  if ((m = p.match(/^\/api\/(?:opportunities|jobs)\/([^/]+)$/)) && decodeURIComponent(m[1]) === DUPLICATE_SLUG) {
+    const survivor = JOBS[0];
+    return {
+      status: 301,
+      headers: { location: `./${encodeURIComponent(survivor.slug)}` },
+      body: { slug: survivor.slug, kind: 'job' },
+    };
   }
   if ((m = p.match(/^\/api\/(?:opportunities|jobs)\/([^/]+)$/)) && decodeURIComponent(m[1]) === BOOM_SLUG) {
     return { status: 500, body: { error: 'boom' } };

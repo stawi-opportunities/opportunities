@@ -5,7 +5,8 @@
 // synthetic deadline (crawl day + 30), job rows with no category,
 // procurement notices stored as jobs, text a feed double-encoded, and ad or
 // tracking script text in descriptions (StripAdScripts, audited in the
-// repair log).
+// repair log). Copies of one opening are merged, and seekers' saved jobs
+// and tracked applications move from each copy to the one that survived.
 //
 // Run is an idempotent data fixture. The product setup Job runs it after
 // the schema migration, so every release repairs whatever older code left
@@ -47,6 +48,10 @@ type Report struct {
 	AdScripts int `json:"ad_scripts"`
 	// Duplicates counts listings merged into another copy of their opening.
 	Duplicates int `json:"duplicates"`
+	// DuplicateReferences counts seekers' saved jobs and tracked
+	// applications moved (or, for a save the survivor already had, dropped)
+	// from a merged duplicate to its survivor.
+	DuplicateReferences int `json:"duplicate_references"`
 }
 
 // Run applies every repair to the opportunities table of db.
@@ -97,6 +102,11 @@ func Run(ctx context.Context, db *gorm.DB) (Report, error) {
 	// repairs above have cleaned.
 	if rep.Duplicates, err = mergeDuplicateListings(db); err != nil {
 		return rep, fmt.Errorf("catalogfix: duplicates: %w", err)
+	}
+	// After the merge: seekers' saves and applications follow every
+	// duplicate, this run's merges included, to its survivor.
+	if rep.DuplicateReferences, err = repointDuplicateReferences(db); err != nil {
+		return rep, fmt.Errorf("catalogfix: duplicate references: %w", err)
 	}
 	return rep, nil
 }

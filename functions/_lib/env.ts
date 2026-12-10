@@ -63,9 +63,14 @@ export function isPreviewHost(url: URL): boolean {
   return url.hostname.endsWith('.pages.dev');
 }
 
-/** GET a discovery-API path with a short edge cache on the subrequest. */
+/**
+ * GET a discovery-API path with a short edge cache on the subrequest. API
+ * redirects are followed: a merged duplicate's detail answers with its
+ * survivor's record.
+ */
 export async function apiGet(env: Env, path: string, timeoutMs = 5000): Promise<Response> {
   return fetch(`${apiBase(env)}${path}`, {
+    redirect: 'follow',
     headers: { Accept: 'application/json' },
     signal: AbortSignal.timeout(timeoutMs),
     cf: { cacheTtlByStatus: { '200-299': 120, '404': 60, '500-599': 0 }, cacheEverything: true },

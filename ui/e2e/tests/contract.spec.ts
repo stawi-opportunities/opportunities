@@ -8,7 +8,7 @@ import { request as httpsRequest } from 'node:https';
 import { type APIRequestContext } from '@playwright/test';
 import { expect, test } from '../support/test';
 // @ts-ignore -- plain ESM fixture module
-import { BOOM_SLUG, EXPIRED_SLUG, GONE_SLUG, JOBS, MALFORMED_SLUG, MISSING_SLUG, OTHER_KINDS, SCHOLARSHIP_SLUG, XSS_SLUG } from '../fixtures/data.mjs';
+import { BOOM_SLUG, DUPLICATE_SLUG, EXPIRED_SLUG, GONE_SLUG, JOBS, MALFORMED_SLUG, MISSING_SLUG, OTHER_KINDS, SCHOLARSHIP_SLUG, XSS_SLUG } from '../fixtures/data.mjs';
 
 const LIVE = !!process.env.CONTRACT_LIVE;
 const SITE = 'https://stawicv.com';
@@ -309,6 +309,12 @@ test.describe('fixture-only status cases', () => {
     res = await request.get(`/jobs/${SCHOLARSHIP_SLUG}/`, { maxRedirects: 0 });
     expect(res.status()).toBe(301);
     expect(res.headers()['location']).toBe(`/scholarships/${SCHOLARSHIP_SLUG}/`);
+  });
+
+  test('a merged duplicate 301s to the listing that survived', async ({ request }) => {
+    const res = await request.get(`/jobs/${DUPLICATE_SLUG}/`, { maxRedirects: 0 });
+    expect(res.status()).toBe(301);
+    expect(res.headers()['location']).toBe(`/jobs/${JOBS[0].slug}/`);
   });
 
   test('other listing types are server-rendered too (no JobPosting)', async ({ request }) => {

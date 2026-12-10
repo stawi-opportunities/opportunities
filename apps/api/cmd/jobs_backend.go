@@ -24,6 +24,7 @@ import (
 
 	"github.com/stawi-opportunities/opportunities/pkg/attribution"
 	"github.com/stawi-opportunities/opportunities/pkg/geocode"
+	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
 	"github.com/stawi-opportunities/opportunities/pkg/roles"
 )
 
@@ -69,6 +70,10 @@ type job struct {
 	// visibilityHidden (moderation, flags, reconcile: never acknowledged
 	// publicly) or visibilityClosed (inactive or past its deadline).
 	Visibility string `json:"-"`
+	// DuplicateOf is the survivor's canonical id when this listing is
+	// hidden as a duplicate merged into it (jobqueue.DuplicateOf). Only
+	// GetBySlug reads it, from the hidden_reason it already selects.
+	DuplicateOf string `json:"-"`
 	// Category is the first attributes.categories label (the functional
 	// category ingest derives for jobs).
 	Category string `json:"-"`
@@ -408,7 +413,10 @@ func (p *jobsPostgres) GetBySlug(ctx context.Context, slug string) (*job, error)
 		return nil, fmt.Errorf("postgres: pool: %w", err)
 	}
 	// Prefer slug (public URLs); fall back to canonical_id for feed IDs.
-	q := `SELECT ` + selectColumns + ` FROM opportunities WHERE slug = $1 OR canonical_id = $1 LIMIT 1`
+	// A hidden row's reason rides along, so a merged duplicate names its
+	// survivor without a second read.
+	q := `SELECT ` + selectColumns + `, CASE WHEN hidden THEN hidden_reason END
+		FROM opportunities WHERE slug = $1 OR canonical_id = $1 LIMIT 1`
 	rows, err := db.QueryContext(ctx, q, slug)
 	if err != nil {
 		return nil, fmt.Errorf("postgres: get by slug: %w", err)
@@ -417,9 +425,13 @@ func (p *jobsPostgres) GetBySlug(ctx context.Context, slug string) (*job, error)
 	if !rows.Next() {
 		return nil, nil
 	}
-	j, err := scanJob(rows)
+	var hiddenReason sql.NullString
+	j, err := scanJob(rows, &hiddenReason)
 	if err != nil {
 		return nil, fmt.Errorf("postgres: scan: %w", err)
+	}
+	if survivor, ok := jobqueue.DuplicateOf(hiddenReason.String); ok {
+		j.DuplicateOf = survivor
 	}
 	return &j, nil
 }

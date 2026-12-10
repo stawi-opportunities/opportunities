@@ -87,3 +87,23 @@ func TestListingKeyOf_SkipsSyntheticAndEmployerPosts(t *testing.T) {
 	require.Empty(t, ListingKeyOf(SmokeTestSourceID, "job", "Driver", "Coinbox", "NG"))
 	require.Empty(t, ListingKeyOf(EmployerSourceID, "job", "Driver", "Coinbox", "NG"))
 }
+
+func TestDuplicateOf_ReadsTheSurvivorOfAMergedDuplicate(t *testing.T) {
+	cases := []struct {
+		name, reason, want string
+		ok                 bool
+	}{
+		{"merged duplicate", DuplicateHiddenReason("d4s1k2n0abc"), "d4s1k2n0abc", true},
+		{"moderation reason", "flagged: spam", "", false},
+		{"empty reason", "", "", false},
+		{"prefix without an id", "duplicate of ", "", false},
+		{"free text after the prefix", "duplicate of the other post", "", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := DuplicateOf(tc.reason)
+			require.Equal(t, tc.ok, ok)
+			require.Equal(t, tc.want, got)
+		})
+	}
+}

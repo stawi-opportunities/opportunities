@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -157,6 +158,10 @@ func jobByIDHandler(jm JobsBackend) http.HandlerFunc {
 			writeUpstreamError(req.Context(), w, "query", err)
 			return
 		}
+		if j != nil && j.Visibility == visibilityHidden && j.DuplicateOf != "" {
+			redirectToSurvivor(w, req, jm, j.DuplicateOf)
+			return
+		}
 		if !servePublicly(w, j) {
 			return
 		}
@@ -261,6 +266,41 @@ func servePublicly(w http.ResponseWriter, j *job) bool {
 		return false
 	}
 	return true
+}
+
+// maxSurvivorHops bounds the chain of merges a duplicate's redirect
+// follows (a survivor merged later into another listing), so a cycle in
+// bad data cannot loop.
+const maxSurvivorHops = 3
+
+// redirectToSurvivor answers for a listing merged into another copy of
+// the same opening (jobqueue.DuplicateOf): 301 to the listing that
+// survived, so shared links and indexed URLs keep their visitors and the
+// search engine moves its ranking to the one URL. The Location is relative
+// to this request's path, so it holds behind any gateway prefix, and the
+// body names the survivor's slug and kind for clients that do not follow.
+// A survivor that is closed answers 410 and a hidden or missing one 404,
+// exactly as it would itself (servePublicly). Only a duplicate pays for
+// the survivor read; a live listing never does.
+func redirectToSurvivor(w http.ResponseWriter, req *http.Request, jm JobsBackend, survivorID string) {
+	ctx := req.Context()
+	for hop := 1; ; hop++ {
+		s, err := jm.GetBySlug(ctx, survivorID)
+		if err != nil {
+			writeUpstreamError(ctx, w, "survivor", err)
+			return
+		}
+		if s != nil && s.Visibility == visibilityHidden && s.DuplicateOf != "" && hop < maxSurvivorHops {
+			survivorID = s.DuplicateOf
+			continue
+		}
+		if !servePublicly(w, s) {
+			return
+		}
+		w.Header().Set("Location", "./"+url.PathEscape(s.Slug))
+		writeJSON(w, http.StatusMovedPermanently, map[string]string{"slug": s.Slug, "kind": s.Kind})
+		return
+	}
 }
 
 func topHandler(jm JobsBackend) http.HandlerFunc {

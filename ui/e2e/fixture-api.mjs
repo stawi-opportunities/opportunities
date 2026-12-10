@@ -31,8 +31,8 @@ const server = http.createServer((req, res) => {
   }
   hits++;
   log.push(decodeURIComponent(url.pathname + url.search));
-  const { status, body } = route(url.pathname, url.searchParams);
-  res.writeHead(status, { 'content-type': 'application/json' });
+  const { status, body, headers } = route(url.pathname, url.searchParams);
+  res.writeHead(status, { 'content-type': 'application/json', ...headers });
   res.end(JSON.stringify(body));
 });
 

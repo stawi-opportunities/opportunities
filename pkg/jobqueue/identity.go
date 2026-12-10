@@ -295,9 +295,24 @@ func PlanListingMerges(rows []ListingCandidate) []ListingMerge {
 	return merges
 }
 
+// duplicateReasonPrefix starts the hidden_reason of a merged duplicate.
+const duplicateReasonPrefix = "duplicate of "
+
 // DuplicateHiddenReason is the hidden_reason of a canonical merged into
 // survivor. It is not a system reason, so no crawl unhides it.
-func DuplicateHiddenReason(survivor string) string { return "duplicate of " + survivor }
+func DuplicateHiddenReason(survivor string) string { return duplicateReasonPrefix + survivor }
+
+// DuplicateOf reads the survivor's canonical id from the hidden_reason of a
+// merged duplicate (DuplicateHiddenReason). It reports false for any other
+// reason.
+func DuplicateOf(hiddenReason string) (string, bool) {
+	id, ok := strings.CutPrefix(hiddenReason, duplicateReasonPrefix)
+	id = strings.TrimSpace(id)
+	if !ok || id == "" || strings.ContainsAny(id, " \t\n") {
+		return "", false
+	}
+	return id, true
+}
 
 // ErrNotMergeable means a duplicate or its survivor is no longer live.
 var ErrNotMergeable = errors.New("jobqueue: duplicate or survivor is not live")
