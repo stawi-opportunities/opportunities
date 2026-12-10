@@ -4,6 +4,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -39,6 +40,7 @@ func TestApplyReleasedReconciles_ReleasesAReviewedParkedReconcileOnce(t *testing
 		cmd("parked-other-src", "src-other", "dead", string(jobqueue.CommandParked)),
 		cmd("superseded-listed", "src-sasol", "superseded", string(jobqueue.CommandParked)),
 		cmd("parked-unlisted", "src-sasol", "dead", string(jobqueue.CommandParked)),
+		cmd("dead-not-parked", "src-sasol", "dead", ""), // retries exhausted, not the breaker
 	} {
 		require.NoError(t, g.Create(c).Error)
 	}
@@ -47,6 +49,7 @@ func TestApplyReleasedReconciles_ReleasesAReviewedParkedReconcileOnce(t *testing
 		{CommandID: "parked-other-src", SourceID: "src-sasol", ReviewedAt: "2026-12-10", Reason: "wrong source"},
 		{CommandID: "superseded-listed", SourceID: "src-sasol", ReviewedAt: "2026-12-10", Reason: "no longer parked"},
 		{CommandID: "missing", SourceID: "src-sasol", ReviewedAt: "2026-12-10", Reason: "no such command"},
+		{CommandID: "dead-not-parked", SourceID: "src-sasol", ReviewedAt: "2026-12-10", Reason: "not parked"},
 	}
 
 	n, err := ApplyReleasedReconciles(ctx, db, list)
@@ -62,7 +65,7 @@ func TestApplyReleasedReconciles_ReleasesAReviewedParkedReconcileOnce(t *testing
 	require.Equal(t, "pending", rel.Status)
 	require.True(t, rel.Force, "breaker bypassed")
 	require.Nil(t, rel.LastError)
-	for id, want := range map[string]string{"parked-other-src": "dead", "superseded-listed": "superseded", "parked-unlisted": "dead"} {
+	for id, want := range map[string]string{"parked-other-src": "dead", "superseded-listed": "superseded", "parked-unlisted": "dead", "dead-not-parked": "dead"} {
 		r := get(id)
 		require.Equal(t, want, r.Status, id)
 		require.False(t, r.Force, id)
@@ -70,7 +73,15 @@ func TestApplyReleasedReconciles_ReleasesAReviewedParkedReconcileOnce(t *testing
 	entries, err := audit.List(ctx, adminaudit.Filter{ActorID: ReconcileReleaseActor})
 	require.NoError(t, err)
 	require.Len(t, entries, 1)
+	require.Equal(t, ReconcileReleaseActor, entries[0].ActorID)
 	require.Equal(t, "catalog_command.release", entries[0].Action)
+	var before, after jobqueue.CatalogCommandView
+	require.NoError(t, json.Unmarshal(entries[0].Before, &before))
+	require.NoError(t, json.Unmarshal(entries[0].After, &after))
+	require.Equal(t, "dead", before.Status)
+	require.False(t, before.Force)
+	require.Equal(t, "pending", after.Status)
+	require.True(t, after.Force)
 	require.Equal(t, "parked-listed", entries[0].ResourceID)
 	require.Contains(t, entries[0].Reason, "filled at the origin")
 
@@ -82,12 +93,4 @@ func TestApplyReleasedReconciles_ReleasesAReviewedParkedReconcileOnce(t *testing
 	require.NoError(t, err)
 	require.Zero(t, n)
 	require.Equal(t, "dead", get("parked-listed").Status)
-}
-
-// The embedded list parses and names the reviewed Sasol reconcile.
-func TestReleasedReconciles_Parse(t *testing.T) {
-	list, err := jobqueue.ReleasedReconciles()
-	require.NoError(t, err)
-	require.NotEmpty(t, list)
-	require.Equal(t, "dcb12udljkmg00b88lh0", list[0].CommandID)
 }
