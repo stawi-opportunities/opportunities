@@ -116,3 +116,57 @@ func TestStripAdScripts_RowChangedSinceReadIsLeftForTheNextRun(t *testing.T) {
 	require.Equal(t, 1, n)
 	require.Equal(t, `<p>Cook, edited.</p>`, *readAdRow(t, g, "ads1").Description)
 }
+
+func TestStripAdScripts_ColumnCases(t *testing.T) {
+	tests := []struct {
+		name         string
+		desc, raw    *string
+		attrs        string
+		attrIsObject bool
+		wantChanged  int
+		want         adRow
+	}{
+		{
+			name: "only the held raw text changes", desc: strp("Held back"), raw: strp(`<p>Drive. ` + adPush + `</p>`), attrs: `{}`,
+			wantChanged: 1, want: adRow{Description: strp("Held back"), DescriptionRaw: strp(`<p>Drive.</p>`)},
+		},
+		{
+			name: "only the attributes copy changes", desc: strp("<p>Drive.</p>"), attrs: `{"description": "<p>Drive. ` + `(adsbygoogle = window.adsbygoogle || []).push({});` + `</p>"}`,
+			wantChanged: 1, want: adRow{Description: strp("<p>Drive.</p>"), AttrDescription: strp("<p>Drive.</p>")},
+		},
+		{
+			name: "a description that is only script is cleared", desc: strp(`<p>` + adPush + `</p>`), attrs: `{}`,
+			wantChanged: 1, want: adRow{},
+		},
+		{
+			name: "held raw text that is only script stays for the peel", desc: strp("Held back"), raw: strp(`<p>` + adPush + `</p>`), attrs: `{}`,
+			wantChanged: 0, want: adRow{Description: strp("Held back"), DescriptionRaw: strp(`<p>` + adPush + `</p>`)},
+		},
+		{
+			name: "a non-string attributes description is left alone", desc: strp("<p>Drive.</p>"), attrs: `{"description": {"text": "(adsbygoogle = window.adsbygoogle || []).push({});"}}`,
+			attrIsObject: true, wantChanged: 0, want: adRow{Description: strp("<p>Drive.</p>")},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			g, err := gorm.Open(postgres.New(postgres.Config{Conn: testhelpers.PostgresContainer(t, ctx)}), &gorm.Config{})
+			require.NoError(t, err)
+			g = g.WithContext(ctx)
+			require.NoError(t, g.Exec(`INSERT INTO opportunities (canonical_id, slug, kind, title, description, description_raw, apply_url, attributes)
+				VALUES ('r1', 's-r1', 'job', 'Driver', ?, ?, 'https://x.test/1', ?::jsonb)`, tc.desc, tc.raw, tc.attrs).Error)
+
+			n, err := catalogfix.StripAdScripts(ctx, g)
+			require.NoError(t, err)
+			require.Equal(t, tc.wantChanged, n)
+			got := readAdRow(t, g, "r1")
+			if tc.attrIsObject {
+				require.Contains(t, *got.AttrDescription, "adsbygoogle", "the object is not rewritten")
+				got.AttrDescription = nil
+			}
+			require.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func strp(s string) *string { return &s }

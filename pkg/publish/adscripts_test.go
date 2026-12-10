@@ -41,6 +41,12 @@ func TestStripAdScripts(t *testing.T) {
 		{"prose about pushing", `<p>Push the team to deliver (window cleaning || floors).</p>`, `<p>Push the team to deliver (window cleaning || floors).</p>`},
 		{"code sample of javascript in a developer job", `<p>Write code like <code>items.push({id: 1});</code></p>`, `<p>Write code like <code>items.push({id: 1});</code></p>`},
 		{"ins used for an insertion", `<p>Salary <ins>increased</ins></p>`, `<p>Salary <ins>increased</ins></p>`},
+		{"whitespace only after the run", `Driver.gtag('js', new Date()); Apply.`, `Driver. Apply.`},
+		{"inline tag before the run", `<p><strong>Cook</strong> ` + adsPush + ` wanted.</p>`, `<p><strong>Cook</strong> wanted.</p>`},
+		{"inline tag after the run", `<p>Cook ` + adsPush + ` <b>now</b></p>`, `<p>Cook <b>now</b></p>`},
+		{"line break after the run", `<p>Cook ` + adsPush + `<br/>Apply</p>`, `<p>Cook<br/>Apply</p>`},
+		{"tracking pixel image", `<p>Cook</p><img src="https://www.facebook.com/tr?id=1&amp;ev=PageView&amp;noscript=1" height="1" width="1"><p>Apply</p>`, `<p>Cook</p><p>Apply</p>`},
+		{"ordinary image stays", `<p>Cook</p><img src="https://example.org/kitchen.jpg"><p>Apply</p>`, `<p>Cook</p><img src="https://example.org/kitchen.jpg"><p>Apply</p>`},
 		{"empty", ``, ``},
 	}
 	for _, tc := range tests {
@@ -65,6 +71,8 @@ func TestDescriptionHTML_StripsAdScripts(t *testing.T) {
 		{"html", `<div><p>` + adsPush + `Cook needed in Nairobi.</p><script>(adsbygoogle = window.adsbygoogle || []).push({});</script><ins class="adsbygoogle"></ins></div>`},
 		{"entity-escaped html", `&lt;p&gt;(adsbygoogle = window.adsbygoogle || []).push({});Cook needed in Nairobi.&lt;/p&gt;`},
 		{"noscript tracking pixel", `<p>Cook needed in Nairobi.</p><noscript><img height="1" width="1" src="https://www.facebook.com/tr?id=1&ev=PageView&noscript=1"/></noscript>`},
+		{"entity-escaped noscript pixel", `&lt;p&gt;Cook needed in Nairobi.&lt;/p&gt;&lt;noscript&gt;&lt;img height=&quot;1&quot; src=&quot;https://www.facebook.com/tr?id=1&amp;ev=PageView&quot;/&gt;&lt;/noscript&gt;`},
+		{"meta pixel loader as plain text", `Cook needed in Nairobi. !function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window, document,'script','https://connect.facebook.net/en_US/fbevents.js'); fbq('init', '1234'); fbq('track', 'PageView');`},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

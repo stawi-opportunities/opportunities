@@ -3,6 +3,7 @@ package publish
 import (
 	"regexp"
 	"strings"
+	"unicode"
 )
 
 // Pieces of the statement patterns. Stored descriptions are sanitised HTML,
@@ -42,7 +43,34 @@ var adStatements = []string{
 	`\bfbq\(\s*` + quote + `(?:init|track|trackCustom|trackSingle|consent)` + quote + `[^()]*\)\s*;?`,
 	// An empty <ins>: AdSense's slot, its attributes removed by the sanitiser.
 	`<ins(?:\s[^>]*)?>\s*</ins>`,
+	// A tracking pixel kept as an image (noscript fallbacks).
+	`<img\b[^>]*\bsrc="(?:https?:)?//[^"]*(?:` + trackerHosts + `)[^>]*>`,
 }
+
+// trackerHosts are the ad and analytics endpoints of tracking pixels.
+const trackerHosts = `facebook\.com/tr|google-analytics\.com/|googleadservices\.com/|doubleclick\.net/|analytics\.twitter\.com/|px\.ads\.linkedin\.com/`
+
+// adHints are literals one of which every ad statement contains, so text
+// without any (nearly every description) skips the regular expressions.
+var adHints = []string{"adsbygoogle", "dataLayer", "gtag", "googletag", "fbq(", "fbevents", "<ins", "<img"}
+
+func hasAdHint(s string) bool {
+	for _, h := range adHints {
+		if strings.Contains(s, h) {
+			return true
+		}
+	}
+	return false
+}
+
+// blockTags separate text, so no space is kept next to them where a run
+// was removed; an inline tag (strong, a) does not.
+const blockTags = `(?:/?(?:p|div|li|ul|ol|h[1-6]|blockquote|pre|table|thead|tbody|tr|td|th|section|article|header|footer|dl|dt|dd|hr)\b[^>]*|br\b[^>]*)`
+
+var (
+	endsWithBlock   = regexp.MustCompile(`(?i)<` + blockTags + `>$`)
+	startsWithBlock = regexp.MustCompile(`(?i)^<` + blockTags + `>`)
+)
 
 // adRun matches one or more ad statements in a row with the whitespace
 // before and after them.
@@ -57,11 +85,14 @@ var emptyParagraph = regexp.MustCompile(`<p>(?:\s|&nbsp;|<br\s*/?>)*</p>`)
 var adElements = regexp.MustCompile(`(?is)<ins\b[^>]*\badsbygoogle\b[^>]*>.*?</ins>|<noscript\b[^>]*>.*?</noscript>`)
 
 // StripAdScripts removes ad, analytics and tracking script fragments
-// (adStatements) from description HTML or text, and the paragraphs left
-// empty by it. Text around a removed run keeps one separating space; none
-// is left before a tag or at either end. Text without such a fragment is
+// (adStatements) from description HTML or text and, when it removed any,
+// empty paragraphs. Text around a removed run keeps one separating space;
+// none is left at either end or next to a block tag. Text without such a fragment is
 // returned unchanged. Idempotent.
 func StripAdScripts(s string) string {
+	if !hasAdHint(s) {
+		return s
+	}
 	locs := adRun.FindAllStringSubmatchIndex(s, -1)
 	if len(locs) == 0 {
 		return s
@@ -74,9 +105,11 @@ func StripAdScripts(s string) string {
 		b.WriteString(s[last:start])
 		before := s[:start]
 		after := s[end:]
-		// Keep the separating space only between two pieces of text.
-		if lead > 0 && start > 0 && after != "" && !strings.HasPrefix(after, "<") &&
-			!strings.HasSuffix(before, ">") {
+		trail := end > start && unicode.IsSpace(rune(s[end-1]))
+		// Keep one separating space where the run had whitespace around it,
+		// unless it sat at either end or next to a block boundary.
+		if (lead > 0 || trail) && before != "" && after != "" &&
+			!endsWithBlock.MatchString(before) && !startsWithBlock.MatchString(after) {
 			b.WriteByte(' ')
 		}
 		last = end
@@ -88,7 +121,7 @@ func StripAdScripts(s string) string {
 // stripAdElements removes ad and tracking elements (adElements) from
 // incoming HTML.
 func stripAdElements(s string) string {
-	if !strings.Contains(s, "<") {
+	if l := strings.ToLower(s); !strings.Contains(l, "<ins") && !strings.Contains(l, "<noscript") {
 		return s
 	}
 	return adElements.ReplaceAllString(s, "")
@@ -101,6 +134,9 @@ var adStatement = regexp.MustCompile(`(?:` + strings.Join(adStatements, `|`) + `
 // StripAdScripts would remove from s, in order of first appearance: the
 // audit record of a cleanup.
 func AdScriptFragments(s string) []string {
+	if !hasAdHint(s) {
+		return nil
+	}
 	var out []string
 	seen := map[string]bool{}
 	for _, m := range adStatement.FindAllString(s, -1) {

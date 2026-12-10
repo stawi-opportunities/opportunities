@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strings"
 
 	"gorm.io/gorm"
 
@@ -19,7 +20,7 @@ const AdScriptsFixture = "description-ad-scripts/v1"
 
 // adScriptHint is a cheap SQL prefilter for rows that may hold an ad or
 // tracking fragment; publish.StripAdScripts decides what actually changes.
-const adScriptHint = `adsbygoogle|dataLayer|gtag\(|googletag\.|fbq\(|fbevents|<ins`
+const adScriptHint = `adsbygoogle|dataLayer|gtag\(|googletag\.|fbq\(|fbevents|<ins[^>]*>\s*</ins|<img[^>]*(facebook\.com/tr|google-analytics\.com/|googleadservices\.com/|doubleclick\.net/|analytics\.twitter\.com/|px\.ads\.linkedin\.com/)`
 
 type adScriptRow struct {
 	CanonicalID     string
@@ -60,7 +61,7 @@ func StripAdScripts(ctx context.Context, db *gorm.DB) (int, error) {
 	for {
 		var rows []adScriptRow
 		if err := db.Raw(`SELECT canonical_id, description, description_raw, how_to_apply,
-				attributes->>'description' AS attr_description
+				CASE WHEN jsonb_typeof(attributes->'description') = 'string' THEN attributes->>'description' END AS attr_description
 			FROM opportunities o
 			WHERE canonical_id > ?
 			  AND (description ~ ? OR description_raw ~ ? OR how_to_apply ~ ? OR attributes->>'description' ~ ?)
@@ -117,6 +118,12 @@ func stripAdScriptsRow(tx *gorm.DB, r adScriptRow) (bool, error) {
 		if out == *c.val {
 			continue
 		}
+		if c.name == "description_raw" && strings.TrimSpace(out) == "" {
+			// Held text that was nothing but script: clearing it would leave
+			// the listing's placeholder with nothing to peel. It is private
+			// (never served), so it stays for the peel to settle.
+			continue
+		}
 		cleaned[c.name] = out
 		before[c.name], after[c.name] = auditOf(*c.val), auditOf(out)
 		for _, f := range publish.AdScriptFragments(*c.val) {
@@ -156,7 +163,7 @@ func stripAdScriptsRow(tx *gorm.DB, r adScriptRow) (bool, error) {
 			continue
 		}
 		if c.name == "attributes.description" {
-			q = q.Where("attributes->>'description' = ?", *c.val)
+			q = q.Where("jsonb_typeof(attributes->'description') = 'string' AND attributes->>'description' = ?", *c.val)
 		} else {
 			q = q.Where(c.name+" = ?", *c.val)
 		}
