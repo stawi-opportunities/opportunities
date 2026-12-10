@@ -270,8 +270,8 @@ func TestRelated_GuardsAgainstConfusableNeighbours(t *testing.T) {
 		relListing{id: "nocat", title: "Accounts Clerk", company: "Bank 4", embedding: atAngle(0, 506, 0.57)},
 	)
 	_, got := relatedGet(t, relatedHandler(jm, withRelatedMinSimilarity(0.55)), "src", "")
-	require.Equal(t, []string{"generic-close", "good", "generic"}, got.similarSlugs(),
-		"no same-employer, no other-field category; a generic or missing category needs 0.05 more cosine similarity")
+	require.Equal(t, []string{"good", "generic-close", "generic"}, got.similarSlugs(),
+		"no same-employer, no other-field category; a generic or missing category needs 0.05 more cosine similarity and follows the same category")
 	// The colleague is still found, in the employer's own list.
 	require.Contains(t, relSlugs(got.SameCompany.Results), "colleague")
 }
@@ -392,6 +392,52 @@ func TestRelated_NotLiveSourcesAnswerLikeDetail(t *testing.T) {
 // The endpoint's database budget: one statement for a listing with a vector
 // (source, neighbours and employer together), and the same when it has none
 // and the fallback text search is not needed.
+// An informal listing posted with an NGO's template sits, by embedding, next
+// to that NGO's director jobs. Similar jobs rank by the work and the place:
+// the same category in the same country first, then elsewhere, and what
+// the category cannot vouch for last; the employer's own listings stay in
+// their own list.
+func TestRelated_InformalListingRanksByCategoryAndCountry(t *testing.T) {
+	ctx := context.Background()
+	jm, db, counter := relatedEnv(t, ctx)
+	seedRelated(t, ctx, db,
+		relListing{id: "cook", title: "Cook", company: "St. Martin's School", country: "KE", category: "hospitality", embedding: atAngle(0, 500, 1)},
+		// The template's organisation: close by embedding, nothing alike.
+		relListing{id: "ngo-dir", title: "Country Director", company: "Relief International", country: "YE", category: "management", embedding: atAngle(0, 501, 0.80)},
+		relListing{id: "ngo-dep", title: "Deputy Country Director", company: "Relief International", country: "CD", category: "operations", embedding: atAngle(0, 502, 0.79)},
+		relListing{id: "ngo-fin", title: "Finance Controller", company: "Relief International", country: "FR", embedding: atAngle(0, 503, 0.78)},
+		// Same work in Kenya: one measured below the floor, one with no vector yet.
+		relListing{id: "ke-chef", title: "Chef", company: "Lake Hotel", country: "KE", category: "hospitality", embedding: atAngle(0, 504, 0.45), postedDaysAgo: 2},
+		relListing{id: "ke-kitchen", title: "Kitchen Assistant", company: "Safari Lodge", country: "KE", category: "hospitality"},
+		// Same work elsewhere, found by embedding.
+		relListing{id: "ng-cook", title: "Cook", company: "Mulligan Hotel", country: "NG", category: "hospitality", embedding: atAngle(0, 505, 0.62)},
+		// The employer's own listings: their own list, never similar.
+		relListing{id: "nurse", title: "Nurse", company: "St. Martin's School", country: "KE", category: "healthcare", embedding: atAngle(0, 506, 0.95)},
+		relListing{id: "baker", title: "Baker", company: "St. Martin's School", country: "KE", category: "hospitality", embedding: atAngle(0, 507, 0.90)},
+		// Other kinds, other fields, not live: never.
+		relListing{id: "ke-guard", title: "Watchman", company: "Farm", country: "KE", category: "security", embedding: atAngle(0, 508, 0.7)},
+		relListing{id: "ke-closed", title: "Cook", company: "Cafe", country: "KE", category: "hospitality", status: "closed"},
+		relListing{id: "ke-schol", kind: "scholarship", title: "Culinary Scholarship", company: "Fund", country: "KE", category: "hospitality"},
+	)
+	h := relatedHandler(jm)
+
+	counter.reset()
+	code, got := relatedGet(t, h, "cook", "")
+	require.Equal(t, http.StatusOK, code)
+	require.Equal(t, []string{"ke-chef", "ke-kitchen", "ng-cook", "ngo-dir", "ngo-dep"}, got.similarSlugs(),
+		"same category here, then elsewhere, then unvouched (at most two of one employer); no employer, guard, closed or other kind")
+	require.InDelta(t, 0.45, got.Similar[0].Similarity, 0.001, "a category row reports its measured similarity")
+	require.Zero(t, got.Similar[1].Similarity, "no vector: no similarity")
+	require.ElementsMatch(t, []string{"nurse", "baker"}, relSlugs(got.SameCompany.Results))
+	require.Len(t, counter.statements(), 1, "still one query")
+
+	// A generic-category source has no category probe: neighbours only.
+	seedRelated(t, ctx, db,
+		relListing{id: "mgr", title: "Programme Manager", company: "Aid Org", country: "KE", category: "management", embedding: atAngle(0, 509, 0.81)})
+	_, gen := relatedGet(t, h, "mgr", "")
+	require.NotContains(t, gen.similarSlugs(), "ke-kitchen", "a generic category vouches for nothing")
+}
+
 func TestRelated_QueryBudget(t *testing.T) {
 	ctx := context.Background()
 	jm, db, counter := relatedEnv(t, ctx)
@@ -441,7 +487,7 @@ func seedPool(t *testing.T, ctx context.Context, db *sql.DB, kindOf func(poolRow
 func TestRelated_PlanUsesIndexes(t *testing.T) {
 	ctx := context.Background()
 	_, db, _ := relatedEnv(t, ctx)
-	pool := seedPool(t, ctx, db, nil)
+	seedPool(t, ctx, db, nil)
 
 	tx, err := db.BeginTx(ctx, nil)
 	require.NoError(t, err)
@@ -450,7 +496,11 @@ func TestRelated_PlanUsesIndexes(t *testing.T) {
 		_, err = tx.ExecContext(ctx, `SET LOCAL `+set+` = off`)
 		require.NoError(t, err)
 	}
-	rows, err := tx.QueryContext(ctx, `EXPLAIN `+relatedSQL, pool[0].ID, 40, 18)
+	var src string
+	require.NoError(t, tx.QueryRowContext(ctx, `SELECT canonical_id FROM opportunities
+		WHERE country IS NOT NULL AND attributes->'categories'->>0 NOT IN ('management', 'operations')
+		ORDER BY canonical_id LIMIT 1`).Scan(&src))
+	rows, err := tx.QueryContext(ctx, `EXPLAIN `+relatedSQL, src, 40, 18, 16)
 	require.NoError(t, err)
 	var plan strings.Builder
 	for rows.Next() {
@@ -462,7 +512,9 @@ func TestRelated_PlanUsesIndexes(t *testing.T) {
 	require.NoError(t, rows.Close())
 	require.Contains(t, plan.String(), "Index Scan using opportunities_embedding_hnsw", "nearest neighbours use the HNSW index:\n%s", plan.String())
 	require.Contains(t, plan.String(), "opportunities_company_idx", "same-employer probe uses the company index:\n%s", plan.String())
-	require.NotRegexp(t, `Seq Scan on opportunities o`, plan.String(), "neither probe scans the table")
+	require.Contains(t, plan.String(), "opportunities_kind_country_idx", "same-country category probe uses the kind/country index:\n%s", plan.String())
+	require.Regexp(t, `Index Scan Backward using (idx_opportunities_last_seen_at|opportunities_active_recent_idx) on opportunities r`, plan.String(), "other-country category probe reads the newest live listings by index:\n%s", plan.String())
+	require.NotRegexp(t, `Seq Scan on opportunities (o|o_\d+|r|e)\s`, plan.String(), "no probe scans the table")
 }
 
 // With one listing in twelve made another kind, the first ef_search index
