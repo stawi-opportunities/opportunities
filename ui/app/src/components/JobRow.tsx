@@ -54,8 +54,12 @@ export function JobRow({ result, showKind = false, now }: JobRowProps) {
         </span>
         <span className="mt-0.5 block break-words text-sm text-secondary [overflow-wrap:anywhere]">
           {company}
+          {/* A space, not only a margin, so the link's name reads "Acme Scholarship". */}
           {showKind && result.kind && result.kind !== 'job' && (
-            <span className="tag-brand ml-2 align-middle capitalize">{kind.singular}</span>
+            <>
+              {' '}
+              <span className="tag-brand ml-1 align-middle capitalize">{kind.singular}</span>
+            </>
           )}
         </span>
         {money && <span className="tag-pay mt-1.5">{money}</span>}
