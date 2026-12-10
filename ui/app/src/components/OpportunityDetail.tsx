@@ -23,6 +23,7 @@ import { ErrorState } from '@/components/ui/States';
 import { kindMeta, type KindMeta } from '@design/kinds';
 import { BRAND, FREE_TIER } from '@design/brand';
 import { daysUntil, resolveDeadlineIso } from '@/utils/deadline';
+import { countryJobsHref } from '@/utils/countryPage';
 import { useI18n } from '@/i18n/I18nProvider';
 import type { StringKey } from '@/i18n/strings';
 import {
@@ -645,7 +646,7 @@ function Breadcrumbs({
     { href: `/${meta.path}/`, label: meta.label },
   ];
   if (meta.kind === 'job' && country && /^[A-Za-z]{2}$/.test(country)) {
-    crumbs.push({ href: `/l/${country.toLowerCase()}/`, label: countryName(country) });
+    crumbs.push({ href: countryJobsHref(country), label: countryName(country) });
   }
   if (meta.kind === 'job' && category) {
     crumbs.push({
