@@ -667,22 +667,30 @@ func (s *WorkspaceSuite) TestSweepAbandonedWorkspaces() {
 	require.EqualValues(t, 1, left, "a create still in progress is left alone")
 }
 
-// The invite link is a credential: once the invitation email is delivered,
-// the stored outbox payload no longer holds it.
-func (s *WorkspaceSuite) TestInvite_LinkRedactedFromOutboxAfterDelivery() {
+// The invitation goes to the invitee's profile-service contact (looked up,
+// or created, by email with the ATS's service credentials), never to the
+// bare address service-notification ignores. The invite link is a
+// credential: once the email is delivered, the stored outbox payload no
+// longer holds it.
+func (s *WorkspaceSuite) TestInvite_SentToTheInviteesContactAndLinkRedacted() {
 	t := s.T()
 	fake, cli := newFakeNotification(t)
 	ctx, deps := s.CreateServiceWithNotify(t, cli)
+	profile := &FakeProfile{}
 	owner := "red-" + util.IDString()
 	ws, _, err := deps.Svc.CreateWorkspace(CandidateContext(ctx, owner), "Redact Co")
 	require.NoError(t, err)
 	bound := business.WithWorkspace(ClaimsContext(ctx, ws.DataTenantID, ws.DataPartitionID, owner), ws, models.RoleOwner)
-	res, err := deps.Svc.InviteMember(bound, "new@example.com", models.RoleRecruiter)
+	invitee := "new-" + strings.ToLower(util.IDString()) + "@example.com"
+	res, err := deps.Svc.InviteMember(bound, invitee, models.RoleRecruiter)
 	require.NoError(t, err)
 
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	go (&business.OutboxWorker{Outbox: deps.Outbox, Notify: cli, Interval: 5 * time.Millisecond, RetryBase: time.Millisecond}).Run(runCtx)
+	go (&business.OutboxWorker{
+		Outbox: deps.Outbox, Notify: cli, Interval: 5 * time.Millisecond, RetryBase: time.Millisecond,
+		Contacts: business.ProfileContacts{Client: profile.Client(t, ATSServiceToken())},
+	}).Run(runCtx)
 	pool := deps.Frame.DatastoreManager().GetPool(ctx, datastore.DefaultPoolName)
 	var row models.OutboxMessage
 	require.Eventually(t, func() bool {
@@ -692,16 +700,80 @@ func (s *WorkspaceSuite) TestInvite_LinkRedactedFromOutboxAfterDelivery() {
 	}, 10*time.Second, 20*time.Millisecond)
 	require.NotContains(t, row.PayloadJSON, "invite_url")
 	require.NotContains(t, row.PayloadJSON, res.URL)
-	require.Contains(t, row.PayloadJSON, "new@example.com", "only the link is removed")
+	require.Contains(t, row.PayloadJSON, invitee, "only the link is removed")
+
+	contactID := profile.ContactID(invitee)
+	require.NotEmpty(t, contactID, "the invitee's contact was looked up or created")
 	fake.mu.Lock()
 	defer fake.mu.Unlock()
 	var delivered bool
 	for _, n := range fake.got {
-		if n.GetPayload().AsMap()["invite_url"] == res.URL {
-			delivered = true
+		if n.GetPayload().AsMap()["invite_url"] != res.URL {
+			continue
 		}
+		delivered = true
+		require.Equal(t, contactID, n.GetRecipient().GetContactId(), "sent to the invitee's contact")
+		require.Empty(t, n.GetRecipient().GetDetail(), "never to a bare address")
+		require.Empty(t, n.GetRecipient().GetProfileId(), "no profile is created for the invitee")
 	}
 	require.True(t, delivered, "the email carried the link")
+	for _, tok := range profile.Tokens() {
+		require.Equal(t, "Bearer "+ATSServiceToken(), tok)
+	}
+}
+
+// An invite whose contact cannot be resolved is not sent, and not marked
+// sent: it stays in the outbox, retried, until service-profile answers.
+func (s *WorkspaceSuite) TestInvite_WaitsUntilTheContactResolves() {
+	t := s.T()
+	fake, cli := newFakeNotification(t)
+	ctx, deps := s.CreateServiceWithNotify(t, cli)
+	profile := &FakeProfile{Fail: true}
+	owner := "wait-" + util.IDString()
+	ws, _, err := deps.Svc.CreateWorkspace(CandidateContext(ctx, owner), "Wait Co")
+	require.NoError(t, err)
+	bound := business.WithWorkspace(ClaimsContext(ctx, ws.DataTenantID, ws.DataPartitionID, owner), ws, models.RoleOwner)
+	invitee := "wait-" + strings.ToLower(util.IDString()) + "@example.com"
+	res, err := deps.Svc.InviteMember(bound, invitee, models.RoleRecruiter)
+	require.NoError(t, err)
+	pool := deps.Frame.DatastoreManager().GetPool(ctx, datastore.DefaultPoolName)
+	read := func() models.OutboxMessage {
+		var row models.OutboxMessage
+		require.NoError(t, pool.DB(repository.SystemScope(ctx, "test"), true).
+			Where("kind = ? AND idempotency_key = ?", models.OutboxKindWorkspaceInvite, "workspace.invite:"+res.Invite.ID).
+			First(&row).Error)
+		return row
+	}
+	sentTo := func() int {
+		fake.mu.Lock()
+		defer fake.mu.Unlock()
+		n := 0
+		for _, got := range fake.got {
+			if got.GetPayload().AsMap()["invite_url"] == res.URL {
+				n++
+			}
+		}
+		return n
+	}
+
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go (&business.OutboxWorker{
+		// A retry base well above the poll keeps the row short of the
+		// attempt limit while the test watches it.
+		Outbox: deps.Outbox, Notify: cli, Interval: 5 * time.Millisecond, RetryBase: 50 * time.Millisecond,
+		Contacts: business.ProfileContacts{Client: profile.Client(t, ATSServiceToken())},
+	}).Run(runCtx)
+	require.Eventually(t, func() bool { return read().Attempts >= 2 }, 10*time.Second, 10*time.Millisecond,
+		"the failed lookup is retried")
+	row := read()
+	require.NotEqual(t, models.OutboxSent, row.Status, "never marked sent without a contact")
+	require.NotEqual(t, models.OutboxFailed, row.Status, "still to be retried")
+	require.Zero(t, sentTo(), "nothing reached service-notification")
+
+	profile.SetFail(false)
+	require.Eventually(t, func() bool { return read().Status == models.OutboxSent }, 10*time.Second, 10*time.Millisecond)
+	require.Equal(t, 1, sentTo())
 }
 
 // An invite and its email intent are one write: if the email row cannot be
@@ -748,19 +820,24 @@ func (s *WorkspaceSuite) TestInvite_LinkRedactedWhenDeliveryFailsForGood() {
 		return row
 	}
 	sys := repository.SystemScope(ctx, "test")
+	// The suites share the outbox: other tests leave invites pending (one
+	// whose contact never resolved is retried), so claim them all.
+	const claimAll = 200
 
 	// 1. The last attempt's MarkFailed.
 	a := mk()
 	require.NoError(t, db().Table(models.OutboxMessage{}.TableName()).Where("id = ?", a.ID).Update("attempts", 7).Error)
-	claimed, err := deps.Outbox.Claim(sys, 50, time.Minute)
-	require.NoError(t, err)
 	var held *models.OutboxMessage
-	for _, c := range claimed {
-		if c.ID == a.ID {
-			held = c
+	for i := 0; i < 50 && held == nil; i++ {
+		claimed, err := deps.Outbox.Claim(sys, claimAll, time.Minute)
+		require.NoError(t, err)
+		for _, c := range claimed {
+			if c.ID == a.ID {
+				held = c
+			}
 		}
 	}
-	require.NotNil(t, held)
+	require.NotNil(t, held, "row %+v", read(a.ID))
 	require.NoError(t, deps.Outbox.MarkFailed(sys, held.ID, held.ClaimToken, time.Millisecond))
 	row := read(a.ID)
 	require.Equal(t, models.OutboxFailed, row.Status)
@@ -772,7 +849,7 @@ func (s *WorkspaceSuite) TestInvite_LinkRedactedWhenDeliveryFailsForGood() {
 	require.NoError(t, db().Table(models.OutboxMessage{}.TableName()).Where("id = ?", b.ID).
 		Updates(map[string]any{"status": models.OutboxSending, "attempts": 8, "claim_token": "dead",
 			"lease_until": time.Now().Add(-time.Minute)}).Error)
-	_, err = deps.Outbox.Claim(sys, 50, time.Minute)
+	_, err := deps.Outbox.Claim(sys, claimAll, time.Minute)
 	require.NoError(t, err)
 	row = read(b.ID)
 	require.Equal(t, models.OutboxFailed, row.Status)
@@ -780,7 +857,7 @@ func (s *WorkspaceSuite) TestInvite_LinkRedactedWhenDeliveryFailsForGood() {
 
 	// A retryable failure keeps the link (the email is still to be sent).
 	c := mk()
-	claimed, err = deps.Outbox.Claim(sys, 50, time.Minute)
+	claimed, err := deps.Outbox.Claim(sys, claimAll, time.Minute)
 	require.NoError(t, err)
 	for _, m := range claimed {
 		if m.ID == c.ID {

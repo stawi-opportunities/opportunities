@@ -35,6 +35,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/oidcboot"
 	"github.com/stawi-opportunities/opportunities/pkg/queueurl"
 	"github.com/stawi-opportunities/opportunities/pkg/services"
+	"github.com/stawi-opportunities/opportunities/pkg/telemetry"
 )
 
 func main() {
@@ -116,6 +117,9 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 		return nil, errors.New("ats: DATABASE_URL / datastore pool required (Postgres only)")
 	}
 	workMan := svc.WorkManager()
+	if err := telemetry.InitATS(); err != nil {
+		return nil, fmt.Errorf("ats: metrics: %w", err)
+	}
 
 	outbox := repository.NewOutboxRepository(ctx, dbPool, workMan)
 	idem := repository.NewIdempotencyRepository(ctx, dbPool, workMan)
@@ -197,9 +201,17 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 	if err != nil {
 		return nil, err
 	}
-	emails, err := setupProfileEmails(ctx, cfg)
+	profileCli, err := setupProfileClient(ctx, cfg)
 	if err != nil {
 		return nil, err
+	}
+	// The caller's verified contacts, and the contact a message to an email
+	// address or phone number is sent to.
+	var emails business.EmailVerifier
+	var contacts business.ContactResolver
+	if profileCli != nil {
+		emails = business.ProfileEmails{Client: profileCli}
+		contacts = business.ProfileContacts{Client: profileCli}
 	}
 	registry, err := workspaceRegistry(cfg)
 	if err != nil {
@@ -335,6 +347,7 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 		IntakeHelpTemplate:   cfg.MessageTemplatePostIntakeHelp,
 		IntakePayTemplate:    cfg.MessageTemplatePostIntakePay,
 		PostExpiringTemplate: cfg.MessageTemplatePostExpiring,
+		Contacts:             contacts,
 		Listings:             listings,
 		Interval:             poll,
 	}
@@ -567,27 +580,25 @@ func workspaceRegistry(cfg *atsconfig.Config) (repository.Registry, error) {
 	return reg, nil
 }
 
-// setupProfileEmails dials service-profile for the caller's verified
-// contacts. Required with JWT; without it (dev) invites cannot be accepted.
-func setupProfileEmails(ctx context.Context, cfg *atsconfig.Config) (business.EmailVerifier, error) {
+// setupProfileClient dials service-profile for the caller's verified
+// contacts and for message recipients' contacts. Required with JWT; without
+// it (dev) invites cannot be accepted, and invites and intake replies to a
+// bare address are retried (logged and counted) until the outbox gives up.
+func setupProfileClient(ctx context.Context, cfg *atsconfig.Config) (profilev1connect.ProfileServiceClient, error) {
 	if cfg.ProfileServiceURI == "" {
 		if cfg.AuthRequireJWT {
 			return nil, errors.New("ats: PROFILE_SERVICE_URI is required (an invite is accepted only by its addressee)")
 		}
-		util.Log(ctx).Warn("ats: PROFILE_SERVICE_URI unset — invites cannot be accepted")
+		util.Log(ctx).Warn("ats: PROFILE_SERVICE_URI unset — invites cannot be accepted or sent")
 		return nil, nil
 	}
-	cli, err := newProfileClient(ctx, cfg, cfg.ProfileServiceURI)
-	if err != nil {
-		return nil, err
-	}
-	return business.ProfileEmails{Client: cli}, nil
+	return newProfileClient(ctx, cfg, cfg.ProfileServiceURI)
 }
 
 // newProfileClient dials service-profile at uri with this service's own
-// credentials (authCfg's OAuth2 settings: the profile audience and its
-// service_profile grant). A caller's app token has no profile audience, so
-// it is never forwarded (see business.ProfileEmails).
+// credentials (authCfg's OAuth2 settings: the profile audience, its
+// profile_view and contact_manage grant). A caller's app token has no
+// profile audience, so it is never forwarded (see business.ProfileEmails).
 func newProfileClient(ctx context.Context, authCfg any, uri string) (profilev1connect.ProfileServiceClient, error) {
 	cli, err := connection.NewServiceClient(ctx, authCfg, apis.ServiceTarget{
 		Endpoint:  uri,
@@ -600,7 +611,8 @@ func newProfileClient(ctx context.Context, authCfg any, uri string) (profilev1co
 }
 
 // profileTimeout bounds one service-profile call; the verified-contact read
-// sits on workspace creation, invite acceptance and posting.
+// sits on workspace creation, invite acceptance and posting, the contact
+// lookup on the outbox drain.
 const profileTimeout = 15 * time.Second
 
 // httpTimeout sets a service client's HTTP timeout at construction.
