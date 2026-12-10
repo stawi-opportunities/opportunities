@@ -77,12 +77,12 @@ func TestDedupe_DistinctListingsStayApart(t *testing.T) {
 		source  string
 		listing listing
 	}{
-		{"second opening on the same board", "boarda", nairobiEngineer},
 		{"other city", "boardb", listing{company: "Acme", title: "Backend Engineer", city: "Mombasa", location: "Mombasa", country: "KE"}},
 		{"other country", "boardb", listing{company: "Acme", title: "Backend Engineer", city: "Nairobi", location: "Nairobi", country: "UG"}},
 		{"other title", "boardb", listing{company: "Acme", title: "Frontend Engineer", city: "Nairobi", location: "Nairobi", country: "KE"}},
 		{"no employer", "boardb", listing{title: "Backend Engineer", city: "Nairobi", location: "Nairobi", country: "KE"}},
-		{"country only", "boardb", listing{company: "Acme", title: "Backend Engineer", location: "Kenya", country: "KE"}},
+		{"other town on the same board", "boarda", listing{company: "Acme", title: "Backend Engineer", city: "Kisumu", location: "Kisumu", country: "KE"}},
+		{"one-word employer prefix", "boardb", listing{company: "Acme Holdings", title: "Backend Engineer", location: "Kenya", country: "KE"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -90,9 +90,6 @@ func TestDedupe_DistinctListingsStayApart(t *testing.T) {
 			base := nairobiEngineer
 			if c.name == "no employer" {
 				base.company = ""
-			}
-			if c.name == "country only" {
-				base.city, base.location = "", "Kenya"
 			}
 			first := d.observeListing(t, "boarda", "hk-1", base)
 			second := d.observeListing(t, c.source, "hk-2", c.listing)
@@ -338,4 +335,81 @@ func TestDedupe_CurrentKeyOwnerPreferredOverLegacy(t *testing.T) {
 	require.NoError(t, d.product.Exec(`INSERT INTO opportunity_dedupe_keys (dedupe_key, canonical_id, hard_key) VALUES (?, ?, 'hk-d')`, legacy, stale).Error)
 
 	require.Equal(t, current, d.observeListing(t, "boardb", "hk-b", l))
+}
+
+// One opening formatted differently, on other boards or posted twice on one
+// board, is one canonical: the employer named in the title ("at X", "Job
+// X"), a reference number, a truncated or annotated employer name, and a
+// town on one copy but only the country on another.
+func TestDedupe_FormattingVariantsAreOneCanonical(t *testing.T) {
+	cases := []struct {
+		name   string
+		first  listing
+		others []struct {
+			source string
+			l      listing
+		}
+	}{
+		{"title names the employer", listing{company: "Victory Farms", title: "Fleet Team Lead", city: "Nairobi", location: "Nairobi", country: "KE"},
+			[]struct {
+				source string
+				l      listing
+			}{
+				{"boardb", listing{company: "Victory Farms", title: "Fleet Team Lead at Victory Farms", city: "Nairobi", location: "Nairobi", country: "KE"}},
+				{"boardc", listing{company: "Victory Farms", title: "Fleet Team Lead Job Victory Farms", location: "Kenya", country: "KE"}},
+			}},
+		{"truncated employer on one board", listing{company: "Mikano International", title: "Mechanical Operator", location: "Nigeria", country: "NG"},
+			[]struct {
+				source string
+				l      listing
+			}{
+				{"boarda", listing{company: "Mikano Internation", title: "Mechanical Operator", location: "Nigeria", country: "NG"}},
+			}},
+		{"acronym after the employer", listing{company: "Danish Refugee Council", title: "Head of Programme", location: "Uganda", country: "UG"},
+			[]struct {
+				source string
+				l      listing
+			}{
+				{"boardb", listing{company: "Danish Refugee Council (DRC)", title: "Head of Programme", location: "Uganda", country: "UG"}},
+			}},
+		{"triplicate with reference number", listing{company: "NDC Personnel & Contractors CC", title: "Senior Electrician", city: "Cape Town", location: "Cape Town", country: "ZA"},
+			[]struct {
+				source string
+				l      listing
+			}{
+				{"boarda", listing{company: "NDC Personnel & Contractors CC", title: "Senior Electrician", location: "South Africa", country: "ZA"}},
+				{"boarda", listing{company: "NDC Personnel & Contractors CC", title: "Senior Electrician", location: "South Africa", country: "ZA"}},
+				{"boardb", listing{company: "NDC Personnel", title: "Senior Electrician Ref: 4418", location: "South Africa", country: "ZA"}},
+			}},
+		{"country-only copy first", listing{company: "VAB Farm", title: "Livestock Attendant & Relief Security Guard", location: "Malawi", country: "MW"},
+			[]struct {
+				source string
+				l      listing
+			}{
+				{"boardb", listing{company: "VAB Farm", title: "Livestock Attendant & Relief Security Guard", city: "Lilongwe", location: "Lilongwe", country: "MW"}},
+			}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			d := newDualDB(t)
+			first := d.observeListing(t, "boarda", "hk-0", c.first)
+			for i, o := range c.others {
+				require.Equal(t, first, d.observeListing(t, o.source, fmt.Sprintf("hk-%d", i+1), o.l), "copy %d joins", i+1)
+			}
+			require.EqualValues(t, 1, d.count(t, `SELECT count(*) FROM opportunities`))
+			require.EqualValues(t, len(c.others)+1, d.count(t, `SELECT count(*) FROM opportunity_identities WHERE canonical_id = ?`, first))
+		})
+	}
+}
+
+// A copy naming only the country cannot tell which of two towns' openings
+// it is, so it joins neither.
+func TestDedupe_CountryOnlyCopyOfTwoTownsStaysApart(t *testing.T) {
+	d := newDualDB(t)
+	nairobi := d.observeListing(t, "boarda", "hk-1", nairobiEngineer)
+	kisumu := d.observeListing(t, "boarda", "hk-2", listing{company: "Acme", title: "Backend Engineer", city: "Kisumu", location: "Kisumu", country: "KE"})
+	require.NotEqual(t, nairobi, kisumu)
+	vague := d.observeListing(t, "boardb", "hk-3", listing{company: "Acme", title: "Backend Engineer", location: "Kenya", country: "KE"})
+	require.NotEqual(t, nairobi, vague)
+	require.NotEqual(t, kisumu, vague)
 }

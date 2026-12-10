@@ -48,6 +48,7 @@ func Models() []any {
 		&jobqueue.OpportunityRecord{},
 		&jobqueue.OpportunityIdentityRecord{},
 		&jobqueue.OpportunityDedupeKeyRecord{},
+		&jobqueue.OpportunityListingKeyRecord{},
 		&jobqueue.OpportunitySourceRecord{},
 		&jobqueue.EmployerListingRecord{},
 	}

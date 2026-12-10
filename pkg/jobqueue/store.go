@@ -692,7 +692,10 @@ func (s *Store) CompleteIngest(ctx context.Context, item Item, c Canonical) (Com
 		// An expired listing is not public: like a hidden one, it is neither
 		// embedded nor fanned out to candidates.
 		hiddenAfter = hiddenAfter || expired
-		return registerDedupeKey(tx, key, legacyDedupeKey(c, key), canonicalID, c.HardKey)
+		if err := registerDedupeKey(tx, key, legacyDedupeKey(c, key), canonicalID, c.HardKey); err != nil {
+			return err
+		}
+		return RegisterListingKey(tx, canonicalID)
 	}
 
 	ackCrawl := func(tx *gorm.DB) error {

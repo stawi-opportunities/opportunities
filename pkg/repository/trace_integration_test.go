@@ -34,7 +34,7 @@ func TestTrace_SplitDatabases(t *testing.T) {
 	require.NoError(t, crawl.AutoMigrate(&domain.Source{}, &domain.CrawlJob{}, &domain.CrawlRun{}, &jobqueue.QueueRecord{},
 		&jobqueue.IngestEventRecord{}, &jobqueue.CatalogCommandRecord{}, &jobqueue.ClosedSourceParkRecord{}, &jobqueue.UnobservedListingRecord{}))
 	require.NoError(t, product.AutoMigrate(&jobqueue.OpportunityRecord{}, &jobqueue.OpportunityIdentityRecord{},
-		&jobqueue.OpportunityDedupeKeyRecord{}, &jobqueue.OpportunitySourceRecord{}))
+		&jobqueue.OpportunityDedupeKeyRecord{}, &jobqueue.OpportunityListingKeyRecord{}, &jobqueue.OpportunitySourceRecord{}))
 	crawlDB := func(context.Context, bool) *gorm.DB { return crawl }
 	productDB := func(context.Context, bool) *gorm.DB { return product }
 	store := jobqueue.New(crawlDB).WithProductDB(productDB)

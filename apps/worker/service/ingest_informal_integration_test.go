@@ -36,7 +36,7 @@ func TestIngest_InformalJobsWithoutEmployerReachTheCatalog(t *testing.T) {
 	}
 	crawl, product := open(), open()
 	require.NoError(t, crawl.AutoMigrate(&domain.Source{}, &jobqueue.QueueRecord{}, &jobqueue.IngestEventRecord{}, &jobqueue.CatalogCommandRecord{}))
-	require.NoError(t, product.AutoMigrate(&jobqueue.OpportunityRecord{}, &jobqueue.OpportunityIdentityRecord{}, &jobqueue.OpportunityDedupeKeyRecord{}, &jobqueue.OpportunitySourceRecord{}))
+	require.NoError(t, product.AutoMigrate(&jobqueue.OpportunityRecord{}, &jobqueue.OpportunityIdentityRecord{}, &jobqueue.OpportunityDedupeKeyRecord{}, &jobqueue.OpportunityListingKeyRecord{}, &jobqueue.OpportunitySourceRecord{}))
 	store := jobqueue.New(func(context.Context, bool) *gorm.DB { return crawl }).
 		WithProductDB(func(context.Context, bool) *gorm.DB { return product })
 
@@ -108,7 +108,7 @@ func TestIngest_SuspectedScamIsHeldUntilReleased(t *testing.T) {
 	}
 	crawl, product := open(), open()
 	require.NoError(t, crawl.AutoMigrate(&domain.Source{}, &jobqueue.QueueRecord{}, &jobqueue.IngestEventRecord{}, &jobqueue.CatalogCommandRecord{}))
-	require.NoError(t, product.AutoMigrate(&jobqueue.OpportunityRecord{}, &jobqueue.OpportunityIdentityRecord{}, &jobqueue.OpportunityDedupeKeyRecord{}, &jobqueue.OpportunitySourceRecord{}))
+	require.NoError(t, product.AutoMigrate(&jobqueue.OpportunityRecord{}, &jobqueue.OpportunityIdentityRecord{}, &jobqueue.OpportunityDedupeKeyRecord{}, &jobqueue.OpportunityListingKeyRecord{}, &jobqueue.OpportunitySourceRecord{}))
 	store := jobqueue.New(func(context.Context, bool) *gorm.DB { return crawl }).
 		WithProductDB(func(context.Context, bool) *gorm.DB { return product })
 	_, file, _, ok := runtime.Caller(0)

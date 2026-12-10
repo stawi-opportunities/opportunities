@@ -145,6 +145,20 @@ type OpportunityDedupeKeyRecord struct {
 
 func (OpportunityDedupeKeyRecord) TableName() string { return "opportunity_dedupe_keys" }
 
+// OpportunityListingKeyRecord is a canonical's loose identity
+// (domain.ListingKey: kind, title without the employer mention, country and
+// the employer's first word), computed from the stored row on every
+// sighting. Unlike a dedupe key it is not unique: listings of one employer
+// in two towns share it, and a new posting is compared in full
+// (domain.SameListing) with each live canonical holding it.
+type OpportunityListingKeyRecord struct {
+	CanonicalID string    `gorm:"primaryKey;type:varchar(20)"`
+	ListingKey  string    `gorm:"type:varchar(64);not null;index:opportunity_listing_keys_key_idx"`
+	UpdatedAt   time.Time `gorm:"not null;default:now()"`
+}
+
+func (OpportunityListingKeyRecord) TableName() string { return "opportunity_listing_keys" }
+
 type OpportunitySourceRecord struct {
 	CanonicalID string `gorm:"primaryKey;type:varchar(20);not null;index"`
 	SourceID    string `gorm:"primaryKey;type:varchar(20);not null;index;index:opportunity_sources_source_idx,priority:1"`

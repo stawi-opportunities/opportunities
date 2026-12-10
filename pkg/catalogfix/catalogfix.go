@@ -36,6 +36,8 @@ type Report struct {
 	Countries  int `json:"countries"`
 	// ProcurementNotices counts job rows hidden as procurement notices.
 	ProcurementNotices int `json:"procurement_notices"`
+	// Duplicates counts listings merged into another copy of their opening.
+	Duplicates int `json:"duplicates"`
 }
 
 // Run applies every repair to the opportunities table of db.
@@ -67,6 +69,11 @@ func Run(ctx context.Context, db *gorm.DB) (Report, error) {
 	}
 	if rep.ProcurementNotices, err = hideProcurementNotices(db); err != nil {
 		return rep, fmt.Errorf("catalogfix: procurement notices: %w", err)
+	}
+	// Last: duplicates compare the titles, employers and countries the
+	// repairs above have cleaned.
+	if rep.Duplicates, err = mergeDuplicateListings(db); err != nil {
+		return rep, fmt.Errorf("catalogfix: duplicates: %w", err)
 	}
 	return rep, nil
 }

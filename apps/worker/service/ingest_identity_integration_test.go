@@ -34,7 +34,7 @@ func TestIngest_CountryAndCrossSourceIdentity(t *testing.T) {
 	}
 	crawl, product := open(), open()
 	require.NoError(t, crawl.AutoMigrate(&domain.Source{}, &jobqueue.QueueRecord{}, &jobqueue.IngestEventRecord{}, &jobqueue.CatalogCommandRecord{}))
-	require.NoError(t, product.AutoMigrate(&jobqueue.OpportunityRecord{}, &jobqueue.OpportunityIdentityRecord{}, &jobqueue.OpportunityDedupeKeyRecord{}, &jobqueue.OpportunitySourceRecord{}))
+	require.NoError(t, product.AutoMigrate(&jobqueue.OpportunityRecord{}, &jobqueue.OpportunityIdentityRecord{}, &jobqueue.OpportunityDedupeKeyRecord{}, &jobqueue.OpportunityListingKeyRecord{}, &jobqueue.OpportunitySourceRecord{}))
 	store := jobqueue.New(func(context.Context, bool) *gorm.DB { return crawl }).
 		WithProductDB(func(context.Context, bool) *gorm.DB { return product })
 
@@ -67,7 +67,8 @@ func TestIngest_CountryAndCrossSourceIdentity(t *testing.T) {
 	ingest("board-za", domain.ExternalOpportunity{ExternalID: "z1", Title: "Teller", IssuingEntity: "Bank",
 		LocationText: "Johannesburg", AnchorLocation: &domain.Location{Country: "SOUTH AFRICA"},
 		ApplyURL: "https://board-za.example.com/jobs/z1"})
-	// A second opening on the same board, same title and place: kept apart.
+	// The same opening posted twice on one board (same employer, title and
+	// place) is shown once.
 	ingest("board-za", domain.ExternalOpportunity{ExternalID: "z2", Title: "Teller", IssuingEntity: "Bank",
 		LocationText: "Johannesburg", ApplyURL: "https://board-za.example.com/jobs/z2"})
 
@@ -83,14 +84,12 @@ func TestIngest_CountryAndCrossSourceIdentity(t *testing.T) {
 	require.NoError(t, product.Raw(`SELECT o.canonical_id, o.title, o.country, o.city,
 			(SELECT count(*) FROM opportunity_sources os WHERE os.canonical_id = o.canonical_id) AS sources
 		FROM opportunities o ORDER BY o.title, o.canonical_id`).Scan(&rows).Error)
-	require.Len(t, rows, 3, "the Berlin listing on two boards is one canonical; the two teller openings are two")
+	require.Len(t, rows, 2, "the Berlin listing on two boards is one canonical; the teller posted twice is one")
 	require.Equal(t, "DE", rows[0].Country)
 	require.NotNil(t, rows[0].City)
 	require.Equal(t, "Berlin", *rows[0].City)
 	require.Equal(t, 2, rows[0].Sources)
-	for _, r := range rows[1:] {
-		require.Equal(t, "Teller", r.Title)
-		require.Equal(t, "ZA", r.Country)
-		require.Equal(t, 1, r.Sources)
-	}
+	require.Equal(t, "Teller", rows[1].Title)
+	require.Equal(t, "ZA", rows[1].Country)
+	require.Equal(t, 2, rows[1].Sources)
 }
