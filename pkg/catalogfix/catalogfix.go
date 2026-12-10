@@ -2,8 +2,10 @@
 // normalisation learned to clean them: entity-escaped and shouted titles,
 // countries stored as names or missing, a board's placeholder country
 // (Andorra for "no location"), a board's
-// synthetic deadline (crawl day + 30), job rows with no category, and
-// procurement notices stored as jobs, and text a feed double-encoded.
+// synthetic deadline (crawl day + 30), job rows with no category,
+// procurement notices stored as jobs, text a feed double-encoded, and ad or
+// tracking script text in descriptions (StripAdScripts, audited in the
+// repair log).
 //
 // Run is an idempotent data fixture. The product setup Job runs it after
 // the schema migration, so every release repairs whatever older code left
@@ -39,6 +41,8 @@ type Report struct {
 	ProcurementNotices int `json:"procurement_notices"`
 	// Mojibake counts rows whose double-encoded text was repaired.
 	Mojibake int `json:"mojibake"`
+	// AdScripts counts rows cleaned of ad and tracking script text.
+	AdScripts int `json:"ad_scripts"`
 	// Duplicates counts listings merged into another copy of their opening.
 	Duplicates int `json:"duplicates"`
 }
@@ -79,6 +83,9 @@ func Run(ctx context.Context, db *gorm.DB) (Report, error) {
 	}
 	if rep.ProcurementNotices, err = hideProcurementNotices(db); err != nil {
 		return rep, fmt.Errorf("catalogfix: procurement notices: %w", err)
+	}
+	if rep.AdScripts, err = StripAdScripts(ctx, db); err != nil {
+		return rep, err
 	}
 	// Last: duplicates compare the titles, employers and countries the
 	// repairs above have cleaned.

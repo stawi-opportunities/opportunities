@@ -327,6 +327,10 @@ func ExternalToVariant(ext domain.ExternalOpportunity, sourceID string, country,
 	// text. Convert once to sanitized HTML so every display surface renders
 	// the same (no client markdown dialect).
 	description := sanitizeDescription(publish.DescriptionHTML(ext.Description))
+	// identityDescription is the description as identity has always hashed
+	// it, before ad and tracking scripts were stripped: stripping must not
+	// change a listing's content hash or hash-derived posting id.
+	identityDescription := sanitizeDescription(publish.IdentityHTML(ext.Description))
 	applyURL := strings.TrimSpace(ext.ApplyURL)
 	sourceURL := strings.TrimSpace(ext.SourceURL)
 	externalID := strings.TrimSpace(ext.ExternalID)
@@ -394,7 +398,7 @@ func ExternalToVariant(ext domain.ExternalOpportunity, sourceID string, country,
 	postedAt := ext.PostedAt
 
 	// 5. Compute SHA-256 content hash.
-	hash := contentHash(externalID, title, company, location, description)
+	hash := contentHash(externalID, title, company, location, identityDescription)
 
 	// 6. Stable external identity. Prefer board-provided IDs; when missing,
 	// use a canonical apply-URL identity (unique per posting) instead of a

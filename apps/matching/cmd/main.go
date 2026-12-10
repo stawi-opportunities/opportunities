@@ -87,9 +87,9 @@ import (
 
 // runCatalogFixture repairs catalog rows older ingest code left uncleaned
 // (entity and shouted titles, placeholder countries, board-default deadlines,
-// missing categories). It is an idempotent data fixture of the setup Job: a
-// failure is logged and does not hold back the release; the next setup Job
-// retries it.
+// missing categories, ad and tracking script text in descriptions). It is
+// an idempotent data fixture of the setup Job: a failure is logged and does
+// not hold back the release; the next setup Job retries it.
 func runCatalogFixture(ctx context.Context, dbFn func(context.Context, bool) *gorm.DB) {
 	fixCtx := migrate.SystemScope(ctx, "catalog data fixture")
 	rep, err := catalogfix.Run(fixCtx, dbFn(fixCtx, false))
@@ -101,7 +101,7 @@ func runCatalogFixture(ctx context.Context, dbFn func(context.Context, bool) *go
 		WithField("deadlines", rep.Deadlines).WithField("categories", rep.Categories).WithField("countries", rep.Countries).
 		WithField("regions", rep.Regions).
 		WithField("procurement_notices", rep.ProcurementNotices).
-		WithField("mojibake", rep.Mojibake).WithField("duplicates", rep.Duplicates).
+		WithField("mojibake", rep.Mojibake).WithField("ad_scripts", rep.AdScripts).WithField("duplicates", rep.Duplicates).
 		Info("catalog data fixture complete")
 }
 
