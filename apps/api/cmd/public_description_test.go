@@ -3,6 +3,7 @@ package main
 import (
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
 	"github.com/stawi-opportunities/opportunities/pkg/redact"
@@ -92,5 +93,21 @@ func BenchmarkPublicDescription(b *testing.B) {
 	j := job{Description: strings.Repeat("<p>Duties include cooking, cleaning and laundry for a family of five in Kileleshwa.</p>", 40) + leakyDescription}
 	for b.Loop() {
 		_, _ = publicDescription(j)
+	}
+}
+
+func TestPublicDescriptionHTML_MasksWhatRenderingDecodes(t *testing.T) {
+	// Double-escaped "@" and digits become readable only once rendered.
+	j := job{Description: "<p>Write to jobs&amp;#64;acme.com today.</p>", Attributes: map[string]any{jobqueue.PeelMarkKey: jobqueue.PeelOK}}
+	got, _ := publicDescriptionHTML(j)
+	if strings.Contains(got, "acme.com") {
+		t.Fatalf("rendered description leaks: %q", got)
+	}
+}
+
+func TestBuildSnippet_CutsRunes(t *testing.T) {
+	got := buildSnippet(strings.Repeat("é", 400))
+	if !utf8.ValidString(got) {
+		t.Fatalf("snippet is not valid UTF-8: %q", got)
 	}
 }

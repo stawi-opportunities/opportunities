@@ -1,8 +1,11 @@
 package main
 
 import (
+	"strings"
+
 	"github.com/stawi-opportunities/opportunities/pkg/extraction"
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
+	"github.com/stawi-opportunities/opportunities/pkg/publish"
 	"github.com/stawi-opportunities/opportunities/pkg/redact"
 )
 
@@ -36,12 +39,34 @@ func publicDescription(j job) (description string, hasHowToApply bool) {
 	return public, j.HasHowToApply || how != ""
 }
 
+// publicDescriptionHTML is publicDescription rendered as the sanitised HTML
+// the detail serves. Rendering decodes entities again (and turns Markdown
+// into HTML), so a contact that only becomes readable then (jobs&amp;#64;
+// acme.com) is masked once more on the output.
+func publicDescriptionHTML(j job) (descriptionHTML string, hasHowToApply bool) {
+	desc, has := publicDescription(j)
+	return redact.Contacts(publish.DescriptionHTML(desc)), has
+}
+
+// peeledSnippetSourceBytes bounds the text a peeled row's snippet masks:
+// the snippet is its opening, so the rest is never read.
+const peeledSnippetSourceBytes = 1536
+
 // publicSnippet is the search-result snippet: the opening of the public
 // description as plain text. The contact guard runs before the cut, so a
 // number is never cut in half and left partly visible.
 func publicSnippet(j job) string {
 	if peeled(j) {
-		return buildSnippet(redact.Contacts(j.Description))
+		src := j.Description
+		if len(src) > peeledSnippetSourceBytes {
+			// Cut at a line, tag or sentence end so no number is cut in
+			// half; with none, mask it all.
+			head := src[:peeledSnippetSourceBytes]
+			if i := max(strings.LastIndexAny(head, "\n>"), strings.LastIndex(head, ". ")); i > 0 {
+				src = head[:i+1]
+			}
+		}
+		return buildSnippet(redact.Contacts(src))
 	}
 	return extraction.PublicSnippetText(j.Description, snippetRunes)
 }

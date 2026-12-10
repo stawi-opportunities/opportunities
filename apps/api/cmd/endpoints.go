@@ -17,7 +17,6 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/counters"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
-	"github.com/stawi-opportunities/opportunities/pkg/publish"
 )
 
 // (universalFacets was removed when the search response moved to the
@@ -165,8 +164,7 @@ func jobByIDHandler(jm JobsBackend) http.HandlerFunc {
 		// (new rows stored as HTML; legacy markdown/plain converted at read).
 		// The public part only: never contacts or application instructions,
 		// whatever the peel state (publicDescription).
-		publicDesc, hasHowToApply := publicDescription(*j)
-		descHTML := publish.DescriptionHTML(publicDesc)
+		descHTML, hasHowToApply := publicDescriptionHTML(*j)
 		body := map[string]any{
 			"schema_version": 1,
 			"id":             j.CanonicalID, "slug": j.Slug, "kind": j.Kind,

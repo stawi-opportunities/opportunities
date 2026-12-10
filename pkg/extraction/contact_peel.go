@@ -100,7 +100,7 @@ func deterministicPicks(segs []segment) (picked, section map[int]bool) {
 		switch {
 		case under:
 			picked[i], section[i] = true, true
-		case holdsContact(s.raw) || mayInstruct(s.text):
+		case holdsContact(s.raw) || holdsContact(s.text) || mayInstruct(s.text):
 			picked[i] = true
 		}
 	}
@@ -108,7 +108,8 @@ func deterministicPicks(segs []segment) (picked, section map[int]bool) {
 }
 
 // holdsContact reports whether raw holds a contact detail in any spelling
-// either matcher knows.
+// redact knows; callers also pass the plain text, where markup no longer
+// splits a number.
 func holdsContact(raw string) bool {
 	if redact.HasContact(raw) {
 		return true

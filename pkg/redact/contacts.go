@@ -24,17 +24,25 @@ var (
 	atRe = `(?:@|＠|﹫|&#0*64;|&#[xX]0*40;|&commat;|%40|\s*[\[({]\s*(?i:at)\s*[\])}]\s*)`
 	// dotRe is a "." or a bracketed "dot".
 	dotRe   = `(?:\.|\s*[\[({]\s*(?i:dot)\s*[\])}]\s*)`
-	emailRe = regexp.MustCompile(`[\pL\pN._%+'-]+` + atRe + `[\pL\pN-]+(?:` + dotRe + `[\pL\pN-]+)+`)
+	emailRe = regexp.MustCompile(`[\pL\pN._%+'\\-]+` + atRe + `[\pL\pN-]+(?:` + dotRe + `[\pL\pN-]+)+`)
 	// spelledEmailRe: "jobs at acme dot com".
 	spelledEmailRe = regexp.MustCompile(`(?i)[\pL\pN._%+-]+\s+at\s+[\pL\pN-]+(?:\s+dot\s+[\pL\pN-]+)*\s+dot\s+[a-z]{2,6}\b`)
 
 	// phoneCandidateRe is a run that could be a telephone number: digits
-	// with spaces (also &nbsp;), dots, dashes and parentheses, optionally
-	// led by "+" or "(". validPhone decides.
-	phoneCandidateRe = regexp.MustCompile(`\(?\+?\(?\d(?:[\s\x{a0}().\-]|&nbsp;|&#0*160;|\d){5,}\d`)
+	// with spaces (also no-break, thin and narrow spaces, &nbsp;), dots,
+	// hyphens and dashes, parentheses and inline tags (<b>0722</b> 123),
+	// optionally led by "+" or "(". validPhone decides.
+	phoneCandidateRe = regexp.MustCompile(`\(?\+?\(?\d(?:[\s\x{a0}\x{2007}\x{2009}\x{2010}-\x{2015}\x{202f}().\-]|&nbsp;|&#0*160;|<[^<>]{0,40}>|\d){5,}\d`)
+	// runTagRe: an inline tag inside a candidate run.
+	runTagRe = regexp.MustCompile(`<[^<>]*>`)
+	// dashRe: a hyphen or dash inside a run, which joins ranges (salary
+	// 250000-300000, years 2019-2021) as often as phone groups.
+	dashRe = regexp.MustCompile(`[\-\x{2010}-\x{2015}]`)
+	// yearGroupsRe: a run made only of years (2018 2019 2020).
+	yearGroupsRe = regexp.MustCompile(`^(?:(?:19|20)\d\d\D*)+$`)
 	// phoneKeywordRe: a word announcing a number just before it ("call",
 	// "tel", "WhatsApp", Swahili "piga simu", French "appel").
-	phoneKeywordRe = regexp.MustCompile(`(?i)(?:call|tel|phone|mobile|cell|whats\s?app|sms|text|contact|piga|simu|appel|ring|dial|reach)[^\d]{0,12}$`)
+	phoneKeywordRe = regexp.MustCompile(`(?i)(?:^|[^\pL])(?:call|tel|phone|mobile|cell|whats\s?app|sms|text|contact|piga|simu|appel|ring|dial|reach)[^\d]{0,12}$`)
 	digitRe        = regexp.MustCompile(`\d`)
 	// africanCCRe: an African country calling code written without "+"
 	// (254722123456, 2348031234567, 27821234567).
@@ -56,11 +64,17 @@ const phoneContextBytes = 32
 // "WhatsApp" and the like, mailto:/tel: links and WhatsApp or Telegram chat
 // links. Salaries, dates, years and reference numbers are kept.
 func Contacts(s string) string {
-	spans := contactSpans(s)
-	if len(spans) == 0 {
-		return s
+	// Masking can join text into a new match (a link scheme now after a
+	// word boundary), so mask until nothing is left; each pass only
+	// shortens what remains to match.
+	for range 4 {
+		spans := contactSpans(s)
+		if len(spans) == 0 {
+			return s
+		}
+		s = emptyContactHrefRe.ReplaceAllString(maskWith(s, spans, ContactPlaceholder), "")
 	}
-	return emptyContactHrefRe.ReplaceAllString(maskWith(s, spans, ContactPlaceholder), "")
+	return s
 }
 
 // HasContact reports whether Contacts would change s.
@@ -81,7 +95,7 @@ func contactSpans(s string) [][2]int {
 	}{
 		{messagingLinkRe, []string{"wa.me", "whatsapp.com", "t.me/", "telegram.me"}},
 		{contactSchemeRe, []string{"mailto:", "tel:", "sms:", "callto:", "whatsapp:", "viber:"}},
-		{emailRe, []string{"@", "＠", "﹫", "&#", "&commat;", "%40", "at]", "at ]", "at)", "at )", "at}", "at }"}},
+		{emailRe, []string{"@", "＠", "﹫", "64;", "x40;", "&commat;", "%40", "at]", "at ]", "at)", "at )", "at}", "at }"}},
 		{spelledEmailRe, []string{" dot "}},
 	} {
 		if !containsAny(low, p.hint) {
@@ -115,6 +129,7 @@ func containsAny(s string, subs []string) bool {
 // validPhone reports whether the candidate run is a telephone number; before
 // is the text just ahead of it.
 func validPhone(run, before string) bool {
+	run = runTagRe.ReplaceAllString(run, " ")
 	digits := strings.Join(digitRe.FindAllString(run, -1), "")
 	n := len(digits)
 	lead := strings.TrimLeft(run, "(")
@@ -127,10 +142,31 @@ func validPhone(run, before string) bool {
 		// National numbers with a trunk 0 are 9 to 11 digits; a longer
 		// run is two numbers written one after the other.
 		return n >= 9
-	case n >= 11 && n <= 13 && africanCCRe.MatchString(digits):
+	}
+	// No "+" or trunk 0: ranges and years look the same, so a run of years
+	// is never a number, and a bare country code (254722123456) counts
+	// only written as one group of digits.
+	if yearGroupsRe.MatchString(strings.TrimSpace(run)) {
+		return false
+	}
+	switch {
+	case n >= 11 && n <= 13 && africanCCRe.MatchString(digits) && strings.TrimSpace(run) == digits:
 		return true
-	case n >= 9 && n <= 15 && phoneKeywordRe.MatchString(before):
+	case n >= 9 && n <= 15 && phoneKeywordRe.MatchString(before) && !rangeLike(run):
 		return true
+	}
+	return false
+}
+
+// rangeLike reports whether a dash joins two groups of 4+ digits, as in a
+// salary or year range, rather than the short groups of a phone number.
+func rangeLike(run string) bool {
+	parts := dashRe.Split(run, -1)
+	for i := 1; i < len(parts); i++ {
+		if len(strings.Join(digitRe.FindAllString(parts[i-1], -1), "")) >= 5 &&
+			len(strings.Join(digitRe.FindAllString(parts[i], -1), "")) >= 5 {
+			return true
+		}
 	}
 	return false
 }
