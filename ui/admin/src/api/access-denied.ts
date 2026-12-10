@@ -17,7 +17,10 @@ const forbidden = /^API 403\b/;
 /** Records a failed admin call; a 403 marks the console as access denied. */
 export function noteAdminError(e: unknown): void {
   const msg = e instanceof Error ? e.message : String(e);
-  if (!forbidden.test(msg) || denied) return;
+  // The runtime's AuthError carries code API_FORBIDDEN; the message check
+  // covers an error that lost the code.
+  const code = (e as { code?: unknown } | null)?.code;
+  if (denied || (code !== "API_FORBIDDEN" && !forbidden.test(msg))) return;
   denied = true;
   for (const fn of [...listeners]) fn();
 }

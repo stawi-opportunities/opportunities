@@ -46,6 +46,11 @@ describe("admin access denied signal", () => {
     expect(fn).not.toHaveBeenCalled();
   });
 
+  it("an AuthError with code API_FORBIDDEN counts, whatever its message", () => {
+    noteAdminError(Object.assign(new Error("forbidden"), { code: "API_FORBIDDEN" }));
+    expect(isAccessDenied()).toBe(true);
+  });
+
   it("a listener added after the 403 is told at once", () => {
     noteAdminError(forbidden());
     const fn = vi.fn();

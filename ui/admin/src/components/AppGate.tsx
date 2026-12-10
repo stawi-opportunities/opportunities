@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { authRuntime, getRoles } from "@/api/admin-client";
-import { onAccessDenied } from "@/api/access-denied";
+import { isAccessDenied, onAccessDenied } from "@/api/access-denied";
 import { Button, LoadingSkeleton } from "@/components/ui";
 import { BRAND } from "@design/brand";
 
@@ -15,11 +15,12 @@ export function AppGate({ children }: { children: ReactNode }) {
     let cancelled = false;
     getRoles()
       .then((roles) => {
-        if (cancelled) return;
+        // A 403 already seen is final: the role check must not reopen it.
+        if (cancelled || isAccessDenied()) return;
         setState(roles.includes("admin") || roles.includes("owner") ? "ok" : "denied");
       })
       .catch(() => {
-        if (cancelled) return;
+        if (cancelled || isAccessDenied()) return;
         // Signed in but the role check failed (network/5xx): offer a retry.
         // No session (or it expired): offer sign-in rather than "denied".
         setState(
