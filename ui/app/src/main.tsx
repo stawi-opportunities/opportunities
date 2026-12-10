@@ -39,6 +39,8 @@ async function hydrate(island: Island, el: HTMLElement) {
 }
 
 function boot() {
+  // Promote only the listing types that have listings (footer, home, categories).
+  void import('@/liveKinds').then((m) => m.syncLiveKinds());
   for (const island of islands) {
     const el = document.getElementById(island.id);
     if (el) void hydrate(island, el);

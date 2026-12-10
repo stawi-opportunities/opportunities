@@ -27,6 +27,13 @@ export default function CategoryDirectory() {
         .sort((a, b) => b.n - a.n),
     }))
     .filter((g) => g.items.length > 0);
+  // A listing type is offered only while it has live listings (jobs always).
+  const listed = new Set(
+    (q.data?.categories ?? []).flatMap((c) =>
+      KINDS.filter((k) => countFor(c, k.kind) > 0).map((k) => k.kind)
+    )
+  );
+  const kindChips = KINDS.filter((k) => k.kind === 'job' || k.kind === only || listed.has(k.kind));
 
   return (
     <div className="mt-14" data-testid="category-directory">
@@ -34,7 +41,7 @@ export default function CategoryDirectory() {
         <a className="chip" href="/categories/" aria-current={!only ? 'page' : undefined}>
           All types
         </a>
-        {KINDS.map((k) => (
+        {kindChips.map((k) => (
           <a
             key={k.kind}
             className="chip"

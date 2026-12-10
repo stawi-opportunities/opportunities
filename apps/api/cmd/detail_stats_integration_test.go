@@ -117,9 +117,10 @@ func TestStats_CountsEmployersOfLiveListings(t *testing.T) {
 	})
 
 	var got struct {
-		TotalJobs      int `json:"total_jobs"`
-		TotalCompanies int `json:"total_companies"`
-		Countries      int `json:"countries"`
+		TotalJobs      int            `json:"total_jobs"`
+		TotalCompanies int            `json:"total_companies"`
+		Countries      int            `json:"countries"`
+		Kinds          map[string]int `json:"kinds"`
 	}
 	req := httptest.NewRequest(http.MethodGet, "/api/stats", nil)
 	rec := httptest.NewRecorder()
@@ -129,6 +130,7 @@ func TestStats_CountsEmployersOfLiveListings(t *testing.T) {
 	require.Equal(t, 4, got.TotalJobs)
 	require.Equal(t, 2, got.TotalCompanies, "Acme (any case/spacing) and Beta Ltd")
 	require.Equal(t, 1, got.Countries)
+	require.Equal(t, map[string]int{"job": 4}, got.Kinds, "live listings per kind; an empty kind is absent")
 }
 
 // The related rail of a listing that is not live does not acknowledge it
