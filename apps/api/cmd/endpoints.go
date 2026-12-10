@@ -163,13 +163,16 @@ func jobByIDHandler(jm JobsBackend) http.HandlerFunc {
 		attrs := publicAttributes(j.Attributes)
 		// Ensure description is sanitized HTML for consistent client rendering
 		// (new rows stored as HTML; legacy markdown/plain converted at read).
-		descHTML := publish.DescriptionHTML(j.Description)
+		// The public part only: never contacts or application instructions,
+		// whatever the peel state (publicDescription).
+		publicDesc, hasHowToApply := publicDescription(*j)
+		descHTML := publish.DescriptionHTML(publicDesc)
 		body := map[string]any{
 			"schema_version": 1,
 			"id":             j.CanonicalID, "slug": j.Slug, "kind": j.Kind,
 			"title": domain.CleanTitle(j.Title), "description": descHTML, "category": j.Category,
 			// Public flag only — how_to_apply body is on GET /me/opportunities/{id}/apply.
-			"has_how_to_apply": j.HasHowToApply,
+			"has_how_to_apply": hasHowToApply,
 			"issuing_entity":   domain.DecodeEntities(j.IssuingEntity), "apply_url": j.ApplyURL,
 			"posted_at": j.PostedAt, "deadline": j.Deadline,
 			"anchor_location": map[string]any{"country": j.Country, "region": j.Region, "city": j.City},
@@ -190,13 +193,13 @@ func jobByIDHandler(jm JobsBackend) http.HandlerFunc {
 // column, so it is as public as the column, no more); content_hash is
 // internal dedupe state.
 //
-// The top-level description (the opportunities.description column) is NOT
-// gated on peel state. For a peeled row it holds only the public part: the
-// instructions live in how_to_apply, and text from a later source edit waits
-// in description_raw, which the api never selects. For a row not yet peeled
-// it holds what HOW_TO_APPLY_UNPEELED_MODE publishes: a placeholder (hold,
-// the default), an opening that can still contain instructions (excerpt) or
-// the raw text (publish, deliberately public until the backlog drains).
+// The top-level description is the opportunities.description column after
+// publicDescription: for a peeled row (ok, none) the public part the model
+// peel left, with any contact masked; for any other row (pending, stale,
+// failed, never peeled), whatever HOW_TO_APPLY_UNPEELED_MODE published
+// (placeholder, excerpt or raw text), peeled deterministically, so contacts
+// and application instructions never reach the public. description_raw is
+// never selected.
 var privateAttributeKeys = map[string]struct{}{
 	"description":  {},
 	"title":        {},

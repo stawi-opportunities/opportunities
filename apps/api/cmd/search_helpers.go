@@ -167,7 +167,7 @@ func toSearchResult(j job, categoryLabel func(int64) string) searchResult {
 		Currency:       j.Currency,
 		PostedAt:       j.PostedAt,
 		Deadline:       j.Deadline,
-		Snippet:        buildSnippet(j.Description),
+		Snippet:        publicSnippet(j),
 		Kind:           j.Kind,
 
 		RedistributionForbidden: crawlpolicy.RedistributionForbidden(j.Attributes, j.ApplyURL),
