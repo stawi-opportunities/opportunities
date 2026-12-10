@@ -20,8 +20,10 @@ var geoBuckets = func() map[string]bool {
 }()
 
 // IsGeoBucket reports whether s is a stored bucket id ("southern_africa",
-// "europe") rather than a place name. Only the lower-case ids match: a
-// board's own "Southern Africa" or "Europe" is its text, not our bucket.
+// or its hyphenated form "southern-africa"; "europe") rather than a place
+// name. Only the lower-case ids match: a board's own "Southern Africa" or
+// "Europe" is its text, not our bucket. The UI's isGeoBucket matches the
+// same set.
 func IsGeoBucket(s string) bool {
-	return geoBuckets[strings.TrimSpace(s)]
+	return geoBuckets[strings.ReplaceAll(strings.TrimSpace(s), "-", "_")]
 }

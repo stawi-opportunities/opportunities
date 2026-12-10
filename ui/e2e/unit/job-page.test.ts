@@ -204,6 +204,9 @@ describe('article and status inputs', () => {
     }
     // Real names are left alone.
     expect(locationParts(snap({ anchor_location: { region: 'Rift Valley' } })).region).toBe('Rift Valley');
+    for (const region of ['Oyo', 'Edo', 'Imo']) {
+      expect(locationParts(snap({ anchor_location: { country: 'NG', region } })).region, region).toBe(region);
+    }
     expect(locationParts(snap({ anchor_location: { region: 'Central Region', city: 'Lilongwe' } })).region).toBe(
       'Central Region'
     );

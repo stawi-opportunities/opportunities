@@ -49,8 +49,9 @@ type Geocoder struct {
 	regionNames map[string]regionName
 
 	// codeNames maps upper(country) + "|" + upper(code) to the region
-	// name when every gazetteer city with that code shares one name,
-	// for a stored code whose city the gazetteer does not know.
+	// name when every gazetteer city with that code shares one name (and
+	// that name is not just the city's own), for a stored code whose city
+	// the gazetteer does not know.
 	codeNames map[string]string
 }
 
@@ -121,7 +122,11 @@ func New() *Geocoder {
 				rn = strings.TrimSpace(parts[6])
 			}
 			g.regionNames[key] = regionName{code: region, name: rn}
-			if region != "" && rn != "" {
+			// A city-province row's name is the city's own ("Kinshasa",
+			// "Doha"); its code column is not always that province's
+			// (Kinshasa carries BC, Kongo Central), so only rows naming a
+			// wider region vouch for what a code alone means.
+			if region != "" && rn != "" && !strings.EqualFold(rn, name) {
 				ck := country + "|" + strings.ToUpper(region)
 				if prev, seen := g.codeNames[ck]; seen && prev != rn {
 					codeConflict[ck] = true
@@ -214,8 +219,9 @@ var defaultGazetteer = sync.OnceValue(New)
 //     its name ("Central Region"); a city-state has none.
 //   - A code the country's gazetteer cities share one name for ("GP" in
 //     ZA) is that name.
-//   - Any other code-like value ("13", "PL", "ESYE23") is "": a code
-//     means nothing to a reader, and guessing its name could be wrong.
+//   - Any other code-like value ("13", "PL", "ESYE23": upper-case or
+//     digits) is "": a code means nothing to a reader, and guessing its
+//     name could be wrong. A mixed-case short value ("Oyo") is a name.
 //   - Anything else is a name as stored, and is kept.
 func RegionName(country, city, region string) string {
 	return defaultGazetteer().RegionName(country, city, region)
@@ -244,8 +250,10 @@ func (g *Geocoder) RegionName(country, city, region string) string {
 }
 
 // codeLike reports whether a stored region is a subdivision code rather
-// than a name: one to three letters or digits ("C", "GP", "LA", "09"),
-// or a short upper-case token with a digit ("ESYE21", "5000").
+// than a name: one to three upper-case letters or digits ("C", "GP",
+// "LA", "09"), or a short upper-case token with a digit ("ESYE21",
+// "5000"). Codes are stored upper-case; a mixed-case value is a name,
+// however short ("Oyo", "Edo", "Imo").
 func codeLike(s string) bool {
 	if len(s) > 8 {
 		return false
@@ -256,10 +264,6 @@ func codeLike(s string) bool {
 		case r >= '0' && r <= '9':
 			digit = true
 		case r >= 'A' && r <= 'Z':
-		case r >= 'a' && r <= 'z':
-			if len(s) > 3 {
-				return false
-			}
 		default:
 			return false
 		}

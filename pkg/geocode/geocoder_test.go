@@ -127,6 +127,11 @@ func TestRegionName(t *testing.T) {
 		{"geonames long code", "GR", "Patras", "ESYE23", ""},
 		{"real name kept", "KE", "Thika", "Kiambu", "Kiambu"},
 		{"real short name kept", "NG", "", "Ogun State", "Ogun State"},
+		{"three-letter state oyo", "NG", "Ibadan", "Oyo", "Oyo"},
+		{"three-letter state edo", "NG", "Benin City", "Edo", "Edo"},
+		{"three-letter state imo", "NG", "", "Imo", "Imo"},
+		{"city-province code alone maps to nothing", "CD", "", "BC", ""},
+		{"city-province code of its city", "CD", "Kinshasa", "BC", "Kinshasa"},
 		{"blank", "KE", "Nairobi", "  ", ""},
 	}
 	for _, c := range cases {

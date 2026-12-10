@@ -21,10 +21,10 @@ const regionsFixture = "region-names/v1"
 // labour-market bucket ("southern_africa") or a bare subdivision code
 // ("09", "GP", "ESYE21"). geocode.RegionName decides what changes.
 const regionCandidateSQL = `(
-	o.region ~ '^[A-Za-z0-9]{1,3}$' OR (o.region ~ '^[A-Z0-9]{1,8}$' AND o.region ~ '[0-9]') OR o.region ~ '^[a-z]+(_[a-z]+)*$'
-	OR o.attributes->>'region' ~ '^[A-Za-z0-9]{1,3}$' OR (o.attributes->>'region' ~ '^[A-Z0-9]{1,8}$' AND o.attributes->>'region' ~ '[0-9]')
-	OR o.attributes->>'region' ~ '^[a-z]+(_[a-z]+)*$'
-	OR o.attributes->>'location_text' ~ '(^|,)\s*[a-z]+(_[a-z]+)*\s*(,|$)')`
+	o.region ~ '^[A-Z0-9]{1,3}$' OR (o.region ~ '^[A-Z0-9]{1,8}$' AND o.region ~ '[0-9]') OR o.region ~ '^[a-z]+([_-][a-z]+)*$'
+	OR o.attributes->>'region' ~ '^[A-Z0-9]{1,3}$' OR (o.attributes->>'region' ~ '^[A-Z0-9]{1,8}$' AND o.attributes->>'region' ~ '[0-9]')
+	OR o.attributes->>'region' ~ '^[a-z]+([_-][a-z]+)*$'
+	OR o.attributes->>'location_text' ~ '(^|,)\s*[a-z]+([_-][a-z]+)*\s*(,|$)')`
 
 type regionRow struct {
 	CanonicalID  string

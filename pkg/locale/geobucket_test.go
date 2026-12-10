@@ -10,6 +10,7 @@ func TestIsGeoBucket(t *testing.T) {
 		{"southern_africa", true},
 		{"west_africa", true},
 		{" east_africa ", true},
+		{"east-africa", true},
 		{"north_africa", true},
 		{"central_africa", true},
 		{"middle_east", true},

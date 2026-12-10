@@ -85,6 +85,9 @@ func TestFixRegions_NamesCodesDropsBucketsOnceAndAudited(t *testing.T) {
 		{id: "name", country: "KE", region: "Kiambu", city: "Thika", attrs: map[string]any{"region": "Kiambu", "location_text": "Thika, Kenya"}},
 		{id: "board", country: "ZA", attrs: map[string]any{"location_text": "Southern Africa"}},
 		{id: "none", country: "KE"},
+		// Short real names are names, not codes.
+		{id: "oyo", country: "NG", region: "Oyo", city: "Ibadan", attrs: map[string]any{"region": "Oyo"}},
+		{id: "imo", country: "NG", region: "Imo"},
 	})
 
 	n, err := catalogfix.FixRegions(ctx, g)
@@ -106,6 +109,8 @@ func TestFixRegions_NamesCodesDropsBucketsOnceAndAudited(t *testing.T) {
 		{"name", "Kiambu", "Kiambu", "Thika, Kenya"},
 		{"board", "", nil, "Southern Africa"},
 		{"none", "", nil, nil},
+		{"oyo", "Oyo", "Oyo", nil},
+		{"imo", "Imo", nil, nil},
 	}
 	for _, c := range cases {
 		p := loadPlace(t, ctx, db, c.id)

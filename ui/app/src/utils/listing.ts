@@ -58,17 +58,20 @@ export function isGeoBucket(value: string): boolean {
   return GEO_BUCKETS.has(value.trim().replace(/-/g, '_'));
 }
 
-/** A bare subdivision code ("LA", "GP", "C", "09", "ESYE21"), not a name. */
+/**
+ * A bare subdivision code ("LA", "GP", "C", "09", "ESYE21"), not a name.
+ * Codes are upper-case; a short mixed-case value ("Oyo", "Imo") is a name.
+ */
 function isSubdivisionCode(value: string): boolean {
   const v = value.trim();
-  return /^[A-Za-z0-9]{1,3}$/.test(v) || (/^[A-Z0-9]{1,8}$/.test(v) && /\d/.test(v));
+  return /^[A-Z0-9]{1,3}$/.test(v) || (/^[A-Z0-9]{1,8}$/.test(v) && /\d/.test(v));
 }
 
 /**
  * Human place: "Nairobi, Kenya". Drops repeated parts ("Nairobi, Nairobi"),
  * expands the country code ("KE" → "Kenya") and never shows the country
  * twice ("Kenya, KE"). Only the country is a country: with a country
- * given, a two-letter segment that is not it is a subdivision code ("LA"
+ * given, an upper-case two-letter segment that is not it is a subdivision code ("LA"
  * in "Lagos, LA, NG" is Lagos State, not Laos) and is dropped, like any
  * other bare code after the first part and any labour-market bucket.
  * Without a country, a trailing two-letter segment is read as one.
@@ -90,7 +93,7 @@ export function placeLabel(
         parts.push(countryName(p));
         return;
       }
-      if (cc || i > 0) return;
+      if (/^[A-Z]{2}$/.test(p) && (cc || i > 0)) return;
     }
     if (i > 0 && isSubdivisionCode(p)) return;
     parts.push(p);

@@ -140,6 +140,7 @@ func TestBuildLocationText_NoBucketsOrCodes(t *testing.T) {
 		{"nairobi", "Nairobi", "30", "KE", "Nairobi, KE"},
 		{"unknown code", "Jos", "PL", "NG", "Jos, NG"},
 		{"name kept", "Thika", "Kiambu", "KE", "Thika, Kiambu, KE"},
+		{"three-letter state kept", "Ibadan", "Oyo", "NG", "Ibadan, Oyo, NG"},
 		{"country only", "", "", "KE", "KE"},
 	}
 	for _, c := range cases {

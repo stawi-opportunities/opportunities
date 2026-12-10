@@ -202,12 +202,13 @@ function isGeoBucket(value: string): boolean {
 
 /**
  * A stored region that is no place to show: a labour-market bucket or a
- * bare subdivision code ("09", "GP", "C", "ESYE21"). The API names known
+ * bare subdivision code ("09", "GP", "C", "ESYE21"; upper-case: "Oyo" is a
+ * name). The API names known
  * codes; the rest mean nothing to a reader.
  */
 function notARegion(value: string): boolean {
   const v = value.trim();
-  return isGeoBucket(v) || /^[A-Za-z0-9]{1,3}$/.test(v) || (/^[A-Z0-9]{1,8}$/.test(v) && /\d/.test(v));
+  return isGeoBucket(v) || /^[A-Z0-9]{1,3}$/.test(v) || (/^[A-Z0-9]{1,8}$/.test(v) && /\d/.test(v));
 }
 
 /** City, region, country with duplicates ("Kenya" region in KE) removed. */

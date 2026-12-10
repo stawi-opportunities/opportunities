@@ -45,6 +45,9 @@ describe('placeLabel', () => {
     ['Lilongwe, Central Region, MW', 'MW', 'Lilongwe, Central Region, Malawi'],
     ['Jos, Plateau, NG', 'NG', 'Jos, Plateau, Nigeria'],
     ['Aba, NG', 'NG', 'Aba, Nigeria'],
+    ['Ibadan, Oyo, NG', 'NG', 'Ibadan, Oyo, Nigeria'],
+    ['Benin City, Edo, NG', 'NG', 'Benin City, Edo, Nigeria'],
+    ['Owerri, Imo, NG', 'NG', 'Owerri, Imo, Nigeria'],
     ['Lagos, LA', '', 'Lagos, Laos'],
   ])('codes and buckets: %s + %s → %s', (text, cc, want) => {
     expect(placeLabel(text, cc)).toBe(want);
