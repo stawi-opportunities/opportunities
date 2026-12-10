@@ -410,3 +410,60 @@ func TestAccept_RejectsProcurementNoticesAsJobs(t *testing.T) {
 		})
 	}
 }
+
+// Text double-encoded by a feed (UTF-8 read as Latin-1, encoded again) is
+// repaired at ingest, whatever the source: RemoteOK serves most of its
+// descriptions like this.
+func TestAccept_RepairsDoubleEncodedText(t *testing.T) {
+	t.Parallel()
+	res := crawlaccept.Accept(crawlaccept.Input{
+		Opp: domain.ExternalOpportunity{
+			Kind:          "job",
+			Title:         "Social Systems Lead Auditor â\u0080\u0093 North UK",
+			IssuingEntity: "SociÃ©tÃ© GÃ©nÃ©rale de Surveillance",
+			Description:   "SGS â\u0080\u0093 the worldâ\u0080\u0099s leading testing,Â inspectionÂ and certification company. Weâ€™re hiring auditors.",
+			HowToApply:    "Send your CV â€” we reply within a week.",
+			ApplyURL:      "https://remoteok.com/remote-jobs/1",
+			ExternalID:    "sgs-1",
+			LocationText:  "UK",
+		},
+		Source: testSource(),
+		Kinds:  jobRegistry(t),
+	})
+	require.Nil(t, res.Rejected, "%+v", res.Rejected)
+	got := res.Accepted
+	require.Equal(t, "Social Systems Lead Auditor – North UK", got.Title)
+	require.Equal(t, "Société Générale de Surveillance", got.IssuingEntity)
+	desc, _ := got.Attributes["description"].(string)
+	require.Contains(t, desc, "SGS – the world’s leading testing,")
+	require.Contains(t, desc, "We’re hiring")
+	require.NotContains(t, desc, "Â")
+	require.Contains(t, got.HowToApply, "Send your CV — we reply within a week.")
+}
+
+// The hard key (a board posting's identity) is built from the title, employer
+// and place as the feed sent them, so a listing stored before the repair
+// keeps its canonical rather than forking into a second one; only the stored
+// text is repaired.
+func TestAccept_RepairKeepsTheListingsIdentity(t *testing.T) {
+	t.Parallel()
+	accept := func(title string) *crawlaccept.Result {
+		res := crawlaccept.Accept(crawlaccept.Input{
+			Opp: domain.ExternalOpportunity{
+				Kind: "job", Title: title, IssuingEntity: "Acme",
+				Description: "A long enough description of this opportunity for the verify gate to accept it fully.",
+				ApplyURL:    "https://remoteok.com/remote-jobs/2", ExternalID: "eng-2", LocationText: "Worldwide",
+			},
+			Source: testSource(),
+			Kinds:  jobRegistry(t),
+		})
+		require.Nil(t, res.Rejected, "%+v", res.Rejected)
+		return &res
+	}
+	broken := accept("Engineering Manager â\u0080\u0093 Backend")
+	again := accept("Engineering Manager â\u0080\u0093 Backend")
+	fixed := accept("Engineering Manager – Backend")
+	require.Equal(t, "Engineering Manager – Backend", broken.Accepted.Title)
+	require.Equal(t, broken.Accepted.HardKey, again.Accepted.HardKey, "the same feed text keeps its identity")
+	require.NotEqual(t, fixed.Accepted.HardKey, broken.Accepted.HardKey, "the identity is the feed's text, not the repaired one")
+}

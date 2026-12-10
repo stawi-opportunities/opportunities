@@ -3,7 +3,7 @@
 // countries stored as names or missing, a board's placeholder country
 // (Andorra for "no location"), a board's
 // synthetic deadline (crawl day + 30), job rows with no category, and
-// procurement notices stored as jobs.
+// procurement notices stored as jobs, and text a feed double-encoded.
 //
 // Run is an idempotent data fixture. The product setup Job runs it after
 // the schema migration, so every release repairs whatever older code left
@@ -36,6 +36,8 @@ type Report struct {
 	Countries  int `json:"countries"`
 	// ProcurementNotices counts job rows hidden as procurement notices.
 	ProcurementNotices int `json:"procurement_notices"`
+	// Mojibake counts rows whose double-encoded text was repaired.
+	Mojibake int `json:"mojibake"`
 }
 
 // Run applies every repair to the opportunities table of db.
@@ -43,7 +45,11 @@ func Run(ctx context.Context, db *gorm.DB) (Report, error) {
 	db = db.WithContext(ctx)
 	var rep Report
 	var err error
-	// Categories first: a shouted title classifies on its original casing
+	// Double-encoded text first: every later repair reads the text.
+	if rep.Mojibake, err = repairMojibake(db); err != nil {
+		return rep, fmt.Errorf("catalogfix: mojibake: %w", err)
+	}
+	// Categories next: a shouted title classifies on its original casing
 	// (an all-capitals "IT" is read in context), before fixTitles recases it.
 	if rep.Relabelled, err = fixCategoryLabels(db); err != nil {
 		return rep, fmt.Errorf("catalogfix: category labels: %w", err)

@@ -116,6 +116,10 @@ func Accept(in Input) Result {
 	if kind == "" {
 		kind = "job"
 	}
+	// The identity (variant.HardKey) is built; now the display text.
+	variant.Title = domain.RepairMojibake(variant.Title)
+	variant.Company = domain.RepairMojibake(variant.Company)
+	variant.LocationText = domain.RepairMojibake(variant.LocationText)
 
 	attrs := maps.Clone(opp.Attributes)
 	if attrs == nil {
@@ -161,7 +165,7 @@ func Accept(in Input) Result {
 		attrs[opportunity.SourceCategoriesAttr] = labels
 	}
 	if len(cats) == 0 {
-		if c := opportunity.ClassifyCategory(kind, opportunity.CategoryTexts(kind, domain.DecodeEntities(opp.Title), opp.Attributes)...); c != "" {
+		if c := opportunity.ClassifyCategory(kind, opportunity.CategoryTexts(kind, domain.DecodeEntities(domain.RepairMojibake(opp.Title)), opp.Attributes)...); c != "" {
 			cats = append(cats, c)
 		}
 	}
@@ -234,6 +238,13 @@ func Prepare(opp *domain.ExternalOpportunity, src *domain.Source) {
 	if opp == nil || src == nil {
 		return
 	}
+	// Text a feed decoded as Latin-1 and encoded again ("Weâ€™re"), from any
+	// source, is repaired (domain.RepairMojibake). The description and the
+	// application steps here; the title, employer and place after the hard
+	// key is built from them as the feed sent them (Accept), so a listing
+	// stored before this repair keeps its identity instead of forking.
+	opp.Description = domain.RepairMojibake(opp.Description)
+	opp.HowToApply = domain.RepairMojibake(opp.HowToApply)
 	// Apply URL chain: explicit → source_url → never invent base_url here
 	// (base_url as apply_url is almost always wrong for multi-job boards).
 	if strings.TrimSpace(opp.ApplyURL) == "" {
