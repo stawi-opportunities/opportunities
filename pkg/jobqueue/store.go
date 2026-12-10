@@ -532,6 +532,7 @@ func (s *Store) CompleteIngest(ctx context.Context, item Item, c Canonical) (Com
 		c.SeenAt = time.Now().UTC()
 	}
 	normalizeCountry(&c)
+	normalizeRegion(&c)
 	// Drop any leaked paywalled body from attributes before persist —
 	// attributes are returned on the public opportunities API.
 	if c.Attributes != nil {

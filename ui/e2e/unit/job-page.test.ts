@@ -192,16 +192,37 @@ describe('meta and head', () => {
 });
 
 describe('article and status inputs', () => {
-  it('humanises raw region codes in the place line and JSON-LD', () => {
+  it('never shows a labour-market bucket as a place, in the place line or JSON-LD', () => {
     const s = snap({ anchor_location: { country: 'ZA', region: 'southern_africa', city: '' } });
-    expect(locationParts(s).region).toBe('Southern Africa');
+    expect(locationParts(s).region).toBeUndefined();
     expect(ld(s)!.jobLocation).toEqual({
       '@type': 'Place',
-      address: { '@type': 'PostalAddress', addressRegion: 'Southern Africa', addressCountry: 'ZA' },
+      address: { '@type': 'PostalAddress', addressCountry: 'ZA' },
     });
-    expect(locationParts(snap({ anchor_location: { region: 'east-africa' } })).region).toBe('East Africa');
+    for (const region of ['east-africa', 'west_africa', 'americas', 'europe', 'asia', 'oceania']) {
+      expect(locationParts(snap({ anchor_location: { country: 'NG', region } })).region, region).toBeUndefined();
+    }
     // Real names are left alone.
     expect(locationParts(snap({ anchor_location: { region: 'Rift Valley' } })).region).toBe('Rift Valley');
+    expect(locationParts(snap({ anchor_location: { region: 'Central Region', city: 'Lilongwe' } })).region).toBe(
+      'Central Region'
+    );
+  });
+
+  it('drops bare subdivision codes', () => {
+    for (const [city, region, country] of [
+      ['Lilongwe', '09', 'MW'],
+      ['Johannesburg', 'GP', 'ZA'],
+      ['Lagos', 'LA', 'NG'],
+      ['Kampala', 'C', 'UG'],
+      ['Doha', 'DA', 'QA'],
+      ['Nairobi', '30', 'KE'],
+      ['Athens', 'ESYE21', 'GR'],
+    ]) {
+      const p = locationParts(snap({ anchor_location: { city, region, country } }));
+      expect(p.region, `${city}, ${region}`).toBeUndefined();
+      expect(p.city).toBe(city);
+    }
   });
 
   it('dedupes a region that repeats the country', () => {

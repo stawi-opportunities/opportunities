@@ -1,6 +1,7 @@
 package geocode
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
@@ -99,5 +100,72 @@ func TestLookupUnique(t *testing.T) {
 	g.countriesOf["springfield"] = map[string]struct{}{"US": {}, "GB": {}}
 	if _, ok := g.LookupUnique("Springfield"); ok {
 		t.Error("Springfield is in two countries: want no hit")
+	}
+}
+
+func TestRegionName(t *testing.T) {
+	cases := []struct {
+		name, country, city, region, want string
+	}{
+		{"geonames code of the city", "MW", "Lilongwe", "09", "Central Region"},
+		{"iso code of the city", "ZA", "Johannesburg", "GP", "Gauteng"},
+		{"numeric code of the city", "NG", "Abuja", "16", "Federal Capital Territory"},
+		{"lagos", "NG", "Lagos", "LA", "Lagos"},
+		{"kano", "NG", "Kano", "KN", "Kano"},
+		{"kampala", "UG", "Kampala", "C", "Central Region"},
+		{"doha", "QA", "Doha", "DA", "Doha"},
+		{"abu dhabi", "AE", "Abu Dhabi", "AZ", "Abu Dhabi"},
+		{"nairobi", "KE", "Nairobi", "30", "Nairobi"},
+		{"case-insensitive city and country", "ke", "nairobi", "30", "Nairobi"},
+		{"name already stored", "ZA", "Johannesburg", "Gauteng", "Gauteng"},
+		{"city-state has no region", "SG", "Singapore", "01", ""},
+		{"code shared by the country's cities, city unknown", "ZA", "", "GP", "Gauteng"},
+		{"bucket", "MW", "", "southern_africa", ""},
+		{"bucket with a city", "NG", "Lagos", "west_africa", ""},
+		{"unknown short code", "KE", "Thika", "13", ""},
+		{"unknown upper code", "NG", "Jos", "PL", ""},
+		{"geonames long code", "GR", "Patras", "ESYE23", ""},
+		{"real name kept", "KE", "Thika", "Kiambu", "Kiambu"},
+		{"real short name kept", "NG", "", "Ogun State", "Ogun State"},
+		{"blank", "KE", "Nairobi", "  ", ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := RegionName(c.country, c.city, c.region); got != c.want {
+				t.Errorf("RegionName(%q, %q, %q) = %q, want %q", c.country, c.city, c.region, got, c.want)
+			}
+		})
+	}
+}
+
+// Every gazetteer row carries an admin-1 name column; a blank one is a
+// deliberate city-state (no subdivision worth showing).
+func TestGazetteer_EveryRowHasARegionNameColumn(t *testing.T) {
+	cityStates := map[string]bool{"Hong Kong|HK": true, "Singapore|SG": true, "Kuwait City|KW": true,
+		"Male|MV": true, "Victoria|SC": true, "San Juan|PR": true}
+	for i, line := range strings.Split(strings.TrimSpace(citiesTSV), "\n") {
+		parts := strings.Split(line, "\t")
+		if len(parts) != 7 {
+			t.Fatalf("row %d %q: want 7 columns, got %d", i+1, line, len(parts))
+		}
+		key := parts[0] + "|" + parts[1]
+		if strings.TrimSpace(parts[6]) == "" && !cityStates[key] {
+			t.Errorf("row %d %s: no region name", i+1, key)
+		}
+		if cityStates[key] && parts[6] != "" {
+			t.Errorf("row %d %s: city-state should have no region name", i+1, key)
+		}
+	}
+}
+
+// Enrich keeps filling the stored region with the gazetteer's code: the
+// code can end up in a synthesized location text, which is part of the
+// listing's hard key, so it must not change. Display goes through
+// RegionName.
+func TestEnrich_FillsRegionCode(t *testing.T) {
+	opp := &domain.ExternalOpportunity{AnchorLocation: &domain.Location{City: "Lilongwe", Country: "MW"}}
+	New().Enrich(opp)
+	if opp.AnchorLocation.Region != "09" {
+		t.Fatalf("region = %q, want the gazetteer code 09", opp.AnchorLocation.Region)
 	}
 }

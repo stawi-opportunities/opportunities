@@ -33,6 +33,7 @@ type Report struct {
 	Relabelled int `json:"relabelled"`
 	Categories int `json:"categories"`
 	Countries  int `json:"countries"`
+	Regions    int `json:"regions"`
 }
 
 // Run applies every repair to the opportunities table of db.
@@ -52,6 +53,9 @@ func Run(ctx context.Context, db *gorm.DB) (Report, error) {
 	// usual country from its other rows, which must be codes by then.
 	if rep.Countries, err = fixCountries(db); err != nil {
 		return rep, fmt.Errorf("catalogfix: countries: %w", err)
+	}
+	if rep.Regions, err = FixRegions(ctx, db); err != nil {
+		return rep, err
 	}
 	if rep.Titles, err = fixTitles(db); err != nil {
 		return rep, fmt.Errorf("catalogfix: titles: %w", err)

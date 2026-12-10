@@ -356,12 +356,18 @@ func ExternalToVariant(ext domain.ExternalOpportunity, sourceID string, country,
 		region = strings.TrimSpace(ext.AnchorLocation.Region)
 		city = strings.TrimSpace(ext.AnchorLocation.City)
 	}
+	// legacyRegion is the region a synthesized location text has always
+	// carried (the extracted value, else the country's labour-market
+	// bucket): identity only. The stored region is for display, so it is
+	// a subdivision name or nothing: never a bucket ("southern_africa") or
+	// a bare code ("09", "GP"), see geocode.RegionName.
 	legacyRegion := region
 	if region == "" {
-		region = DetectRegion(resolvedCountry)
 		legacyRegion = DetectRegion(legacyCountry)
 	}
-	if location == "" && (city != "" || legacyRegion != "" || legacyCountry != "") {
+	region = geocode.RegionName(resolvedCountry, city, region)
+	synthesized := location == "" && (city != "" || legacyRegion != "" || legacyCountry != "")
+	if synthesized {
 		parts := make([]string, 0, 3)
 		for _, p := range []string{city, legacyRegion, legacyCountry} {
 			if p != "" {
@@ -399,6 +405,23 @@ func ExternalToVariant(ext domain.ExternalOpportunity, sourceID string, country,
 		postingKey = externalID + "|" + applyID
 	}
 	hardKey := domain.BuildHardKey(company, title, location, postingKey)
+
+	// 7a. The stored location text is for display (and the cross-source
+	// place): a synthesized one is rebuilt from the display region, after
+	// identity has been taken from the legacy form.
+	if synthesized {
+		displayCountry := resolvedCountry
+		if displayCountry == "" {
+			displayCountry = legacyCountry
+		}
+		parts := make([]string, 0, 3)
+		for _, p := range []string{city, region, displayCountry} {
+			if p != "" {
+				parts = append(parts, p)
+			}
+		}
+		location = strings.Join(parts, ", ")
+	}
 
 	// 7b. Display cleanup, after identity: entity-decoded, recased titles
 	// and employer names, and no board placeholders (Andorra for "no

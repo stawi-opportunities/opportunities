@@ -117,3 +117,37 @@ func TestToSearchResult_FlagsNoRedistributionSources(t *testing.T) {
 		})
 	}
 }
+
+// A list card's location is the city, a subdivision name and the country
+// code: never a labour-market bucket or a bare subdivision code.
+func TestBuildLocationText_NoBucketsOrCodes(t *testing.T) {
+	cases := []struct {
+		name                  string
+		city, region, country string
+		want                  string
+	}{
+		{"bucket", "", "southern_africa", "MW", "MW"},
+		{"bucket west", "", "west_africa", "NG", "NG"},
+		{"bucket americas", "", "americas", "US", "US"},
+		{"city code to name", "Lilongwe", "09", "MW", "Lilongwe, Central Region, MW"},
+		{"abuja", "Abuja", "16", "NG", "Abuja, Federal Capital Territory, NG"},
+		{"lagos", "Lagos", "LA", "NG", "Lagos, NG"},
+		{"johannesburg", "Johannesburg", "GP", "ZA", "Johannesburg, Gauteng, ZA"},
+		{"abu dhabi", "Abu Dhabi", "AZ", "AE", "Abu Dhabi, AE"},
+		{"kano", "Kano", "KN", "NG", "Kano, NG"},
+		{"kampala", "Kampala", "C", "UG", "Kampala, Central Region, UG"},
+		{"doha", "Doha", "DA", "QA", "Doha, QA"},
+		{"nairobi", "Nairobi", "30", "KE", "Nairobi, KE"},
+		{"unknown code", "Jos", "PL", "NG", "Jos, NG"},
+		{"name kept", "Thika", "Kiambu", "KE", "Thika, Kiambu, KE"},
+		{"country only", "", "", "KE", "KE"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := buildLocationText(job{City: c.city, Region: c.region, Country: c.country})
+			if got != c.want {
+				t.Errorf("buildLocationText = %q, want %q", got, c.want)
+			}
+		})
+	}
+}
