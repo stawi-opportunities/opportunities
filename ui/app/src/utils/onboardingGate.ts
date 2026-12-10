@@ -14,6 +14,7 @@
  * "incomplete" cannot bounce the seeker straight back.
  */
 import type { MeSubscription } from '@/api/profile';
+import { hasAdminPanelRole, isAdminPanelHash } from '@/auth/tokenRoles';
 
 /** Answer for the gate: true/false from the server, null when unknown. */
 export function onboardingComplete(
@@ -49,12 +50,9 @@ export function onboardingRecentlyCompleted(now = Date.now()): boolean {
 /**
  * Dashboard routes an incomplete seeker may still open: Settings (account,
  * notifications, sign out, delete account), the admin settings panel
- * (#stawi-admin) and the subscription tab, plus
- * checkout returns.
+ * (#stawi-admin, for its roles) and the subscription tab, plus checkout
+ * returns.
  */
-/** Token roles that may open the admin settings panel. */
-const ADMIN_PANEL_ROLES = ['owner', 'admin', 'internal'];
-
 export function isOnboardingExemptDashboardRoute(
   hash: string,
   search: string,
@@ -65,9 +63,7 @@ export function isOnboardingExemptDashboardRoute(
   if (h === 'settings' || h === 'billing') return true;
   // The admin settings panel (#stawi-admin[/<section>]) opens over any page,
   // for those allowed to use it. Without roles to go on, it stays open.
-  if (h === 'stawi-admin' || h.startsWith('stawi-admin/')) {
-    return !roles || roles.some((r) => ADMIN_PANEL_ROLES.includes(r));
-  }
+  if (isAdminPanelHash(h)) return !roles || hasAdminPanelRole(roles);
   const params = new URLSearchParams(search);
   if (params.get('tab') === 'subscription' && (!h || h === 'settings')) return true;
   // Paying a pending checkout by card instead (hosted checkout hand-back).

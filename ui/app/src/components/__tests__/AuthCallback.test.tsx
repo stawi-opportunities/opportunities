@@ -11,11 +11,13 @@ const onAuthStateChange = vi.fn((cb: (s: AuthState) => void) => {
   return () => {};
 });
 const login = vi.fn(() => Promise.resolve());
+const getRoles = vi.fn(async (): Promise<string[]> => []);
 
 vi.mock('@/auth/runtime', () => ({
   authRuntime: () => ({
     completeRedirect,
     getState,
+    getRoles,
     onAuthStateChange,
   }),
 }));
@@ -45,6 +47,9 @@ beforeEach(() => {
   completeRedirect.mockReset();
   getState.mockReturnValue('unauthenticated');
   login.mockClear();
+  getRoles.mockReset();
+  getRoles.mockResolvedValue([]);
+  sessionStorage.clear();
   replaceSpy = vi.fn();
   Object.defineProperty(window, 'location', {
     configurable: true,
@@ -73,6 +78,25 @@ describe('AuthCallback', () => {
 
     await waitFor(() => expect(replaceSpy).toHaveBeenCalledWith('/dashboard/'));
     expect(completeRedirect).toHaveBeenCalledTimes(1);
+  });
+
+  it('forgets the admin panel sign-in marker after a successful exchange', async () => {
+    sessionStorage.setItem('stawi.admin.signInAsked', JSON.stringify(['/jobs/#stawi-admin']));
+    completeRedirect.mockResolvedValue({ returnTo: '/' });
+    getState.mockReturnValue('authenticated');
+    render(<AuthCallback />);
+    await waitFor(() => expect(replaceSpy).toHaveBeenCalled());
+    expect(sessionStorage.getItem('stawi.admin.signInAsked')).toBeNull();
+  });
+
+  it('brings an owner back to the admin panel link they signed in from', async () => {
+    completeRedirect.mockResolvedValue({ returnTo: '/jobs/?q=nurse#stawi-admin/payments' });
+    getState.mockReturnValue('authenticated');
+    getRoles.mockResolvedValue(['owner']);
+    render(<AuthCallback />);
+    await waitFor(() =>
+      expect(replaceSpy).toHaveBeenCalledWith('/jobs/?q=nurse#stawi-admin/payments')
+    );
   });
 
   it('still enters the app when stash is missing but tokens already exist', async () => {

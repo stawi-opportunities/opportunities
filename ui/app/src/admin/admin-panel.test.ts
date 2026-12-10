@@ -112,14 +112,14 @@ describe('admin panel', () => {
     expect(authListener).toBeUndefined();
   });
 
-  it('sends someone signed out on a panel link to sign in, back to the dashboard panel', async () => {
+  it('sends someone signed out on a panel link to sign in and back to the same link', async () => {
     state = 'unauthenticated';
     history.replaceState(null, '', '/jobs/?q=nurse#stawi-admin/payments');
     const stop = watchAdminPanelHash(() => 'light');
     await flush();
     expect(startLoginReturningTo).toHaveBeenCalledTimes(1);
-    // Off the dashboard the hash would be lost: come back to the dashboard.
-    expect(startLoginReturningTo.mock.calls[0]![1]).toBe('/dashboard/#stawi-admin/payments');
+    // The callback keeps a panel link for its roles, so it comes back here.
+    expect(startLoginReturningTo.mock.calls[0]![1]).toBe('/jobs/?q=nurse#stawi-admin/payments');
     // The login it starts is the runtime's.
     await startLoginReturningTo.mock.calls[0]![0]();
     expect(ensureAuthenticated).toHaveBeenCalled();
@@ -144,9 +144,7 @@ describe('admin panel', () => {
     await flush();
     expect(startLoginReturningTo).toHaveBeenCalledTimes(1);
     stop();
-    // Back from sign-in lands on the swapped URL (the return target): no
-    // second sign-in there either.
-    history.replaceState(null, '', '/dashboard/#stawi-admin');
+    // Back from sign-in reloads the same link: no second sign-in.
     const back = watchAdminPanelHash(() => 'light');
     await flush();
     expect(startLoginReturningTo).toHaveBeenCalledTimes(1);

@@ -184,9 +184,19 @@ function jwt(claims: Record<string, unknown>): string {
 
 function tokens(roles: string[] = []) {
   const exp = Math.floor(NOW / 1000) + 3600 * 24 * 365 * 5;
+  // Issued for a login that just happened (as after a fresh sign-in), so a
+  // step-up sign-in (reauthenticate) is accepted.
+  const now = Math.floor(Date.now() / 1000);
   return {
     // Real access tokens name the partition they were issued for.
-    access_token: jwt({ sub: 'cand-1', exp, partition_id: 'd7gi6lkpf2t67dlsqreg', ...(roles.length ? { roles } : {}) }),
+    access_token: jwt({
+      sub: 'cand-1',
+      exp,
+      iat: now,
+      auth_time: now,
+      partition_id: 'd7gi6lkpf2t67dlsqreg',
+      ...(roles.length ? { roles } : {}),
+    }),
     refresh_token: 'refresh-fixture',
     id_token: jwt({ iss: ISSUER, sub: 'cand-1', email: 'amina@example.test', name: 'Amina W', exp }),
     token_type: 'Bearer',

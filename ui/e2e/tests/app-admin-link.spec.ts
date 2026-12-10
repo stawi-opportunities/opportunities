@@ -55,6 +55,14 @@ const cors = {
 };
 
 /** The tenancy RPCs the panel calls, answered from fixtures. */
+/**
+ * UpdatePartition answers "fresh login required" until the user signs in
+ * again (a prompt=login authorize request), as the service does for any
+ * token from an older login, however often the client retries.
+ */
+let freshLoginRequired = false;
+let partitionSaves = 0;
+
 async function tenancyApi(route: Route) {
   if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
   const rpc = new URL(route.request().url()).pathname.split('/').pop();
@@ -66,6 +74,16 @@ async function tenancyApi(route: Route) {
       return json({ data: [] });
     case 'GetPartition':
       return json({ data: { id: PARTITION, name: 'Stawi CV', description: 'Jobs across Africa', version: 1, properties: {} } });
+    case 'UpdatePartition':
+      if (freshLoginRequired) {
+        return route.fulfill({
+          status: 401,
+          headers: cors,
+          json: { code: 'unauthenticated', message: 'fresh login required' },
+        });
+      }
+      partitionSaves++;
+      return json({ data: { id: PARTITION, name: 'Stawi CV Africa', description: 'Jobs across Africa', version: 2, properties: {} } });
     case 'CheckPartitionSetup':
       return json({ result: { state: 'INCOMPLETE', message: 'Add a primary colour' } });
     default:
@@ -170,7 +188,7 @@ test('a seeker gets no Admin settings and no panel', async ({ page }) => {
 
 test.describe('signed-out panel link', () => {
   test.describe.configure({ mode: 'serial' });
-  test('starts sign-in exactly once, back to the dashboard panel; Back from sign-in does not loop', async ({ page }) => {
+  test('starts sign-in exactly once, back to the same link; Back from sign-in does not loop', async ({ page }) => {
     await mockBackends(page);
     const auths: URL[] = [];
     page.on('request', (r) => {
@@ -181,16 +199,62 @@ test.describe('signed-out panel link', () => {
     await page.waitForURL((u) => u.origin === ISSUER, { timeout: 20_000 });
     expect(auths).toHaveLength(1);
 
-    // Back from the sign-in page reloads the page (its URL was swapped to the
-    // return target as sign-in started): no second sign-in.
+    // Back from the sign-in page reloads the link: no second sign-in.
     await page.goBack({ waitUntil: 'load' });
-    await expect(page).toHaveURL(/^http:\/\/(127\.0\.0\.1|localhost)[^#]*#stawi-admin$/);
+    await expect(page).toHaveURL(/\/jobs\/\?q=nurse#stawi-admin$/);
     await page.waitForTimeout(1500);
     expect(auths).toHaveLength(1);
-    // Sign-in will come back to the dashboard with the panel's hash.
+    // Sign-in will come back to this link, hash included.
     const back = await page.evaluate(() => sessionStorage.getItem('stawi.login.returnHash'));
-    expect(JSON.parse(back ?? '{}')).toEqual({ path: '/dashboard/', hash: '#stawi-admin' });
+    expect(JSON.parse(back ?? '{}')).toEqual({ path: '/jobs/?q=nurse', hash: '#stawi-admin' });
   });
+});
+
+test('an owner who has not finished onboarding signs in straight back to a panel link', async ({ page }) => {
+  const state = candidateState({
+    roles: ['owner'],
+    onboarding: { complete: false, missing: ['target_job_title', 'country'] },
+  });
+  await signIn(page, state, '/dashboard/#stawi-admin/payments', '/dashboard/', routes);
+  await expect(page).toHaveURL(/\/dashboard\/#stawi-admin\/payments$/);
+  await expect(panel(page)).toBeVisible();
+  await expect(panel(page).getByRole('button', { name: 'Payments', exact: true })).toHaveAttribute(
+    'aria-current',
+    'page'
+  );
+  // The dashboard did not send the owner to onboarding behind the panel.
+  await page.waitForTimeout(1000);
+  await expect(page).toHaveURL(/\/dashboard\/#stawi-admin\/payments$/);
+});
+
+test('a fresh sign-in for a sensitive save returns to the panel on the page it was opened on', async ({ page }) => {
+  freshLoginRequired = true;
+  partitionSaves = 0;
+  page.on('request', (r) => {
+    const u = new URL(r.url());
+    if (u.origin === ISSUER && u.pathname === '/oauth2/auth' && u.searchParams.get('prompt') === 'login') {
+      freshLoginRequired = false;
+    }
+  });
+  await signIn(page, candidateState({ roles: ['owner'] }), '/dashboard/', '/dashboard/', routes);
+  await page.goto('/jobs/?q=nurse#stawi-admin/general');
+  await expect(panel(page)).toBeVisible();
+  await panel(page).getByRole('button', { name: 'Partition' }).click();
+  await panel(page).getByLabel('Name').fill('Stawi CV Africa');
+  await panel(page).getByRole('button', { name: 'Save' }).click();
+
+  // The service wants a recent login: the panel asks, the user signs in again.
+  await panel(page).getByRole('button', { name: 'Sign in again' }).click();
+  await page.waitForURL((u) => u.pathname === '/auth/callback/', { timeout: 20_000 });
+  await page.waitForURL((u) => u.pathname === '/jobs/', { timeout: 20_000, waitUntil: 'load' });
+  await expect(page).toHaveURL(/\/jobs\/\?q=nurse#stawi-admin\/general$/);
+  await expect(panel(page)).toBeVisible();
+  await expect(panel(page).getByRole('button', { name: 'General', exact: true })).toHaveAttribute(
+    'aria-current',
+    'page'
+  );
+  // The save was refused, not made; the user repeats it now signed in.
+  expect(partitionSaves).toBe(0);
 });
 
 // Review screenshots: ADMIN_PANEL_SHOTS=<dir> npx playwright test app-admin-link

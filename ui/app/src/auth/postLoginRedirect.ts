@@ -16,6 +16,7 @@
 
 import { resolveUserStage } from '@/utils/userStage';
 import { isOnboardingExemptDashboardRoute, onboardingPathFor } from '@/utils/onboardingGate';
+import { hasAdminPanelRole, isAdminPanelHash } from '@/auth/tokenRoles';
 
 /**
  * Sanitize a stashed return path. Only same-origin relative paths are
@@ -76,6 +77,14 @@ export function resolvePostLoginPath(
   roles?: readonly string[]
 ): string {
   const dest = sanitizeReturnTo(returnTo);
+
+  // An admin settings panel link (#stawi-admin…) comes back as it was, for
+  // the panel's roles: before onboarding, and to the page it was opened on
+  // (a fresh sign-in for a sensitive save returns there).
+  const destHash = dest.includes('#') ? dest.slice(dest.indexOf('#')) : '';
+  if (roles && hasAdminPanelRole(roles) && isAdminPanelHash(destHash)) {
+    return dest;
+  }
 
   // The admin SPA shares this callback; its own gate checks the admin role.
   if (/^\/admin(\/|$)/.test(dest)) {

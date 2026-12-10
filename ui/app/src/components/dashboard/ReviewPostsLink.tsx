@@ -1,5 +1,5 @@
-import { useEffect, useState, type ReactElement } from 'react';
-import { authRuntime } from '@/auth/runtime';
+import type { ReactElement } from 'react';
+import { useTokenRoles } from '@/auth/tokenRoles';
 
 /**
  * Token roles the /admin/ console lets in (its accessFromRoles): owners and
@@ -11,34 +11,6 @@ export const CONSOLE_ROLES = ['owner', 'admin'];
 /** The console's moderation queue (its POSTS_TO_REVIEW route under /admin). */
 export const POSTS_TO_REVIEW_URL = '/admin/jobs?review=posts';
 export const CONSOLE_URL = '/admin/';
-
-/** The signed-in token's roles; empty while signed out or loading. */
-function useTokenRoles(): string[] {
-  const [roles, setRoles] = useState<string[]>([]);
-  useEffect(() => {
-    let live = true;
-    const runtime = authRuntime();
-    const signedIn = () => runtime.getState() === 'authenticated';
-    const check = () => {
-      if (!signedIn()) {
-        setRoles([]);
-        return;
-      }
-      runtime.getRoles().then(
-        // The session may have ended while the roles were read.
-        (r) => live && setRoles(signedIn() ? r : []),
-        () => live && setRoles([])
-      );
-    };
-    const off = runtime.onAuthStateChange(check);
-    check();
-    return () => {
-      live = false;
-      off();
-    };
-  }, []);
-  return roles;
-}
 
 const icon = (d: string): ReactElement => (
   <svg
@@ -63,7 +35,7 @@ const linkClass =
  * console checks access itself; this only decides what to offer.
  */
 export function ReviewPostsLink() {
-  const roles = useTokenRoles();
+  const roles = useTokenRoles() ?? [];
   const has = (allowed: string[]) => roles.some((r) => allowed.includes(r));
   return (
     <>

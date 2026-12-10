@@ -6,6 +6,7 @@ import { fetchMeSubscription } from '@/api/profile';
 import { onboardingComplete } from '@/utils/onboardingGate';
 import { useAuth } from '@/providers/AuthProvider';
 import { returnToWithHash, withReturnHash } from '@/auth/returnHash';
+import { writeSignInAsked } from '@/admin/sign-in-marker';
 
 /**
  * /auth/callback/ — landing page for the OIDC full-page redirect.
@@ -69,6 +70,8 @@ async function runCompletion(): Promise<CompletionResult> {
       try {
         const result = await rt.completeRedirect();
         returnTo = result.returnTo || '/';
+        // Signed in: an admin panel link may ask for sign-in again later.
+        writeSignInAsked(null);
       } catch (err) {
         // Stash already consumed (Strict Mode double-mount, refresh) but the
         // first attempt may have stored tokens. Prefer entering the app.

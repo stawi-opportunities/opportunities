@@ -161,4 +161,20 @@ describe('resolvePostLoginPath: admin panel links before onboarding is done', ()
   it('keeps the link when the roles are unknown', () => {
     expect(resolvePostLoginPath(link, 'none', undefined, false)).toBe(link);
   });
+  it('keeps a panel link on any page for its roles, onboarding done or not', () => {
+    const jobs = '/jobs/?q=nurse#stawi-admin/payments';
+    for (const done of [true, false]) {
+      expect(resolvePostLoginPath(jobs, 'active', undefined, done, ['owner'])).toBe(jobs);
+      expect(resolvePostLoginPath(jobs, 'none', undefined, done, ['internal'])).toBe(jobs);
+    }
+    expect(
+      resolvePostLoginPath('/dashboard/#stawi-admin', 'active', undefined, true, ['admin'])
+    ).toBe('/dashboard/#stawi-admin');
+  });
+  it('does not keep a panel link for other roles or a look-alike hash', () => {
+    const jobs = '/jobs/?q=nurse#stawi-admin/payments';
+    expect(resolvePostLoginPath(jobs, 'none', undefined, false, ['member'])).not.toBe(jobs);
+    const odd = '/pricing/#stawi-administrator';
+    expect(resolvePostLoginPath(odd, 'none', undefined, false, ['owner'])).not.toBe(odd);
+  });
 });

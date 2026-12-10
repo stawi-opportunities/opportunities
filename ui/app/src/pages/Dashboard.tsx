@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback } from 'react';
 import { PostJobLink } from '@/components/dashboard/PostJobLink';
 import { ReviewPostsLink } from '@/components/dashboard/ReviewPostsLink';
+import { hasAdminPanelRole, isAdminPanelHash, useTokenRoles } from '@/auth/tokenRoles';
 import { useAuth } from '@/providers/AuthProvider';
 import { useSubscription } from '@/hooks/useSubscription';
 import { normalizePlan } from '@/utils/plans';
@@ -100,8 +101,15 @@ export default function Dashboard() {
   // launcher strips the query). Any seeker may switch a pending payment to
   // card, whatever their onboarding or plan: no gate redirect, no product UI.
   const [cardSwitch] = useState(() => isCardAlternativeReturn());
+  // The admin settings panel (#stawi-admin…) opens over the dashboard for
+  // its roles, onboarding or not; while the roles load, it is not gated.
+  const tokenRoles = useTokenRoles();
+  const adminPanelLink =
+    typeof window !== 'undefined' &&
+    isAdminPanelHash(window.location.hash) &&
+    (tokenRoles === null || hasAdminPanelRole(tokenRoles));
   const subscriptionGate = useSubscriptionGate({
-    onboardingExempt: activeSection === 'settings',
+    onboardingExempt: activeSection === 'settings' || adminPanelLink,
     suppressRedirect: cardSwitch,
   });
   const profileGate = useMatchingProfileGate({ enabled: subscriptionGate.allowed });
