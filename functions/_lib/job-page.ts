@@ -14,6 +14,7 @@ import {
   seniorityLabel,
 } from '../../ui/app/src/utils/labels';
 import { kindRoute } from '../../ui/app/src/utils/opportunityHref';
+import { countryJobsHref } from '../../ui/app/src/utils/countryPage';
 import {
   applyHost,
   countryName as listingCountryName,
@@ -450,21 +451,45 @@ export function buildJobPosting(
   return ld;
 }
 
+/**
+ * The trail between Home and the listing, as [path, label]: the kind, then
+ * (jobs) the country and the first category. The visible breadcrumbs and the
+ * BreadcrumbList JSON-LD both use it, so they always agree. A country links to
+ * its /l/<cc>/ page only when that page exists (countryJobsHref).
+ */
+export function breadcrumbTrail(
+  snap: Pick<JobSnapshot, 'anchor_location' | 'categories'> | undefined,
+  kind = 'job'
+): [string, string][] {
+  const route = kindRoute(kind);
+  const crumbs: [string, string][] = [[`/${route.prefix}/`, route.plural]];
+  const country = snap?.anchor_location?.country;
+  const category = snap?.categories?.[0];
+  if (route.kind === 'job' && country && /^[A-Za-z]{2}$/.test(country)) {
+    crumbs.push([countryJobsHref(country), listingCountryName(country)]);
+  }
+  if (route.kind === 'job' && category) {
+    crumbs.push([`/categories/${encodeURIComponent(category)}/`, categoryLabel(category)]);
+  }
+  return crumbs;
+}
+
 export function buildBreadcrumbs(
   siteUrl: string,
   title: string,
   url: string,
-  kind = 'job'
+  kind = 'job',
+  snap?: Pick<JobSnapshot, 'anchor_location' | 'categories'>
 ): Record<string, unknown> {
-  const route = kindRoute(kind);
+  const items = [
+    ['/', 'Home'],
+    ...breadcrumbTrail(snap, kind),
+  ].map(([path, name], i) => ({ '@type': 'ListItem', position: i + 1, name, item: `${siteUrl}${path}` }));
+  items.push({ '@type': 'ListItem', position: items.length + 1, name: title, item: url });
   return {
     '@context': 'https://schema.org',
     '@type': 'BreadcrumbList',
-    itemListElement: [
-      { '@type': 'ListItem', position: 1, name: 'Home', item: `${siteUrl}/` },
-      { '@type': 'ListItem', position: 2, name: route.plural, item: `${siteUrl}/${route.prefix}/` },
-      { '@type': 'ListItem', position: 3, name: title, item: url },
-    ],
+    itemListElement: items,
   };
 }
 
@@ -669,16 +694,7 @@ export function promoteSectionHeadingsHtml(html: string): string {
 /** Kind, then (jobs) country and category: OpportunityDetail's Breadcrumbs. */
 function breadcrumbsHtml(snap: JobSnapshot, route: ReturnType<typeof kindRoute>): string {
   const e = escapeHtml;
-  const crumbs: [string, string][] = [[`/${route.prefix}/`, route.plural]];
-  const country = snap.anchor_location?.country;
-  const category = snap.categories?.[0];
-  if (route.kind === 'job' && country && /^[A-Za-z]{2}$/.test(country)) {
-    crumbs.push([`/l/${country.toLowerCase()}/`, listingCountryName(country)]);
-  }
-  if (route.kind === 'job' && category) {
-    crumbs.push([`/categories/${encodeURIComponent(category)}/`, categoryLabel(category)]);
-  }
-  const items = crumbs
+  const items = breadcrumbTrail(snap, route.kind)
     .map(
       ([href, label], i) =>
         `<li class="flex items-center gap-1.5">${i > 0 ? '<span aria-hidden="true">/</span>' : ''}<a href="${e(href)}" class="rounded underline-offset-[3px] hover:text-main hover:underline">${e(label)}</a></li>`

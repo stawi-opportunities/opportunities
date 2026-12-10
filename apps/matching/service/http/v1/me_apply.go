@@ -11,7 +11,9 @@ import (
 	"github.com/pitabwire/util"
 
 	"github.com/stawi-opportunities/opportunities/pkg/billing"
+	"github.com/stawi-opportunities/opportunities/pkg/extraction"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
+	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
 )
 
 // ApplyDetails is the subscriber-only payload for application instructions.
@@ -110,12 +112,38 @@ func (s *SQLApplyDetails) GetApplyDetails(ctx context.Context, idOrSlug string) 
 		return "", "", "", "", errors.New("apply details: database not configured")
 	}
 	const q = `
-SELECT canonical_id, slug, apply_url, COALESCE(how_to_apply, '')
+SELECT canonical_id, slug, apply_url, COALESCE(how_to_apply, ''),
+       COALESCE(NULLIF(description_raw, ''), description, ''),
+       COALESCE(attributes->>'how_to_apply_peel', '')
   FROM opportunities
  WHERE (canonical_id = $1 OR slug = $1)
    AND hidden = false
    AND status = 'active'
  LIMIT 1`
-	err = s.DB.QueryRowContext(ctx, q, idOrSlug).Scan(&canonicalID, &slug, &applyURL, &howToApply)
-	return canonicalID, slug, applyURL, howToApply, err
+	var source, mark string
+	err = s.DB.QueryRowContext(ctx, q, idOrSlug).Scan(&canonicalID, &slug, &applyURL, &howToApply, &source, &mark)
+	return canonicalID, slug, applyURL, subscriberHowToApply(howToApply, source, mark), err
+}
+
+// subscriberHowToApply is what a subscriber reads for a listing: the peeled
+// instructions, plus, while the model peel has not handled the current text
+// (no marker, pending, stale or failed), the contacts and instructions the
+// deterministic peel finds in it. The public description hides those in
+// every state (the api runs the same peel), so they must reach subscribers
+// here or no one would see them.
+func subscriberHowToApply(stored, source, mark string) string {
+	stored = strings.TrimSpace(stored)
+	if mark == jobqueue.PeelOK || mark == jobqueue.PeelNone {
+		return stored
+	}
+	_, found := extraction.DeterministicPeel(source)
+	found = strings.TrimSpace(found)
+	switch {
+	case found == "" || strings.Contains(stored, found):
+		return stored
+	case stored == "":
+		return found
+	default:
+		return stored + "\n\n" + found
+	}
 }

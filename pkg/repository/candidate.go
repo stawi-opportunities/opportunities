@@ -170,7 +170,9 @@ func (r *CandidateRepository) SaveOnboarding(ctx context.Context, c *domain.Cand
 		cols["comm_whatsapp"] = true
 	}
 	if c.MatchAlerts {
+		// The opt-in is the seeker's choice (domain.MatchAlertsOn).
 		cols["match_alerts"] = true
+		cols["match_alerts_chosen_at"] = gorm.Expr("COALESCE(match_alerts_chosen_at, ?)", time.Now().UTC())
 	}
 	if len(c.CVContactIDs) > 0 {
 		cols["cv_contact_ids"] = c.CVContactIDs
@@ -247,18 +249,6 @@ func (r *CandidateRepository) ListPaidActiveAfter(ctx context.Context, afterID s
 		return nil, fmt.Errorf("repository: list paid active after %q: %w", afterID, err)
 	}
 	return candidates, nil
-}
-
-// UpdateNotificationPrefs persists digest/notification settings for a candidate.
-func (r *CandidateRepository) UpdateNotificationPrefs(ctx context.Context, candidateID, emailDigest string, matchAlerts, weeklySummary, marketingEmails bool) error {
-	return r.db(ctx, false).Model(&domain.CandidateProfile{}).
-		Where("id = ?", candidateID).
-		Updates(map[string]any{
-			"email_digest":     emailDigest,
-			"match_alerts":     matchAlerts,
-			"weekly_summary":   weeklySummary,
-			"marketing_emails": marketingEmails,
-		}).Error
 }
 
 // ClaimDigest atomically takes the right to send candidateID a digest at

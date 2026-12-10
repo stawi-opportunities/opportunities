@@ -20,6 +20,10 @@ export function SettingsNotifications({ t }: { t: (k: StringKey, fallback?: stri
 
   const [digest, setDigest] = useState<DigestCadence>('weekly');
   const [matchAlerts, setMatchAlerts] = useState(false);
+  // Sent only once the seeker flips it: the server shows the setting in
+  // effect (on for subscribers), and saving the other settings must not turn
+  // that default into a choice.
+  const [alertsTouched, setAlertsTouched] = useState(false);
   const [weeklySummary, setWeeklySummary] = useState(true);
   const [marketing, setMarketing] = useState(false);
   const [whatsapp, setWhatsapp] = useState(true);
@@ -71,12 +75,27 @@ export function SettingsNotifications({ t }: { t: (k: StringKey, fallback?: stri
   const handleSave = useCallback(() => {
     mutation.mutate({
       email_digest: digest,
-      match_alerts: matchAlerts,
       weekly_summary: weeklySummary,
       marketing_emails: marketing,
+      ...(alertsTouched ? { match_alerts: matchAlerts } : {}),
       ...(channelsChosen ? { whatsapp, sms } : {}),
     });
-  }, [digest, matchAlerts, weeklySummary, marketing, channelsChosen, whatsapp, sms, mutation]);
+  }, [
+    digest,
+    matchAlerts,
+    alertsTouched,
+    weeklySummary,
+    marketing,
+    channelsChosen,
+    whatsapp,
+    sms,
+    mutation,
+  ]);
+
+  const chooseMatchAlerts = (on: boolean) => {
+    setMatchAlerts(on);
+    setAlertsTouched(true);
+  };
 
   const chooseWhatsapp = (on: boolean) => {
     setWhatsapp(on);
@@ -121,7 +140,7 @@ export function SettingsNotifications({ t }: { t: (k: StringKey, fallback?: stri
           label={t('settings.matchAlerts')}
           hint={t('settings.matchAlertsHint')}
           checked={matchAlerts}
-          onChange={setMatchAlerts}
+          onChange={chooseMatchAlerts}
         />
         <SwitchRow
           label={t('settings.weeklySummary')}
