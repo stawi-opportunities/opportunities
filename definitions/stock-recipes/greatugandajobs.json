@@ -1,0 +1,71 @@
+{
+  "version": 1,
+  "acquisition": "selectors",
+  "kind": {
+    "mode": "source_default"
+  },
+  "list": {
+    "mode": "selector",
+    "endpoint": "/jobs/newest-jobs",
+    "link_pattern": "/component/jsjobs/job-detail/",
+    "detail_pattern": "^https?://(?:www\\.)?greatugandajobs\\.com/component/jsjobs/job-detail/[^?#]+",
+    "pagination": {
+      "mode": "next_link",
+      "next": {
+        "from": [
+          "selector"
+        ],
+        "selector": ".pagination-list li.active + li a",
+        "attr": "href",
+        "transform": [
+          "absolute_url"
+        ]
+      },
+      "max_pages": 2,
+      "delay_ms": 5000
+    }
+  },
+  "detail": {
+    "record_source": "html",
+    "title": {
+      "from": [
+        "selector"
+      ],
+      "selector": "span.jsjobs-title, h1",
+      "required": true,
+      "transform": [
+        "collapse_ws"
+      ]
+    },
+    "description": {
+      "from": [
+        "selector"
+      ],
+      "selector": "div.jsjobs_description_data, #jsjobs-main-wrapper",
+      "required": true,
+      "transform": [
+        "html_to_text"
+      ]
+    },
+    "issuing_entity": {
+      "from": [
+        "selector"
+      ],
+      "selector": ".jsjobs-company-name-wrp .js_job_data_value, a[href*='/company-detail/']",
+      "transform": [
+        "collapse_ws"
+      ]
+    },
+    "apply_url": {
+      "from": [
+        "page_url"
+      ]
+    },
+    "anchor_country": {
+      "from": [
+        "const"
+      ],
+      "const": "UG"
+    }
+  }
+}
