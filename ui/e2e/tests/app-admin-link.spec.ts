@@ -238,9 +238,17 @@ test('closing the panel sends an owner who has not finished onboarding on to it'
   });
   await signIn(page, state, '/dashboard/#stawi-admin/payments', '/dashboard/', routes);
   await expect(panel(page)).toBeVisible();
+  // Settled: the dashboard leaves an open panel alone, onboarding or not.
+  await page.waitForLoadState('networkidle');
+  await page.waitForTimeout(1000);
+  await expect(page).toHaveURL(/\/dashboard\/#stawi-admin\/payments$/);
+  await expect(panel(page)).toBeVisible();
+
+  // Closing is what sends the owner on, straight away (the close event), not
+  // on some later re-render.
   await page.keyboard.press('Escape');
   await expect(panel(page)).toHaveCount(0);
-  await page.waitForURL((u) => u.pathname === '/onboarding/', { timeout: 20_000 });
+  await page.waitForURL((u) => u.pathname === '/onboarding/', { timeout: 3_000 });
 });
 
 test('a fresh sign-in for a sensitive save returns to the panel on the page it was opened on', async ({ page }) => {
