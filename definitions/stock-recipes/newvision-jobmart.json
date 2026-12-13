@@ -1,0 +1,115 @@
+{
+  "version": 1,
+  "acquisition": "api",
+  "kind": {
+    "mode": "fixed",
+    "fixed": "job"
+  },
+  "list": {
+    "mode": "api",
+    "endpoint": "https://cms.jobs.co.ug/api/jobs?pagination%5BpageSize%5D=25&sort=publishedAt:desc&populate%5Bemployer%5D%5Bfields%5D=companyName",
+    "method": "GET",
+    "headers": {
+      "Accept": "application/json"
+    },
+    "items_path": "$.data",
+    "complete_response": true,
+    "pagination": {
+      "mode": "none",
+      "delay_ms": 3000
+    }
+  },
+  "detail": {
+    "record_source": "record",
+    "title": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.title",
+      "transform": [
+        "collapse_ws"
+      ],
+      "required": true
+    },
+    "description": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.description",
+      "transform": [
+        "html_to_text"
+      ],
+      "required": true
+    },
+    "issuing_entity": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.employer.companyName",
+      "transform": [
+        "collapse_ws"
+      ]
+    },
+    "apply_url": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.slug",
+      "prefix": "/jobs/",
+      "transform": [
+        "absolute_url"
+      ],
+      "required": true
+    },
+    "anchor_country": {
+      "from": [
+        "const"
+      ],
+      "const": "UG"
+    },
+    "location_text": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.location",
+      "transform": [
+        "collapse_ws"
+      ]
+    },
+    "posted_at": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.publishedAt",
+      "transform": [
+        "parse_date"
+      ]
+    },
+    "deadline": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.deadline",
+      "transform": [
+        "parse_date"
+      ]
+    },
+    "attributes": {
+      "vacancies": {
+        "from": [
+          "record"
+        ],
+        "json_path": "$.vacancies"
+      },
+      "employment_type": {
+        "from": [
+          "record"
+        ],
+        "json_path": "$.employmentType",
+        "transform": [
+          "collapse_ws"
+        ]
+      }
+    }
+  }
+}
