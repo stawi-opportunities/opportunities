@@ -41,7 +41,7 @@
     "kinds": [
       "job"
     ],
-    "status": "paused",
+    "status": "active",
     "recipe": "greatugandajobs"
   },
   {
@@ -85,7 +85,7 @@
     "kinds": [
       "job"
     ],
-    "status": "paused",
+    "status": "active",
     "recipe": "theugandanjobline"
   },
   {
