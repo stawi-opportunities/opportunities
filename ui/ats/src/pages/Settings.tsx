@@ -4,6 +4,7 @@ import { api } from "../api";
 import { logout } from "../auth";
 import { errorText } from "../format";
 import { PageHeader, useToast } from "../components/ui";
+import { EmbedJobs } from "./EmbedJobs";
 import { Team } from "./Team";
 
 /** Zones listed first: where Hire's employers are. The full IANA list follows. */
@@ -90,6 +91,8 @@ export function Settings({ onSignedOut }: { onSignedOut: () => void }) {
           {busy ? "Saving…" : "Use weekdays, 9 to 12 and 2 to 5"}
         </button>
       </section>
+
+      <EmbedJobs />
 
       <Team />
 
