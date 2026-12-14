@@ -1,0 +1,17 @@
+/* Scoped to the embed root so a host page's styles are left alone, and so
+   this sheet is safe to inject into that page. Do not add bare element
+   rules: they would apply to the employer's document. */
+[data-stawi-embed]{font:inherit;color:#14221b;line-height:1.45}
+[data-stawi-embed] h1{font-size:1.25rem;line-height:1.3;margin:0 0 0.75rem;font-weight:600}
+[data-stawi-embed] ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:0.75rem}
+[data-stawi-embed] li{background:#fff;border:1px solid #d5e0da;border-left:4px solid var(--stawi-accent,#0f8534);border-radius:0.75rem}
+[data-stawi-embed] a{display:block;padding:0.9rem 1rem;color:#14221b;text-decoration:none;border-radius:0.7rem}
+[data-stawi-embed] a:hover .stawi-title,[data-stawi-embed] a:focus-visible .stawi-title{text-decoration:underline}
+[data-stawi-embed] a:focus-visible{outline:2px solid var(--stawi-accent,#0f8534);outline-offset:2px}
+[data-stawi-embed] .stawi-title{display:block;font-weight:600;overflow-wrap:anywhere}
+[data-stawi-embed] .stawi-meta{display:block;margin-top:0.25rem;color:#3d5248;font-size:0.92rem}
+[data-stawi-embed] .stawi-note{margin:0}
+@media (forced-colors: active){
+  [data-stawi-embed] li{border:1px solid CanvasText}
+  [data-stawi-embed] a:focus-visible{outline:2px solid CanvasText}
+}

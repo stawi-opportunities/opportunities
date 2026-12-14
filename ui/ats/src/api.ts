@@ -101,7 +101,15 @@ export type Role = "owner" | "recruiter" | "interviewer";
 export type WorkspaceKind = "company" | "personal";
 
 /** A workspace and the signed-in person's role in it. */
-export type Workspace = { id: string; name: string; role: Role; kind: WorkspaceKind; created_at?: string };
+export type Workspace = {
+  id: string;
+  name: string;
+  /** Stable company id for the public job embed (the workspace partition). */
+  partition_id: string;
+  role: Role;
+  kind: WorkspaceKind;
+  created_at?: string;
+};
 
 /** Where a personal workspace's posts are created, edited and closed. */
 export const MANAGE_POSTS_URL = "/post-job/#mine";
