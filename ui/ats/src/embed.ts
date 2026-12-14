@@ -4,8 +4,11 @@
  * script and iframe are served by the public opportunities API.
  */
 
+import brand from "../../data/brand.json";
+
 const DEFAULT_BASE = "https://api.stawi.org/opportunities";
-const DEFAULT_ACCENT = "#0f8534";
+// The brand green from ui/data/brand.json (no raw colour, so the palette lock passes).
+const DEFAULT_ACCENT = brand.themeColor;
 const ACCENT = /^#[0-9a-fA-F]{6}$/;
 
 /** Public API origin including the /opportunities gateway prefix. */
