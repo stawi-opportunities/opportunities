@@ -68,29 +68,26 @@ describe('formatMoney', () => {
 });
 
 describe('productPriceFrom', () => {
-  it('charges a Kenyan visitor KES by mobile money, with card in USD instead', () => {
+  it('charges a Kenyan visitor KES by mobile money', () => {
     expect(productPriceFrom(kenya, 'starter')).toEqual({
       display: 'KES 1,300',
       currency: 'KES',
       methods: ['mobile_money'],
-      usdCard: 'US$10',
     });
     expect(productPriceFrom(kenya, 'ats_report')).toMatchObject({
       display: 'KES 260',
-      usdCard: 'US$2',
     });
   });
 
-  it('charges a French visitor USD by card, with no second option', () => {
+  it('charges a French visitor USD by card', () => {
     expect(productPriceFrom(france, 'starter')).toEqual({
       display: 'US$10',
       currency: 'USD',
       methods: ['card'],
-      usdCard: '',
     });
   });
 
-  it('defaults a signed-in Kenyan who prefers USD to US$ by card', () => {
+  it('uses the preferred USD price for a signed-in Kenyan', () => {
     const preferUSD: BillingPlansResponse = {
       ...kenya,
       currency: 'USD',
@@ -114,7 +111,6 @@ describe('productPriceFrom', () => {
       display: 'US$10',
       currency: 'USD',
       methods: ['card'],
-      usdCard: '',
     });
   });
 
@@ -157,12 +153,11 @@ describe('productPriceFrom', () => {
     expect(productPriceFrom(noDisplay, 'starter')).toMatchObject({
       display: 'UGX 37,000',
       methods: ['card'],
-      usdCard: '',
     });
   });
 
   it('falls back to the static US$ catalog until the API answers (or from an older API)', () => {
-    const fallback = { currency: '', methods: ['card'], usdCard: '' };
+    const fallback = { currency: '', methods: ['card'] };
     expect(productPriceFrom(null, 'starter')).toEqual({ display: 'US$10', ...fallback });
     expect(productPriceFrom(null, 'ats_report')).toEqual({ display: 'US$2', ...fallback });
     const older: BillingPlansResponse = { country: 'KE', route: 'CHECKOUT', plans: [plan({})] };

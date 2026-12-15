@@ -159,30 +159,17 @@ test('without a CV: simple questions → free or paid side by side → subscribe
   expect(state.posts['/me/cv']).toBeUndefined();
   expect(state.posts['/me/matches/refresh']?.length).toBeGreaterThanOrEqual(1);
 
-  // The end of onboarding: free and Starter side by side, one tap to pay,
-  // "Continue free" right there.
+  // The end of onboarding: free and Starter side by side, one tap to pay.
   const plans = page.getByTestId('plan-comparison');
   await expect(plans).toBeVisible();
   await expect(plans.getByRole('heading', { name: 'Free' })).toBeVisible();
   await expect(plans.getByRole('heading', { name: 'Starter' })).toBeVisible();
-  await expect(page.getByTestId('start-free')).toBeVisible();
   await page.route(`${PAY_HOST}/**`, (r) =>
     r.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Pay</title><h1>Checkout</h1>' })
   );
   await page.getByTestId('confirm-payment').click();
   await page.waitForURL(`${PAY_HOST}/checkout/abc`);
   expect(state.posts['/billing/checkout']).toEqual([expect.objectContaining({ plan_id: 'starter' })]);
-});
-
-test('without a CV: "Continue free" opens the free dashboard', async ({ page }) => {
-  const state = newSeeker();
-  await signIn(page, state, '/dashboard/', '/onboarding/');
-  await answerMinimum(page);
-  await page.getByTestId('start-free').click();
-  await page.waitForURL('**/dashboard/?welcome=1#matches');
-  await expect(page.getByTestId('welcome-free')).toBeVisible();
-  await expect(page.getByTestId('free-dashboard')).toBeVisible();
-  await expect(page.getByText(/Upload (a|your) CV/)).toHaveCount(0);
 });
 
 test('with a CV: upload, confirm what was read, add only the missing country', async ({ page }) => {

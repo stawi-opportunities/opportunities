@@ -397,38 +397,21 @@ export default function Onboarding() {
 
   /**
    * Explicit confirm: save the profile, then open hosted checkout for the
-   * selected plan (currency "USD": by card in USD where offered).
+   * selected plan.
    */
-  async function confirmPayment(currency?: string) {
+  async function confirmPayment() {
     if (submitting) return;
     setSubmitting(true);
     setSubmitError(null);
     try {
       await persistProfile(bumpWizardStep(3), plan);
       try {
-        await startCheckoutAndNavigate({ plan_id: plan, currency });
+        await startCheckoutAndNavigate({ plan_id: plan });
       } catch (e) {
         throw new Error(
           `We couldn't start checkout (${errorText(e, 'network error')}). You have not been charged.`
         );
       }
-    } catch (e) {
-      setSubmitError(errorText(e, t('error.somethingWrong')));
-      setSubmitting(false);
-    }
-  }
-
-  /**
-   * Exit without paying. With the free tier on, the dashboard (free shortlist)
-   * is the destination; with the hard paywall, public job search.
-   */
-  async function skipForNow() {
-    if (submitting) return;
-    setSubmitting(true);
-    setSubmitError(null);
-    try {
-      await persistProfile(bumpWizardStep(2), plan);
-      window.location.assign(freeTier ? doneDestination() : '/search/');
     } catch (e) {
       setSubmitError(errorText(e, t('error.somethingWrong')));
       setSubmitting(false);
@@ -681,9 +664,7 @@ export default function Onboarding() {
           plan={plan}
           price={selectedPrice}
           submitting={submitting}
-          onSubscribe={(currency) => void confirmPayment(currency)}
-          onContinueFree={() => void skipForNow()}
-          continueFreeLabel={freeTier ? 'Continue free' : 'Continue free: browse jobs'}
+          onSubscribe={() => void confirmPayment()}
           error={
             submitError && (
               <p className="callout-danger" role="alert">

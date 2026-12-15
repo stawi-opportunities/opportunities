@@ -1,6 +1,5 @@
 import type { ReactNode } from 'react';
 import { Button } from '@/components/ui/Button';
-import { UsdCardOption } from '@/components/billing/UsdCardOption';
 import { FREE_TIER } from '@design/brand';
 import { planById, type PlanId } from '@/utils/plans';
 import { paymentMethodsSentence } from '@/utils/paymentMethods';
@@ -56,10 +55,9 @@ function Tick({ on }: { on: boolean }) {
 
 /**
  * The end of onboarding for a seeker without a plan: free and the paid plan
- * side by side (stacked on a phone) at the visitor's local price, one tap to
- * checkout, and "Continue free" always visible as the second choice. No
- * countdowns, no invented numbers: the lines come from the plan and the
- * free tier data files.
+ * side by side (stacked on a phone) at the visitor's local price and one tap
+ * to checkout. No countdowns, no invented numbers: the lines come from the
+ * plan and the free tier data files.
  */
 export function PlanComparison({
   plan,
@@ -67,17 +65,12 @@ export function PlanComparison({
   submitting,
   error,
   onSubscribe,
-  onContinueFree,
-  continueFreeLabel = 'Continue free',
 }: {
   plan: PlanId;
   price: ProductPrice;
   submitting: boolean;
   error?: ReactNode;
-  /** currency: "USD" for the card-in-USD option, else the shown price's. */
-  onSubscribe: (currency?: string) => void;
-  onContinueFree: () => void;
-  continueFreeLabel?: string;
+  onSubscribe: () => void;
 }) {
   const p = planById(plan);
   const free = freeTierLines();
@@ -147,19 +140,13 @@ export function PlanComparison({
         <Button
           size="lg"
           block
-          onClick={() => onSubscribe(price.currency || undefined)}
+          onClick={() => onSubscribe()}
           disabled={submitting}
           loading={submitting}
           data-testid="confirm-payment"
         >
           {submitting ? 'Opening checkout…' : `Subscribe: ${price.display} a month`}
         </Button>
-        <UsdCardOption
-          usd={price.usdCard}
-          disabled={submitting}
-          onClick={() => onSubscribe('USD')}
-          className="min-h-[2.75rem] self-center"
-        />
         {error}
         <p className="text-center text-sm text-secondary">
           Renews every month until you cancel. You are only charged after you confirm on the payment
@@ -172,16 +159,6 @@ export function PlanComparison({
             Privacy
           </a>
         </p>
-        <Button
-          variant="secondary"
-          size="lg"
-          block
-          disabled={submitting}
-          onClick={onContinueFree}
-          data-testid="start-free"
-        >
-          {continueFreeLabel}
-        </Button>
       </div>
     </div>
   );

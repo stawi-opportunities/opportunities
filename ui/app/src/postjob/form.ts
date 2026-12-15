@@ -363,19 +363,6 @@ export function priceText(
   return formatUsd(p.usdCents);
 }
 
-/**
- * The USD card price of a product ("US$5") where the poster may pay by card
- * in USD instead of the local price; "" where that is not offered.
- */
-export function usdCardText(
-  cfg: Pick<PostingConfig, 'usdCard'>,
-  p: Pick<PostPrice, 'currency' | 'usdCents'>
-): string {
-  return cfg.usdCard && p.currency && p.currency !== 'USD' && p.usdCents > 0
-    ? formatUsd(p.usdCents)
-    : '';
-}
-
 /** The single-post price of a length, if the server sells it. */
 export function priceFor(
   cfg: Pick<PostingConfig, 'prices'>,
@@ -404,7 +391,7 @@ export function packPrices(cfg: Pick<PostingConfig, 'prices'>): PostPrice[] {
 export type PostCost =
   | { kind: 'free' }
   | { kind: 'credit'; left: number }
-  | { kind: 'price'; price: string; usdCard: string }
+  | { kind: 'price'; price: string }
   | { kind: 'unknown' };
 
 /**
@@ -413,7 +400,7 @@ export type PostCost =
  * post of that length, then the price.
  */
 export function costOf(
-  cfg: Pick<PostingConfig, 'freePostAvailable' | 'freePostDays' | 'prices' | 'credits' | 'usdCard'>,
+  cfg: Pick<PostingConfig, 'freePostAvailable' | 'freePostDays' | 'prices' | 'credits'>,
   days: number,
   opts: { newPost: boolean }
 ): PostCost {
@@ -421,9 +408,7 @@ export function costOf(
   const left = creditsFor(cfg, days);
   if (left > 0) return { kind: 'credit', left };
   const p = priceFor(cfg, days);
-  return p
-    ? { kind: 'price', price: priceText(p), usdCard: usdCardText(cfg, p) }
-    : { kind: 'unknown' };
+  return p ? { kind: 'price', price: priceText(p) } : { kind: 'unknown' };
 }
 
 /** The short tag under a length choice: Free / Uses 1 of your paid posts / US$5. */
@@ -459,13 +444,7 @@ export const isPaid = (cost: PostCost) => cost.kind === 'price' || cost.kind ===
 
 type OfferConfig = Pick<
   PostingConfig,
-  | 'durationDays'
-  | 'freePostAvailable'
-  | 'freePostDays'
-  | 'prices'
-  | 'credits'
-  | 'usdCard'
-  | 'paidAvailable'
+  'durationDays' | 'freePostAvailable' | 'freePostDays' | 'prices' | 'credits' | 'paidAvailable'
 >;
 
 /**

@@ -22,7 +22,6 @@
       <span class="text-4xl font-bold text-main" data-role="amount">US${{ $p.price }}</span>
       <span class="text-sm text-secondary">{{ if eq $p.interval "month" }}a month{{ else }}/{{ $p.interval }}{{ end }}</span>
     </p>
-    <p class="mt-1 hidden text-sm text-secondary" data-role="usd-note"></p>
     <p class="mt-2 text-sm text-secondary">{{ $p.summary }}{{ if eq $p.interval "month" }} Renews monthly until you cancel.{{ end }}</p>
     <ul class="mt-6 flex-1 space-y-2.5 border-t border-muted pt-6 text-[0.9375rem]" role="list">
       {{ range $p.features }}{{ partial "inline/plan-feature.html" . }}{{ end }}
@@ -46,7 +45,6 @@
     {{ with hugo.Data.plans.atsReport }}
     <article class="flex flex-col rounded-xl bg-surface-muted p-5 sm:p-6" data-plan="{{ .id }}" aria-labelledby="ats-report-h">
       <h2 id="ats-report-h" class="text-lg">{{ .name }} <span class="font-normal text-secondary">· <span data-role="amount">US${{ .price }}</span> once</span></h2>
-      <p class="hidden text-sm text-secondary" data-role="usd-note"></p>
       <p class="mt-1 text-sm text-secondary">{{ .summary }} Most large employers screen CVs by software before a person reads them.</p>
       <ul class="mt-3 flex-1 space-y-2 text-sm" role="list">
         {{ range .features }}{{ partial "inline/plan-feature.html" . }}{{ end }}
@@ -71,8 +69,8 @@
     catch (e) { return ""; }
   })();
   if (!base) return;
-  // GET /billing/plans prices each product for the visitor's country
-  // (price: what checkout charges; prices: then card in USD where offered).
+  // GET /billing/plans prices each product for the visitor's country:
+  // the one price checkout charges, never a second currency.
   // Without an answer the US$ prices from data/plans.json stay.
   var url = base.replace(/\/$/, "") + "/matching/billing/plans";
 
@@ -82,12 +80,6 @@
     if (!card) return;
     var amountEl = card.querySelector('[data-role="amount"]');
     if (amountEl) amountEl.textContent = p.price.display;
-    var usd = (p.prices || []).filter(function (x) { return x.currency === "USD"; })[0];
-    var note = card.querySelector('[data-role="usd-note"]');
-    if (note && usd && p.price.currency !== "USD") {
-      note.textContent = "or " + usd.display + " by card";
-      note.classList.remove("hidden");
-    }
   }
 
   fetch(url, { credentials: "omit" })

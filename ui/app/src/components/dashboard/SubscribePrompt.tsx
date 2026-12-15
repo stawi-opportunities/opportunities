@@ -4,7 +4,6 @@ import { startCheckoutAndNavigate } from '@/utils/checkout';
 import { OFFERED_PLANS } from '@/utils/plans';
 import { paymentMethodsSentence } from '@/utils/paymentMethods';
 import { useProductPrice } from '@/utils/localPrice';
-import { UsdCardOption } from '@/components/billing/UsdCardOption';
 import type { TierAccess } from '@/utils/freeTier';
 import { PausedRenewAction } from '@/components/dashboard/PausedRenewAction';
 import { useI18n } from '@/i18n/I18nProvider';
@@ -37,12 +36,12 @@ export function SubscribePrompt({
   if (tier.paid || !plan) return null;
   if (tier.paused) return <PausedPrompt />;
 
-  async function subscribe(currency?: string) {
+  async function subscribe() {
     if (!plan || busy) return;
     setBusy(true);
     setError(null);
     try {
-      await startCheckoutAndNavigate({ plan_id: plan.id, currency });
+      await startCheckoutAndNavigate({ plan_id: plan.id });
     } catch (e) {
       setError(
         `We couldn't open checkout (${e instanceof Error && e.message ? e.message : 'network error'}). You have not been charged.`
@@ -79,14 +78,13 @@ export function SubscribePrompt({
       </ul>
       <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center">
         <Button
-          onClick={() => void subscribe(price.currency || undefined)}
+          onClick={() => void subscribe()}
           loading={busy}
           disabled={busy}
           data-testid="subscribe-now"
         >
           {busy ? 'Opening checkout…' : `Subscribe for ${price.display}`}
         </Button>
-        <UsdCardOption usd={price.usdCard} disabled={busy} onClick={() => void subscribe('USD')} />
         {onComparePlans && (
           <button type="button" className="link text-sm" onClick={onComparePlans}>
             See plan details

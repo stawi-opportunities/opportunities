@@ -3,7 +3,6 @@ import { Button } from '@/components/ui/Button';
 import { CountryPicker } from '@/components/onboarding/CountryPicker';
 import { OccupationPicker } from '@/components/onboarding/OccupationPicker';
 import type { PostingConfig } from '@/api/posts';
-import { UsdCardOption } from '@/components/billing/UsdCardOption';
 import { postCopy as c } from '@/postjob/copy';
 import {
   PAY_PERIODS,
@@ -35,7 +34,7 @@ const ORDER: FieldName[] = [
  * One screen, top to bottom in the order a household thinks of it: the
  * job, where, pay, what it involves, when, how long to
  * show it. Every control is at least 48 px tall for a thumb on a 360 px
- * phone. Submitting calls `onSubmit` (currency "USD" when the poster chose
+ * phone. Submitting calls `onSubmit`
  * to pay by card in USD instead); server-side errors come back through
  * `serverErrors` / `formError`.
  */
@@ -58,7 +57,7 @@ export function PostForm({
   formError?: string;
   /** Saved; the browser is on its way to the checkout. */
   redirecting?: boolean;
-  onSubmit: (f: Form, currency?: string) => void;
+  onSubmit: (f: Form) => void;
   onCancel?: () => void;
 }) {
   // While paid posting is off only the free length (or one the poster has
@@ -93,7 +92,7 @@ export function PostForm({
   const cost = costOf(config, f.durationDays, { newPost: true });
   const note = costNote(cost, f.durationDays);
 
-  function submit(e?: FormEvent, currency?: string) {
+  function submit(e?: FormEvent) {
     e?.preventDefault();
     if (busy || redirecting) return;
     const errs = validate(f, config);
@@ -103,7 +102,7 @@ export function PostForm({
       document.getElementById(ids[first])?.focus();
       return;
     }
-    onSubmit(f, currency);
+    onSubmit(f);
   }
 
   const err = (k: FieldName) =>
@@ -386,14 +385,6 @@ export function PostForm({
                   ? c('form.submitPay', { price: cost.price })
                   : c('form.submit')}
         </Button>
-        {mode === 'create' && cost.kind === 'price' && (
-          <UsdCardOption
-            usd={cost.usdCard}
-            disabled={busy || redirecting}
-            onClick={() => submit(undefined, 'USD')}
-            className="self-center"
-          />
-        )}
         {onCancel && (
           <Button type="button" variant="ghost" block onClick={onCancel}>
             {c('form.cancel')}

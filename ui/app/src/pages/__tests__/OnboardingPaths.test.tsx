@@ -143,7 +143,7 @@ describe('onboarding: "Do you have a CV?"', () => {
 });
 
 describe('onboarding without a CV: one simple question per screen', () => {
-  it('a house help answers only what fits the work, then sees free and paid side by side', async () => {
+  it('a house help answers only what fits the work, then sees the plan', async () => {
     await startSimple();
     tap(/^House help/);
     next();
@@ -185,14 +185,10 @@ describe('onboarding without a CV: one simple question per screen', () => {
     // The phone number is never written to the autosaved draft.
     for (const call of saveDraft.mock.calls) expect(JSON.stringify(call)).not.toContain('111222');
 
-    // The local price, one tap to checkout, "Continue free" right there.
     expect(await screen.findByTestId('plan-price')).toHaveTextContent('KES 1,300');
-    fireEvent.click(screen.getByTestId('start-free'));
-    await waitFor(() => expect(assign).toHaveBeenCalledWith('/dashboard/?welcome=1#matches'));
-    expect(startCheckout).not.toHaveBeenCalled();
   });
 
-  it('Subscribe opens checkout in the local currency after the answers are saved', async () => {
+  it('Subscribe opens checkout after the answers are saved', async () => {
     await startSimple();
     tap(/^Cook/);
     next();
@@ -204,9 +200,7 @@ describe('onboarding without a CV: one simple question per screen', () => {
     const pay = await screen.findByTestId('confirm-payment');
     await waitFor(() => expect(pay).toHaveTextContent('Subscribe: KES 1,300 a month'));
     fireEvent.click(pay);
-    await waitFor(() =>
-      expect(startCheckout).toHaveBeenCalledWith({ plan_id: 'starter', currency: 'KES' })
-    );
+    await waitFor(() => expect(startCheckout).toHaveBeenCalledWith({ plan_id: 'starter' }));
     expect(submit).toHaveBeenCalledTimes(1);
   });
 
@@ -309,22 +303,6 @@ describe('onboarding without a CV: one simple question per screen', () => {
     fireEvent.click(await screen.findByTestId('simple-finish'));
     await waitFor(() => expect(assign).toHaveBeenCalledWith('/dashboard/?welcome=1#matches'));
     expect(screen.queryByTestId('plan-comparison')).toBeNull();
-  });
-
-  it.each([
-    ['?next=%2Fjobs%2Fcook-nairobi%2F', '/jobs/cook-nairobi/'],
-    ['?next=https%3A%2F%2Fevil.example%2F', '/dashboard/?welcome=1#matches'],
-  ])('"Continue free" with %s goes to %s (never another site)', async (search, dest) => {
-    setLocation(search);
-    await startSimple();
-    tap(/^Cook/);
-    next();
-    tap(/1 to 2 years/);
-    tap(/Kenya/);
-    fireEvent.click(await screen.findByTestId('simple-skip'));
-    fireEvent.click(await screen.findByTestId('simple-finish'));
-    fireEvent.click(await screen.findByTestId('start-free'));
-    await waitFor(() => expect(assign).toHaveBeenCalledWith(dest));
   });
 
   it('resumes an abandoned onboarding with the earlier answers', async () => {

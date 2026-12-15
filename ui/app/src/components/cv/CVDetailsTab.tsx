@@ -11,7 +11,6 @@ import {
 } from '@/api/profile';
 import { purchaseATSReport } from '@/api/tools';
 import { useProductPrice } from '@/utils/localPrice';
-import { UsdCardOption } from '@/components/billing/UsdCardOption';
 import { useCandidateProfile } from '@/hooks/useCandidateProfile';
 import { useToast } from '@/hooks/useToast';
 import { Button } from '@/components/ui/Button';
@@ -218,15 +217,14 @@ export function CVDetailsTab() {
     }
   }
 
-  /** currency "USD": by card in USD where offered; else the local price. */
-  async function buyATSReport(currency?: string) {
+  async function buyATSReport() {
     if (dirty) {
       toast('Save your CV first so the report uses the latest version.', 'info');
       return;
     }
     setBuyingReport(true);
     try {
-      const res = await purchaseATSReport(currency);
+      const res = await purchaseATSReport();
       if (res.redirect_url) {
         toast(`Redirecting to secure checkout (${res.display || reportPrice.display})…`, 'success');
         window.location.href = res.redirect_url;
@@ -585,11 +583,6 @@ export function CVDetailsTab() {
               >
                 {buyingReport ? 'Starting checkout…' : `Get ATS report · ${reportPrice.display}`}
               </Button>
-              <UsdCardOption
-                usd={reportPrice.usdCard}
-                disabled={buyingReport || !present}
-                onClick={() => void buyATSReport('USD')}
-              />
               {!present && <span className="text-xs text-warning-ink">Add CV content first</span>}
             </div>
             <p className="mt-3 text-xs text-secondary">

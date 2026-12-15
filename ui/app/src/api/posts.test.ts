@@ -108,7 +108,6 @@ describe('wire mapping', () => {
       prices: [],
       credits: [],
       currency: 'USD',
-      usdCard: false,
     });
   });
   it('sells nothing while paid posting is off or not said (an older backend)', () => {
@@ -127,12 +126,11 @@ describe('wire mapping', () => {
     }
     expect(toConfig({ ...wire, paidAvailable: true }).prices).toHaveLength(1);
   });
-  it('reads local prices (int64 amount_minor as a string) and the USD card option', () => {
+  it('reads local prices (int64 amount_minor as a string)', () => {
     const c = toConfig({
       enabled: true,
       paidAvailable: true,
       currency: 'KES',
-      usdCard: true,
       prices: [
         {
           productId: 'post_7d',
@@ -145,7 +143,7 @@ describe('wire mapping', () => {
         },
       ],
     } as Parameters<typeof toConfig>[0]);
-    expect(c).toMatchObject({ currency: 'KES', usdCard: true });
+    expect(c).toMatchObject({ currency: 'KES' });
     expect(c.prices[0]).toMatchObject({ amountMinor: 65000, currency: 'KES', display: 'KES 650' });
     expect(
       toPayment({ redirectUrl: 'https://pay.test/1', amountMinor: '65000', currency: 'KES' })
