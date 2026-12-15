@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { isContentReturnPath, resolvePostLoginPath, sanitizeReturnTo } from './postLoginRedirect';
+import {
+  isCheckoutReturnPath,
+  isContentReturnPath,
+  resolvePostLoginPath,
+  sanitizeReturnTo,
+} from './postLoginRedirect';
 import { resolveUserStage } from '@/utils/userStage';
 
 describe('sanitizeReturnTo', () => {
@@ -176,5 +181,25 @@ describe('resolvePostLoginPath: admin panel links before onboarding is done', ()
     expect(resolvePostLoginPath(jobs, 'none', undefined, false, ['member'])).not.toBe(jobs);
     const odd = '/pricing/#stawi-administrator';
     expect(resolvePostLoginPath(odd, 'none', undefined, false, ['owner'])).not.toBe(odd);
+  });
+});
+
+describe('isCheckoutReturnPath', () => {
+  it('recognizes the pricing subscribe intent', () => {
+    expect(isCheckoutReturnPath('/pricing/?plan=starter&checkout=1')).toBe(true);
+    expect(isCheckoutReturnPath('/pricing/?checkout=1&plan=starter')).toBe(true);
+    expect(isCheckoutReturnPath('/pricing/?plan=starter')).toBe(false);
+    expect(isCheckoutReturnPath('/pricing/?checkout=1')).toBe(false);
+    expect(isCheckoutReturnPath('/pricing/')).toBe(false);
+    expect(isCheckoutReturnPath('/jobs/?plan=starter&checkout=1')).toBe(false);
+    expect(isCheckoutReturnPath('https://evil.com/pricing/?plan=starter&checkout=1')).toBe(false);
+  });
+
+  it('survives post-login stage resolution, even before onboarding', () => {
+    const intent = '/pricing/?plan=starter&checkout=1';
+    expect(resolvePostLoginPath(intent, 'none')).toBe(intent);
+    expect(resolvePostLoginPath(intent, 'active')).toBe(intent);
+    expect(resolvePostLoginPath(intent, 'none', undefined, false)).toBe(intent);
+    expect(resolvePostLoginPath(intent, 'cancelled', false, true)).toBe(intent);
   });
 });

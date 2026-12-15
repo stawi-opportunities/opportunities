@@ -430,7 +430,7 @@ describe('PostJob: local prices', () => {
       ...over,
     });
 
-  it('shows a Kenyan poster KES prices and posts with card in USD on request', async () => {
+  it('shows a Kenyan poster KES prices and posts at the local price', async () => {
     handlers.GetPostingConfig = () => kenya();
     handlers.CreatePost = () => ({
       post: { id: 'p5', status: 'awaiting_payment', pendingPaymentId: 'pay_5' },
@@ -440,16 +440,12 @@ describe('PostJob: local prices', () => {
     const form = await fillForm();
     expect(within(form).getByRole('radio', { name: '14 days KES 1,050' })).toBeInTheDocument();
     fireEvent.click(within(form).getByRole('radio', { name: '14 days KES 1,050' }));
-    expect(
-      within(form).getByRole('button', { name: 'Post the job and pay KES 1,050' })
-    ).toBeInTheDocument();
-    fireEvent.click(
-      within(form).getByRole('button', { name: 'Pay by card in USD instead (US$8)' })
-    );
+    const pay = within(form).getByRole('button', { name: 'Post the job and pay KES 1,050' });
+    expect(pay).toBeInTheDocument();
+    fireEvent.click(pay);
     await waitFor(() => expect(go).toHaveBeenCalledWith('https://pay.test/pay_5'));
     expect(calls.find((c) => c.method === 'CreatePost')!.body).toMatchObject({
       duration_days: 14,
-      currency: 'USD',
     });
   });
 
@@ -465,7 +461,7 @@ describe('PostJob: local prices', () => {
     });
   });
 
-  it('renews a post by card in USD from the renew panel', async () => {
+  it('renews a post at the local price from the renew panel', async () => {
     handlers.GetPostingConfig = () => kenya({ freePostAvailable: false });
     handlers.ListMyPosts = () => ({
       posts: [{ id: 'p1', occupation: 'Cook', status: 'awaiting_payment', renewable: true }],
@@ -475,20 +471,13 @@ describe('PostJob: local prices', () => {
     const list = await screen.findByTestId('my-posts');
     const row = list.querySelector('li')!;
     fireEvent.click(within(row).getByRole('button', { name: 'Pay now' }));
-    expect(within(row).getByRole('button', { name: 'Pay KES 650' })).toBeInTheDocument();
-    fireEvent.click(within(row).getByRole('button', { name: 'Pay by card in USD instead (US$5)' }));
+    const pay = within(row).getByRole('button', { name: 'Pay KES 650' });
+    expect(pay).toBeInTheDocument();
+    fireEvent.click(pay);
     await waitFor(() => expect(go).toHaveBeenCalledWith('https://pay.test/pay_7'));
     expect(calls.find((c) => c.method === 'RenewMyPost')!.body).toEqual({
       id: 'p1',
       duration_days: 7,
-      currency: 'USD',
     });
-  });
-
-  it('offers no USD option where the local price takes cards (Nigeria) or is USD', async () => {
-    handlers.GetPostingConfig = () => kenya({ currency: 'NGN', usdCard: false });
-    renderAt('/post-job/');
-    await screen.findByTestId('post-packs');
-    expect(screen.queryByTestId('pay-usd-card')).toBeNull();
   });
 });

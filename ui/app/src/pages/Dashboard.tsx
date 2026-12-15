@@ -14,10 +14,6 @@ import { SavedJobsPanel } from '@/components/dashboard/SavedJobsPanel';
 import { ApplicationsPanel } from '@/components/dashboard/ApplicationsPanel';
 import { CompletePaymentPanel } from '@/components/dashboard/CompletePaymentPanel';
 import { PendingCheckoutPoller } from '@/components/dashboard/PendingCheckoutPoller';
-import {
-  CardAlternativeLauncher,
-  isCardAlternativeReturn,
-} from '@/components/dashboard/CardAlternativeLauncher';
 import { MatchesPanel } from '@/components/dashboard/MatchesPanel';
 import { FreeDashboard } from '@/components/dashboard/FreeDashboard';
 import { CVPanel } from '@/components/dashboard/CVPanel';
@@ -98,10 +94,6 @@ export default function Dashboard() {
   // Subscription first: never paint product UI or load profile until allowed.
   // Onboarding minimum (server verdict) gates everything but Settings and
   // the subscription tab, which an incomplete seeker may still open.
-  // "Pay by card" handed back from the hosted checkout: read once (the
-  // launcher strips the query). Any seeker may switch a pending payment to
-  // card, whatever their onboarding or plan: no gate redirect, no product UI.
-  const [cardSwitch] = useState(() => isCardAlternativeReturn());
   // The admin settings panel (#stawi-admin…) opens over the dashboard for
   // its roles, onboarding or not; while the roles load, it is not gated.
   const tokenRoles = useTokenRoles();
@@ -113,7 +105,6 @@ export default function Dashboard() {
     isAdminPanelHash(locationHash) && (tokenRoles === null || hasAdminPanelRole(tokenRoles));
   const subscriptionGate = useSubscriptionGate({
     onboardingExempt: activeSection === 'settings' || adminPanelLink,
-    suppressRedirect: cardSwitch,
   });
   const profileGate = useMatchingProfileGate({ enabled: subscriptionGate.allowed });
   // Full journey stage (subscription + readiness) for banners / data attributes.
@@ -175,19 +166,6 @@ export default function Dashboard() {
 
   if (!ready) return <Skeleton />;
   if (!hasSession) return <SignedOut onSignIn={login} />;
-  if (cardSwitch) {
-    return (
-      <main className="mx-auto max-w-xl px-4 py-10" data-testid="card-switch">
-        <CardAlternativeLauncher />
-        <p className="mt-4 text-sm">
-          <a href="/dashboard/" className="link">
-            Back to your dashboard
-          </a>
-        </p>
-      </main>
-    );
-  }
-
   // Product UI only after billing entitlement is active (GET /me/subscription).
   if (!subscriptionGate.allowed) {
     if (subscriptionGate.confirmingPayment) {

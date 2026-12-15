@@ -26,8 +26,6 @@ export interface ProductPrice {
   currency: string;
   /** The checkout methods of that price ("mobile_money", "card"). */
   methods: string[];
-  /** "US$10" where the visitor may pay by card in USD instead; else "". */
-  usdCard: string;
 }
 
 function staticUsdCents(id: PricedProduct): number {
@@ -51,16 +49,12 @@ export function productPriceFrom(
       display: formatMoney(staticUsdCents(id), 'USD'),
       currency: '',
       methods: getConfig().paymentMethods,
-      usdCard: '',
     };
   }
-  const usd =
-    price.currency !== 'USD' ? (plan.prices ?? []).find((p) => p.currency === 'USD') : undefined;
   return {
     display: priceText(price),
     currency: price.currency,
     methods: price.methods?.length ? price.methods : getConfig().paymentMethods,
-    usdCard: usd ? priceText(usd) : '',
   };
 }
 
