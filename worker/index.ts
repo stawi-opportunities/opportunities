@@ -1,0 +1,110 @@
+// Cloudflare Worker entry point for the Opportunities site.
+//
+// Static pages, headers and redirects come from the Hugo build in the ASSETS
+// binding. The server-rendered listings, sitemaps and canonical redirect still
+// live in functions/ (written for Cloudflare Pages); this file runs them with a
+// small EventContext shim, so Pages can stay deployed until the cutover and the
+// same code serves both.
+//
+// Routing mirrors the Pages file layout:
+//   /jobs/<path...>          -> functions/jobs/[[path]].ts
+//   /categories/<path...>    -> functions/categories/[[path]].ts
+//   /deals/<path...>         -> functions/deals/[[path]].ts
+//   /funding/<path...>       -> functions/funding/[[path]].ts
+//   /l/<path...>             -> functions/l/[[path]].ts
+//   /scholarships/<path...>  -> functions/scholarships/[[path]].ts
+//   /tenders/<path...>       -> functions/tenders/[[path]].ts
+//   /sitemap.xml             -> functions/sitemap.xml.ts
+//   /sitemaps/jobs/<n>.xml   -> functions/sitemaps/jobs/[page].ts
+// Everything else is served from ASSETS, after the _middleware canonical
+// redirect (www -> apex).
+
+import { onRequest as middleware } from '../functions/_middleware';
+import { onRequest as categories } from '../functions/categories/[[path]]';
+import { onRequest as deals } from '../functions/deals/[[path]]';
+import { onRequest as funding } from '../functions/funding/[[path]]';
+import { onRequest as jobs } from '../functions/jobs/[[path]]';
+import { onRequest as l } from '../functions/l/[[path]]';
+import { onRequest as scholarships } from '../functions/scholarships/[[path]]';
+import { onRequest as tenders } from '../functions/tenders/[[path]]';
+import { onRequestGet as sitemapChunk } from '../functions/sitemaps/jobs/[page]';
+import { onRequestGet as sitemapIndex } from '../functions/sitemap.xml';
+import type { Env } from '../functions/_lib/env';
+
+type WorkerEnv = Env & { ASSETS: Fetcher };
+
+/** The subset of Pages' EventContext the handlers use. */
+interface ShimCtx {
+  request: Request;
+  env: WorkerEnv;
+  params: Record<string, string | string[]>;
+  data: Record<string, unknown>;
+  next: () => Promise<Response>;
+  waitUntil: (promise: Promise<unknown>) => void;
+  passThroughOnException: () => void;
+  functionPath: string;
+}
+
+type Handler = (ctx: ShimCtx) => Response | Promise<Response>;
+
+/** [[path]] routes: prefix -> handler, with the rest of the path in params.path. */
+const CATCH_ALL: Array<[RegExp, Handler]> = [
+  [/^\/jobs(?:\/(.*))?$/, jobs as unknown as Handler],
+  [/^\/categories(?:\/(.*))?$/, categories as unknown as Handler],
+  [/^\/deals(?:\/(.*))?$/, deals as unknown as Handler],
+  [/^\/funding(?:\/(.*))?$/, funding as unknown as Handler],
+  [/^\/l(?:\/(.*))?$/, l as unknown as Handler],
+  [/^\/scholarships(?:\/(.*))?$/, scholarships as unknown as Handler],
+  [/^\/tenders(?:\/(.*))?$/, tenders as unknown as Handler],
+];
+
+const SITEMAP_CHUNK = /^\/sitemaps\/jobs\/([^/]+)$/;
+
+export default {
+  async fetch(request: Request, env: WorkerEnv, ctx: ExecutionContext): Promise<Response> {
+    const url = new URL(request.url);
+
+    const makeCtx = (params: ShimCtx['params'], next: () => Promise<Response>): ShimCtx => ({
+      request,
+      env,
+      params,
+      data: {},
+      next,
+      waitUntil: (promise) => ctx.waitUntil(promise),
+      passThroughOnException: () => ctx.passThroughOnException(),
+      functionPath: url.pathname,
+    });
+
+    // Pages runs _middleware before every Function; next() continues to the
+    // Function or the static asset.
+    const res = await (middleware as unknown as Handler)(makeCtx({}, () => route(request, env, url, makeCtx)));
+    return res instanceof Response ? res : env.ASSETS.fetch(request);
+  },
+};
+
+async function route(
+  request: Request,
+  env: WorkerEnv,
+  url: URL,
+  makeCtx: (params: ShimCtx['params'], next: () => Promise<Response>) => ShimCtx
+): Promise<Response> {
+  const asset = () => env.ASSETS.fetch(request);
+
+  for (const [re, handler] of CATCH_ALL) {
+    const m = url.pathname.match(re);
+    if (!m) continue;
+    const path = (m[1] ?? '').split('/').filter(Boolean);
+    return (await handler(makeCtx({ path }, asset))) ?? asset();
+  }
+
+  if (url.pathname === '/sitemap.xml') {
+    return (await (sitemapIndex as unknown as Handler)(makeCtx({}, asset))) ?? asset();
+  }
+
+  const chunk = url.pathname.match(SITEMAP_CHUNK);
+  if (chunk) {
+    return (await (sitemapChunk as unknown as Handler)(makeCtx({ page: chunk[1]! }, asset))) ?? asset();
+  }
+
+  return asset();
+}

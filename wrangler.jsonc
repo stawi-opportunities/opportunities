@@ -1,0 +1,16 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "opportunities",
+  "compatibility_date": "2026-12-01",
+  "main": "./worker/index.ts",
+  "assets": {
+    "directory": "./ui/public",
+    "binding": "ASSETS",
+    "run_worker_first": true,
+    "not_found_handling": "404-page"
+  },
+  "routes": [
+    { "pattern": "stawicv.com", "custom_domain": true },
+    { "pattern": "www.stawicv.com", "custom_domain": true }
+  ]
+}

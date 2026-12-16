@@ -197,3 +197,18 @@ opportunity-kinds-link:
 	@mkdir -p /tmp/opportunity-kinds
 	@cp -f definitions/opportunity-kinds/*.yaml /tmp/opportunity-kinds/
 	@echo "Linked opportunity-kinds to /tmp/opportunity-kinds"
+
+# Cloudflare Worker deploy targets (cf-check, cf-deploy, cf-verify, cf-cutover).
+# The Worker serves ui/public and runs the functions/ handlers (see
+# worker/index.ts). See antinvestor/common Makefile.cloudflare and its
+# Pages-to-Workers runbook.
+CF_WORKER_NAME   := opportunities
+CF_CONFIG        := wrangler.jsonc
+CF_ASSETS_DIR    := ui/public
+CF_DOMAIN        := stawicv.com
+CF_PAGES_PROJECT := opportunities-prod
+CF_MAKEFILE      := .tmp/Makefile.cloudflare
+ifeq (,$(wildcard $(CF_MAKEFILE)))
+  $(shell mkdir -p .tmp && curl -sSfL https://raw.githubusercontent.com/antinvestor/common/main/Makefile.cloudflare -o $(CF_MAKEFILE))
+endif
+-include $(CF_MAKEFILE)
