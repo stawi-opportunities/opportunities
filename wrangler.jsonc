@@ -1,0 +1,24 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "stawicv",
+  "compatibility_date": "2026-05-20",
+  "main": "./worker/index.ts",
+  "assets": {
+    "directory": "./ui/public",
+    "binding": "ASSETS",
+    "run_worker_first": true,
+    "not_found_handling": "404-page"
+  },
+  "env": {
+    "production": {
+      "name": "stawicv",
+      "routes": [
+        { "pattern": "stawicv.com", "custom_domain": true },
+        { "pattern": "www.stawicv.com", "custom_domain": true }
+      ]
+    },
+    "dev": {
+      "name": "stawicv-dev"
+    }
+  }
+}
