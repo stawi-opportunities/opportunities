@@ -1,7 +1,7 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "opportunities",
-  "compatibility_date": "2026-12-01",
+  "name": "stawicv",
+  "compatibility_date": "2026-05-20",
   "main": "./worker/index.ts",
   "assets": {
     "directory": "./ui/public",
@@ -9,8 +9,16 @@
     "run_worker_first": true,
     "not_found_handling": "404-page"
   },
-  "routes": [
-    { "pattern": "stawicv.com", "custom_domain": true },
-    { "pattern": "www.stawicv.com", "custom_domain": true }
-  ]
+  "env": {
+    "production": {
+      "name": "stawicv",
+      "routes": [
+        { "pattern": "stawicv.com", "custom_domain": true },
+        { "pattern": "www.stawicv.com", "custom_domain": true }
+      ]
+    },
+    "dev": {
+      "name": "stawicv-dev"
+    }
+  }
 }

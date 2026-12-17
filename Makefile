@@ -202,7 +202,7 @@ opportunity-kinds-link:
 # The Worker serves ui/public and runs the functions/ handlers (see
 # worker/index.ts). See antinvestor/common Makefile.cloudflare and its
 # Pages-to-Workers runbook.
-CF_WORKER_NAME   := opportunities
+CF_WORKER_NAME   := stawicv
 CF_CONFIG        := wrangler.jsonc
 CF_ASSETS_DIR    := ui/public
 CF_DOMAIN        := stawicv.com
