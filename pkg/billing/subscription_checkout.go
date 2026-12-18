@@ -214,6 +214,14 @@ func (s *SubscriptionCheckout) retire(ctx context.Context, c Checkout) error {
 	if subID := firstNonEmpty(c.BillingSubscriptionID, confirmed.SubscriptionID); subID != "" &&
 		(state == "" || state == BillingStatePending) {
 		cancelled, err := s.collection.CancelSubscription(ctx, subID)
+		if connect.CodeOf(err) == connect.CodeFailedPrecondition {
+			// Billing could not close the open checkout: a payment is in
+			// flight (the mobile money prompt is on the payer's phone).
+			// Billing answers an already cancelled subscription with
+			// success, so this is never "done" here: the payer retries
+			// once that payment resolves.
+			return ErrPaymentInProgress
+		}
 		if !CancelDone(err) {
 			return fmt.Errorf("billing: cancel replaced subscription %s: %w", subID, err)
 		}
