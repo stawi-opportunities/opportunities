@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { trackApplyResult } from '@/analytics/posthog';
 import { pingApply } from '@/api/views';
 import { startLoginReturningTo } from '@/auth/startLogin';
 import { OPEN_FLAG_EVENT } from '@/components/FlagModal';
@@ -234,6 +235,7 @@ function ApplyForm({
     if (noteTooLong) return;
     onSending();
     const r = await applyToJob(atsJobId(snap), note, key.current);
+    trackApplyResult(r.kind, atsJobId(snap));
     // A definite answer ends the attempt; a lost one is retried with the same key.
     if (r.kind !== 'unavailable' && r.kind !== 'error') key.current = newApplyKey();
     onResult(r);
