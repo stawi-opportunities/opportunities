@@ -3,8 +3,8 @@ import { defineConfig, devices } from '@playwright/test';
 import { NOW } from './fixtures/data.mjs';
 
 // Browser e2e against the built site (ui/public, `make ui-build`) served by
-// `wrangler pages dev`, so _redirects, _headers and Pages Functions behave
-// as on Cloudflare. The discovery API is mocked: in the browser with
+// the site's Worker under `wrangler dev` (wrangler.jsonc), so _redirects,
+// _headers and the Functions behave as on Cloudflare. The discovery API is mocked: in the browser with
 // Playwright routes (support/mock.ts), server-side with fixture-api.mjs.
 // Chrome is the system install (CHROME=/path overrides), as in
 // deployment.manifests-platform/tests/e2e; no browser download.
@@ -66,10 +66,11 @@ export default defineConfig({
           reuseExistingServer: false,
         },
         {
-          // From the repo root, where Pages looks for functions/.
+          // The site's Worker (wrangler.jsonc: worker/index.ts with the Hugo build
+          // as static assets and the Functions behind it), run from the repo root.
           // Fresh state every run: the Functions' edge cache (Cache API) persists
           // in wrangler's state dir, and a stale cached page would hide a change.
-          command: `node -e "require('fs').rmSync('ui/e2e/.wrangler-state',{recursive:true,force:true})" && ui/e2e/node_modules/.bin/wrangler pages dev ui/public --persist-to ui/e2e/.wrangler-state --port ${PORT} --inspector-port ${INSPECTOR_PORT} --ip 127.0.0.1 --binding JOBS_API_URL=http://127.0.0.1:${API_PORT}/opportunities --binding SITE_URL=https://stawicv.com --binding SITEMAP_FEED_LIMIT=2 --binding E2E_CACHE_NS_HEADER=x-e2e-cache-ns --binding E2E_NOW=${FIXTURE_NOW} --compatibility-date=2026-11-01`,
+          command: `node -e "require('fs').rmSync('ui/e2e/.wrangler-state',{recursive:true,force:true})" && ui/e2e/node_modules/.bin/wrangler dev --config wrangler.jsonc --persist-to ui/e2e/.wrangler-state --port ${PORT} --inspector-port ${INSPECTOR_PORT} --ip 127.0.0.1 --var JOBS_API_URL:http://127.0.0.1:${API_PORT}/opportunities --var SITE_URL:https://stawicv.com --var SITEMAP_FEED_LIMIT:2 --var E2E_CACHE_NS_HEADER:x-e2e-cache-ns --var E2E_NOW:${FIXTURE_NOW}`,
           url: `${BASE_URL}/`,
           cwd: '../..',
           env: { WRANGLER_SEND_METRICS: 'false' },
