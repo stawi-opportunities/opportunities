@@ -146,8 +146,8 @@ ui-build: $(HUGO_BIN)
 	cd ui       && npm run css:build
 	cd ui       && $(HUGO_BIN) --minify
 
-# Browser e2e against the built site (run `make ui-build` first): wrangler
-# pages dev serves ui/public with _redirects/_headers, Playwright drives the
+# Browser e2e against the built site (run `make ui-build` first): the site's
+# Worker (wrangler dev) serves ui/public with _redirects/_headers, Playwright drives the
 # system Chrome (CHROME=/path to override), the API is mocked from fixtures.
 ui-e2e:
 	cd ui/e2e && PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm ci --no-audit --no-fund

@@ -14,10 +14,13 @@
 //   /l/<path...>             -> functions/l/[[path]].ts
 //   /scholarships/<path...>  -> functions/scholarships/[[path]].ts
 //   /tenders/<path...>       -> functions/tenders/[[path]].ts
+//   /search, /search/        -> functions/search/index.ts
 //   /sitemap.xml             -> functions/sitemap.xml.ts
 //   /sitemaps/jobs/<n>.xml   -> functions/sitemaps/jobs/[page].ts
 // Everything else is served from ASSETS, after the _middleware canonical
-// redirect (www -> apex).
+// redirect (www -> apex). Paths _routes.json excludes (hashed build output,
+// static media) skip the middleware and go straight to ASSETS, as on Pages. ASSETS answers go through cacheSafe (cache.ts): a
+// miss or HTML under a hashed path is never cached as immutable.
 
 import { onRequest as middleware } from '../functions/_middleware';
 import { onRequest as categories } from '../functions/categories/[[path]]';
@@ -26,10 +29,13 @@ import { onRequest as funding } from '../functions/funding/[[path]]';
 import { onRequest as jobs } from '../functions/jobs/[[path]]';
 import { onRequest as l } from '../functions/l/[[path]]';
 import { onRequest as scholarships } from '../functions/scholarships/[[path]]';
+import { onRequest as search } from '../functions/search/index';
 import { onRequest as tenders } from '../functions/tenders/[[path]]';
 import { onRequestGet as sitemapChunk } from '../functions/sitemaps/jobs/[page]';
 import { onRequestGet as sitemapIndex } from '../functions/sitemap.xml';
 import type { Env } from '../functions/_lib/env';
+import { cacheSafe } from './cache';
+import { excludedFromFunctions } from './routes';
 
 type WorkerEnv = Env & { ASSETS: Fetcher };
 
@@ -59,10 +65,13 @@ const CATCH_ALL: Array<[RegExp, Handler]> = [
 ];
 
 const SITEMAP_CHUNK = /^\/sitemaps\/jobs\/([^/]+)$/;
+const SEARCH = /^\/search\/?$/;
+
 
 export default {
   async fetch(request: Request, env: WorkerEnv, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
+    if (excludedFromFunctions(url.pathname)) return cacheSafe(await env.ASSETS.fetch(request));
 
     const makeCtx = (params: ShimCtx['params'], next: () => Promise<Response>): ShimCtx => ({
       request,
@@ -78,7 +87,7 @@ export default {
     // Pages runs _middleware before every Function; next() continues to the
     // Function or the static asset.
     const res = await (middleware as unknown as Handler)(makeCtx({}, () => route(request, env, url, makeCtx)));
-    return res instanceof Response ? res : env.ASSETS.fetch(request);
+    return res instanceof Response ? res : cacheSafe(await env.ASSETS.fetch(request));
   },
 };
 
@@ -88,13 +97,18 @@ async function route(
   url: URL,
   makeCtx: (params: ShimCtx['params'], next: () => Promise<Response>) => ShimCtx
 ): Promise<Response> {
-  const asset = () => env.ASSETS.fetch(request);
+  // Every static answer, whether a Function passes through to it or not.
+  const asset = async () => cacheSafe(await env.ASSETS.fetch(request));
 
   for (const [re, handler] of CATCH_ALL) {
     const m = url.pathname.match(re);
     if (!m) continue;
     const path = (m[1] ?? '').split('/').filter(Boolean);
     return (await handler(makeCtx({ path }, asset))) ?? asset();
+  }
+
+  if (SEARCH.test(url.pathname)) {
+    return (await (search as unknown as Handler)(makeCtx({}, asset))) ?? asset();
   }
 
   if (url.pathname === '/sitemap.xml') {

@@ -10,6 +10,8 @@ on:
     paths:
       - 'ui/**'
       - 'functions/**'
+      - 'worker/**'
+      - 'wrangler.jsonc'
       - '.github/workflows/ui-ci.yml'
   # Every PR runs this workflow so the required checks (lint-and-typecheck,
   # e2e) always report. PRs that leave the UI untouched skip the jobs, and a
@@ -39,7 +41,7 @@ jobs:
           fi
           set -o pipefail
           changed=$(git diff --name-only --no-renames "${BASE_SHA}...HEAD")
-          if printf '%s\n' "$changed" | grep -qE '^(ui/|functions/|\.github/workflows/ui-ci\.yml$)'; then
+          if printf '%s\n' "$changed" | grep -qE '^(ui/|functions/|worker/|wrangler\.jsonc$|\.github/workflows/ui-ci\.yml$)'; then
             echo "ui=true" >> "$GITHUB_OUTPUT"
           else
             echo "ui=false" >> "$GITHUB_OUTPUT"
@@ -114,8 +116,8 @@ jobs:
           cd ui/ats
           npx tsc -b --noEmit
 
-  # Builds the real site (make ui-build), serves it with `wrangler pages dev`
-  # (so _redirects and _headers behave as on Cloudflare) and drives it with
+  # Builds the real site (make ui-build), serves it with the site's Worker
+  # under `wrangler dev` (so _redirects and _headers behave as on Cloudflare) and drives it with
   # Playwright on the runner's Chrome. The discovery API is mocked from
   # ui/e2e/fixtures, so the run is hermetic.
   e2e:
@@ -163,12 +165,12 @@ jobs:
           npx playwright test
 
       # The deploy contract (contract/*.test.mjs) against the same build on
-      # wrangler pages dev: every SPA's scripts and styles are served as
-      # themselves, never as the HTML shell.
+      # the site's Worker (wrangler dev): every SPA's scripts and styles are
+      # served as themselves, never as the HTML shell.
       - name: Deploy contract (SPA assets)
         run: |
           cd ui/e2e
-          WRANGLER_SEND_METRICS=false npx wrangler pages dev ../public --port 8799 --ip 127.0.0.1 --compatibility-date=2026-11-01 > /tmp/wrangler-contract.log 2>&1 &
+          WRANGLER_SEND_METRICS=false npx wrangler dev --config ../../wrangler.jsonc --port 8799 --ip 127.0.0.1 > /tmp/wrangler-contract.log 2>&1 &
           for i in $(seq 1 60); do curl -sf http://127.0.0.1:8799/ >/dev/null && break; sleep 1; done
           BASE_URL=http://127.0.0.1:8799 npm run contract
           kill %1 || true
