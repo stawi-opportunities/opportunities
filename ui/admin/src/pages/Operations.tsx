@@ -37,13 +37,76 @@ export function Operations() {
         </p>
       </header>
       <div className="grid grid-cols-[minmax(0,1fr)] gap-5">
-        <RefanoutTool />
-        <HowToApplyCard />
-        <ReconcileBreaker />
-        <ExpiryBreaker />
-        <ClosedSources />
+        <NeedsAttention />
+        <div id="refanout" className="scroll-mt-24"><RefanoutTool /></div>
+        <div id="how-to-apply" className="scroll-mt-24"><HowToApplyCard /></div>
+        <div id="reconcile" className="scroll-mt-24"><ReconcileBreaker /></div>
+        <div id="expiry" className="scroll-mt-24"><ExpiryBreaker /></div>
+        <div id="closed" className="scroll-mt-24"><ClosedSources /></div>
       </div>
     </div>
+  );
+}
+
+// ── Needs attention ───────────────────────────────────────────────────
+
+/**
+ * One place that answers "is anything stuck, and where do I fix it?". Every
+ * signal reuses the query key of the section that owns the action, so opening
+ * this page warms the sections below and a refresh updates both.
+ */
+function NeedsAttention() {
+  const qc = useQueryClient();
+  const how = useQuery({ queryKey: ["ops-how-to-apply"], queryFn: getHowToApply, refetchInterval: 60_000 });
+  const rec = useQuery({ queryKey: ["ops-parked-reconciles"], queryFn: () => listCatalogCommands("dead", "reconcile_source") });
+  const exp = useQuery({ queryKey: ["ops-expiry-preview"], queryFn: getExpiryPreview });
+  const closed = useQuery({ queryKey: ["ops-closed-parks"], queryFn: listClosedParks });
+
+  const items = [
+    { id: "how-to-apply", label: "Given-up how-to-apply rows", count: how.data?.given_up ?? 0, fix: "Retry them" },
+    { id: "reconcile", label: "Parked reconcile commands", count: rec.data?.commands.length ?? 0, fix: "Release when the provider is back" },
+    { id: "expiry", label: "Sources the next sweep would hide", count: exp.data?.sources?.length ?? 0, fix: "Review before the sweep" },
+    { id: "closed", label: "Closed sources awaiting takedown", count: closed.data?.parks?.length ?? 0, fix: "Release to take them down" },
+  ];
+  const loading = how.isLoading || rec.isLoading || exp.isLoading || closed.isLoading;
+  const failing = [how, rec, exp, closed].filter((q) => q.error).length;
+  const total = items.reduce((n, i) => n + i.count, 0);
+
+  return (
+    <Card title="Needs attention">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        {loading ? (
+          <LoadingSkeleton rows={1} />
+        ) : failing > 0 ? (
+          <p className="callout-warn !my-0">{failing} signal(s) could not be read; the sections below show the error.</p>
+        ) : total === 0 ? (
+          <p role="status" className="!my-0 text-sm text-secondary">
+            Nothing is waiting: no given-up rows, parked reconciles, expiring sources or closed parks.
+          </p>
+        ) : (
+          <p className="!my-0 text-sm text-secondary">{total} item(s) need a decision in the sections below.</p>
+        )}
+        <Button variant="outline" onClick={() => void qc.invalidateQueries({ queryKey: ["ops-"] })}>
+          Refresh
+        </Button>
+      </div>
+      <ul className="grid gap-2 sm:grid-cols-2">
+        {items.map((i) => (
+          <li key={i.id}>
+            <a
+              href={`#${i.id}`}
+              className="flex items-center justify-between gap-3 rounded-lg border border-muted px-3 py-2 text-main hover:bg-surface-muted"
+            >
+              <span className="min-w-0">
+                <span className="block truncate text-sm font-medium">{i.label}</span>
+                <span className="block text-xs text-secondary">{i.count > 0 ? i.fix : "none"}</span>
+              </span>
+              <StatusBadge variant={i.count > 0 ? "warning" : "success"} label={String(i.count)} size="sm" />
+            </a>
+          </li>
+        ))}
+      </ul>
+    </Card>
   );
 }
 
