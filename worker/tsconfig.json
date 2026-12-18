@@ -1,0 +1,10 @@
+{
+  // The Worker (worker/) and its unit tests (ui/e2e/unit), with the Workers
+  // runtime types: `npm run typecheck:worker` in ui/e2e.
+  "extends": "../functions/tsconfig.json",
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "types": ["workers-types", "node"]
+  },
+  "include": ["**/*.ts", "../ui/e2e/unit/worker-cache.test.ts", "../ui/e2e/unit/sanitize.test.ts"]
+}

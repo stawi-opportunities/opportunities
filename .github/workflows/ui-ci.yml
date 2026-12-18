@@ -150,7 +150,8 @@ jobs:
           cd ui/e2e
           npm ci
 
-      - name: Pages Functions typecheck and unit tests (sanitiser XSS corpus, JSON-LD)
+      # typecheck covers functions/ and the Worker (worker/, with its unit tests).
+      - name: Functions and Worker typecheck, unit tests (sanitiser XSS corpus, JSON-LD)
         run: |
           cd ui/e2e
           npm run typecheck

@@ -34,7 +34,7 @@ import { onRequest as tenders } from '../functions/tenders/[[path]]';
 import { onRequestGet as sitemapChunk } from '../functions/sitemaps/jobs/[page]';
 import { onRequestGet as sitemapIndex } from '../functions/sitemap.xml';
 import type { Env } from '../functions/_lib/env';
-import { cacheSafe } from './cache';
+import { cacheSafe, permanentSlashRedirect } from './cache';
 import { excludedFromFunctions } from './routes';
 
 type WorkerEnv = Env & { ASSETS: Fetcher };
@@ -65,13 +65,18 @@ const CATCH_ALL: Array<[RegExp, Handler]> = [
 ];
 
 const SITEMAP_CHUNK = /^\/sitemaps\/jobs\/([^/]+)$/;
+/** A static answer: cache headers fixed (cache.ts), slash redirects permanent. */
+async function fromAssets(request: Request, env: WorkerEnv): Promise<Response> {
+  return cacheSafe(permanentSlashRedirect(await env.ASSETS.fetch(request), request.url));
+}
+
 const SEARCH = /^\/search\/?$/;
 
 
 export default {
   async fetch(request: Request, env: WorkerEnv, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
-    if (excludedFromFunctions(url.pathname)) return cacheSafe(await env.ASSETS.fetch(request));
+    if (excludedFromFunctions(url.pathname)) return fromAssets(request, env);
 
     const makeCtx = (params: ShimCtx['params'], next: () => Promise<Response>): ShimCtx => ({
       request,
@@ -87,7 +92,7 @@ export default {
     // Pages runs _middleware before every Function; next() continues to the
     // Function or the static asset.
     const res = await (middleware as unknown as Handler)(makeCtx({}, () => route(request, env, url, makeCtx)));
-    return res instanceof Response ? res : cacheSafe(await env.ASSETS.fetch(request));
+    return res instanceof Response ? res : fromAssets(request, env);
   },
 };
 
@@ -98,7 +103,7 @@ async function route(
   makeCtx: (params: ShimCtx['params'], next: () => Promise<Response>) => ShimCtx
 ): Promise<Response> {
   // Every static answer, whether a Function passes through to it or not.
-  const asset = async () => cacheSafe(await env.ASSETS.fetch(request));
+  const asset = () => fromAssets(request, env);
 
   for (const [re, handler] of CATCH_ALL) {
     const m = url.pathname.match(re);
