@@ -248,7 +248,8 @@ test('closing the panel sends an owner who has not finished onboarding on to it'
   // on some later re-render.
   await page.keyboard.press('Escape');
   await expect(panel(page)).toHaveCount(0);
-  await page.waitForURL((u) => u.pathname === '/onboarding/', { timeout: 3_000 });
+  // The redirect starting is what counts (not the onboarding page's full load).
+  await page.waitForURL((u) => u.pathname === '/onboarding/', { timeout: 3_000, waitUntil: 'commit' });
 });
 
 test('a fresh sign-in for a sensitive save returns to the panel on the page it was opened on', async ({ page }) => {
