@@ -1,0 +1,3 @@
+# Workers static assets: files the Worker must not serve. _routes.json is
+# Pages configuration (the Worker reads it at build time, worker/routes.ts).
+_routes.json

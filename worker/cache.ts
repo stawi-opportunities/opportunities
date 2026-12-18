@@ -20,10 +20,34 @@ export function cacheSafe(res: Response): Response {
   const wrongImmutable =
     /\bimmutable\b/i.test(cc) &&
     res.status !== 304 &&
-    (res.status !== 200 || type.toLowerCase().includes('text/html'));
+    // A range request's 206 is the same asset as the 200.
+    ((res.status !== 200 && res.status !== 206) || type.toLowerCase().includes('text/html'));
   if (!isError && !wrongImmutable) return res;
   if (cc === 'no-store') return res;
   const out = new Response(res.body, res);
   out.headers.set('Cache-Control', 'no-store');
   return out;
+}
+
+/**
+ * Workers static assets canonicalise /about to /about/ (and drop index.html
+ * or .html) with a 307. These are permanent, as they were on Pages (308): a
+ * 308 lets browsers and search engines remember the canonical URL, and
+ * keeps the method like a 307. Any other 307 is returned unchanged.
+ */
+export function permanentSlashRedirect(res: Response, requestUrl: string): Response {
+  if (res.status !== 307) return res;
+  const location = res.headers.get('Location');
+  if (!location) return res;
+  const from = new URL(requestUrl);
+  const to = new URL(location, from);
+  if (to.origin !== from.origin || to.search !== from.search) return res;
+  const p = from.pathname;
+  const canonical =
+    to.pathname === `${p}/` ||
+    (p.endsWith('/index.html') && to.pathname === p.slice(0, -'index.html'.length)) ||
+    (p.endsWith('.html') && to.pathname === p.slice(0, -'.html'.length)) ||
+    (p.endsWith('.html') && to.pathname === `${p.slice(0, -'.html'.length)}/`);
+  if (!canonical) return res;
+  return new Response(null, { status: 308, headers: res.headers });
 }

@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 // The listing Functions render React on the server; these tests only touch
 // static paths, so the renderer (and react-dom, not installed here) is stubbed.
 vi.mock('../../app/src/ssr/render', () => ({}));
-import { cacheSafe } from '../../../worker/cache';
+import { cacheSafe, permanentSlashRedirect } from '../../../worker/cache';
 import worker from '../../../worker/index';
 
 // The Worker serves the Hugo build from ASSETS, where _headers marks hashed
@@ -20,6 +20,7 @@ describe('cacheSafe', () => {
   it.each([
     ['a missing hashed file (404 page)', res(404, 'text/html; charset=utf-8', IMMUTABLE), 'no-store'],
     ['an HTML rewrite under a hashed path', res(200, 'text/html; charset=utf-8', IMMUTABLE), 'no-store'],
+    ['a 206 of HTML under a hashed path', res(206, 'text/html', IMMUTABLE), 'no-store'],
     ['any error answer', res(500, 'text/plain', 'public, max-age=60'), 'no-store'],
     ['a 404 without Cache-Control', res(404, 'text/html'), 'no-store'],
   ])('stops caching %s', (_name, input, want) => {
@@ -28,6 +29,7 @@ describe('cacheSafe', () => {
 
   it.each([
     ['a real hashed asset', res(200, 'text/javascript', IMMUTABLE), IMMUTABLE],
+    ['a range answer (206) for a hashed asset', res(206, 'text/javascript', IMMUTABLE), IMMUTABLE],
     ['a 304 for a hashed asset', res(304, 'text/javascript', IMMUTABLE), IMMUTABLE],
     ['a page with the revalidate default', res(200, 'text/html', 'public, max-age=0, must-revalidate'), 'public, max-age=0, must-revalidate'],
     ['a page with no Cache-Control', res(200, 'text/html'), null],
@@ -111,5 +113,48 @@ describe('_routes.json on the Worker', () => {
     );
     expect(out.status).toBe(301);
     expect(out.headers.get('Location')).toBe('https://stawicv.com/about/');
+  });
+});
+
+describe('permanentSlashRedirect', () => {
+  const redirect = (status: number, location: string) =>
+    new Response(null, { status, headers: { Location: location, 'X-Kept': '1' } });
+
+  it.each([
+    ['/about', '/about/'],
+    ['/about', 'https://stawicv.com/about/'],
+    ['/about/index.html', '/about/'],
+    ['/about.html', '/about'],
+    ['/about.html', '/about/'],
+    ['/pricing?plan=a', '/pricing/?plan=a'],
+  ])('makes the assets 307 %s -> %s permanent (308)', (from, to) => {
+    const out = permanentSlashRedirect(redirect(307, to), `https://stawicv.com${from}`);
+    expect(out.status).toBe(308);
+    expect(out.headers.get('Location')).toBe(to);
+    expect(out.headers.get('X-Kept')).toBe('1');
+  });
+
+  it.each([
+    ['another page', '/about', 307, '/contact/'],
+    ['another host', '/about', 307, 'https://example.test/about/'],
+    ['a changed query', '/pricing?plan=a', 307, '/pricing/?plan=b'],
+    ['a 302', '/about', 302, '/about/'],
+    ['a 301', '/about', 301, '/about/'],
+  ])('leaves %s alone', (_name, from, status, to) => {
+    const input = redirect(status, to);
+    expect(permanentSlashRedirect(input, `https://stawicv.com${from}`)).toBe(input);
+  });
+
+  it('applies to what the Worker serves', async () => {
+    const assets = {
+      fetch: async () => new Response(null, { status: 307, headers: { Location: '/about/' } }),
+    };
+    const out = await worker.fetch(
+      new Request('https://stawicv.com/about'),
+      { ASSETS: assets, SITE_URL: 'https://stawicv.com' } as never,
+      { waitUntil: () => undefined, passThroughOnException: () => undefined } as never
+    );
+    expect(out.status).toBe(308);
+    expect(out.headers.get('Location')).toBe('/about/');
   });
 });
