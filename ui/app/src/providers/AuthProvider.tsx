@@ -11,7 +11,7 @@ import {
 import type { AuthRuntime, AuthState } from '@stawi/auth-runtime';
 import { authRuntime } from '@/auth/runtime';
 import { isSessionPresent } from '@/auth/session';
-import { setAnalyticsUser } from '@/analytics/posthog';
+import { setAnalyticsUser, trackLoginFailed } from '@/analytics/posthog';
 
 // Thin context around the module-level runtime singleton. Every React
 // island that's wrapped in <AuthProvider> gets the same instance, and
@@ -143,7 +143,14 @@ export function AuthProvider({
       hasSession,
       ready,
       runtime,
-      login: () => runtime.ensureAuthenticated(),
+      login: async () => {
+        try {
+          await runtime.ensureAuthenticated();
+        } catch (e) {
+          trackLoginFailed(e instanceof Error ? e.message : String(e));
+          throw e;
+        }
+      },
       // Sign-out ends Hydra's session by navigating the page to its
       // end-session endpoint. The site and oauth2 are different sites, so a
       // background request would go without Hydra's cookie wherever
