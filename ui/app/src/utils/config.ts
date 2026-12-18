@@ -24,6 +24,9 @@ export interface SiteConfig {
   /** PostHog ingest host. Defaults to us.i.posthog.com when blank. */
   posthogHost: string;
 
+  /** GA4 measurement id ("G-..."). Empty disables GA4. */
+  ga4MeasurementId: string;
+
   /**
    * Free tier: may a signed-in user without a paid subscription use the
    * dashboard (capped free shortlist, saved jobs, CV, settings)? The FAQ
@@ -64,6 +67,7 @@ const DEFAULTS: SiteConfig = {
   // Cloud US in the runtime module when blank.
   posthogApiKey: '',
   posthogHost: '',
+  ga4MeasurementId: '',
   freeTierDashboard: true,
   paymentMethods: ['card'],
 };
