@@ -48,12 +48,22 @@ export function PendingCheckoutPoller() {
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    // A "pay by card instead" return is CardAlternativeLauncher's.
-    if (params.get('checkout_alternative') === 'card') return;
     const billing = params.get('billing');
     const urlPromptId = params.get('prompt_id');
     const stashed = readStash();
     const promptId = urlPromptId ?? stashed;
+
+    // ── Return from a cancelled checkout ───────────────────────────
+    // The payer closed the payment page: forget the pending prompt and
+    // leave the dashboard as an ordinary visit (no waiting, no re-opening
+    // the option they just cancelled).
+    if (isCancelledCheckoutReturn(params)) {
+      clearPendingPrompt();
+      setPhase('idle');
+      setError(null);
+      cleanCheckoutQuery();
+      return;
+    }
 
     // ── Return from hosted checkout ─────────────────────────────────
     if (billing === 'success') {
@@ -108,6 +118,7 @@ export function PendingCheckoutPoller() {
 
     // ── Failed (no fresh prompt) ────────────────────────────────────
     if (billing === 'failed' && !urlPromptId) {
+      clearPendingPrompt();
       setPhase('failed');
       setError("Payment didn't complete.");
       return;
@@ -235,6 +246,28 @@ export function PendingCheckoutPoller() {
       Confirming payment with billing — the dashboard opens only when your subscription is active.
     </div>
   );
+}
+
+/** True when the URL is the return from a checkout the payer cancelled. */
+export function isCancelledCheckoutReturn(params: URLSearchParams): boolean {
+  const status = (params.get('status') ?? '').toLowerCase();
+  const billing = (params.get('billing') ?? '').toLowerCase();
+  return (
+    status === 'cancelled' ||
+    status === 'canceled' ||
+    billing === 'cancelled' ||
+    billing === 'canceled' ||
+    params.get('cancelled') === '1'
+  );
+}
+
+/** Drops the checkout query from the address bar. */
+function cleanCheckoutQuery(): void {
+  const u = new URL(window.location.href);
+  for (const k of ['billing', 'prompt_id', 'session', 'status', 'cancelled']) {
+    u.searchParams.delete(k);
+  }
+  window.history.replaceState(null, '', u.pathname + u.hash + (u.search || ''));
 }
 
 /** Poll checkout activation + /me/subscription until status is active. */

@@ -3,7 +3,6 @@ import { Button } from '@/components/ui/Button';
 import { startCheckoutAndNavigate } from '@/utils/checkout';
 import { OFFERED_PLANS, planById, type PlanId } from '@/utils/plans';
 import { useProductPrice } from '@/utils/localPrice';
-import { UsdCardOption } from '@/components/billing/UsdCardOption';
 import { isPausedSubscriptionStatus } from '@/utils/userStage';
 import { PausedRenewAction } from '@/components/dashboard/PausedRenewAction';
 
@@ -71,11 +70,11 @@ function RetryCheckoutButton({ plan }: { plan: PlanId }) {
   const [busy, setBusy] = useState(false);
   const price = useProductPrice(plan);
 
-  const go = async (currency?: string) => {
+  const go = async () => {
     setBusy(true);
     setErr(null);
     try {
-      await startCheckoutAndNavigate({ plan_id: plan, currency });
+      await startCheckoutAndNavigate({ plan_id: plan });
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Checkout failed. Please try again.');
       setBusy(false);
@@ -84,21 +83,9 @@ function RetryCheckoutButton({ plan }: { plan: PlanId }) {
 
   return (
     <div>
-      <Button
-        variant="primary"
-        size="sm"
-        type="button"
-        onClick={() => void go(price.currency || undefined)}
-        disabled={busy}
-      >
+      <Button variant="primary" size="sm" type="button" onClick={() => void go()} disabled={busy}>
         {busy ? 'Opening payment…' : `Pay ${price.display}/mo`}
       </Button>
-      <UsdCardOption
-        usd={price.usdCard}
-        disabled={busy}
-        onClick={() => void go('USD')}
-        className="mt-2 block"
-      />
       {err && <p className="mt-2 text-xs text-danger-ink">{err}</p>}
     </div>
   );

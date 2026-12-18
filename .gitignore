@@ -43,3 +43,6 @@ ui/static/ats/
 # wrangler pages dev state (local e2e)
 .wrangler/
 ui/e2e/.wrangler-state/
+
+# Shared Makefile snippet downloaded on demand
+.tmp/

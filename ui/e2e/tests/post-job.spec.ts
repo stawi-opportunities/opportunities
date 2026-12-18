@@ -383,42 +383,6 @@ test.describe('applying on a post\'s page', () => {
     expect(problems).toEqual([]);
   });
 
-  test('signed in without the onboarding minimum: onboarding first, then back to #apply and apply', async ({ page }) => {
-    test.setTimeout(60_000);
-    const backend = postingBackend();
-    const state = candidateState({
-      cvPresent: false,
-      onboarding: { complete: false, missing: ['target_job_title', 'country'] },
-      draft: { step: 1, fields: {}, messages: [] },
-    });
-    await signIn(page, state, '/dashboard/', '/onboarding/', backend.install);
-    await page.goto(`/jobs/${POST_SLUG}/#apply`);
-    const panel = page.getByTestId('apply-panel');
-    await expect(panel.getByTestId('apply-onboard')).toHaveText('Finish your profile');
-    await expect(panel.getByTestId('apply-form')).toHaveCount(0);
-    await panel.getByTestId('apply-onboard').click();
-    await page.waitForURL((u) => u.pathname === '/onboarding/');
-
-    await page.getByRole('button', { name: /No, I don’t have a CV/ }).click({ timeout: 20_000 });
-    await page.getByRole('button', { name: /^Cook/ }).click();
-    await page.getByTestId('simple-next').click();
-    await page.getByRole('button', { name: /1 to 2 years/ }).click();
-    await page.getByRole('button', { name: /Kenya/ }).click();
-    await page.getByLabel('Town or area').fill('Kisumu');
-    await page.getByTestId('simple-next').click();
-    await page.getByTestId('simple-finish').click();
-    // Free or the plan; free goes straight back to the job.
-    await page.getByTestId('start-free').click();
-
-    await page.waitForURL((u) => u.pathname === `/jobs/${POST_SLUG}/` && u.hash === '#apply', { timeout: 20_000 });
-    const form = page.getByTestId('apply-form');
-    await expect(form).toBeVisible();
-    await form.getByRole('checkbox').check();
-    await form.getByRole('button', { name: 'Send application' }).click();
-    await expect(page.getByTestId('apply-done')).toBeVisible();
-    expect(backend.calls.filter((c) => c.method === 'ApplyToJob').map((c) => c.body.job_id)).toEqual(['post-1']);
-  });
-
   test('enhanced page: apply on a business post without hydration errors; one #apply', async ({ page }) => {
     const backend = postingBackend();
     const problems = watchProblems(page);

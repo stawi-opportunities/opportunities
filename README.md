@@ -52,6 +52,7 @@ make run-api
 ## API (high level)
 
 - Search: `GET /api/search?q=…`
+- Company embed (jobs published through Hire): `GET /api/companies/{company_id}/jobs`, `GET /embed/jobs.js` — [docs/embed-jobs.md](docs/embed-jobs.md)
 - Health: `GET /healthz`
 - Matching candidate surface: `/me/*` (JWT)
 - Crawl admin: `/admin/*` on crawler/api

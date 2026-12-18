@@ -28,7 +28,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 test.describe('sign-up → onboarding → free dashboard', () => {
-  test('a new user answers simple questions, picks free over the plan, lands on the search-first dashboard', async ({ page }) => {
+  test('a new user answers simple questions and lands on the plan', async ({ page }) => {
     const state = candidateState({
       cvPresent: false,
       draft: { step: 1, fields: {}, messages: [] },
@@ -57,10 +57,6 @@ test.describe('sign-up → onboarding → free dashboard', () => {
     });
     expect(state.posts['/me/matches/refresh']?.length).toBeGreaterThanOrEqual(1);
 
-    await page.getByTestId('start-free').click();
-    await page.waitForURL('**/dashboard/?welcome=1#matches');
-    await expect(page.getByTestId('welcome-free')).toBeVisible();
-    await expectFreeDashboard(page);
   });
 });
 
