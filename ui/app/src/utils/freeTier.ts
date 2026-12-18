@@ -10,6 +10,8 @@ export interface TierAccess {
   paid: boolean;
   /** A paused monthly plan (month ended unrenewed): free until it is renewed. */
   paused?: boolean;
+  /** A monthly plan on hold while a card dispute is open: free until it is reinstated. */
+  suspended?: boolean;
   limits: FreeTier;
 }
 
@@ -20,6 +22,7 @@ export function tierAccess(
   return {
     paid: status === 'active' || status === 'trial',
     paused: status === 'paused' || status === 'past_due',
+    suspended: status === 'suspended',
     limits,
   };
 }

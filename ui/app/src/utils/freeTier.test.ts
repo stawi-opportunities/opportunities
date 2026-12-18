@@ -22,8 +22,13 @@ const paid = tierAccess('active', limits);
 describe('tierAccess', () => {
   it('treats active and trial as paid; a paused plan and everything else as free', () => {
     for (const s of ['active', 'trial']) expect(tierAccess(s, limits).paid).toBe(true);
+    expect(tierAccess('suspended', limits)).toMatchObject({
+      paid: false,
+      paused: false,
+      suspended: true,
+    });
     for (const s of ['paused', 'past_due']) {
-      expect(tierAccess(s, limits)).toMatchObject({ paid: false, paused: true });
+      expect(tierAccess(s, limits)).toMatchObject({ paid: false, paused: true, suspended: false });
     }
     for (const s of ['none', 'cancelled', 'pending', '', null, undefined])
       expect(tierAccess(s, limits).paid).toBe(false);

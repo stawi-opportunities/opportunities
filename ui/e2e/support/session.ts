@@ -28,7 +28,8 @@ export interface PortfolioState {
  */
 export interface CandidateState {
   /** 'paused': a monthly plan whose month ended unrenewed (free tier, plan kept). */
-  subscription: 'none' | 'active' | 'paused' | 'cancelled';
+  /** 'suspended': a monthly plan on hold while a card dispute is open (free tier; billing still renews it). */
+  subscription: 'none' | 'active' | 'paused' | 'suspended' | 'cancelled';
   plan: string | null;
   /** Ranked matches returned by GET /matching/me/opportunities?filter=matches. */
   matches: unknown[];
@@ -245,6 +246,15 @@ async function candidateApi(route: Route, s: CandidateState) {
       delivered_this_week: 0,
       [s.legacyPassShape ? 'renews_at' : 'access_until']: iso(NOW + (s.passDaysLeft ?? 30) * DAY),
       cancel_at_period_end: s.remindersOff ?? false,
+      // As the matching API reports a plan on hold during a card dispute:
+      // a monthly subscription that renews until its renewal is cancelled.
+      ...(s.subscription === 'suspended'
+        ? {
+            kind: 'subscription',
+            renews: !s.remindersOff,
+            ...(s.remindersOff ? {} : { next_charge_at: iso(NOW + (s.passDaysLeft ?? 30) * DAY) }),
+          }
+        : {}),
     });
   }
   if (path === '/me/opportunities') {
@@ -364,6 +374,9 @@ async function candidateApi(route: Route, s: CandidateState) {
   if (path === '/billing/checkout' && method === 'POST') {
     if (s.subscription === 'paused') {
       return json(409, { code: 'plan_paused', detail: 'your plan is paused; renew it from your dashboard to continue' });
+    }
+    if (s.subscription === 'suspended') {
+      return json(409, { code: 'plan_suspended', detail: 'your plan is on hold while a card dispute on your payment is open' });
     }
     // PR 259: a pass holder can only buy the next month in its last 7 days.
     if (paid(s) && (s.passDaysLeft ?? 30) > 7) {
