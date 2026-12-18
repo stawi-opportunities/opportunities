@@ -128,6 +128,20 @@ describe('resolveUserStage', () => {
     expect(s.homePath).toBe('/dashboard/');
   });
 
+  it('dashboard_suspended while a card dispute is open: dashboard, not entitled', () => {
+    const s = resolveUserStage({
+      ...base,
+      subscriptionStatus: 'suspended',
+      profileReady: true,
+      freeTierDashboard: false,
+    });
+    expect(s.stage).toBe('dashboard_suspended');
+    expect(s.label).toMatch(/on hold/i);
+    expect(s.entitled).toBe(false);
+    expect(s.dashboardAllowed).toBe(true);
+    expect(s.homePath).toBe('/dashboard/');
+  });
+
   it('a paused plan returning from its renewal payment is confirmed first', () => {
     const s = resolveUserStage({ ...base, subscriptionStatus: 'paused', billingReturn: true });
     expect(s.stage).toBe('confirming_payment');
@@ -213,6 +227,12 @@ describe('stage labels are obvious once resolved', () => {
       input: { subscriptionStatus: 'paused', profileReady: true },
       stage: 'dashboard_paused',
       label: /paused/i,
+    },
+    {
+      name: 'suspended',
+      input: { subscriptionStatus: 'suspended', profileReady: true },
+      stage: 'dashboard_suspended',
+      label: /on hold/i,
     },
   ] as const;
 

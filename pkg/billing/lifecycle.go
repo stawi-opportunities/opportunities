@@ -56,6 +56,14 @@ type RenewalReminder func(ctx context.Context, n RenewalNotice) error
 //     (EXPIRED / CANCELLED with the period over ends a paused row too)
 //   - refunded: the refunded paid period ends now (once per invoice) and
 //     the subscription is cancelled in billing so it never renews
+//   - suspended (reason dispute): a card dispute was opened; paid access
+//     is withheld now (once per dispute) and while any dispute on the
+//     subscription is open
+//   - reinstated (reason dispute): the dispute was won or withdrawn; access
+//     comes back when no other dispute is open, the subscription was not
+//     refunded and its paid period still runs (a lost dispute arrives as
+//     refunded). Either may arrive first: a dispute whose reinstated event
+//     came before its suspended one is never paused
 //
 // Delivery is best-effort on billing's side; the reconciler's
 // GetSubscription read repairs missed events. Malformed payloads and
@@ -133,6 +141,10 @@ func (h *LifecycleHandler) Handle(ctx context.Context, _ map[string]string, payl
 		_, err = h.Mirror.ApplySubscriptionChange(ctx, ch)
 	case LifecycleRefunded:
 		err = h.refunded(ctx, evt)
+	case LifecycleSuspended:
+		err = h.dispute(ctx, evt, ChangeSuspended)
+	case LifecycleReinstated:
+		err = h.dispute(ctx, evt, ChangeReinstated)
 	default:
 		log.Debug("billing lifecycle: event not mirrored")
 		return nil
@@ -258,6 +270,43 @@ func (h *LifecycleHandler) refunded(ctx context.Context, evt LifecycleEvent) err
 	if _, err := h.Collection.CancelSubscription(ctx, evt.SubscriptionID); !CancelDone(err) {
 		return fmt.Errorf("billing lifecycle: cancel refunded subscription: %w", err)
 	}
+	return nil
+}
+
+// dispute mirrors a dispute opened (ChangeSuspended) or closed in the
+// payer's favour (ChangeReinstated) onto the candidate, once per dispute:
+// its receipt (DisputeOpenedKey / DisputeClosedKey) is inserted in the same
+// transaction as the change, and the open disputes of the subscription are
+// read from those receipts. A suspension for another reason is not
+// mirrored.
+func (h *LifecycleHandler) dispute(ctx context.Context, evt LifecycleEvent, kind ChangeKind) error {
+	log := util.Log(ctx).WithField("event", evt.Event).WithField("subscription_id", evt.SubscriptionID)
+	if reason := stringFromData(evt.Data, "reason"); !strings.EqualFold(reason, DisputeReason) {
+		log.WithField("reason", reason).Info("billing lifecycle: suspension that is not a dispute; not mirrored")
+		return nil
+	}
+	disputeID := stringFromData(evt.Data, "dispute_id")
+	if disputeID == "" {
+		log.Warn("billing lifecycle: dispute event without dispute id; dropped")
+		return nil
+	}
+	invoice := stringFromData(evt.Data, "invoice_id")
+	if invoice == "" {
+		invoice = strings.TrimSpace(evt.InvoiceID)
+	}
+	key := DisputeOpenedKey(evt.SubscriptionID, disputeID)
+	if kind == ChangeReinstated {
+		key = DisputeClosedKey(evt.SubscriptionID, disputeID)
+	}
+	ch := h.change(ctx, evt, kind)
+	ch.DisputeID = disputeID
+	ch.Receipt = Receipt{Key: key, Event: evt.Event, SubscriptionID: evt.SubscriptionID, InvoiceID: invoice}
+	applied, err := h.Mirror.ApplySubscriptionChange(ctx, ch)
+	if err != nil {
+		return err
+	}
+	log.WithField("dispute_id", disputeID).WithField("invoice_id", invoice).WithField("access_changed", applied).
+		Info("billing lifecycle: subscription dispute mirrored")
 	return nil
 }
 

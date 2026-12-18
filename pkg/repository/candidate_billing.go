@@ -111,7 +111,7 @@ func (r *CandidateRepository) ApplySubscriptionChange(ctx context.Context, ch bi
 				return nil // replay
 			}
 		}
-		if ch.Kind == billing.ChangePaid || ch.Kind == billing.ChangePastDue {
+		if ch.Kind == billing.ChangePaid || ch.Kind == billing.ChangePastDue || ch.Kind == billing.ChangeReinstated {
 			refunded, err := receiptExists(tx, billing.RefundReceiptKey(ch.SubscriptionID))
 			if err != nil {
 				return err
@@ -202,6 +202,12 @@ func applyChange(tx *gorm.DB, cand *domain.CandidateProfile, ch billing.Subscrip
 	case billing.ChangeGone:
 		applied, err := releasePaused(tx, cand, ch.SubscriptionID)
 		return applied, false, err
+	case billing.ChangeSuspended:
+		applied, err := applySuspended(tx, cand, ch)
+		return applied, false, err
+	case billing.ChangeReinstated:
+		applied, err := applyReinstated(tx, cand, ch)
+		return applied, false, err
 	default:
 		return false, false, fmt.Errorf("repository: unknown subscription change %q", ch.Kind)
 	}
@@ -228,8 +234,12 @@ func applyPaid(tx *gorm.DB, cand *domain.CandidateProfile, ch billing.Subscripti
 		return false, false, errors.New("repository: paid subscription change without period end")
 	}
 	entitled := billing.Entitled(string(cand.Subscription))
+	// A suspended row still holds its subscription and period: it is
+	// treated as entitled here (no takeover, carry kept), and stays
+	// suspended while a dispute on the subscription is open.
+	holding := entitled || billing.Suspended(string(cand.Subscription))
 	held := cand.BillingSubscriptionID
-	if held != "" && held != ch.SubscriptionID && entitled {
+	if held != "" && held != ch.SubscriptionID && holding {
 		if err := flagDuplicateSubscription(tx, ch.SubscriptionID); err != nil {
 			return false, false, err
 		}
@@ -242,7 +252,7 @@ func applyPaid(tx *gorm.DB, cand *domain.CandidateProfile, ch billing.Subscripti
 		return false, false, nil
 	}
 	carry := cand.BillingCarrySeconds
-	if !entitled {
+	if !holding {
 		// The carried days were used up when the row lapsed; a late
 		// payment of the same subscription does not grant them again.
 		carry = 0
@@ -267,8 +277,18 @@ func applyPaid(tx *gorm.DB, cand *domain.CandidateProfile, ch billing.Subscripti
 		billingEnd = gorm.Expr("GREATEST(COALESCE(billing_period_end, ?::timestamptz), ?::timestamptz)",
 			ch.PeriodEnd.UTC(), ch.PeriodEnd.UTC())
 	}
+	disputed, err := openDisputes(tx, ch.SubscriptionID)
+	if err != nil {
+		return false, false, err
+	}
+	tier := domain.SubscriptionPaid
+	if disputed > 0 {
+		// The period is recorded, but access stays withheld until the
+		// dispute is closed (ChangeReinstated).
+		tier = domain.SubscriptionSuspended
+	}
 	updates := map[string]any{
-		"subscription":            domain.SubscriptionPaid,
+		"subscription":            tier,
 		"billing_subscription_id": ch.SubscriptionID,
 		"billing_carry_seconds":   carry,
 		"billing_period_end":      billingEnd,
@@ -288,10 +308,101 @@ func applyPaid(tx *gorm.DB, cand *domain.CandidateProfile, ch billing.Subscripti
 		return false, false, nil
 	}
 	daily, weekly := planCaps(plan)
+	if tier != domain.SubscriptionPaid {
+		daily, weekly = freeDailyCap, freeWeeklyCap
+	}
 	if err := syncIndexCaps(tx, matchKeys(cand), daily, weekly); err != nil {
 		return false, false, err
 	}
 	return true, false, nil
+}
+
+// openDisputes counts the disputes on subscriptionID that are open: opened
+// (DisputeOpenedKey receipt) and not closed (no DisputeClosedKey receipt).
+func openDisputes(tx *gorm.DB, subscriptionID string) (int, error) {
+	var opened []string
+	if err := tx.Model(&billing.LifecycleReceipt{}).
+		Where("subscription_id = ? AND event = ?", subscriptionID, billing.LifecycleSuspended).
+		Pluck("key", &opened).Error; err != nil {
+		return 0, fmt.Errorf("repository: read disputes of %s: %w", subscriptionID, err)
+	}
+	if len(opened) == 0 {
+		return 0, nil
+	}
+	prefix := billing.DisputeOpenedKey(subscriptionID, "")
+	closedKeys := make([]string, 0, len(opened))
+	for _, k := range opened {
+		closedKeys = append(closedKeys, billing.DisputeClosedKey(subscriptionID, strings.TrimPrefix(k, prefix)))
+	}
+	var closed int64
+	if err := tx.Model(&billing.LifecycleReceipt{}).Where("key IN ?", closedKeys).Count(&closed).Error; err != nil {
+		return 0, fmt.Errorf("repository: read closed disputes of %s: %w", subscriptionID, err)
+	}
+	return len(opened) - int(closed), nil
+}
+
+// applySuspended withholds paid access while the dispute ch.DisputeID is
+// open: an entitled row on the subscription becomes suspended (free tier
+// and caps; plan, period, carry and billing ids kept). A dispute whose
+// reinstated event was mirrored first is already closed and changes
+// nothing; a row that is not entitled on the subscription has no access to
+// withhold (the open dispute still blocks every later grant, applyPaid).
+func applySuspended(tx *gorm.DB, cand *domain.CandidateProfile, ch billing.SubscriptionChange) (bool, error) {
+	if strings.TrimSpace(ch.DisputeID) == "" {
+		return false, errors.New("repository: suspended change without dispute id")
+	}
+	closed, err := receiptExists(tx, billing.DisputeClosedKey(ch.SubscriptionID, ch.DisputeID))
+	if err != nil || closed {
+		return false, err
+	}
+	res := tx.Model(&domain.CandidateProfile{}).
+		Where("id = ? AND billing_subscription_id = ? AND subscription IN ?", cand.ID, ch.SubscriptionID, billing.EntitledTiers()).
+		Updates(map[string]any{"subscription": domain.SubscriptionSuspended, "auto_apply": false})
+	if res.Error != nil {
+		return false, fmt.Errorf("repository: suspend subscription for %s: %w", cand.ID, res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return false, nil
+	}
+	return true, syncIndexCaps(tx, matchKeys(cand), freeDailyCap, freeWeeklyCap)
+}
+
+// applyReinstated restores a row suspended on the subscription once its
+// last open dispute is closed (the caller has already skipped a refunded
+// subscription). While the paid period runs the row is paid again with its
+// plan's caps; once it is over the row becomes what the period-end sweep
+// makes of an ended period (cancelled when opted out, else paused for the
+// renewal), never paid.
+func applyReinstated(tx *gorm.DB, cand *domain.CandidateProfile, ch billing.SubscriptionChange) (bool, error) {
+	if cand.BillingSubscriptionID != ch.SubscriptionID || !billing.Suspended(string(cand.Subscription)) {
+		return false, nil
+	}
+	open, err := openDisputes(tx, ch.SubscriptionID)
+	if err != nil || open > 0 {
+		return false, err
+	}
+	q := tx.Model(&domain.CandidateProfile{}).
+		Where("id = ? AND billing_subscription_id = ? AND subscription = ?", cand.ID, ch.SubscriptionID, domain.SubscriptionSuspended)
+	if cand.CurrentPeriodEnd != nil && cand.CurrentPeriodEnd.After(time.Now()) {
+		res := q.Where("current_period_end > now()").Updates(map[string]any{"subscription": domain.SubscriptionPaid})
+		if res.Error != nil {
+			return false, fmt.Errorf("repository: reinstate subscription for %s: %w", cand.ID, res.Error)
+		}
+		if res.RowsAffected == 0 {
+			return false, nil
+		}
+		daily, weekly := planCaps(cand.PlanID)
+		return true, syncIndexCaps(tx, matchKeys(cand), daily, weekly)
+	}
+	updates := map[string]any{"subscription": domain.SubscriptionPastDue}
+	if cand.CancelAtPeriodEnd {
+		updates = map[string]any{"subscription": domain.SubscriptionCancelled, "plan_id": "", "cancel_at_period_end": false}
+	}
+	res := q.Updates(updates)
+	if res.Error != nil {
+		return false, fmt.Errorf("repository: end reinstated subscription for %s: %w", cand.ID, res.Error)
+	}
+	return res.RowsAffected > 0, nil
 }
 
 // flagDuplicateSubscription marks the checkout(s) that paid subscriptionID
