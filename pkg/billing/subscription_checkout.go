@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"connectrpc.com/connect/v2"
 	"github.com/pitabwire/util"
 )
 
@@ -197,7 +198,13 @@ func (s *SubscriptionCheckout) reusePending(ctx context.Context, req CheckoutReq
 // done) and its ledger row is failed.
 func (s *SubscriptionCheckout) retire(ctx context.Context, c Checkout) error {
 	confirmed, err := s.collection.ConfirmPayment(ctx, c.PromptID)
-	if err != nil {
+	switch {
+	case connect.CodeOf(err) == connect.CodeFailedPrecondition:
+		// Billing answers FailedPrecondition ("checkout session is not
+		// completed") for a session nobody has paid, the usual case when a
+		// payer switches currency: it is closed like a PENDING one.
+		confirmed = ConfirmPaymentResult{}
+	case err != nil:
 		return fmt.Errorf("billing: check open subscription checkout %s: %w", c.PromptID, err)
 	}
 	state := subscriptionState(confirmed.SubscriptionState)
