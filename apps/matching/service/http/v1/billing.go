@@ -276,6 +276,13 @@ func CheckoutHandler(deps CheckoutDeps) http.HandlerFunc {
 					"your plan is paused; renew it from your dashboard to continue")
 				return
 			}
+			if cand.HasBillingSubscription() && billing.Suspended(string(cand.Subscription)) {
+				// A card dispute is open on the subscription: access comes
+				// back when it is resolved; a new purchase would sidestep it.
+				httpmw.ProblemJSON(w, http.StatusConflict, "plan_suspended",
+					"your plan is on hold while a card dispute on your payment is open")
+				return
+			}
 			if cand.HasBillingSubscription() && billing.Entitled(string(cand.Subscription)) {
 				httpmw.ProblemJSON(w, http.StatusConflict, "already_subscribed",
 					"your plan renews every month; manage it under Billing on your dashboard")

@@ -123,7 +123,33 @@ const (
 	// in full (data: period_start, period_end, refund_state "full",
 	// refunded_amount, currency). Partial refunds are not published.
 	LifecycleRefunded = "subscription.refunded"
+	// LifecycleSuspended: a card dispute (chargeback) was opened on a
+	// payment of the subscription (data: reason "dispute", dispute_id,
+	// invoice_id = the provider payment id). Paid access is withheld while
+	// any dispute on the subscription is open.
+	LifecycleSuspended = "subscription.suspended"
+	// LifecycleReinstated: a dispute was closed in the payer's favour (won
+	// or withdrawn); same data as LifecycleSuspended. A lost dispute is
+	// published as a full LifecycleRefunded instead.
+	LifecycleReinstated = "subscription.reinstated"
 )
+
+// DisputeReason is the data.reason of a suspended / reinstated event about
+// a card dispute.
+const DisputeReason = "dispute"
+
+// DisputeOpenedKey is the receipt a subscription.suspended event leaves
+// for one dispute: the dispute is open until DisputeClosedKey exists.
+func DisputeOpenedKey(subscriptionID, disputeID string) string {
+	return ReceiptKey(LifecycleSuspended, subscriptionID, disputeID)
+}
+
+// DisputeClosedKey is the receipt a subscription.reinstated event leaves
+// for one dispute. It may be written before DisputeOpenedKey (events are
+// delivered out of order); a dispute with it is never open.
+func DisputeClosedKey(subscriptionID, disputeID string) string {
+	return ReceiptKey(LifecycleReinstated, subscriptionID, disputeID)
+}
 
 // LifecycleEvent is service-billing's SubscriptionLifecycleEvent, the JSON
 // payload product workers consume to mirror subscription state.

@@ -29,6 +29,10 @@ const (
 	// paid period ended without a renewal (free tier until it is renewed;
 	// plan and billing ids kept). billing.Paused.
 	SubscriptionPastDue SubscriptionTier = "past_due"
+	// SubscriptionSuspended: a card dispute is open on a payment of the
+	// billing subscription (free tier until it is reinstated; plan, period
+	// and billing ids kept). billing.Suspended.
+	SubscriptionSuspended SubscriptionTier = "suspended"
 )
 
 // MatchStatus tracks the delivery and engagement state of a job match.

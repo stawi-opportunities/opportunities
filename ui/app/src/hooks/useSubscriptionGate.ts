@@ -145,6 +145,7 @@ export function evaluateSubscriptionAccess(input: {
     case 'dashboard_ready':
     case 'dashboard_setup':
     case 'dashboard_paused':
+    case 'dashboard_suspended':
       return {
         allowed: true,
         block: false,

@@ -418,7 +418,7 @@ export interface MeSubscription {
    * /billing/renew) restores it at once. Older servers sent "past_due" for
    * it; fetchMeSubscription reads that as "paused".
    */
-  status: 'none' | 'active' | 'paused' | 'cancelled' | 'trial';
+  status: 'none' | 'active' | 'paused' | 'suspended' | 'cancelled' | 'trial';
   /** End of the current paid period (a subscription renews then; a legacy pass ends then). */
   access_until?: string;
   /**
