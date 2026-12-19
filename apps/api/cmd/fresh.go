@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -34,7 +33,8 @@ const (
 
 // freshPool selects one pool of recent jobs, newest first.
 type freshPool struct {
-	// Countries to draw from; every country when empty.
+	// Countries to draw from; when empty, every country, and remote jobs
+	// that name none.
 	Countries []string
 	// Not is a country left out (the visitor's own, already in its pool).
 	Not string
@@ -66,7 +66,8 @@ func (p *jobsPostgres) loadFresh(ctx context.Context, f freshPool) ([]searchResu
 		return nil, err
 	}
 	args := []any{time.Now().UTC().Add(-freshMaxAge), freshPerEmployer, f.PerCountry, f.Limit}
-	where := ` AND COALESCE(country, '') <> ''`
+	// A remote job may name no country: those share one place, ''.
+	where := ` AND (COALESCE(country, '') <> '' OR remote OR geo_scope = 'remote')`
 	if len(f.Countries) > 0 {
 		ph := make([]string, len(f.Countries))
 		for i, c := range f.Countries {
@@ -77,26 +78,26 @@ func (p *jobsPostgres) loadFresh(ctx context.Context, f freshPool) ([]searchResu
 	}
 	if f.Not != "" {
 		args = append(args, f.Not)
-		where += ` AND country <> $` + intToStr(len(args))
+		where += ` AND COALESCE(country, '') <> $` + intToStr(len(args))
 	}
 	// The windows run over narrow rows; the full row is read only for the
 	// jobs that made the pool.
 	q := `WITH recent AS (
-	        SELECT canonical_id, country, posted_at IS NULL AS undated,
+	        SELECT canonical_id, COALESCE(country, '') AS place, posted_at IS NULL AS undated,
 	               COALESCE(posted_at, first_seen_at) AS fresh_at,
-	               row_number() OVER (PARTITION BY country, COALESCE(company_key, canonical_id::text)
+	               row_number() OVER (PARTITION BY COALESCE(country, ''), COALESCE(company_key, canonical_id::text)
 	                                  ORDER BY COALESCE(posted_at, first_seen_at) DESC, canonical_id) AS employer_n
 	          FROM opportunities
 	         WHERE ` + activePred() + ` AND kind = 'job'` + where + `
 	           AND (posted_at >= $1 OR (posted_at IS NULL AND first_seen_at >= $1))
 	      ), ranked AS (
-	        SELECT canonical_id, undated, fresh_at, country AS fresh_country,
-	               row_number() OVER (PARTITION BY country ORDER BY fresh_at DESC, canonical_id) AS country_n,
-	               count(*) OVER (PARTITION BY country) AS country_total
+	        SELECT canonical_id, undated, fresh_at, place,
+	               row_number() OVER (PARTITION BY place ORDER BY fresh_at DESC, canonical_id) AS place_n,
+	               count(*) OVER (PARTITION BY place) AS place_total
 	          FROM recent WHERE employer_n <= $2
 	      ), pool AS (
-	        SELECT canonical_id, undated, fresh_at FROM ranked WHERE country_n <= $3
-	         ORDER BY country_total DESC, fresh_country, country_n LIMIT $4
+	        SELECT canonical_id, undated, fresh_at FROM ranked WHERE place_n <= $3
+	         ORDER BY place_total DESC, place, place_n LIMIT $4
 	      )
 	      SELECT ` + selectColumns + `, undated
 	        FROM opportunities JOIN pool USING (canonical_id)
@@ -124,19 +125,21 @@ func (p *jobsPostgres) loadFresh(ctx context.Context, f freshPool) ([]searchResu
 	return out, nil
 }
 
-var countryCodeRE = regexp.MustCompile(`^[A-Z]{2}$`)
-
 // wantsFresh reports whether a feed request asks for the fresh pools.
 func wantsFresh(qs url.Values) bool { return qs.Get("fresh") == "1" }
 
 // freshFeed answers the feed with the fresh pools: "local", the visitor's
 // country; when that cannot fill freshSlots, "regional", its region; and
 // when the two cannot (or the country is unknown), "global", a few jobs each
-// from the countries with the most.
-func freshFeed(ctx context.Context, jm JobsBackend, country string, limit int) (feedResponse, error) {
-	if !countryCodeRE.MatchString(country) || country == "XX" {
-		country = "" // Cloudflare's XX (unknown) and T1 (Tor), or malformed
+// from the countries with the most and remote jobs from anywhere.
+//
+// Only a real country selects a pool, and the pool size is fixed, so a
+// request cannot add entries to the cache beyond one per country.
+func freshFeed(ctx context.Context, jm JobsBackend, country string) (feedResponse, error) {
+	if len(country) != 2 {
+		country = ""
 	}
+	country = locale.CountryCode(country) // "" for XX (unknown), T1 (Tor) or a typo
 	resp := feedResponse{
 		Context: feedContext{Country: country, Languages: []string{}},
 		Tiers:   []feedTier{},
@@ -157,7 +160,7 @@ func freshFeed(ctx context.Context, jm JobsBackend, country string, limit int) (
 	}
 	if country != "" {
 		err := add(feedTier{ID: "local", Label: "Near you", Country: country},
-			freshPool{Countries: []string{country}, PerCountry: limit, Limit: limit})
+			freshPool{Countries: []string{country}, PerCountry: freshPoolMax, Limit: freshPoolMax})
 		if err != nil {
 			return resp, err
 		}
@@ -165,7 +168,7 @@ func freshFeed(ctx context.Context, jm JobsBackend, country string, limit int) (
 			resp.Context.Region = string(region)
 			near := locale.CountriesIn(region)
 			err := add(feedTier{ID: "regional", Label: locale.RegionLabel(region), Countries: near},
-				freshPool{Countries: near, Not: country, PerCountry: freshRegionPerCountry, Limit: limit})
+				freshPool{Countries: near, Not: country, PerCountry: freshRegionPerCountry, Limit: freshPoolMax})
 			if err != nil {
 				return resp, err
 			}
@@ -173,7 +176,7 @@ func freshFeed(ctx context.Context, jm JobsBackend, country string, limit int) (
 	}
 	if have < freshSlots {
 		err := add(feedTier{ID: "global", Label: "Around the world"},
-			freshPool{Not: country, PerCountry: freshWorldPerCountry, Limit: limit})
+			freshPool{Not: country, PerCountry: freshWorldPerCountry, Limit: freshPoolMax})
 		if err != nil {
 			return resp, err
 		}
@@ -182,8 +185,8 @@ func freshFeed(ctx context.Context, jm JobsBackend, country string, limit int) (
 }
 
 // serveFreshFeed writes the fresh feed for country.
-func serveFreshFeed(w http.ResponseWriter, req *http.Request, jm JobsBackend, country, limit string) {
-	resp, err := freshFeed(req.Context(), jm, country, parseLimit(limit, freshPoolMax, freshPoolMax))
+func serveFreshFeed(w http.ResponseWriter, req *http.Request, jm JobsBackend, country string) {
+	resp, err := freshFeed(req.Context(), jm, country)
 	if err != nil {
 		writeUpstreamError(req.Context(), w, "query", err)
 		return

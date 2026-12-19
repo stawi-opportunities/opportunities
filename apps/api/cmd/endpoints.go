@@ -592,13 +592,13 @@ func feedHandler(jm JobsBackend) http.HandlerFunc {
 		if country == "" {
 			country = strings.ToUpper(strings.TrimSpace(req.Header.Get("CF-IPCountry")))
 		}
+		if wantsFresh(qs) {
+			serveFreshFeed(w, req, jm, country)
+			return
+		}
 		limitParam := qs.Get("tier_limit")
 		if limitParam == "" {
 			limitParam = qs.Get("per_tier")
-		}
-		if wantsFresh(qs) {
-			serveFreshFeed(w, req, jm, country, limitParam)
-			return
 		}
 		perTier := parseLimit(limitParam, 20, 30)
 		q := searchText(qs)

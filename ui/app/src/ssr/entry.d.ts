@@ -33,8 +33,6 @@ export declare function freshParams(
 ): Record<string, string | number | undefined>;
 export declare function drawFresh(
   feed: unknown,
-  opts: { random: () => number; now: number; seen?: ReadonlySet<string> }
+  opts: { random: () => number; now: number }
 ): FreshDraw;
-/** Keys of recently shown jobs, from a Cookie header. */
-export declare function readSeen(cookies: string | null | undefined): string[];
 export declare function renderHome(env: IslandEnv, draw: FreshDraw): Rendered;

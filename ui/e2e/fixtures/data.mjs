@@ -335,6 +335,12 @@ const FRESH_PLACES = {
   KE: ['Nakuru, Kenya', ['Rift Valley Bakers', 'Lakeview Hospital', 'Savanna Freight', 'Hilltop School', 'Baraka Farms']],
   PH: ['Cebu City, Philippines', ['Isla Kitchen', 'Cebu Care', 'Visayas Couriers', 'Mactan Academy', 'Coral Hotels']],
 };
+/** A remote job that names no country. */
+const FRESH_REMOTE = job({
+  slug: 'community-moderator-remote0', title: 'Community Moderator', category: 'support', company: 'Open Forum',
+  country: '', location_text: '', remote_type: 'remote', posted_at: iso(NOW - DAY), deadline: null,
+});
+
 /** A pool of `n` recent jobs in one country, each employer two of them at most. */
 function freshJobs(cc, n, work = 0) {
   const [where, employers] = FRESH_PLACES[cc];
@@ -357,7 +363,7 @@ function freshSlugs() {
     ...freshJobs(c, 40),
     ...every.flatMap((_, k) => freshJobs(c, 3, k * 2)),
   ]);
-  return new Map(all.map((j) => [j.slug, j]));
+  return new Map([FRESH_REMOTE, ...all].map((j) => [j.slug, j]));
 }
 
 /**
@@ -376,7 +382,10 @@ export function freshFeed(params) {
     const world = Object.keys(FRESH_PLACES).filter((c) => c !== country);
     tiers.push({
       id: 'global', label: 'Around the world', cursor: '', has_more: false,
-      jobs: world.flatMap((c, i) => freshJobs(c, 3, i * 2)),
+      jobs: [
+        ...world.flatMap((c, i) => freshJobs(c, 3, i * 2)),
+        FRESH_REMOTE,
+      ],
     });
   }
   return { context: { country, languages: [], region: '' }, sort: 'recent', facets: {}, tiers };
@@ -529,6 +538,15 @@ export function stats() {
 
 export function latest() {
   return { results: JOBS.slice(0, 3) };
+}
+
+/**
+ * How long (ms) the fixture API server waits before it answers: the fresh
+ * jobs of Fiji are slow, and those of Tonga slower than the page waits.
+ */
+export function delay(pathname, params) {
+  if (!params.get('fresh')) return 0;
+  return { FJ: 2000, TO: 5000 }[params.get('country')] ?? 0;
 }
 
 /**

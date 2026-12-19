@@ -100,7 +100,7 @@ export const renderShard = renderListing;
 
 // ---- Home: the fresh jobs, drawn per visit (functions/_lib/home.ts). ------
 
-export { drawFresh, freshParams, readSeen } from '@/utils/freshJobs';
+export { drawFresh, freshParams } from '@/utils/freshJobs';
 
 export function renderHome(env: IslandEnv, draw: FreshDraw): Rendered {
   return render(env, <HomeLiveJobs />, [[freshKey(env.dataset.country), draw]]);

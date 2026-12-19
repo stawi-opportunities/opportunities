@@ -60,7 +60,6 @@ describe('HomeLiveJobs', () => {
   beforeEach(() => {
     vi.spyOn(Date, 'now').mockReturnValue(NOW);
     feedMock.mockReset();
-    document.cookie = 'fresh_jobs=; max-age=0; path=/';
   });
   afterEach(() => vi.restoreAllMocks());
 
@@ -77,7 +76,10 @@ describe('HomeLiveJobs', () => {
       'href',
       '/l/us/'
     );
-    expect(document.cookie).toMatch(/fresh_jobs=/);
+    expect(
+      screen.getByText('New on Stawi CV in the last two weeks, with a new pick every visit.')
+    ).toBeVisible();
+    expect(document.cookie).toBe('');
   });
 
   it('a small country says where the rest are from', async () => {
@@ -147,6 +149,5 @@ describe('HomeLiveJobs', () => {
     visibility('visible');
     await waitFor(() => expect(titles()).not.toEqual(first));
     expect(feedMock).toHaveBeenCalledTimes(1);
-    expect(titles().filter((t) => first.includes(t))).toEqual([]);
   });
 });

@@ -1,4 +1,6 @@
 import { expect, test } from '../support/test';
+// @ts-ignore -- plain ESM fixture module
+import { NOW } from '../fixtures/data.mjs';
 import { API, islandReady, mockBackends } from '../support/mock';
 
 // The home page: one action, a photograph, and a pick of the visitor's own
@@ -64,11 +66,7 @@ for (const [cc, heading] of [
     expect(calls.filter((c) => c.includes('/api/feed'))).toEqual([]);
     expect(await page.evaluate(() => (window as unknown as { __cls: number }).__cls)).toBeLessThan(0.05);
 
-    // The next visit: none of the same jobs.
-    await page.reload();
-    await expect(links).toHaveCount(8);
-    const again = await links.evaluateAll((as) => as.map((a) => a.getAttribute('href')!.split('/')[2]!));
-    expect(again.filter((s) => shown.includes(s))).toEqual([]);
+    expect(await ctx.cookies()).toEqual([]);
     await ctx.close();
   });
 }
@@ -94,6 +92,66 @@ test('a country with few new jobs shows them, then says the rest are from elsewh
   expect(t).toHaveLength(8);
   expect(t.slice(0, 3).every((s) => s.includes('-def'))).toBe(true);
   expect(t.slice(3).some((s) => s.includes('-def'))).toBe(false);
+});
+
+/** Reads a page chunk by chunk: what had arrived, and when (ms). */
+async function arrivals(url: string) {
+  const start = performance.now();
+  // Uncompressed: wrangler's local gzip holds a page back until it ends.
+  const res = await fetch(url, { headers: { 'accept-encoding': 'identity' } });
+  const dec = new TextDecoder();
+  const chunks: { at: number; sofar: string }[] = [];
+  let sofar = '';
+  for await (const c of res.body as unknown as AsyncIterable<Uint8Array>) {
+    sofar += dec.decode(c, { stream: true });
+    chunks.push({ at: performance.now() - start, sofar });
+  }
+  return { html: sofar, when: (s: string) => chunks.find((c) => c.sofar.includes(s))?.at ?? Infinity };
+}
+
+test('a slow API never holds back the hero', async ({ baseURL, viewport }) => {
+  test.skip(!!process.env.BASE_URL || (viewport?.width ?? 0) < 768, 'local fixture API only, once per run');
+  // Fiji's jobs take 2 s (fixtures/data.mjs delay).
+  const page = await arrivals(`${baseURL}/?country=FJ`);
+  const hero = page.when('cafe-counter-800.jpg');
+  const jobs = page.when('job-row-title');
+  test.info().annotations.push({ type: 'timing', description: `hero ${Math.round(hero)} ms, jobs ${Math.round(jobs)} ms` });
+  console.log(`2 s API: hero ${Math.round(hero)} ms, jobs ${Math.round(jobs)} ms`);
+  expect(page.when('Get Started')).toBeLessThan(1500);
+  expect(hero).toBeLessThan(1500);
+  expect(jobs).toBeGreaterThan(1900);
+  expect(titles(page.html)).toHaveLength(8);
+  expect(page.html).toContain('ssr-state-mount-home-live-jobs');
+  expect(page.html.trimEnd()).toMatch(/<\/html>$/);
+});
+
+test('an API slower than the page waits leaves the jobs to the browser, with a line for no JavaScript', async ({ baseURL, viewport }) => {
+  test.skip(!!process.env.BASE_URL || (viewport?.width ?? 0) < 768, 'local fixture API only, once per run');
+  const page = await arrivals(`${baseURL}/?country=TO`);
+  expect(page.html).toContain('Loading new jobs');
+  expect(page.html).toMatch(/<noscript>\s*<p[^>]*>The newest jobs need JavaScript/);
+  expect(page.html).not.toContain('ssr-state-mount-home-live-jobs');
+  expect(page.html).toContain('data-country="TO"');
+  // With jobs in the page there is no such line.
+  expect((await arrivals(`${baseURL}/?country=US`)).html).not.toContain('The newest jobs need JavaScript');
+});
+
+test('the loading rows are as tall as real ones, so nothing jumps', async ({ page }) => {
+  await page.clock.setFixedTime(new Date(NOW));
+  await mockBackends(page);
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  await page.route(`${API}/opportunities/api/feed*`, async (r) => {
+    await gate;
+    await r.fallback();
+  });
+  await page.goto('/?country=TO');
+  const list = page.locator('#mount-home-live-jobs ul').first();
+  const loading = (await list.boundingBox())!.height;
+  release();
+  await expect(page.getByTestId('job-row-title').first()).toBeVisible({ timeout: 15_000 });
+  const real = (await list.boundingBox())!.height;
+  expect(Math.abs(real - loading)).toBeLessThan(real * 0.2);
 });
 
 test('an unknown country gets the world and is not told a country', async ({ request }) => {

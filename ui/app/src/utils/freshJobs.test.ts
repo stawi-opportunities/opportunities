@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { drawFresh, FRESH_SLOTS, isFresh, jobKey, readSeen, seenCookie } from './freshJobs';
+import { drawFresh, FRESH_SLOTS, isFresh } from './freshJobs';
 import type { FeedTier, SearchResult } from '@/types/search';
 
 const NOW = Date.parse('2026-12-19T12:00:00Z');
@@ -41,8 +41,8 @@ const feedOf = (country: string, ...tiers: FeedTier[]) => ({
   context: { country, languages: [], region: '' } as never,
   tiers,
 });
-const draw = (feed: ReturnType<typeof feedOf>, seed: number, seen?: ReadonlySet<string>) =>
-  drawFresh(feed, { random: seeded(seed), now: NOW, seen });
+const draw = (feed: ReturnType<typeof feedOf>, seed: number) =>
+  drawFresh(feed, { random: seeded(seed), now: NOW });
 const ids = (d: ReturnType<typeof drawFresh>) => d.sections.flatMap((s) => s.jobs.map((j) => j.id));
 const sorted = (d: ReturnType<typeof drawFresh>) => ids(d).sort();
 
@@ -121,15 +121,19 @@ describe('drawFresh', () => {
     expect(new Set(wide.sections[0]!.jobs.map((j) => j.category)).size).toBe(WORK.length);
   });
 
-  it('leaves out what the last visits showed while the pool has others', () => {
-    const feed = feedOf('IN', tier('local', pool('IN', 40)));
-    const first = draw(feed, 1).sections[0]!.jobs;
-    const seen = new Set(first.map(jobKey));
-    for (let s = 0; s < 20; s++) {
-      expect(draw(feed, s, seen).sections[0]!.jobs.some((j) => seen.has(jobKey(j)))).toBe(false);
-    }
-    // Too few others: the seen ones come back rather than an empty list.
-    expect(ids(draw(feedOf('IN', tier('local', first)), 1, seen))).toHaveLength(FRESH_SLOTS);
+  it('a remote job without a country joins the world, never a country', () => {
+    const anywhere = pool('', 2, (i) => ({
+      id: `any${i}`,
+      remote_type: i === 0 ? 'remote' : '',
+    }));
+    const d = draw(
+      feedOf('IN', tier('local', [...pool('IN', 2), ...anywhere]), tier('global', anywhere)),
+      1
+    );
+    expect(d.sections.map((s) => s.jobs.map((j) => j.id).sort())).toEqual([
+      ['job-in000000', 'job-in000001'],
+      ['any0'],
+    ]);
   });
 
   it.each(['', 'XX', 'T1'])('an unknown country (%j) is no country', (cc) => {
@@ -149,22 +153,5 @@ describe('isFresh', () => {
       pool('US', 1, () => ({ posted_at: new Date(NOW - ms).toISOString() }))[0]!;
     expect(isFresh(at(14 * DAY), NOW)).toBe(true);
     expect(isFresh(at(14 * DAY + 1000), NOW)).toBe(false);
-  });
-});
-
-describe('the seen cookie', () => {
-  it('holds the newest three visits and ignores anything else', () => {
-    const of = (cc: string) => draw(feedOf(cc, tier('local', pool(cc, 8))), 1);
-    const first = seenCookie(of('US'), [], true);
-    expect(first).toMatch(/; path=\/; SameSite=Lax; Secure$/);
-    const keys = readSeen(`x=1; ${first.split(';')[0]}; y=2`);
-    expect(keys).toEqual(of('US').sections[0]!.jobs.map(jobKey));
-    let prev = keys;
-    for (const cc of ['DE', 'IN', 'BR']) prev = readSeen(seenCookie(of(cc), prev, false));
-    expect(prev).toHaveLength(24);
-    expect(prev.slice(0, 8)).toEqual(of('BR').sections[0]!.jobs.map(jobKey));
-    expect(prev.some((k) => keys.includes(k))).toBe(false);
-    expect(readSeen('fresh_jobs=<script>')).toEqual([]);
-    expect(readSeen(null)).toEqual([]);
   });
 });

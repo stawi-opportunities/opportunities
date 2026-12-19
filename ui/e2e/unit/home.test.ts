@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 vi.mock('../../app/src/ssr/entry', () => ({}));
-import { homeCountry, randomSource } from '../../../functions/_lib/home';
+import { homeCountry, randomSource, splitAtMount, writePage } from '../../../functions/_lib/home';
 import type { Env } from '../../../functions/_lib/env';
 
 const req = (path: string, headers: Record<string, string> = {}) =>
@@ -33,5 +33,49 @@ describe('randomSource', () => {
     expect(take()).toEqual(take('7'));
     expect(take('1')).not.toEqual(take('2'));
     expect(take().every((n) => n >= 0 && n < 1)).toBe(true);
+  });
+});
+
+describe('the streamed page', () => {
+  const shell =
+    '<body><h1>Hero</h1><div id=mount-home-live-jobs><div><div class=x></div>Loading</div></div><footer></footer></body></html>';
+  const parts = splitAtMount(shell)!;
+
+  it('cuts the shell at the mount, quoted or not, and only there', () => {
+    expect(parts).toEqual({
+      before: '<body><h1>Hero</h1>',
+      inside: '<div><div class=x></div>Loading</div>',
+      after: '</div><footer></footer></body></html>',
+    });
+    expect(splitAtMount(shell.replace('=mount-home-live-jobs', '="mount-home-live-jobs"'))).toEqual(parts);
+    expect(splitAtMount('<body></body>')).toBeNull();
+    expect(splitAtMount('<div id=mount-home-live-jobs><div>')).toBeNull();
+  });
+
+  it('sends the hero while the jobs are still awaited', async () => {
+    let answer!: (r: { html: string; state: unknown }) => void;
+    const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+    const done = writePage(writable, parts, 'BR', new Promise((r) => (answer = r)));
+    const reader = readable.getReader();
+    const read = async () => new TextDecoder().decode((await reader.read()).value);
+    expect(await read()).toBe('<body><h1>Hero</h1><div id="mount-home-live-jobs" data-country="BR">');
+    answer({ html: '<p>jobs</p>', state: { a: '</script>' } });
+    const rest = await read();
+    expect(rest).toMatch(/^<p>jobs<\/p><\/div><footer><\/footer><script type="application\/json" id="ssr-state-mount-home-live-jobs">/);
+    expect(rest).toMatch(/<\/script><\/body><\/html>$/);
+    expect(rest.match(/<\/script>/g)).toHaveLength(1);
+    expect((await reader.read()).done).toBe(true);
+    await done;
+  });
+
+  it('keeps the loading state when there are no jobs, and survives a visitor who leaves', async () => {
+    const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+    void writePage(writable, parts, '', Promise.resolve(null));
+    expect(await new Response(readable).text()).toBe(shell.replace('=mount-home-live-jobs', '="mount-home-live-jobs"'));
+
+    const gone = new TransformStream<Uint8Array, Uint8Array>();
+    const writing = writePage(gone.writable, parts, '', Promise.resolve(null));
+    await gone.readable.cancel();
+    await expect(writing).resolves.toBeUndefined();
   });
 });

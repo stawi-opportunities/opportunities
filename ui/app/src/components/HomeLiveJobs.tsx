@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { feed } from '@/api/search';
 import { JobRow } from './JobRow';
+import { BRAND } from '@design/brand';
 import { useIsland } from '@/ssr/island';
 import { countryInSentence } from '@/utils/listing';
 import { countryJobsHref } from '@/utils/countryPage';
@@ -9,8 +10,6 @@ import {
   drawFresh,
   FRESH_SLOTS,
   freshParams,
-  readSeen,
-  seenCookie,
   type FreshDraw,
   type FreshSection,
 } from '@/utils/freshJobs';
@@ -31,7 +30,7 @@ function heading(s: FreshSection, first: boolean, country: string): string {
 
 /** The line under the heading: what these jobs are, and why none are local. */
 function note(draw: FreshDraw): string {
-  const pick = 'Posted in the last two weeks, with a new pick every visit.';
+  const pick = `New on ${BRAND.name} in the last two weeks, with a new pick every visit.`;
   const first = draw.sections[0]!.tier;
   if (first === 'local' || !draw.country) return pick;
   return `Nothing new in ${countryInSentence(draw.country)} in the last two weeks, so these are from ${
@@ -58,7 +57,6 @@ export default function HomeLiveJobs() {
       drawFresh(await feed(freshParams(country)), {
         random: Math.random,
         now: Date.now(),
-        seen: new Set(readSeen(document.cookie)),
       }),
     staleTime: Infinity,
     gcTime: Infinity,
@@ -67,16 +65,6 @@ export default function HomeLiveJobs() {
     retry: 1,
   });
   const { data: draw, refetch } = q;
-
-  useEffect(() => {
-    if (draw?.sections.length) {
-      document.cookie = seenCookie(
-        draw,
-        readSeen(document.cookie),
-        window.location.protocol === 'https:'
-      );
-    }
-  }, [draw]);
 
   useEffect(() => {
     let left = 0;
@@ -154,16 +142,20 @@ function Loading() {
   return (
     <div role="status">
       <span className="sr-only">Loading new jobs</span>
-      <div className="mt-2 flex h-6 items-center" aria-hidden="true">
-        <span className="skeleton h-4 w-72 max-w-full" />
+      <div className="mt-2 h-12 pt-1 sm:h-6" aria-hidden="true">
+        <span className="skeleton block h-4 w-72 max-w-full" />
       </div>
       <ul className={`mt-6 ${ROWS}`} aria-hidden="true">
         {Array.from({ length: FRESH_SLOTS }, (_, i) => (
-          <li key={i} className="grid grid-cols-[3rem_minmax(0,1fr)] gap-x-4 border-muted py-5">
+          <li
+            key={i}
+            className="grid min-h-[137px] grid-cols-[3rem_minmax(0,1fr)] gap-x-4 border-muted py-5 sm:min-h-[93px]"
+          >
             <span className="skeleton h-12 w-12 rounded-leaf-sm" />
             <span>
               <span className="skeleton mt-1 block h-5 w-4/5" />
               <span className="skeleton mt-3 block h-4 w-2/5" />
+              <span className="skeleton mt-3 block h-4 w-3/5 sm:hidden" />
             </span>
           </li>
         ))}

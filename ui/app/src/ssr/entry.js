@@ -13,5 +13,4 @@ export {
   renderHome,
   drawFresh,
   freshParams,
-  readSeen,
 } from './render.tsx';

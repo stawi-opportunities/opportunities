@@ -178,7 +178,7 @@ descriptions ≤ 155. Job pages build theirs in `functions/_lib/job-page.ts`
 
 | Page | Title |
 |---|---|
-| Home | Find jobs near you, matched to your CV · Stawi CV |
+| Home | Find your next job, anywhere in the world · Stawi CV |
 | /jobs/ | Latest jobs, checked daily · Stawi CV |
 | /l/<country>/ | e.g. Jobs in Germany · Stawi CV (the older pages add "matched to your CV") |
 | /categories/<slug>/ | e.g. Data and analytics jobs, local and remote · Stawi CV |

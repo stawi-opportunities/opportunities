@@ -42,16 +42,6 @@ export interface DrawOptions {
   /** Uniform in [0, 1), like Math.random. */
   random: () => number;
   now: number;
-  /** jobKey of the jobs the last visits showed: avoided while others exist. */
-  seen?: ReadonlySet<string>;
-}
-
-/** A short stand-in for a listing in the "seen" list: the end of its slug. */
-export function jobKey(job: Pick<SearchResult, 'slug' | 'id'>): string {
-  return (job.slug || job.id)
-    .toLowerCase()
-    .replace(/[^a-z0-9]/g, '')
-    .slice(-8);
 }
 
 /** Posted (or first seen) inside the age limit, and still open. */
@@ -74,8 +64,8 @@ function shuffled<T>(items: readonly T[], random: () => number): T[] {
 /**
  * Draws up to FRESH_SLOTS jobs: from the visitor's country first, then (only
  * when that runs short) its region, then the world. Within a pool the pick
- * prefers jobs not shown on the last visits, one per employer, of different
- * kinds of work and, outside the country, from different countries; each
+ * prefers one job per employer, different kinds of work and, outside the
+ * country, different countries; each
  * preference gives way only when the pool has nothing else. Never an old,
  * closed or repeated job. Sections read newest first.
  */
@@ -83,7 +73,7 @@ export function drawFresh(
   feed: Pick<FeedResponse, 'context' | 'tiers'>,
   opts: DrawOptions
 ): FreshDraw {
-  const { random, now, seen = new Set<string>() } = opts;
+  const { random, now } = opts;
   // Cloudflare's XX and T1 (Tor) name no country.
   const country = (feed.context?.country ?? '').toUpperCase().replace(/^(XX|T1)$/, '');
   const used = new Set<string>();
@@ -106,21 +96,19 @@ export function drawFresh(
         (j) =>
           (j.kind ?? 'job') === 'job' &&
           isFresh(j, now) &&
-          // Only the visitor's own country goes under its name.
+          // Only the visitor's own country goes under its name; elsewhere a
+          // job names its country or is remote.
+          (j.country || j.remote_type === 'remote') &&
           (!country || (j.country.toUpperCase() === country) === local)
       ),
       random
     );
-    const fresh = (j: SearchResult) => !seen.has(jobKey(j));
+    const place = (j: SearchResult) => j.country || 'remote';
     const newEmployer = (j: SearchResult) => count(employers, employerOf(j)) === 0;
     const passes: ((j: SearchResult) => boolean)[] = [
       (j) =>
-        fresh(j) &&
-        newEmployer(j) &&
-        count(work, j.category) === 0 &&
-        (local || count(places, j.country) === 0),
-      (j) => fresh(j) && newEmployer(j) && (local || count(places, j.country) < 2),
-      (j) => fresh(j) && newEmployer(j),
+        newEmployer(j) && count(work, j.category) === 0 && (local || count(places, place(j)) === 0),
+      (j) => newEmployer(j) && (local || count(places, place(j)) < 2),
       newEmployer,
       (j) => count(employers, employerOf(j)) < PER_EMPLOYER,
     ];
@@ -132,7 +120,7 @@ export function drawFresh(
         used.add(j.id);
         bump(employers, employerOf(j));
         bump(work, j.category);
-        bump(places, j.country);
+        bump(places, place(j));
         picked.push(j);
         left--;
       }
@@ -142,26 +130,4 @@ export function drawFresh(
     sections.push({ tier: id, label: tier.label, jobs: picked });
   }
   return { at: now, country, sections };
-}
-
-// ---- What the last visits showed. A session cookie, not session storage,
-// because the first HTML already carries the pick: the server has to know
-// what to leave out, or the page would have to swap jobs after it is shown.
-// It holds the ends of public listing slugs and nothing about the visitor.
-
-export const SEEN_COOKIE = 'fresh_jobs';
-/** Three visits' worth: a pool of 60 goes round without repeats. */
-const SEEN_MAX = FRESH_SLOTS * 3;
-
-/** The jobKeys in a Cookie header (or document.cookie). */
-export function readSeen(cookies: string | null | undefined): string[] {
-  const m = (cookies ?? '').match(new RegExp(`(?:^|;\\s*)${SEEN_COOKIE}=([a-z0-9.]*)`));
-  return m ? m[1]!.split('.').filter(Boolean).slice(0, SEEN_MAX) : [];
-}
-
-/** The cookie to set once `draw` is on screen. */
-export function seenCookie(draw: FreshDraw, previous: readonly string[], secure: boolean): string {
-  const keys = [...draw.sections.flatMap((s) => s.jobs.map(jobKey)), ...previous];
-  const value = [...new Set(keys)].slice(0, SEEN_MAX).join('.');
-  return `${SEEN_COOKIE}=${value}; path=/; SameSite=Lax${secure ? '; Secure' : ''}`;
 }

@@ -37,6 +37,17 @@ func seedFresh(t *testing.T, ctx context.Context, db *sql.DB, rows []freshRow) {
 	}
 }
 
+// poolRecorder records the cache key of every pool asked for.
+type poolRecorder struct {
+	JobsBackend
+	keys map[string]bool
+}
+
+func (p *poolRecorder) FreshJobs(ctx context.Context, f freshPool) ([]searchResult, error) {
+	p.keys[f.key()] = true
+	return p.JobsBackend.FreshJobs(ctx, f)
+}
+
 func TestFreshFeed(t *testing.T) {
 	ctx := context.Background()
 	jm, db := apiBackend(t, ctx)
@@ -108,10 +119,55 @@ func TestFreshFeed(t *testing.T) {
 	})
 
 	t.Run("an unknown country gets the world", func(t *testing.T) {
-		for _, target := range []string{"/api/feed?fresh=1", "/api/feed?fresh=1&country=XX", "/api/feed?fresh=1&country=T1"} {
+		for _, target := range []string{"/api/feed?fresh=1", "/api/feed?fresh=1&country=XX", "/api/feed?fresh=1&country=T1", "/api/feed?fresh=1&country=QQ"} {
 			got := get(t, target)
 			require.Len(t, got.Tiers, 1, target)
 			require.Equal(t, "global", got.Tiers[0].ID)
+		}
+	})
+
+	t.Run("the pool size is fixed, so a request cannot grow the cache", func(t *testing.T) {
+		asked := &poolRecorder{JobsBackend: jm, keys: map[string]bool{}}
+		h := feedHandler(asked)
+		get := func(t *testing.T, target string) feedWire {
+			t.Helper()
+			var got feedWire
+			require.Equal(t, http.StatusOK, getJSON(t, h, target, &got))
+			return got
+		}
+		want := get(t, "/api/feed?fresh=1&country=BR")
+		get(t, "/api/feed?fresh=1")
+		require.Len(t, asked.keys, 2)
+		for _, q := range []string{"&tier_limit=3", "&tier_limit=59", "&per_tier=7", "&x=1"} {
+			require.Equal(t, want, get(t, "/api/feed?fresh=1&country=BR"+q), q)
+		}
+		for _, cc := range []string{"QQ", "ZZ", "XX", "T1", "BRAZIL"} {
+			require.Equal(t, "global", get(t, "/api/feed?fresh=1&country="+cc).Tiers[0].ID, cc)
+		}
+		require.Len(t, asked.keys, 2, "no new cache keys")
+	})
+
+	t.Run("a remote job without a country is in the world pool only", func(t *testing.T) {
+		seedFresh(t, ctx, db, []freshRow{
+			{id: "anywhere", employer: "Everywhere Ltd", ageDays: 1},
+			{id: "nowhere", employer: "No Place Ltd", ageDays: 1},
+		})
+		_, err := db.ExecContext(ctx, `UPDATE opportunities SET remote = true, country = NULL WHERE canonical_id = 'anywhere'`)
+		require.NoError(t, err)
+		jobs, err := jm.loadFresh(ctx, freshPool{Not: "IN", PerCountry: freshWorldPerCountry, Limit: freshPoolMax})
+		require.NoError(t, err)
+		seen := map[string]searchResult{}
+		for _, j := range jobs {
+			seen[j.Slug] = j
+		}
+		require.Contains(t, seen, "anywhere")
+		require.Equal(t, "remote", seen["anywhere"].RemoteType)
+		require.Empty(t, seen["anywhere"].Country)
+		require.NotContains(t, seen, "nowhere", "neither a country nor remote")
+		local, err := jm.loadFresh(ctx, freshPool{Countries: []string{"IN"}, PerCountry: freshPoolMax, Limit: freshPoolMax})
+		require.NoError(t, err)
+		for _, j := range local {
+			require.Equal(t, "IN", j.Country)
 		}
 	})
 

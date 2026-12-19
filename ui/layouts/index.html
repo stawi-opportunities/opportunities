@@ -33,12 +33,15 @@
       <h2 id="fresh-h" class="text-4xl">Fresh jobs</h2>
       <a href="/jobs/" class="link">Browse all jobs</a>
     </div>
+    <noscript>
+      <p class="callout mt-6">The newest jobs need JavaScript to load right now. You can still <a href="/jobs/">browse all jobs</a>.</p>
+    </noscript>
     <div role="status">
       <span class="sr-only">Loading new jobs</span>
-      <div class="mt-2 flex h-6 items-center" aria-hidden="true"><span class="skeleton h-4 w-72 max-w-full"></span></div>
+      <div class="mt-2 h-12 pt-1 sm:h-6" aria-hidden="true"><span class="skeleton block h-4 w-72 max-w-full"></span></div>
       <ul class="mt-6 grid lg:grid-cols-2 lg:gap-x-12 [&>li]:border-b-0 [&>li]:border-t" aria-hidden="true">
         {{- range seq 8 }}
-        <li class="grid grid-cols-[3rem_minmax(0,1fr)] gap-x-4 border-muted py-5"><span class="skeleton h-12 w-12 rounded-leaf-sm"></span><span><span class="skeleton mt-1 block h-5 w-4/5"></span><span class="skeleton mt-3 block h-4 w-2/5"></span></span></li>
+        <li class="grid min-h-[137px] grid-cols-[3rem_minmax(0,1fr)] gap-x-4 border-muted py-5 sm:min-h-[93px]"><span class="skeleton h-12 w-12 rounded-leaf-sm"></span><span><span class="skeleton mt-1 block h-5 w-4/5"></span><span class="skeleton mt-3 block h-4 w-2/5"></span><span class="skeleton mt-3 block h-4 w-3/5 sm:hidden"></span></span></li>
         {{- end }}
       </ul>
     </div>

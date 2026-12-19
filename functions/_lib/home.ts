@@ -3,11 +3,12 @@
 // the edge; the pick is drawn from it after the cache, per request, so every
 // visit shows different jobs and nothing is swapped once it is on screen.
 //
-// The page streams: the head and the hero go out at once, and only the jobs
-// section waits for the API. When the API is slow or down the section keeps
-// its loading state and the island fetches in the browser.
+// The page streams: everything above the jobs (the head and the hero) is
+// written at once, and the jobs section and what follows it when the API has
+// answered. When the API is slow or down the section keeps its loading state
+// and the island fetches in the browser.
 
-import { drawFresh, freshParams, readSeen, renderHome } from '../../ui/app/src/ssr/entry';
+import { drawFresh, freshParams, renderHome } from '../../ui/app/src/ssr/entry';
 import { stylesheetPreload } from './build';
 import { apiGet, isPreviewHost, serverNow, type Env } from './env';
 import { jsonForScript } from './job-page';
@@ -58,29 +59,15 @@ export async function serveHome(ctx: Ctx): Promise<Response> {
   if (!shell.ok || !(shell.headers.get('content-type') ?? '').includes('text/html')) return ctx.next();
   const text = await shell.text();
 
-  const country = homeCountry(request);
-  const jobs = freshJobs(env, request, country);
+  const parts = splitAtMount(text);
+  if (!parts) {
+    console.error(`serveHome: no #${HOME_MOUNT} in the shell`);
+    return ctx.next();
+  }
 
-  const page = new HTMLRewriter()
-    .on(`#${HOME_MOUNT}`, {
-      async element(el) {
-        // The island's own requests ask for the same country.
-        if (country) el.setAttribute('data-country', country);
-        const rendered = await jobs;
-        if (rendered) el.setInnerContent(rendered.html, { html: true });
-      },
-    })
-    .on('body', {
-      async element(el) {
-        const rendered = await jobs;
-        if (!rendered) return;
-        el.append(
-          `<script type="application/json" id="ssr-state-${HOME_MOUNT}">${jsonForScript(rendered.state)}</script>`,
-          { html: true }
-        );
-      },
-    })
-    .transform(new Response(text, shell));
+  const country = homeCountry(request);
+  const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+  ctx.waitUntil(writePage(writable, parts, country, freshJobs(env, request, country)));
 
   const headers = new Headers(shell.headers);
   const preload = stylesheetPreload(text);
@@ -93,11 +80,70 @@ export async function serveHome(ctx: Ctx): Promise<Response> {
   headers.delete('Last-Modified');
   headers.delete('Content-Length');
   if (isPreviewHost(url)) headers.set('X-Robots-Tag', 'noindex');
-  return new Response(page.body, { status: 200, headers });
+  return new Response(readable, { status: 200, headers });
+}
+
+/** The shell cut around the jobs section: what is before the mount's opening
+ *  tag, what is inside the mount, and what starts at its closing tag. */
+export interface ShellParts {
+  before: string;
+  inside: string;
+  after: string;
+}
+
+/** Null when the page has no mount, or it never closes. */
+export function splitAtMount(html: string): ShellParts | null {
+  const open = new RegExp(`<div id="?${HOME_MOUNT}"?>`).exec(html);
+  if (!open) return null;
+  const start = open.index + open[0].length;
+  const tags = /<div\b|<\/div>/g;
+  tags.lastIndex = start;
+  let depth = 1;
+  for (let m = tags.exec(html); m; m = tags.exec(html)) {
+    depth += m[0] === '</div>' ? -1 : 1;
+    if (depth === 0) {
+      return { before: html.slice(0, open.index), inside: html.slice(start, m.index), after: html.slice(m.index) };
+    }
+  }
+  return null;
+}
+
+type Rendered = { html: string; state: unknown };
+
+/**
+ * Writes the page in two pieces, the second once `jobs` has settled. (An
+ * HTMLRewriter handler that awaits holds back the output before it too.)
+ */
+export async function writePage(
+  to: WritableStream<Uint8Array>,
+  { before, inside, after }: ShellParts,
+  country: string,
+  jobs: Promise<Rendered | null>
+): Promise<void> {
+  const writer = to.getWriter();
+  const enc = new TextEncoder();
+  try {
+    // The island's own requests ask for the same country.
+    const attr = country ? ` data-country="${country}"` : '';
+    await writer.write(enc.encode(`${before}<div id="${HOME_MOUNT}"${attr}>`));
+    const rendered = await jobs;
+    if (!rendered) {
+      await writer.write(enc.encode(inside + after));
+    } else {
+      const script = `<script type="application/json" id="ssr-state-${HOME_MOUNT}">${jsonForScript(rendered.state)}</script>`;
+      const end = after.lastIndexOf('</body>');
+      const tail = end < 0 ? after + script : after.slice(0, end) + script + after.slice(end);
+      await writer.write(enc.encode(rendered.html + tail));
+    }
+    await writer.close();
+  } catch (err) {
+    // The visitor left before the page was written.
+    await writer.abort(err).catch(() => undefined);
+  }
 }
 
 /** The rendered section, or null when there is nothing to put in the HTML. */
-async function freshJobs(env: Env, request: Request, country: string) {
+async function freshJobs(env: Env, request: Request, country: string): Promise<Rendered | null> {
   try {
     const params = new URLSearchParams();
     // XX says unknown: left out, the API would answer for this request's
@@ -109,7 +155,6 @@ async function freshJobs(env: Env, request: Request, country: string) {
     const draw = drawFresh(await res.json(), {
       random: randomSource(env, request),
       now: serverNow(env),
-      seen: new Set(readSeen(request.headers.get('cookie'))),
     });
     if (!draw.sections.length) return null;
     return renderHome({ pathname: '/', search: '', dataset: country ? { country } : {} }, draw);
