@@ -41,6 +41,7 @@ const GEO_BUCKETS = new Set([
   'south_asia',
   'southeast_asia',
   'east_asia',
+  'central_asia',
   'oceania',
   'europe',
   'americas',

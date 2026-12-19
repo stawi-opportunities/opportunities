@@ -109,11 +109,11 @@ export function WorkPreferences({
       <Panel title="Where and when">
         <div className="grid gap-4 sm:grid-cols-2">
           <label className="block text-sm">
-            <span className="font-medium text-main">Countries (codes, like KE)</span>
+            <span className="font-medium text-main">Countries (two-letter codes)</span>
             <ListInput
               value={pf.preferred_countries ?? []}
               onChange={(v) => onChange({ preferred_countries: v })}
-              placeholder="KE"
+              placeholder="BR, DE"
               upper
             />
           </label>

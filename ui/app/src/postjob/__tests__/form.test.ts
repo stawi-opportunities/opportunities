@@ -93,6 +93,7 @@ const NOW = new Date('2026-12-02T10:00:00');
 function filled(over: Partial<PostForm> = {}): PostForm {
   return {
     ...emptyForm(CONFIG),
+    country: 'KE',
     occupation: 'House help',
     town: 'Kisumu',
     description: 'Cooking, cleaning and caring for two children, Monday to Saturday.',
@@ -101,11 +102,11 @@ function filled(over: Partial<PostForm> = {}): PostForm {
 }
 
 describe('emptyForm', () => {
-  it('prefills Kenya, asap and the default run, and has no contact fields', () => {
+  it('leaves the country to the poster, prefills asap and the default run, and has no contact fields', () => {
     const f = emptyForm(CONFIG);
     expect(Object.keys(f).filter((k) => /contact|phone/i.test(k))).toEqual([]);
     expect(f).toMatchObject({
-      country: 'KE',
+      country: '',
       startMode: 'asap',
       durationDays: 7,
       payPeriod: 'month',
@@ -120,7 +121,7 @@ describe('validate', () => {
 
   it('names every missing required field', () => {
     const e = validate(emptyForm(CONFIG), CONFIG, NOW);
-    expect(Object.keys(e).sort()).toEqual(['description', 'job', 'town']);
+    expect(Object.keys(e).sort()).toEqual(['country', 'description', 'job', 'town']);
   });
 
   it('accepts a typed job instead of a pick, within 80 letters', () => {

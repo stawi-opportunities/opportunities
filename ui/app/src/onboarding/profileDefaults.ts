@@ -1,26 +1,6 @@
 import type { OnboardingChatFields } from '@/api/candidates';
 import type { ProfileFieldsPayload } from '@/api/profile';
-import { LANGUAGES } from './basics';
-
-const LANGUAGE_NAMES: Record<string, string> = {
-  english: 'en',
-  swahili: 'sw',
-  kiswahili: 'sw',
-  french: 'fr',
-  arabic: 'ar',
-  amharic: 'am',
-};
-
-function languageCodes(langs: string[]): string[] {
-  const out: string[] = [];
-  for (const l of langs) {
-    const low = l.trim().toLowerCase();
-    const code =
-      low.length === 2 ? low : Object.entries(LANGUAGE_NAMES).find(([n]) => low.includes(n))?.[1];
-    if (code && LANGUAGES.some((x) => x.code === code) && !out.includes(code)) out.push(code);
-  }
-  return out;
-}
+import { languageCodes } from './basics';
 
 /**
  * Fill the answers the draft lacks from the saved profile (CV reading,

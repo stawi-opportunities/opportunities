@@ -191,7 +191,7 @@ export function humanizePlace(value: string | undefined): string | undefined {
 }
 
 /** Labour-market bucket ids older ingest stored as a region (pkg/locale). */
-const GEO_BUCKETS = new Set(['east_africa', 'west_africa', 'southern_africa', 'north_africa', 'central_africa', 'north_america', 'latin_america', 'western_europe', 'northern_europe', 'southern_europe', 'eastern_europe', 'middle_east', 'south_asia', 'southeast_asia', 'east_asia', 'oceania', 'europe', 'americas', 'asia', 'africa', 'unknown']);
+const GEO_BUCKETS = new Set(['east_africa', 'west_africa', 'southern_africa', 'north_africa', 'central_africa', 'north_america', 'latin_america', 'western_europe', 'northern_europe', 'southern_europe', 'eastern_europe', 'middle_east', 'south_asia', 'southeast_asia', 'east_asia', 'central_asia', 'oceania', 'europe', 'americas', 'asia', 'africa', 'unknown']);
 
 /** A labour-market bucket ("southern_africa", "east-africa"): not a place. */
 function isGeoBucket(value: string): boolean {

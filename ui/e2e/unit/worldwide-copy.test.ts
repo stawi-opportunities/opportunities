@@ -47,7 +47,6 @@ const IDENTIFIERS = [/(['"])africa\1/g, /\bafrican?(?= :?= |\.has\(|\[)/gi];
 /** Facts about places, by file: each a reason this exact text is not positioning. */
 const FACTS: Record<string, RegExp[]> = {
   // Region names a seeker may write or a listing may carry, read by the parsers.
-  'ui/app/src/onboarding/chatHeuristic.ts': [/'Africa'/g],
   'apps/matching/service/http/v1/me_chat.go': [/"africa": "Africa"/g, /\[\]string\{"Africa"\}/g],
   // Where mobile money and local-currency prices exist.
   'ui/content/terms.md': [/In Kenya, Nigeria, Ghana and Uganda you\s+can pay the price in your local currency/g],
@@ -55,9 +54,8 @@ const FACTS: Record<string, RegExp[]> = {
     /Where mobile money is available \(for example in Kenya, Ghana and Uganda\) you can pay in your local currency/g,
   ],
   'docs/marketing/positioning.md': [/^\| Payment \|.*$/gm, /^## Sources$[\s\S]*/gm],
-  // Replaced by lists for every country in the next change (worldwide behaviour).
+  // The home page's country links, replaced with the new home page.
   'ui/layouts/index.html': [/\$hubs := slice[\s\S]*?-}}/g],
-  'ui/app/src/components/onboarding/CountryPicker.tsx': [/label="(?:East|Rest of) Africa"/g],
 };
 
 /** A pair of a lookup table (KE: 'Kenya', "ZA" "South Africa"): data, not copy. */

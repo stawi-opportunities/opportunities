@@ -13,14 +13,15 @@
  *    a pick to the listing category (definitions/opportunity-kinds/job.yaml)
  *    for later filtering; it is never sent as a role.
  *  - country (ISO-2) is required; town, phone and WhatsApp are optional.
- *  - languages default from the country (KE/TZ/UG: English + Kiswahili), so
- *    Swahili postings are not filtered out.
+ *  - languages default from the country (English plus the language most people
+ *    there speak: Portuguese in Brazil, Kiswahili in Kenya), so postings in
+ *    that language are not filtered out.
  */
 
 export interface Occupation {
   /** Stored value and English label. */
   label: string;
-  /** Kiswahili name, shown under the label. */
+  /** Kiswahili name, shown under the label where Kiswahili is spoken. */
   sw: string;
   category: string;
   /** A picture for the tile (decorative: the label is the name). */
@@ -110,15 +111,60 @@ export const OCCUPATIONS: Occupation[] = [
 /** At most this many picks: enough for "cook or house help", not a wish list. */
 export const MAX_OCCUPATIONS = 3;
 
+/** Languages offered, most spoken first. */
 export const LANGUAGES: { code: string; label: string }[] = [
   { code: 'en', label: 'English' },
-  { code: 'sw', label: 'Kiswahili' },
+  { code: 'es', label: 'Spanish' },
   { code: 'fr', label: 'French' },
   { code: 'ar', label: 'Arabic' },
+  { code: 'pt', label: 'Portuguese' },
+  { code: 'de', label: 'German' },
+  { code: 'hi', label: 'Hindi' },
+  { code: 'zh', label: 'Chinese' },
+  { code: 'bn', label: 'Bengali' },
+  { code: 'ru', label: 'Russian' },
+  { code: 'ur', label: 'Urdu' },
+  { code: 'id', label: 'Indonesian' },
+  { code: 'ja', label: 'Japanese' },
+  { code: 'sw', label: 'Kiswahili' },
+  { code: 'tr', label: 'Turkish' },
+  { code: 'vi', label: 'Vietnamese' },
+  { code: 'ko', label: 'Korean' },
+  { code: 'it', label: 'Italian' },
+  { code: 'pl', label: 'Polish' },
+  { code: 'uk', label: 'Ukrainian' },
+  { code: 'nl', label: 'Dutch' },
+  { code: 'ro', label: 'Romanian' },
+  { code: 'th', label: 'Thai' },
+  { code: 'ms', label: 'Malay' },
   { code: 'am', label: 'Amharic' },
+  { code: 'ne', label: 'Nepali' },
+  { code: 'el', label: 'Greek' },
+  { code: 'cs', label: 'Czech' },
+  { code: 'hu', label: 'Hungarian' },
+  { code: 'sv', label: 'Swedish' },
+  { code: 'no', label: 'Norwegian' },
+  { code: 'da', label: 'Danish' },
+  { code: 'fi', label: 'Finnish' },
 ];
 
-const SWAHILI_COUNTRIES = new Set(['KE', 'TZ', 'UG']);
+const LANGUAGE_CODES = new Set(LANGUAGES.map((l) => l.code));
+const LANGUAGE_WORDS: [string, string][] = [
+  ...LANGUAGES.map((l): [string, string] => [l.label.toLowerCase(), l.code]),
+  ['swahili', 'sw'],
+  ['mandarin', 'zh'],
+];
+
+/** Offered language codes for names or tags ("Swahili (native)", "pt"). */
+export function languageCodes(raw: readonly string[] | undefined): string[] {
+  const out: string[] = [];
+  for (const l of raw ?? []) {
+    const low = l.trim().toLowerCase();
+    const code = low.length === 2 ? low : LANGUAGE_WORDS.find(([word]) => low.includes(word))?.[1];
+    if (code && LANGUAGE_CODES.has(code) && !out.includes(code)) out.push(code);
+  }
+  return out;
+}
 
 /** Employment types: how someone wants to work, not the job (pkg/domain IsEmploymentType). */
 const EMPLOYMENT_TYPES = new Set([
@@ -143,9 +189,35 @@ export function isEmploymentType(s: string): boolean {
   return EMPLOYMENT_TYPES.has(s.trim().toLowerCase());
 }
 
+/** Where the language of work is not the one the browser's data gives. */
+// prettier-ignore
+const WORK_LANGUAGE: Record<string, string> = {
+  UG: 'sw', NO: 'no',
+  SN: 'fr', ML: 'fr', BF: 'fr', NE: 'fr', TG: 'fr', BJ: 'fr', CF: 'fr', TD: 'fr', GN: 'fr', MG: 'fr',
+  CG: 'fr', GA: 'fr', CD: 'fr', BI: 'fr', RW: 'fr', HT: 'fr',
+  MZ: 'pt', AO: 'pt', GW: 'pt', ST: 'pt', CV: 'pt', TL: 'pt', PY: 'es',
+};
+
+/**
+ * The language most people in a country work in beside English, mostly from the browser's own data
+ * ("DE" → "de"); '' when it is English, not one we offer, or unknown.
+ */
+export function homeLanguage(country: string): string {
+  if (!/^[A-Za-z]{2}$/.test(country)) return '';
+  const known = WORK_LANGUAGE[country.toUpperCase()];
+  if (known) return known;
+  try {
+    const { language } = new Intl.Locale(`und-${country}`).maximize();
+    return language !== 'en' && LANGUAGE_CODES.has(language) ? language : '';
+  } catch {
+    return '';
+  }
+}
+
 /** Languages a seeker in `country` most likely works in. */
 export function defaultLanguages(country: string): string[] {
-  return SWAHILI_COUNTRIES.has(country.toUpperCase()) ? ['en', 'sw'] : ['en'];
+  const home = homeLanguage(country);
+  return home ? ['en', home] : ['en'];
 }
 
 export type Availability = 'actively_looking' | 'open_to_offers' | 'casually_browsing';

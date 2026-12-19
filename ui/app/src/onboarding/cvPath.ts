@@ -6,7 +6,7 @@
  */
 import type { OnboardingPayload, ProfileFieldsPayload } from '@/api/profile';
 import { EXPERIENCE_LEVELS, REMOTE_ONLY, isPickableCountry } from '@/constants/countries';
-import { AVAILABILITY, LANGUAGES, defaultLanguages, type Availability } from './basics';
+import { AVAILABILITY, defaultLanguages, languageCodes, type Availability } from './basics';
 
 export interface CvReview {
   job: string;
@@ -30,27 +30,6 @@ export interface CvReview {
 const MAX_SKILLS = 10;
 const MAX_ROLES = 5;
 const LEVELS = new Set(EXPERIENCE_LEVELS.map((x) => x.value));
-const LANGUAGE_WORDS: Record<string, string> = {
-  english: 'en',
-  swahili: 'sw',
-  kiswahili: 'sw',
-  french: 'fr',
-  arabic: 'ar',
-  amharic: 'am',
-};
-
-function languageCodes(raw: readonly string[] | undefined): string[] {
-  const out: string[] = [];
-  for (const l of raw ?? []) {
-    const low = l.trim().toLowerCase();
-    const code =
-      low.length === 2
-        ? low
-        : Object.entries(LANGUAGE_WORDS).find(([word]) => low.includes(word))?.[1];
-    if (code && LANGUAGES.some((x) => x.code === code) && !out.includes(code)) out.push(code);
-  }
-  return out;
-}
 
 function uniq(list: readonly (string | undefined)[]): string[] {
   const seen = new Set<string>();

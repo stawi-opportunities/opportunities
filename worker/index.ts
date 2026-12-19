@@ -17,6 +17,7 @@
 //   /search, /search/        -> functions/search/index.ts
 //   /sitemap.xml             -> functions/sitemap.xml.ts
 //   /sitemaps/jobs/<n>.xml   -> functions/sitemaps/jobs/[page].ts
+//   /visitor.json            -> functions/visitor.json.ts
 // Everything else is served from ASSETS, after the _middleware canonical
 // redirect (www -> apex). Paths _routes.json excludes (hashed build output,
 // static media) skip the middleware and go straight to ASSETS, as on Pages. ASSETS answers go through cacheSafe (cache.ts): a
@@ -33,6 +34,7 @@ import { onRequest as search } from '../functions/search/index';
 import { onRequest as tenders } from '../functions/tenders/[[path]]';
 import { onRequestGet as sitemapChunk } from '../functions/sitemaps/jobs/[page]';
 import { onRequestGet as sitemapIndex } from '../functions/sitemap.xml';
+import { onRequestGet as visitor } from '../functions/visitor.json';
 import type { Env } from '../functions/_lib/env';
 import { cacheSafe, permanentSlashRedirect } from './cache';
 import { excludedFromFunctions } from './routes';
@@ -119,6 +121,8 @@ async function route(
   if (url.pathname === '/sitemap.xml') {
     return (await (sitemapIndex as unknown as Handler)(makeCtx({}, asset))) ?? asset();
   }
+
+  if (url.pathname === '/visitor.json') return (visitor as unknown as Handler)(makeCtx({}, asset));
 
   const chunk = url.pathname.match(SITEMAP_CHUNK);
   if (chunk) {

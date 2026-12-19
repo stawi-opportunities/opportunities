@@ -376,8 +376,8 @@ describe('renderArticle: the article the job island keeps (enhance mode)', () =>
   });
 
   it.each([
-    ['SA', '/jobs/?country=SA', 'Saudi Arabia'],
-    ['AE', '/jobs/?country=AE', 'United Arab Emirates'],
+    ['SE', '/jobs/?country=SE', 'Sweden'],
+    ['JP', '/jobs/?country=JP', 'Japan'],
     ['CD', '/jobs/?country=CD', ''],
     ['ss', '/jobs/?country=SS', ''],
   ])('a country with no /l/ page (%s) links to the filtered job list, never /l/<cc>/', (cc, href, name) => {
@@ -404,8 +404,8 @@ describe('renderArticle: the article the job island keeps (enhance mode)', () =>
       [4, 'Data Science & Analytics', `${site}/categories/data_science/`],
       [5, 'Data Analyst', URL_],
     ]);
-    // No /l/sa/ page: the country item points at the filtered list.
-    expect(items({ anchor_location: { country: 'SA' } })[2]).toEqual([3, 'Saudi Arabia', `${site}/jobs/?country=SA`]);
+    // No /l/se/ page: the country item points at the filtered list.
+    expect(items({ anchor_location: { country: 'SE' } })[2]).toEqual([3, 'Sweden', `${site}/jobs/?country=SE`]);
     // No usable country or category: Home, Jobs, listing.
     expect(items({ anchor_location: { country: 'Kenya' } })).toEqual([
       [1, 'Home', `${site}/`],

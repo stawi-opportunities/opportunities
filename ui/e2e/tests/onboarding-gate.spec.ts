@@ -77,7 +77,12 @@ test('320 px: every onboarding screen fits a small phone', async ({ page }) => {
   }
   await expect(heading(page, 'Which country do you want to work in?')).toBeVisible();
   await fits();
-  await page.getByRole('button', { name: /Tanzania/ }).click();
+  // Another country: found by name, then Next.
+  await page.getByRole('button', { name: /Another country/ }).click();
+  await fits();
+  await page.getByLabel('Search countries').fill('tanz');
+  await page.getByRole('button', { name: 'Tanzania' }).click();
+  await page.getByTestId('simple-next').click();
   await expect(heading(page, 'Which town or area?')).toBeVisible();
   await fits();
   await page.getByTestId('simple-skip').click();

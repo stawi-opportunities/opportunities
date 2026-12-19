@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Button } from '@/components/ui/Button';
-import { EAST_AFRICA, REMOTE_ONLY, REST_OF_AFRICA } from '@/constants/countries';
+import { REMOTE_ONLY, onboardingCountryName } from '@/constants/countries';
 import { MAX_OCCUPATIONS, isEmploymentType, looksLikePhone } from '@/onboarding/basics';
 import {
   SIMPLE_COPY as c,
@@ -12,13 +12,11 @@ import {
   type YearsAnswer,
   type YesNo,
 } from '@/onboarding/simplePath';
+import { useVisitorCountry } from '@/utils/visitorCountry';
 import { BigChoice, type BigChoiceOption } from './BigChoice';
 import { CountryPicker } from './CountryPicker';
 import { OccupationPicker } from './OccupationPicker';
 
-/** Countries offered as big buttons before "Another country". */
-const QUICK_COUNTRIES = ['KE', 'UG', 'TZ', 'RW', 'ET', 'NG', 'GH', 'ZA'];
-const COUNTRY_NAMES = new Map([...EAST_AFRICA, ...REST_OF_AFRICA].map((x) => [x.code, x.name]));
 const OTHER_COUNTRY = '__other__';
 
 function flag(code: string): string {
@@ -66,11 +64,13 @@ export function SimplePath({
   const [a, setA] = useState<SimpleAnswers>(initial);
   const [index, setIndex] = useState(0);
   const [otherOpen, setOtherOpen] = useState(Boolean(initial.otherJob));
-  const [countrySearch, setCountrySearch] = useState(
-    Boolean(initial.country) &&
-      initial.country !== REMOTE_ONLY &&
-      !QUICK_COUNTRIES.includes(initial.country)
-  );
+  // The country the seeker is in is one tap; any other is found by name.
+  const visitor = useVisitorCountry();
+  const [otherCountry, setOtherCountry] = useState(false);
+  const countrySearch =
+    otherCountry ||
+    !visitor ||
+    (Boolean(a.country) && a.country !== REMOTE_ONLY && a.country !== visitor);
   const [searching, setSearching] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const headingRef = useRef<HTMLHeadingElement | null>(null);
@@ -180,11 +180,7 @@ export function SimplePath({
 
   const remote = allowsRemote(a.occupations);
   const countryOptions: BigChoiceOption<string>[] = [
-    ...QUICK_COUNTRIES.map((code) => ({
-      value: code,
-      label: COUNTRY_NAMES.get(code) ?? code,
-      icon: flag(code),
-    })),
+    { value: visitor, label: onboardingCountryName(visitor), icon: flag(visitor) },
     ...(remote ? [{ value: REMOTE_ONLY, label: c.countryRemote, icon: '🏡' }] : []),
     { value: OTHER_COUNTRY, label: c.countryOther, icon: '🌍' },
   ];
@@ -344,7 +340,7 @@ export function SimplePath({
           {countrySearch ? (
             <div>
               <label htmlFor={ids.country} className="field-label">
-                {c.countryOther}
+                {c.countryLabel}
               </label>
               <CountryPicker
                 id={ids.country}
@@ -354,19 +350,22 @@ export function SimplePath({
                   setErr(null);
                   setA({ ...a, country });
                 }}
-                chooseLabel={c.countryOther}
+                chooseLabel={c.countryChoose}
+                startSearching
                 onSearchingChange={setSearching}
               />
-              <button
-                type="button"
-                className="link mt-3 min-h-[2.75rem] text-sm"
-                onClick={() => {
-                  setCountrySearch(false);
-                  setA({ ...a, country: '' });
-                }}
-              >
-                Show the short list again
-              </button>
+              {visitor && (
+                <button
+                  type="button"
+                  className="link mt-3 min-h-[2.75rem] text-sm"
+                  onClick={() => {
+                    setOtherCountry(false);
+                    setA({ ...a, country: '' });
+                  }}
+                >
+                  Back to {onboardingCountryName(visitor)}
+                </button>
+              )}
             </div>
           ) : (
             <BigChoice
@@ -376,7 +375,7 @@ export function SimplePath({
               testId="country-choices"
               onPick={(country) => {
                 if (country === OTHER_COUNTRY) {
-                  setCountrySearch(true);
+                  setOtherCountry(true);
                   setA({ ...a, country: '' });
                   return;
                 }
@@ -426,7 +425,7 @@ export function SimplePath({
                 setErr(null);
                 setA({ ...a, phone: e.target.value });
               }}
-              placeholder="+254 7…"
+              placeholder={c.phoneHint}
               maxLength={24}
               aria-invalid={err ? true : undefined}
               aria-describedby={err ? ids.err : undefined}

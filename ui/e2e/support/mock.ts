@@ -65,6 +65,8 @@ export async function mockBackends(
       return r.abort();
     }
   );
+  // The fixtures' visitor is in Kenya; worldwide.spec.ts asks the Worker itself.
+  await page.route('**/visitor.json', (r) => r.fulfill({ json: { country: 'KE' } }));
   return apiCalls;
 }
 

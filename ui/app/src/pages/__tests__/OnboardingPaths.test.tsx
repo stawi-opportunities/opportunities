@@ -9,6 +9,8 @@ import { resetBillingPlansCache } from '@/utils/localPrice';
 
 // A new signed-in seeker the server reports as not onboarded.
 let entitled = false;
+// The visitor is in Kenya in these tests.
+vi.mock('@/utils/visitorCountry', () => ({ useVisitorCountry: () => 'KE' }));
 vi.mock('@/providers/AuthProvider', () => ({
   useAuth: () => ({
     state: 'authenticated',
@@ -193,7 +195,11 @@ describe('onboarding without a CV: one simple question per screen', () => {
     tap(/^Cook/);
     next();
     tap(/Less than 1 year/);
-    tap(/Uganda/);
+    // Any other country is found by typing its name.
+    tap(/Another country/);
+    fireEvent.change(screen.getByLabelText('Search countries'), { target: { value: 'ugan' } });
+    tap('Uganda');
+    next();
     fireEvent.click(await screen.findByTestId('simple-skip'));
     await question('Can we reach you on your phone?');
     fireEvent.click(screen.getByTestId('simple-finish'));

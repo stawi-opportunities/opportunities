@@ -4,6 +4,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import PostJob, { paymentNav, paymentPoll } from '../PostJob';
 import { DRAFT_KEY } from '@/postjob/draft';
 
+// The visitor is in Kenya in these tests.
+vi.mock('@/utils/visitorCountry', () => ({ useVisitorCountry: () => 'KE' }));
 vi.mock('@/providers/AuthProvider', () => ({
   useAuth: () => ({
     state: 'authenticated',

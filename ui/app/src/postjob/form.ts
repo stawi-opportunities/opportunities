@@ -55,7 +55,7 @@ export function emptyForm(config: Pick<PostingConfig, 'defaultDurationDays'>): P
     occupation: '',
     otherJob: '',
     town: '',
-    country: 'KE',
+    country: '',
     payMin: '',
     payMax: '',
     payPeriod: 'month',
@@ -79,7 +79,7 @@ export function formFromPost(
     occupation: known ?? '',
     otherJob: known ? '' : p.occupation,
     town: p.town,
-    country: p.country || 'KE',
+    country: p.country,
     payMin: p.pay.min ? String(p.pay.min) : '',
     payMax: p.pay.max ? String(p.pay.max) : '',
     payPeriod: period || 'month',
@@ -100,7 +100,7 @@ export function formFromDraft(
   p: Post,
   config: Pick<PostingConfig, 'defaultDurationDays'>
 ): PostForm {
-  return { ...formFromPost(p, config), country: p.country || 'KE' };
+  return formFromPost(p, config);
 }
 
 /** What to tell the poster when a draft link cannot be opened. */
