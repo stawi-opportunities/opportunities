@@ -10,15 +10,7 @@ import {
 import { Button } from '@/components/ui/Button';
 import { Spinner } from '@/components/ui/Spinner';
 import { EXPERIENCE_LEVELS, REMOTE_ONLY } from '@/constants/countries';
-import {
-  AVAILABILITY,
-  LANGUAGES,
-  basicsCopy,
-  defaultLanguages,
-  homeLanguage,
-  languageCodes,
-  isEmploymentType,
-} from '@/onboarding/basics';
+import { AVAILABILITY, basicsCopy, isEmploymentType } from '@/onboarding/basics';
 import {
   cvAnswersToPayload,
   cvReviewFrom,
@@ -26,10 +18,9 @@ import {
   type CvReview,
 } from '@/onboarding/cvPath';
 import type { OnboardingPayload } from '@/api/profile';
-import { baseTag } from '@/utils/locale';
-import { useVisitorCountry } from '@/utils/visitorCountry';
 import { CountryPicker } from './CountryPicker';
 import { CvUploadZone, validateCvFile, type CvUploadState } from './CvUploadZone';
+import { LanguagePicker } from './LanguagePicker';
 
 type Screen = 'upload' | 'reading' | 'review';
 
@@ -246,17 +237,6 @@ function CvReviewForm({
   const [r, setR] = useState<CvReview>(() => cvReviewFrom(found));
   const [errors, setErrors] = useState<{ job?: string; country?: string }>({});
   const [searching, setSearching] = useState(false);
-  // The likely languages are one tap (English, the country's, the browser's);
-  // the rest are in "Add a language".
-  const visitor = useVisitorCountry();
-  const likely = new Set([
-    ...defaultLanguages(r.country),
-    homeLanguage(visitor),
-    ...languageCodes(navigator.languages.map(baseTag)),
-    ...r.languages,
-  ]);
-  const shownLanguages = LANGUAGES.filter((l) => likely.has(l.code));
-  const [langsTouched, setLangsTouched] = useState(Boolean(found?.languages?.length));
   const ids = {
     job: useId(),
     exp: useId(),
@@ -392,11 +372,7 @@ function CvReviewForm({
           value={r.country}
           onChange={(country) => {
             setErrors((x) => ({ ...x, country: undefined }));
-            set(
-              langsTouched || country === REMOTE_ONLY
-                ? { country }
-                : { country, languages: defaultLanguages(country) }
-            );
+            set({ country });
           }}
           chooseLabel="Choose a country"
           onSearchingChange={setSearching}
@@ -425,51 +401,12 @@ function CvReviewForm({
         />
       </div>
 
-      <fieldset>
-        <legend className="field-label">Languages you can work in</legend>
-        <div className="flex flex-wrap gap-2">
-          {shownLanguages.map((l) => {
-            const on = r.languages.includes(l.code);
-            return (
-              <button
-                key={l.code}
-                type="button"
-                aria-pressed={on}
-                onClick={() => {
-                  setLangsTouched(true);
-                  const next = on
-                    ? r.languages.filter((x) => x !== l.code)
-                    : [...r.languages, l.code];
-                  set({ languages: next.length ? next : ['en'] });
-                }}
-                className={`min-h-[2.75rem] rounded-full border-[1.5px] px-4 font-semibold ${
-                  on ? 'border-brand bg-brand-soft text-main' : 'border-muted text-secondary'
-                }`}
-              >
-                {on ? '✓ ' : ''}
-                {l.label}
-              </button>
-            );
-          })}
-          <select
-            className="min-h-[2.75rem] rounded-full border-[1.5px] border-muted bg-surface px-4 font-semibold text-secondary"
-            aria-label="Add a language"
-            value=""
-            onChange={(e) => {
-              if (!e.target.value) return;
-              setLangsTouched(true);
-              set({ languages: [...r.languages, e.target.value] });
-            }}
-          >
-            <option value="">Add a language</option>
-            {LANGUAGES.filter((l) => !shownLanguages.includes(l)).map((l) => (
-              <option key={l.code} value={l.code}>
-                {l.label}
-              </option>
-            ))}
-          </select>
-        </div>
-      </fieldset>
+      <LanguagePicker
+        label="Languages you can work in"
+        value={r.languages}
+        onChange={(languages) => set({ languages })}
+        country={r.country === REMOTE_ONLY ? '' : r.country}
+      />
 
       <div>
         <label htmlFor={ids.when} className="field-label">

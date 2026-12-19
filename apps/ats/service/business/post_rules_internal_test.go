@@ -27,7 +27,11 @@ func TestNormalizePhone(t *testing.T) {
 		{"0712345678", "", "", false},
 		{"0712345678", "XX", "", false},
 		{"call me", "KE", "", false},
+		{"254712345678", "", "+254712345678", true},
 		{"+0712345678", "KE", "", false},
+		// Older ways of writing a number keep working without a plus.
+		{"5215512345678", "", "+5215512345678", true},
+		{"551187654321", "", "+551187654321", true},
 		{"12345", "KE", "", false},
 		{"+1234567890123456", "KE", "", false},
 		{"", "KE", "", false},
@@ -72,6 +76,21 @@ func TestContactLeak(t *testing.T) {
 		{"Pay 65000-80000 a month", "IN", ""},
 		{"Salário de R$ 2.500 a 3.200 por mês", "BR", ""},
 		{"Monday to Friday, 40 hours, start 05.01.2027", "DE", ""},
+		{"98765 43210, 98765 43211", "IN", "a phone number"},
+		{"Salary 35500 to 45750 a month", "IN", ""},
+		{"Salary 98765 43210", "IN", ""},
+		{"Pay 25000/- to 30000/- per month", "IN", ""},
+		{"Pay Rs. 9876543210 a year", "IN", ""},
+		{"Job ref 98765 43210", "IN", ""},
+		{"Reference number 415-555-2671", "US", ""},
+		{"Requisition ID: 4155552671", "US", ""},
+		{"Salário R$ 2.500,00 - 3.200,00", "BR", ""},
+		{"Gaji 12.500.000 sebulan", "ID", ""},
+		{"Permit no. 202712011530", "EG", ""},
+		{"Start 202712011530", "KE", ""},
+		{"Reference: call 98765 43210", "IN", "a phone number"},
+		{"My phone number is 98765 43210", "IN", "a phone number"},
+		{"TEL 98765 43210", "IN", "a phone number"},
 	} {
 		assert.Equal(t, tc.want, contactLeak(tc.text, tc.country), tc.text)
 	}

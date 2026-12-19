@@ -13,11 +13,11 @@ const expect = baseExpect.configure({ timeout: 20_000 });
 test.describe.configure({ timeout: 60_000 });
 
 const PLACES = [
-  { cc: 'US', name: 'United States', town: 'Chicago', phone: '(415) 555-2671', languages: ['en'] },
-  { cc: 'IN', name: 'India', town: 'Pune', phone: '98765 43210', languages: ['en', 'hi'] },
-  { cc: 'BR', name: 'Brazil', town: 'Recife', phone: '(81) 91234-5678', languages: ['en', 'pt'] },
-  { cc: 'DE', name: 'Germany', town: 'Leipzig', phone: '0171 2345678', languages: ['en', 'de'] },
-  { cc: 'KE', name: 'Kenya', town: 'Nairobi', phone: '0712 345 678', languages: ['en', 'sw'] },
+  { cc: 'US', name: 'United States', town: 'Chicago', phone: '(415) 555-2671', full: '+14155552671', language: '' },
+  { cc: 'IN', name: 'India', town: 'Pune', phone: '98765 43210', full: '+919876543210', language: 'Hindi' },
+  { cc: 'BR', name: 'Brazil', town: 'Recife', phone: '(81) 91234-5678', full: '+5581912345678', language: 'Portuguese' },
+  { cc: 'DE', name: 'Germany', town: 'Leipzig', phone: '0171 2345678', full: '+491712345678', language: 'German' },
+  { cc: 'KE', name: 'Kenya', town: 'Nairobi', phone: '0712 345 678', full: '+254712345678', language: 'Kiswahili' },
 ] as const;
 
 /** Page loads and /visitor.json carry the visitor's country, as Cloudflare adds it. */
@@ -46,19 +46,15 @@ async function toCountry(page: Page) {
   await page.getByRole('button', { name: /3 to 5 years/ }).click();
 }
 
-test.beforeEach(async ({ page }) => {
-  await page.clock.setFixedTime(new Date(NOW));
-});
-
-for (const { cc, name, town, phone, languages } of PLACES) {
+for (const { cc, name, town, phone, full, language } of PLACES) {
   test.describe(`a visitor in ${name}`, () => {
     test('first visit: a job at home leads the list, through to the employer', async ({ page, context }) => {
       await mockBackends(page);
       await visitFrom(page, cc);
       await page.goto('/jobs/');
-      await islandReady(page, 'mount-job-list');
-      await expect(page.locator('#mount-job-list')).toHaveAttribute('data-near', cc);
-      const first = page.locator('#mount-job-list a[href^="/jobs/"]').first();
+      await islandReady(page, 'mount-listing');
+      await expect(page.locator('#mount-listing')).toHaveAttribute('data-near', cc);
+      const first = page.locator('#mount-listing a:has([data-testid="job-row-title"])').first();
       const home = HOME_JOBS.find((j: { country: string }) => j.country === cc);
       if (home) await expect(first).toHaveAttribute('href', new RegExp(`^/jobs/${home.slug}/`));
 
@@ -66,6 +62,8 @@ for (const { cc, name, town, phone, languages } of PLACES) {
       await context.route(employer, (r) =>
         r.fulfill({ contentType: 'text/html', body: '<h1>Employer listing (stub)</h1>' })
       );
+      // The job page is rendered on the fixture clock; the list on the real one.
+      await page.clock.setFixedTime(new Date(NOW));
       await first.click();
       await islandReady(page, 'mount-job-detail');
       await expect(page.locator('#mount-job-detail')).toContainText(town);
@@ -84,12 +82,19 @@ for (const { cc, name, town, phone, languages } of PLACES) {
       await expect(choices.first()).toContainText(name);
       await choices.first().click();
       await page.getByLabel('Town or area').fill(town);
+      // English is taken as given; the country's language is offered, not assumed.
+      const tap = page.getByRole('button', { name: language || 'Spanish', exact: true });
+      await expect(tap).toHaveAttribute('aria-pressed', 'false');
+      if (language) await tap.click();
       await page.getByTestId('simple-next').click();
+      await expect(page.getByLabel('Country of this number')).toHaveValue(cc);
       await page.getByLabel('Phone number').fill(phone);
+      await expect(page.getByTestId('full-phone')).toContainText(`(${name})`);
       await page.getByTestId('simple-finish').click();
       await expect(page.getByTestId('plan-comparison')).toBeVisible();
       const key = Object.keys(state.posts).find((p) => p.endsWith('/candidates/onboard'))!;
-      expect(state.posts[key]![0]).toMatchObject({ country: cc, town, phone, preferred_languages: languages });
+      expect(state.posts[key]![0]).toMatchObject({ country: cc, town, phone: full, phone_country: cc });
+      expect((state.posts[key]![0] as { preferred_languages: string[] }).preferred_languages).toHaveLength(language ? 2 : 1);
     });
   });
 }

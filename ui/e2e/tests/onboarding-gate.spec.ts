@@ -41,6 +41,7 @@ async function answerMinimum(page: Page) {
   await page.getByRole('button', { name: /3 to 5 years/ }).click();
   await page.getByRole('button', { name: /Kenya/ }).click();
   await page.getByLabel('Town or area').fill('Kisumu');
+  await page.getByRole('button', { name: 'Kiswahili' }).click();
   await page.getByTestId('simple-next').click();
   await expect(heading(page, 'Can we reach you on your phone?')).toBeVisible();
   await page.getByLabel('Phone number').fill('+254 700 111222');
@@ -156,7 +157,8 @@ test('without a CV: simple questions → the two plans side by side → subscrib
     country: 'KE',
     town: 'Kisumu',
     preferred_languages: ['en', 'sw'],
-    phone: '+254 700 111222',
+    phone: '+254700111222',
+    phone_country: 'KE',
     whatsapp_alerts: true,
     work_details: { years: '3to5' },
     experience_level: '',

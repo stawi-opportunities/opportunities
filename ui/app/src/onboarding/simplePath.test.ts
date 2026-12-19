@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   SIMPLE_COPY,
   allowsRemote,
+  EMPTY_SIMPLE_ANSWERS,
   simpleAnswersFromFields,
   simpleAnswersToPayload,
   simpleSteps,
@@ -9,18 +10,7 @@ import {
 } from './simplePath';
 import { OCCUPATIONS } from './basics';
 
-const base: SimpleAnswers = {
-  occupations: [],
-  otherJob: '',
-  years: '',
-  liveIn: '',
-  licence: '',
-  motorbike: '',
-  country: '',
-  town: '',
-  phone: '',
-  whatsapp: false,
-};
+const base: SimpleAnswers = EMPTY_SIMPLE_ANSWERS;
 
 describe('simpleSteps', () => {
   it.each([
@@ -91,7 +81,9 @@ describe('simpleAnswersToPayload', () => {
       motorbike: 'no',
       country: 'KE',
       town: ' Kisumu ',
-      phone: '+254 700 111222',
+      phone: '0700 111222',
+      phoneCountry: 'KE',
+      languages: ['en', 'sw'],
       whatsapp: true,
     });
     expect(p).toMatchObject({
@@ -99,7 +91,8 @@ describe('simpleAnswersToPayload', () => {
       job_types: ['Motorbike rider'],
       country: 'KE',
       town: 'Kisumu',
-      phone: '+254 700 111222',
+      phone: '0700 111222',
+      phone_country: 'KE',
       whatsapp_alerts: true,
       preferred_languages: ['en', 'sw'],
       job_search_status: 'actively_looking',
@@ -124,7 +117,9 @@ describe('simpleAnswersToPayload', () => {
     expect(p.target_job_title).toBe('Welder');
     expect(p.job_types).toEqual([]);
     expect(p.work_details).toEqual({ years: 'gt5' });
-    expect(p.preferred_languages).toEqual(['en', 'sw']);
+    // Nothing is assumed from the country they want to work in.
+    expect(p.preferred_languages).toEqual(['en']);
+    expect(p.phone_country).toBeUndefined();
   });
 
   it('remote: no country, the remote region', () => {

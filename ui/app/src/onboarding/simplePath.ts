@@ -12,7 +12,7 @@
 import type { OnboardingChatFields } from '@/api/candidates';
 import type { OnboardingPayload } from '@/api/profile';
 import { REMOTE_ONLY, isPickableCountry } from '@/constants/countries';
-import { MAX_OCCUPATIONS, OCCUPATIONS, defaultLanguages, isEmploymentType } from './basics';
+import { MAX_OCCUPATIONS, OCCUPATIONS, isEmploymentType, languageCodes } from './basics';
 
 export type SimpleStep =
   | 'job'
@@ -39,7 +39,11 @@ export interface SimpleAnswers {
   /** ISO-2, or REMOTE_ONLY. */
   country: string;
   town: string;
+  /** Codes the seeker tapped (LANGUAGES), English unless they removed it. */
+  languages: string[];
   phone: string;
+  /** The country the phone number is from (ISO-2), '' when not chosen. */
+  phoneCountry: string;
   whatsapp: boolean;
 }
 
@@ -52,7 +56,9 @@ export const EMPTY_SIMPLE_ANSWERS: SimpleAnswers = {
   motorbike: '',
   country: '',
   town: '',
+  languages: ['en'],
   phone: '',
+  phoneCountry: '',
   whatsapp: false,
 };
 
@@ -109,10 +115,11 @@ export function simpleAnswersToPayload(a: SimpleAnswers): OnboardingPayload {
     wants_ats_report: false,
     preferred_regions: remote ? ['remote'] : [],
     preferred_timezones: [],
-    preferred_languages: defaultLanguages(country),
+    preferred_languages: a.languages,
     country,
     town: a.town.trim() || undefined,
     phone: phone || undefined,
+    phone_country: (phone && a.phoneCountry) || undefined,
     whatsapp_alerts: a.whatsapp || undefined,
     work_details: workDetails(a),
     plan: 'starter',
@@ -158,11 +165,18 @@ export const SIMPLE_COPY = {
   townLead: 'Jobs near you show first.',
   townLabel: 'Town or area',
   townHint: 'Your town or neighbourhood',
+  languagesLabel: 'Languages you can work in',
+  languagesHint: 'Tap every language you speak. Some jobs ask for one.',
   phoneTitle: 'Can we reach you on your phone?',
   phoneLead: 'Employers and we use it to call you. It is not shown to the public.',
   phoneLabel: 'Phone number',
-  phoneHint: 'With or without the country code',
+  phoneCountryLabel: 'Country of this number',
+  phoneCountryError: 'Choose the country this number is from.',
   phoneError: 'That does not look like a phone number. Check it or leave it empty.',
+  phoneErrorIn: (country: string) =>
+    `That does not look like a phone number from ${country}. Check it, or the country above.`,
+  phoneFull: (phone: string, country: string) =>
+    `We will use ${phone}${country ? ` (${country})` : ''}`,
   whatsapp: 'Send me new jobs on WhatsApp',
   next: 'Next',
   back: 'Back',
@@ -191,6 +205,7 @@ export function simpleAnswersFromFields(f: OnboardingChatFields): SimpleAnswers 
     otherJob: title && !titleKnown && !isEmploymentType(title) ? title : '',
     country,
     town: f.town?.trim() ?? '',
+    languages: f.preferred_languages?.length ? languageCodes(f.preferred_languages) : ['en'],
   };
 }
 

@@ -159,11 +159,20 @@ describe('onboarding without a CV: one simple question per screen', () => {
     tap(/Kenya/);
     await question('Which town or area?');
     fireEvent.change(screen.getByLabelText('Town or area'), { target: { value: 'Kisumu' } });
+    // The country's language is offered, not assumed.
+    const sw = screen.getByRole('button', { name: 'Kiswahili' });
+    expect(sw).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(sw);
     next();
     await question('Can we reach you on your phone?');
+    expect(screen.getByLabelText('Country of this number')).toHaveValue('KE');
     fireEvent.change(screen.getByLabelText('Phone number'), {
-      target: { value: '+254 700 111222' },
+      target: { value: '0700 111222' },
     });
+    // The number is shown in full, with its country, before it is saved.
+    await waitFor(() =>
+      expect(screen.getByTestId('full-phone')).toHaveTextContent('+254 700 111222 (Kenya)')
+    );
     fireEvent.click(screen.getByLabelText('Send me new jobs on WhatsApp'));
     fireEvent.click(screen.getByTestId('simple-finish'));
 
@@ -176,7 +185,8 @@ describe('onboarding without a CV: one simple question per screen', () => {
       town: 'Kisumu',
       preferred_languages: ['en', 'sw'],
       job_search_status: 'actively_looking',
-      phone: '+254 700 111222',
+      phone: '+254700111222',
+      phone_country: 'KE',
       whatsapp_alerts: true,
       work_details: { years: '3to5', live_in: 'yes' },
       experience_level: '',
@@ -254,6 +264,33 @@ describe('onboarding without a CV: one simple question per screen', () => {
     tap(/^Nanny/);
     expect(screen.getByTestId('simple-error')).toHaveTextContent('up to 3');
     expect(screen.getByRole('button', { name: /^Nanny/ })).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  it('a phone from another country keeps its own', async () => {
+    await startSimple();
+    tap(/^Cook/);
+    next();
+    tap(/Less than 1 year/);
+    tap(/Another country/);
+    fireEvent.change(screen.getByLabelText('Search countries'), { target: { value: 'german' } });
+    tap('Germany');
+    next();
+    fireEvent.click(await screen.findByTestId('simple-skip'));
+    await question('Can we reach you on your phone?');
+    fireEvent.change(screen.getByLabelText('Phone number'), { target: { value: '0772 123456' } });
+    fireEvent.change(screen.getByLabelText('Country of this number'), { target: { value: '' } });
+    fireEvent.change(screen.getByLabelText('Country of this number'), { target: { value: 'UG' } });
+    await waitFor(() =>
+      expect(screen.getByTestId('full-phone')).toHaveTextContent('+256 772 123456 (Uganda)')
+    );
+    fireEvent.click(screen.getByTestId('simple-finish'));
+    await screen.findByTestId('plan-comparison');
+    expect(submit.mock.calls[0]![0]).toMatchObject({
+      country: 'DE',
+      phone: '+256772123456',
+      phone_country: 'UG',
+      preferred_languages: ['en'],
+    });
   });
 
   it('rejects a phone that is not a number, but the phone stays optional', async () => {

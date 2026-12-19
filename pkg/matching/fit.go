@@ -8,8 +8,6 @@ import (
 	"unicode"
 
 	lru "github.com/hashicorp/golang-lru/v2"
-
-	"github.com/stawi-opportunities/opportunities/pkg/locale"
 )
 
 // Seeker-side fit rules applied after semantic retrieval. Retrieval finds
@@ -120,6 +118,9 @@ func LocationFit(p *SeekerProfile, j JobFacts) string {
 	// The country column is where the listing is; for a remote listing it is
 	// often only the employer's head office, not a residency limit.
 	if cc := CountryCode(j.Country); cc != "" && !remote {
+		if cc == "US" && usTownNames[strings.ToLower(strings.TrimSpace(j.LocationText))] {
+			place.Countries = nil // "Lebanon" in the United States is a town
+		}
 		place.Countries = appendUnique(place.Countries, cc)
 	}
 	home := p.HomeCountry
@@ -225,34 +226,33 @@ func avoidsAll(p *SeekerProfile, countries []string, accepts func(string) bool) 
 // LanguageFit reports whether the posting's language is one the seeker
 // works in. Unknown posting language passes.
 func LanguageFit(p *SeekerProfile, j JobFacts) bool {
-	speaks := func(lang string) bool {
-		// The CV is read in English, so English is always workable; so is
-		// the common language of the seeker's home country (Portuguese in
-		// Brazil, Swahili in Kenya), which seekers rarely think to list.
-		if lang == "en" || slices.Contains(locale.HomeLanguages(p.HomeCountry), lang) {
-			return true
-		}
-		if len(p.Languages) == 0 {
-			return false
-		}
-		for _, l := range p.Languages {
-			if l == lang {
-				return true
-			}
-		}
-		return false
-	}
-	if lang := strings.ToLower(strings.TrimSpace(j.Language)); lang != "" && !speaks(lang) {
+	// The CV is read in English, so English is always workable.
+	stated := func(lang string) bool { return lang == "en" || slices.Contains(p.Languages, lang) }
+	// A posting written in the common language of the seeker's home country
+	// (Swahili in Kenya) is open to them too: they rarely think to list it.
+	if lang := strings.ToLower(strings.TrimSpace(j.Language)); lang != "" && !stated(lang) &&
+		!slices.Contains(homeLanguages[p.HomeCountry], lang) {
 		return false
 	}
 	// A title that asks for a language ("German-Speaking Support Agent",
-	// "Customer Support for Korean Speakers", "Dutch Customer Support").
+	// "Customer Support for Korean Speakers", "Dutch Customer Support") asks
+	// for one the seeker says they have; where they live does not show it.
 	for _, m := range reTitleLanguage.FindAllStringSubmatch(j.Title, -1) {
-		if code, ok := titleLanguages[strings.ToLower(m[1])]; ok && !speaks(code) {
+		if code, ok := titleLanguages[strings.ToLower(m[1])]; ok && !stated(code) {
 			return false
 		}
 	}
 	return true
+}
+
+// homeLanguages are the languages nearly everyone in a country works in
+// beside English (ISO 3166-1 alpha-2 → ISO 639-1). Only countries where many
+// CVs are in English and leave the other language out: elsewhere onboarding
+// and the CV name the seeker's languages, and the home country, which may be
+// only where they want to work, does not stand in for them.
+var homeLanguages = map[string][]string{
+	"KE": {"sw"}, "TZ": {"sw"}, "UG": {"sw"}, "RW": {"rw", "fr", "sw"}, "BI": {"rn", "fr", "sw"},
+	"CD": {"fr", "sw"}, "ET": {"am"}, "SO": {"so"}, "DJ": {"fr", "so"},
 }
 
 var titleLanguages = map[string]string{
@@ -1091,24 +1091,60 @@ func currentTitles(p *SeekerProfile, seekerTitle string) []string {
 	return []string{seekerTitle}
 }
 
-// englishWords are function words no English paragraph does without.
-var englishWords = map[string]bool{"the": true, "and": true, "of": true, "to": true, "with": true, "for": true, "in": true, "is": true, "our": true, "you": true, "a": true, "are": true, "will": true, "on": true}
+// Function words that tell text in another language from English when a
+// listing carries no language. otherWords holds none that is also an English
+// word, a common abbreviation or part of a place name ("van", "per", "los"): a terse English ad
+// ("Waiter wanted. Good pay. Call today.") has no function words at all, and
+// must not read as foreign for that.
+var (
+	englishWords = wordSet("the and of to with for in is our you")
+	otherWords   = wordSet(
+		// French
+		"le la les des du et pour avec une est dans nous vous",
+		// Swahili
+		"na wa ya kwa katika ni za kazi kuhusu kama",
+		// Spanish and Portuguese
+		"una con para por del que y nuestro nuestra buscamos das em um uma não nós você nosso nossa vaga",
+		// German and Dutch
+		"der das und mit für sie wir ein eine einen dem zu bei auf unser unsere het een voor zijn wij je bij naar",
+		// Italian, Romanian
+		"il gli di che della nel sono siamo cerchiamo și pentru este sau",
+		// Polish, Czech
+		"oraz dla jest się nie praca pracy jsme nebo práce",
+		// Nordic languages
+		"og och att med för til som på vi søger söker",
+		// Turkish, Indonesian, Vietnamese
+		"ve için bir olan yang untuk dengan di akan của và cho các",
+	)
+)
 
-// minEnglishShare: at least one word in this many is an englishWords word in
-// English prose (about one in four); other languages share only a stray "in"
-// or "a".
-const minEnglishShare = 10
-
-// notEnglish reports whether text reads as a language other than English.
-func notEnglish(text string) bool {
-	var en, all int
-	for _, w := range strings.FieldsFunc(strings.ToLower(text), func(r rune) bool { return !unicode.IsLetter(r) }) {
-		all++
-		if englishWords[w] {
-			en++
+func wordSet(lists ...string) map[string]bool {
+	set := map[string]bool{}
+	for _, l := range lists {
+		for _, w := range strings.Fields(l) {
+			set[w] = true
 		}
 	}
-	return en*minEnglishShare < all
+	return set
+}
+
+// notEnglish reports whether text shows it is in a language other than
+// English: more function words of other languages than English ones (and
+// more than a stray one), or mostly words in another script.
+func notEnglish(text string) bool {
+	var en, other, words, script int
+	for _, w := range strings.FieldsFunc(strings.ToLower(text), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsMark(r) }) {
+		words++
+		switch {
+		case englishWords[w]:
+			en++
+		case otherWords[w]:
+			other++
+		case strings.IndexFunc(w, func(r rune) bool { return unicode.IsLetter(r) && !unicode.Is(unicode.Latin, r) }) >= 0:
+			script++
+		}
+	}
+	return (other > 1 && other > en) || script*2 > words
 }
 
 // hospitalityConfirmed: the listing is about a place people stay or eat —

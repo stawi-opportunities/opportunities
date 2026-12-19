@@ -214,10 +214,23 @@ export function homeLanguage(country: string): string {
   }
 }
 
-/** Languages a seeker in `country` most likely works in. */
-export function defaultLanguages(country: string): string[] {
+/** Countries where many work in more languages than homeLanguage gives. */
+// prettier-ignore
+const ALSO_SPOKEN: Record<string, string[]> = {
+  UG: ['sw'], RW: ['fr', 'sw'], BI: ['fr', 'sw'], CD: ['fr', 'sw'], CM: ['fr'], DJ: ['fr', 'ar'], MU: ['fr'],
+  MA: ['ar', 'fr'], DZ: ['ar', 'fr'], TN: ['ar', 'fr'], LB: ['ar', 'fr'],
+  AE: ['ar', 'hi', 'ur'], SA: ['ar', 'ur', 'hi'], QA: ['ar', 'hi', 'ur'], KW: ['ar', 'hi', 'ur'],
+  BH: ['ar', 'hi', 'ur'], OM: ['ar', 'hi', 'ur'],
+  IN: ['hi', 'bn', 'ur'], SG: ['zh', 'ms'], MY: ['ms', 'zh'], HK: ['zh'],
+  CH: ['de', 'fr', 'it'], BE: ['nl', 'fr', 'de'], LU: ['fr', 'de'], CA: ['fr'], US: ['es'], KZ: ['ru'],
+};
+
+/** Languages to offer someone in `country` as one tap, beside English. */
+export function spokenLanguages(country: string): string[] {
+  const also = ALSO_SPOKEN[country.toUpperCase()];
+  if (also) return also;
   const home = homeLanguage(country);
-  return home ? ['en', home] : ['en'];
+  return home ? [home] : [];
 }
 
 export type Availability = 'actively_looking' | 'open_to_offers' | 'casually_browsing';
@@ -250,7 +263,7 @@ export function basicsCopy(key: BasicsCopyKey, lang = 'en'): string {
 /** Loose phone check: digits with optional +, spaces, dashes; 7–15 digits. */
 export function looksLikePhone(raw: string): boolean {
   const v = raw.trim();
-  if (!/^\+?[\d\s\-().]+$/.test(v)) return false;
+  if (!/^\(?\+?[\d\s\-().]+$/.test(v)) return false;
   const digits = v.replace(/\D/g, '');
   return digits.length >= 7 && digits.length <= 15;
 }

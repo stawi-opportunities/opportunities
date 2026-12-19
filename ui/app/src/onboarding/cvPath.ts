@@ -6,7 +6,7 @@
  */
 import type { OnboardingPayload, ProfileFieldsPayload } from '@/api/profile';
 import { EXPERIENCE_LEVELS, REMOTE_ONLY, isPickableCountry } from '@/constants/countries';
-import { AVAILABILITY, defaultLanguages, languageCodes, type Availability } from './basics';
+import { AVAILABILITY, languageCodes, type Availability } from './basics';
 
 export interface CvReview {
   job: string;
@@ -79,7 +79,7 @@ export function cvReviewFrom(pf: ProfileFieldsPayload | null | undefined): CvRev
     years: f.years_experience ?? 0,
     country,
     town: f.preferred_locations?.[0]?.trim() ?? '',
-    languages: langs.length ? langs : defaultLanguages(country),
+    languages: langs.length ? langs : ['en'],
     availability: status && AVAILABILITY.includes(status) ? status : 'actively_looking',
     skills: uniq([...(f.strong_skills ?? []), ...(f.skills ?? [])]).slice(0, MAX_SKILLS),
     education: educationLine(f),

@@ -38,7 +38,7 @@ const localFirstWindow = 7 * 24 * time.Hour
 // malformed input), which gets the plain newest-first order.
 func nearBucket(raw string) string {
 	cc := strings.ToUpper(strings.TrimSpace(raw))
-	if !locale.IsCountry(cc) {
+	if len(cc) != 2 || locale.CountryCode(cc) != cc {
 		return ""
 	}
 	return cc
@@ -117,6 +117,40 @@ func cursorOrder(cursor string) string {
 // for a malformed cursor or one of another order.
 func cursorLocalFirst(cursor string) (localFirst, bool) {
 	return parseLocalFirst(cursorOrder(cursor))
+}
+
+// plainCursor is the plain recency cursor that resumes where cursor stopped,
+// for a cursor not cut from an order the listings have today: a plain one, or
+// one of an earlier release whose leading tier means something else now. False
+// for a cursor of a current order and for a malformed one.
+func plainCursor(cursor string) (string, bool) {
+	raw, err := base64.RawURLEncoding.DecodeString(cursor)
+	if err != nil {
+		return "", false
+	}
+	var c cursorWire
+	if err := json.Unmarshal(raw, &c); err != nil {
+		return "", false
+	}
+	recent := browseKeys("recent")
+	sig := orderSignature(recent, "", "")
+	if c.Sig == sig {
+		return cursor, true
+	}
+	current := []sortKey(nil)
+	if lf, ok := parseLocalFirst(c.Order); ok {
+		current = lf.keys()
+	} else if v, ok := cursorVariedOrder(cursor); ok {
+		current = v.keys()
+	}
+	if c.Order == "" || len(c.Values) != len(recent)+1 || c.Sig == orderSignature(current, "", "") {
+		return "", false
+	}
+	out, err := json.Marshal(cursorWire{Sig: sig, Values: c.Values[1:]})
+	if err != nil {
+		return "", false
+	}
+	return base64.RawURLEncoding.EncodeToString(out), true
 }
 
 // keys is the order: the tier, then the plain recency order. The tier is

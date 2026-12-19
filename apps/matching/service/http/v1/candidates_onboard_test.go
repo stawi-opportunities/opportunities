@@ -340,34 +340,47 @@ func TestCandidatesOnboardHandler_PhoneIsBestEffort(t *testing.T) {
 	}
 }
 
-// A number written the way people write it at home is stored in full
-// international form, whatever the country.
+// A number is read in the country the seeker gave for the phone, or on its
+// own when it is international. The country they want to work in and the one
+// they are browsing from never decide it: that would store a stranger's.
 func TestCandidatesOnboardHandler_PhoneOfAnyCountry(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct{ country, edge, phone, want string }{
-		{"US", "", "(415) 555-2671", "+14155552671"},
-		{"IN", "", "98765 43210", "+919876543210"},
-		{"BR", "", "(11) 91234-5678", "+5511912345678"},
-		{"", "DE", "0171 2345678", "+491712345678"},
-		{"KE", "", "0712 345 678", "+254712345678"},
-		{"KE", "", "+49 171 2345678", "+491712345678"},
+	for _, tc := range []struct{ country, phoneCountry, phone, want string }{
+		{"US", "US", "(415) 555-2671", "+14155552671"},
+		{"IN", "IN", "98765 43210", "+919876543210"},
+		{"BR", "BR", "(11) 91234-5678", "+5511912345678"},
+		{"KE", "KE", "0712 345 678", "+254712345678"},
+		{"KE", "KE", "+49 171 2345678", "+491712345678"},
+		// Abroad with a phone from home.
+		{"DE", "KE", "0712345678", "+254712345678"},
+		{"GB", "UG", "0772123456", "+256772123456"},
+		{"AE", "GH", "0241234567", "+233241234567"},
+		{"US", "NG", "08031234567", "+2348031234567"},
+		{"DE", "DE", "254712345678", "+254712345678"},
+		// The phone's country is not known: as typed.
+		{"DE", "", "0712345678", "0712345678"},
+		{"GB", "", "0712345678", "0712345678"},
+		{"AE", "", "0712345678", "0712345678"},
+		{"US", "", "0712345678", "0712345678"},
+		{"", "", "0712345678", "0712345678"},
+		{"AT", "", "254712345678", "+254712345678"},
+		{"DE", "", "0241234567", "0241234567"},
 	} {
 		contacts := &fakeOnboardContacts{ids: []string{"c1"}}
 		h := httpmw.NewCandidateAuth(nil)(v1.CandidatesOnboardHandler(v1.CandidatesOnboardDeps{
 			Store: &fakeOnboardStore{}, Contacts: contacts,
 		}))
 		body, err := json.Marshal(map[string]any{
-			"target_job_title": "Cook", "country": tc.country, "phone": tc.phone, "plan": "starter", "agree_terms": true,
+			"target_job_title": "Cook", "country": tc.country, "phone": tc.phone, "phone_country": tc.phoneCountry,
+			"plan": "starter", "agree_terms": true,
 		})
 		require.NoError(t, err)
 		req := reqOnboard(t, string(body))
-		if tc.edge != "" {
-			req.Header.Set("CF-IPCountry", tc.edge)
-		}
+		req.Header.Set("CF-IPCountry", "DE")
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
 		require.Equal(t, http.StatusOK, rec.Code)
-		require.Equal(t, []string{tc.want}, contacts.got, tc.phone)
+		require.Equal(t, []string{tc.want}, contacts.got, "%+v", tc)
 	}
 }
 
