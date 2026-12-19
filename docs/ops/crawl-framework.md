@@ -435,6 +435,10 @@ so their `last_seen_at` does not move although they are still listed.
 Nor does MaxAge apply while a source has any `waiting_state` (a closed
 source in its grace period, or `authorization_pending`): its crawls observe
 nothing, so every listing would age out.
+A source that stays paused ages out too once it has had no crawl run for
+MaxAge: until then a pause keeps its listings, after that they drain
+(`MaxRows` per sweep) so closed jobs do not stay listed as open. A resumed
+source shows a listing again when a crawl sees it.
 
 **robots.txt groups** (read for Crawl-delay only) match the crawler's
 product token (`opportunities-bot`), not any substring of the User-Agent.
@@ -1063,7 +1067,7 @@ Each resume is the operator resume's change (`SourceRepository.EnableSource`'s f
 
 ### Reviewed releases of parked reconciles
 
-A complete pass that would hide more than the blast-radius breaker allows parks its `reconcile_source` (dead, outcome `parked`), and every later pass parks again while the board stays that way. When an operator has checked the listings at the origin and they are gone, the release is the admin Release action (`POST /admin/ops/catalog-commands/{id}/release`, audited) or, without an operator session, an entry in `pkg/jobqueue/released_reconciles.json` (command id, source id, review date, the evidence). The crawler setup Job's `bootstrap` step releases each listed command once (`ForceReconcile`: breaker bypassed, grace and missed-passes rules kept) with a `catalog_command.release` audit row by `system:reviewed-reconcile-release`; a command that is not a parked reconcile of the listed source, or was released before, is left alone. Reconciles are only ever requested by a run that completed a full pass without error, so a failed or partial fetch never produces one. 2026-12-10: `dcb12udljkmg00b88lh0` (jobs.sasol.com, 10 of 22 listings, all "Sorry, this position has been filled." at the origin and out of its sitemap).
+A complete pass that would hide more than the blast-radius breaker allows parks its `reconcile_source` (dead, outcome `parked`), and every later pass parks again while the board stays that way. A park clears itself in two ways. A later pass that stays within the breaker supersedes it. And a listing missed by every complete pass on 7 separate days (UTC, not necessarily consecutive), and unseen for at least 7 days, is hidden by the next complete pass although the breaker parks the rest, oldest first and at most the breaker's row limit per pass; failed, blocked, empty, aborted and page-capped crawls are never counted as such a day. A source crawled less than about once every 4 days never collects 7 days (processed commands are kept for 30 days) and needs a release. To clean up sooner: when an operator has checked the listings at the origin and they are gone, the release is the admin Release action (`POST /admin/ops/catalog-commands/{id}/release`, audited) or, without an operator session, an entry in `pkg/jobqueue/released_reconciles.json` (command id, source id, review date, the evidence). The crawler setup Job's `bootstrap` step releases each listed command once (`ForceReconcile`: breaker bypassed, grace and missed-passes rules kept) with a `catalog_command.release` audit row by `system:reviewed-reconcile-release`; a command that is not a parked reconcile of the listed source, or was released before, is left alone. Reconciles are only ever requested by a run that completed a full pass without error, so a failed or partial fetch never produces one. 2026-12-10: `dcb12udljkmg00b88lh0` (jobs.sasol.com, 10 of 22 listings, all "Sorry, this position has been filled." at the origin and out of its sitemap).
 
 ### Re-crawl freshness (embed and fan-out)
 

@@ -45,7 +45,8 @@ const (
 	// counts were logged and recorded, nothing changed.
 	CommandDryRun CommandOutcome = "dry_run"
 	// CommandParked: the reconcile would deactivate more than the policy
-	// allows; it is recorded dead (alerted on) and nothing changed.
+	// allows; it is recorded dead (alerted on) and nothing changed, except
+	// for listings missing for confirmedMissingDays, which are hidden.
 	CommandParked CommandOutcome = "parked"
 	// CommandAborted: ingest items of the crawl died, so the crawl did not
 	// observe every listing it found; nothing changed.
@@ -274,7 +275,9 @@ const reconcileHiddenReason = domain.HiddenNotOnSource
 //     the reconcile would hide (unseen since the crawl start minus the grace
 //     period, and carried by no other fresh lineage);
 //  4. park (dead, alerted) when that exceeds the policy's fraction or row
-//     cap; record the counts and stop in dry-run mode; otherwise deactivate;
+//     cap, hiding only the listings missing for confirmedMissingDays of
+//     complete passes; record the counts and stop in dry-run mode; otherwise
+//     deactivate;
 //  5. finish, fenced on this worker still owning the lease.
 func (s *Store) runReconcile(ctx context.Context, cmd CatalogCommand) (CommandOutcome, error) {
 	if cmd.CutoffAt == nil || cmd.CutoffAt.IsZero() {
@@ -347,8 +350,14 @@ func (s *Store) runReconcile(ctx context.Context, cmd CatalogCommand) (CommandOu
 		return s.finishCommandNote(ctx, cmd, "superseded", CommandAborted,
 			fmt.Sprintf("aborted: the crawl could not store more than %d listings it saw", maxUnobservedPerRun))
 	}
-	active, wouldHide, applied, err := s.reconcileTx(ctx, cmd.SourceID, *cmd.CutoffAt, staleBefore, unobserved, func(active, wouldHide int64) bool {
-		return apply && !limit(active, wouldHide)
+	confirmedBefore, err := s.confirmedMissingBefore(ctx, cmd, staleBefore)
+	if err != nil {
+		return "", err
+	}
+	impact, err := s.reconcileTx(ctx, reconcileInput{
+		sourceID: cmd.SourceID, crawlStartedAt: *cmd.CutoffAt, staleBefore: staleBefore,
+		confirmedBefore: confirmedBefore, maxConfirmed: policy.MaxRows, unobserved: unobserved,
+		enforce: apply, parks: limit,
 	})
 	if errors.Is(err, errUnobservedAmbiguous) {
 		util.Log(ctx).WithError(err).WithField("source_id", cmd.SourceID).WithField("run_id", cmd.RunID).
@@ -359,33 +368,50 @@ func (s *Store) runReconcile(ctx context.Context, cmd CatalogCommand) (CommandOu
 		return "", err
 	}
 	log := util.Log(ctx).WithField("source_id", cmd.SourceID).WithField("run_id", cmd.RunID).
-		WithField("active_listings", active).WithField("would_deactivate", wouldHide).
-		WithField("jobs_emitted", cmd.JobsEmitted).WithField("stale_before", staleBefore)
-	impact := fmt.Sprintf("would deactivate %d of %d active listings", wouldHide, active)
-	parked := limit(active, wouldHide)
+		WithField("active_listings", impact.active).WithField("would_deactivate", impact.wouldHide).
+		WithField("jobs_emitted", cmd.JobsEmitted).WithField("stale_before", staleBefore).
+		WithField("confirmed_missing", impact.confirmed)
+	note := fmt.Sprintf("would deactivate %d of %d active listings", impact.wouldHide, impact.active)
+	parked := !impact.applied && limit(impact.active, impact.wouldHide)
 	switch {
 	case !apply && parked:
 		log.Warn("catalog commands: source reconcile dry-run would be parked by the blast-radius breaker")
-		return s.finishCommandNote(ctx, cmd, "done", CommandDryRun, s.parkNote("dry-run: would park: "+impact, policy))
+		return s.finishCommandNote(ctx, cmd, "done", CommandDryRun, s.parkNote("dry-run: would park: "+note, policy))
 	case !apply:
 		log.Info("catalog commands: source reconcile dry-run")
-		return s.finishCommandNote(ctx, cmd, "done", CommandDryRun, "dry-run: "+impact)
+		return s.finishCommandNote(ctx, cmd, "done", CommandDryRun, "dry-run: "+note)
 	case parked:
 		// Keep one parked reconcile per source: the newest describes the
 		// current state of the board.
-		if err := s.db(ctx, false).WithContext(ctx).Exec(`UPDATE catalog_commands
-			SET status='superseded', updated_at=now()
-			WHERE kind=? AND source_id=? AND status='dead' AND outcome=? AND id<>?`,
-			CommandReconcileSource, cmd.SourceID, string(CommandParked), cmd.ID).Error; err != nil {
-			return "", fmt.Errorf("supersede older parked reconciles: %w", err)
+		if err := s.supersedeParked(ctx, cmd); err != nil {
+			return "", err
+		}
+		if impact.confirmed > 0 {
+			note += fmt.Sprintf("; hid the %d missing for %d days of complete passes", impact.confirmed, confirmedMissingDays)
 		}
 		log.Error("catalog commands: source reconcile parked by the blast-radius breaker; check the crawl, then ForceReconcile it or let the next pass retry")
-		return s.finishCommandNote(ctx, cmd, "dead", CommandParked, s.parkNote("parked: "+impact, policy))
-	case !applied:
+		return s.finishCommandNote(ctx, cmd, "dead", CommandParked, s.parkNote("parked: "+note, policy))
+	case !impact.applied:
 		return "", fmt.Errorf("jobqueue: reconcile %s neither parked nor applied", cmd.ID)
+	}
+	// This pass settled the board: an older park no longer describes it.
+	if err := s.supersedeParked(ctx, cmd); err != nil {
+		return "", err
 	}
 	log.Info("catalog commands: source reconciled")
 	return s.finishCommand(ctx, cmd, "done", CommandApplied)
+}
+
+// supersedeParked closes the source's parked reconciles of earlier passes
+// than cmd's. Dead commands of another kind or outcome stay.
+func (s *Store) supersedeParked(ctx context.Context, cmd CatalogCommand) error {
+	if err := s.db(ctx, false).WithContext(ctx).Exec(`UPDATE catalog_commands
+		SET status='superseded', updated_at=now()
+		WHERE kind=? AND source_id=? AND status='dead' AND outcome=? AND id<>? AND cutoff_at <= ?`,
+		CommandReconcileSource, cmd.SourceID, string(CommandParked), cmd.ID, *cmd.CutoffAt).Error; err != nil {
+		return fmt.Errorf("supersede older parked reconciles: %w", err)
+	}
+	return nil
 }
 
 func (s *Store) parkNote(prefix string, p ReconcilePolicy) string {
@@ -425,51 +451,124 @@ func (s *Store) reconcileThreshold(ctx context.Context, cmd CatalogCommand, p Re
 	return threshold, nil
 }
 
+// confirmedMissingDays: a listing missed by every complete pass on this many
+// separate days is gone, and the blast-radius breaker no longer holds it back.
+const confirmedMissingDays = 7
+
+// confirmedMissingBefore is the last_seen_at before which a listing has been
+// missing for confirmedMissingDays: at least that long, and since the first
+// complete pass of the confirmedMissingDays-th latest day (UTC) that had one.
+// Only passes that were measured count: a failed, blocked or empty crawl
+// requests no reconcile, and an aborted one did not store all it saw. Days
+// without a counted pass (an outage) do not count either. Zero while there
+// are too few days.
+func (s *Store) confirmedMissingBefore(ctx context.Context, cmd CatalogCommand, staleBefore time.Time) (time.Time, error) {
+	var first []time.Time
+	if err := s.db(ctx, false).WithContext(ctx).Raw(`SELECT min(cutoff_at) AS first FROM catalog_commands
+		WHERE kind = ? AND source_id = ? AND (id = ? OR (cutoff_at < ? AND outcome IN ?))
+		GROUP BY (cutoff_at AT TIME ZONE 'UTC')::date
+		ORDER BY first DESC OFFSET ? LIMIT 1`,
+		CommandReconcileSource, cmd.SourceID, cmd.ID, *cmd.CutoffAt,
+		[]string{string(CommandApplied), string(CommandDryRun), string(CommandParked)}, confirmedMissingDays-1).
+		Scan(&first).Error; err != nil {
+		return time.Time{}, fmt.Errorf("find days with complete passes: %w", err)
+	}
+	if len(first) == 0 {
+		return time.Time{}, nil
+	}
+	before := cmd.CutoffAt.Add(-confirmedMissingDays * 24 * time.Hour)
+	for _, t := range []time.Time{first[0], staleBefore} {
+		if t.Before(before) {
+			before = t
+		}
+	}
+	return before, nil
+}
+
+// reconcileInput is one reconcile for reconcileTx.
+type reconcileInput struct {
+	sourceID                    string
+	crawlStartedAt, staleBefore time.Time
+	// confirmedBefore (confirmedMissingBefore) selects what a parked
+	// reconcile still hides, at most maxConfirmed listings.
+	confirmedBefore time.Time
+	maxConfirmed    int
+	unobserved      []UnobservedListing
+	enforce         bool
+	parks           func(active, wouldHide int64) bool
+}
+
+// reconcileImpact is what reconcileTx measured and did.
+type reconcileImpact struct {
+	active, wouldHide int64
+	// confirmed: listings hidden past the breaker.
+	confirmed int64
+	// applied: nothing is held back.
+	applied bool
+}
+
 // reconcileTx measures, on the product primary and in one transaction with
 // the write, the source's active listings (canonicals with an active lineage
 // row from it) and how many a reconcile would hide (lineage last seen before
-// staleBefore, and no other active lineage carries the listing). When apply
-// returns true for those counts, the lineage is deactivated and the listings
-// hidden in the same transaction.
+// staleBefore, and no other active lineage carries the listing). When
+// enforcing within the breaker, the lineage is deactivated and the listings
+// hidden in the same transaction; past the breaker, only the listings missing
+// since confirmedBefore are.
 //
 // Listings the crawl saw but could not store (unobserved) are matched to the
 // source's held lineage first, in the same transaction: a match counts as
 // observed, so it is not taken down; one that might be a held listing it
 // cannot match refuses the reconcile (errUnobservedAmbiguous).
-func (s *Store) reconcileTx(ctx context.Context, sourceID string, crawlStartedAt, staleBefore time.Time,
-	unobserved []UnobservedListing, apply func(active, wouldHide int64) bool) (active, wouldHide int64, applied bool, err error) {
-	err = s.product()(ctx, false).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+func (s *Store) reconcileTx(ctx context.Context, in reconcileInput) (reconcileImpact, error) {
+	var out reconcileImpact
+	err := s.product()(ctx, false).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// Wait for (rather than skip) a sweep of the same source in flight,
 		// so reconcile and retention expiry never interleave on one source.
-		if err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtextextended(?, 0))`, expireLockKey(sourceID)).Error; err != nil {
+		if err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtextextended(?, 0))`, expireLockKey(in.sourceID)).Error; err != nil {
 			return fmt.Errorf("take source sweep lock: %w", err)
 		}
-		if err := observeUnobserved(tx, sourceID, unobserved, crawlStartedAt, staleBefore); err != nil {
+		if err := observeUnobserved(tx, in.sourceID, in.unobserved, in.crawlStartedAt, in.staleBefore); err != nil {
 			return err
 		}
 		var err error
-		if active, wouldHide, err = measureStaleLineage(tx, sourceID, staleBefore); err != nil {
+		if out.active, out.wouldHide, err = measureStaleLineage(tx, in.sourceID, in.staleBefore); err != nil {
 			return fmt.Errorf("measure reconcile impact: %w", err)
 		}
-		if !apply(active, wouldHide) {
-			// Dry-run or parked: roll back, so the listings observed
-			// above are counted as seen without being written.
+		if !in.enforce {
+			// Roll back, so the listings observed above are counted as
+			// seen without being written.
 			return errReconcileNotApplied
 		}
-		applied = true
-		return reconcileWrites(tx, sourceID, crawlStartedAt, staleBefore)
+		if in.parks(out.active, out.wouldHide) {
+			// Parked: the observations above are kept, so a listing the
+			// crawl saw but could not store is not missing in later passes.
+			confirmed, err := oldestStale(tx, in.sourceID, in.confirmedBefore, in.maxConfirmed)
+			if err != nil {
+				return err
+			}
+			out.confirmed = int64(len(confirmed))
+			if out.confirmed < out.wouldHide {
+				if out.confirmed == 0 {
+					return nil
+				}
+				_, err = deactivateStaleLineageOf(tx, in.sourceID, in.crawlStartedAt, in.confirmedBefore, reconcileHiddenReason, confirmed)
+				return err
+			}
+		}
+		out.applied = true
+		return reconcileWrites(tx, in.sourceID, in.crawlStartedAt, in.staleBefore)
 	})
 	if errors.Is(err, errReconcileNotApplied) {
-		return active, wouldHide, false, nil
+		return out, nil
 	}
 	if err != nil {
-		return 0, 0, false, fmt.Errorf("reconcile source %s: %w", sourceID, err)
+		return reconcileImpact{}, fmt.Errorf("reconcile source %s: %w", in.sourceID, err)
 	}
-	return active, wouldHide, applied, nil
+	return out, nil
 }
 
-// errReconcileNotApplied rolls back a reconcile transaction that only
-// measured (dry-run, or parked by the breaker): it must change nothing.
+// errReconcileNotApplied rolls back a dry-run reconcile transaction: it must
+// change nothing.
 var errReconcileNotApplied = errors.New("reconcile measured, not applied")
 
 // ForceReconcile re-queues a parked reconcile_source with the blast-radius
