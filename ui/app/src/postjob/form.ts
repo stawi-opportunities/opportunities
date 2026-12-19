@@ -413,6 +413,17 @@ export function cartPrice(one: PostPrice, posts: number): PostPrice {
   };
 }
 
+/**
+ * What a cart costs by card in US dollars, offered beside a local price
+ * (mobile money); "" where the price is in US dollars already or card is
+ * not offered.
+ */
+export function cardUsdPrice(config: PostingConfig, days: number, posts: number): string {
+  const one = priceFor(config, days);
+  if (!one || !config.usdCard || !one.currency || one.currency === 'USD') return '';
+  return formatMoney(cartPrice(one, posts).usdCents, 'USD');
+}
+
 /** "14 days", "1 month", "3 months" (a month is a 30-day period). */
 export function lengthLabel(days: number): string {
   if (days >= 30 && days % 30 === 0) {

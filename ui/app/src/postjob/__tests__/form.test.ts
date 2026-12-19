@@ -86,6 +86,7 @@ const CONFIG: PostingConfig = {
   maxPostsPerPurchase: 10,
   credits: [],
   currency: 'USD',
+  usdCard: false,
   paidAvailable: true,
 };
 const NOW = new Date('2026-12-02T10:00:00');

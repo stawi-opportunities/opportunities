@@ -6,6 +6,7 @@ import type { PostingConfig } from '@/api/posts';
 import { postCopy as c } from '@/postjob/copy';
 import {
   PAY_PERIODS,
+  cardUsdPrice,
   cartPrice,
   costOf,
   leakWarning,
@@ -36,9 +37,9 @@ const ORDER: FieldName[] = [
  * One screen, top to bottom in the order a household thinks of it: the
  * job, where, pay, what it involves, when, how long to
  * show it. Every control is at least 48 px tall for a thumb on a 360 px
- * phone. Submitting calls `onSubmit`
- * to pay by card in USD instead); server-side errors come back through
- * `serverErrors` / `formError`.
+ * phone. Submitting calls `onSubmit`, with "USD" when the poster chose to
+ * pay by card in US dollars instead of the local price; server-side errors
+ * come back through `serverErrors` / `formError`.
  */
 export function PostForm({
   config,
@@ -59,7 +60,7 @@ export function PostForm({
   formError?: string;
   /** Saved; the browser is on its way to the checkout. */
   redirecting?: boolean;
-  onSubmit: (f: Form) => void;
+  onSubmit: (f: Form, currency?: 'USD') => void;
   onCancel?: () => void;
 }) {
   // While paid posting is off only the free length (or one the poster has
@@ -95,7 +96,10 @@ export function PostForm({
   const one = priceFor(config, f.durationDays);
   const total = one ? priceText(cartPrice(one, f.posts)) : '';
 
-  function submit(e?: FormEvent) {
+  const cardUsd =
+    mode === 'create' && cost.kind === 'price' ? cardUsdPrice(config, f.durationDays, f.posts) : '';
+
+  function submit(e?: FormEvent, currency?: 'USD') {
     e?.preventDefault();
     if (busy || redirecting) return;
     const errs = validate(f, config);
@@ -105,7 +109,8 @@ export function PostForm({
       document.getElementById(ids[first])?.focus();
       return;
     }
-    onSubmit(f);
+    if (currency) onSubmit(f, currency);
+    else onSubmit(f);
   }
 
   const err = (k: FieldName) =>
@@ -381,6 +386,19 @@ export function PostForm({
                   ? c('form.submitPay', { price: total || cost.price })
                   : c('form.submit')}
         </Button>
+        {cardUsd && (
+          <Button
+            type="button"
+            variant="secondary"
+            size="lg"
+            block
+            onClick={() => submit(undefined, 'USD')}
+            disabled={busy || redirecting}
+            data-testid="pay-card-usd"
+          >
+            {c('form.payCardUsd', { price: cardUsd })}
+          </Button>
+        )}
         {onCancel && (
           <Button type="button" variant="ghost" block onClick={onCancel}>
             {c('form.cancel')}

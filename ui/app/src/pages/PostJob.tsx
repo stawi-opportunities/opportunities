@@ -181,13 +181,14 @@ function Poster({ config, draftToken }: { config: PostingConfig; draftToken: str
   };
 
   const create = useMutation({
-    mutationFn: ({ f }: { f: Form }) =>
+    mutationFn: ({ f, currency }: { f: Form; currency?: 'USD' }) =>
       postsApi.createPost(
         toPostInput(f),
         f.durationDays,
         f.posts,
         attemptKey.current,
-        draft ? draftToken : null
+        draft ? draftToken : null,
+        currency
       ),
     onMutate: () => {
       setServerErrors({});
@@ -227,13 +228,14 @@ function Poster({ config, draftToken }: { config: PostingConfig; draftToken: str
       post: Post;
       days?: number;
       posts?: number;
+      currency?: 'USD';
     }): Promise<PostPayment | null> => {
       if (a.kind === 'close') {
         await postsApi.closeMyPost(a.post.id);
         return null;
       }
       const days = a.days ?? config.defaultDurationDays;
-      return (await postsApi.renewMyPost(a.post.id, days, a.posts)).payment;
+      return (await postsApi.renewMyPost(a.post.id, days, a.posts, a.currency)).payment;
     },
     onMutate: (a) => setBusyId(a.post.id),
     onSettled: () => setBusyId(null),
@@ -342,10 +344,10 @@ function Poster({ config, draftToken }: { config: PostingConfig; draftToken: str
                 redirecting={redirecting}
                 serverErrors={serverErrors}
                 formError={formError}
-                onSubmit={(f) =>
+                onSubmit={(f, currency) =>
                   view.kind === 'edit'
                     ? update.mutate({ id: view.post.id, f })
-                    : create.mutate({ f })
+                    : create.mutate({ f, currency })
                 }
                 onCancel={
                   view.kind === 'edit'
@@ -398,7 +400,9 @@ function Poster({ config, draftToken }: { config: PostingConfig; draftToken: str
                 requestAnimationFrame(() => topRef.current?.scrollIntoView({ block: 'start' }));
               }}
               onClose={(p) => act.mutate({ kind: 'close', post: p })}
-              onRenew={(p, days, posts) => act.mutate({ kind: 'renew', post: p, days, posts })}
+              onRenew={(p, days, posts, currency) =>
+                act.mutate({ kind: 'renew', post: p, days, posts, currency })
+              }
             />
           )}
         </section>

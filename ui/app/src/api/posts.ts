@@ -197,6 +197,8 @@ export interface PostingConfig {
   credits: PostCredits[];
   /** The caller's charge currency (the prices' currency; "USD" from older APIs). */
   currency: string;
+  /** The caller may pay by card in US dollars instead of the local price. */
+  usdCard: boolean;
   /**
    * Paid posting (more posts, longer lengths, renewals) can be bought. False
    * (also when an older backend omits it): only the free post and the
@@ -358,6 +360,7 @@ export function toConfig(w: Wire<PostingConfig> | undefined): PostingConfig {
       .map((p) => ({ days: num(p.days), count: num(p.count) }))
       .filter((p) => p.days > 0 && p.count > 0),
     currency: str(c.currency) || 'USD',
+    usdCard: c.usdCard === true,
     paidAvailable,
   };
 }
@@ -383,13 +386,15 @@ export const postsApi = {
   /**
    * posts: how many jobs to pay for at once (this one uses the first).
    * draftToken: the WhatsApp/SMS draft the post came from, if any.
+   * currency: "USD" pays by card in US dollars; omitted is the local price.
    */
   createPost: async (
     post: PostInput,
     durationDays: number,
     posts: number,
     idempotencyKey: string,
-    draftToken?: string | null
+    draftToken?: string | null,
+    currency?: 'USD'
   ): Promise<PostResult> =>
     toResult(
       await rpc<PaidRes>(
@@ -399,6 +404,7 @@ export const postsApi = {
           duration_days: durationDays,
           ...(posts > 1 ? { posts } : {}),
           ...(draftToken ? { draft_token: draftToken } : {}),
+          ...(currency ? { currency } : {}),
         },
         { idempotencyKey }
       )
@@ -430,13 +436,19 @@ export const postsApi = {
   closeMyPost: async (id: string): Promise<Post> =>
     toPost((await rpc<PostRes>('CloseMyPost', { id })).post),
 
-  /** More days on a post: a paid post of that length at once, else a checkout (posts as createPost). */
-  renewMyPost: async (id: string, durationDays: number, posts = 1): Promise<PostResult> =>
+  /** More days on a post: a paid post of that length at once, else a checkout (posts, currency as createPost). */
+  renewMyPost: async (
+    id: string,
+    durationDays: number,
+    posts = 1,
+    currency?: 'USD'
+  ): Promise<PostResult> =>
     toResult(
       await rpc<PaidRes>('RenewMyPost', {
         id,
         duration_days: durationDays,
         ...(posts > 1 ? { posts } : {}),
+        ...(currency ? { currency } : {}),
       })
     ),
 

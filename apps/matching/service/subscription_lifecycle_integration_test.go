@@ -70,6 +70,10 @@ func (f *billingFake) ConfirmPayment(_ context.Context, ref string) (billing.Con
 		return billing.ConfirmPaymentResult{SubscriptionID: sub, InvoiceState: "ISSUED"}, nil
 	}
 	s := f.subs[sub]
+	if s.State == billing.BillingStateCancelled && s.CurrentPeriodEnd.IsZero() {
+		// Paid after it was closed: held for a refund, never activated.
+		return billing.ConfirmPaymentResult{SubscriptionID: sub, SubscriptionState: s.State, InvoiceState: "VOIDED"}, nil
+	}
 	if s.State == billing.BillingStatePending {
 		s.State = billing.BillingStateActive
 		s.CurrentPeriodEnd = time.Now().UTC().AddDate(0, 1, 0).Truncate(time.Second)
@@ -86,7 +90,11 @@ func (f *billingFake) CancelSubscription(_ context.Context, id string) (billing.
 		return billing.CancelSubscriptionResult{}, f.cancelErr
 	}
 	s := f.subs[id]
-	s.CancelAtPeriodEnd = true
+	if s.State == billing.BillingStatePending {
+		s.State = billing.BillingStateCancelled // never paid: ends now
+	} else {
+		s.CancelAtPeriodEnd = true
+	}
 	f.subs[id] = s
 	return billing.CancelSubscriptionResult{SubscriptionID: id, SubscriptionState: s.State}, nil
 }
@@ -156,7 +164,7 @@ func newSubsEnv(t *testing.T) *subsEnv {
 	}))
 	act := billing.NewActivator(store, repo).WithSubscriptions(bill, bill, repo)
 	gw := &lifecycleGateway{statuses: map[string]billing.StatusResult{}}
-	subCheckout := billing.NewSubscriptionCheckout(bill, bindings, "https://stawicv.test")
+	subCheckout := billing.NewSubscriptionCheckout(bill, bindings, "https://stawicv.test").WithPending(store)
 	auth := httpmw.NewCandidateAuth(nil)
 
 	mux := http.NewServeMux()
@@ -405,6 +413,61 @@ func TestSubscriptionLifecycle_StarterToManaged(t *testing.T) {
 	require.Equal(t, "managed", moved.PlanID)
 	require.Equal(t, managedSub, moved.BillingSubscriptionID)
 	require.Equal(t, 1, e.cancelsOf(starterSub))
+}
+
+// A buyer opens one plan, goes back and pays for the other: only the one
+// they paid for is granted and charged for, however late the first page is
+// paid. An already paid first plan refuses the second.
+func TestSubscriptionLifecycle_ChangesPlanBeforePaying(t *testing.T) {
+	for _, tc := range []struct {
+		name, first, second string
+		age                 time.Duration
+		expired             bool
+	}{
+		{"Starter then Managed", "starter", "managed", 0, false},
+		{"Managed then Starter", "managed", "starter", 0, false},
+		{"Starter hours ago, then Managed", "starter", "managed", 5 * time.Hour, false},
+		{"Starter whose session expired, then Managed", "starter", "managed", 5 * time.Hour, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newSubsEnv(t)
+			const sub = "prof_undecided"
+			code, body, raw := e.call(http.MethodPost, "/billing/checkout", sub, map[string]string{"plan_id": tc.first})
+			require.Equal(t, http.StatusOK, code, raw)
+			firstRef := body["prompt_id"].(string)
+			firstSub := e.bill.sessionOf[firstRef]
+			_, err := e.db.ExecContext(e.ctx, `UPDATE candidate_checkouts SET created_at = now() - make_interval(secs => $2),
+				status = CASE WHEN $3 THEN 'failed' ELSE status END WHERE prompt_id = $1`, firstRef, tc.age.Seconds(), tc.expired)
+			require.NoError(t, err)
+
+			cand, secondSub, _ := e.subscribeTo(sub, tc.second)
+			require.Equal(t, tc.second, cand.PlanID)
+			require.Equal(t, 1, e.cancelsOf(firstSub), "the first checkout was closed")
+			require.Equal(t, billing.BillingStateCancelled, e.bill.subs[firstSub].State)
+
+			// The first page is paid after all: nothing changes.
+			e.bill.set(func(f *billingFake) { f.paid[firstRef] = true })
+			_, err = e.rec.Run(e.ctx)
+			require.NoError(t, err)
+			row := e.row(cand.ID)
+			require.Equal(t, tc.second, row.PlanID)
+			require.Equal(t, secondSub, row.BillingSubscriptionID)
+			require.Zero(t, e.cancelsOf(secondSub))
+		})
+	}
+
+	t.Run("Starter already paid", func(t *testing.T) {
+		e := newSubsEnv(t)
+		const sub = "prof_paid_first"
+		code, body, raw := e.call(http.MethodPost, "/billing/checkout", sub, map[string]string{"plan_id": "starter"})
+		require.Equal(t, http.StatusOK, code, raw)
+		e.bill.set(func(f *billingFake) { f.paid[body["prompt_id"].(string)] = true })
+		code, _, raw = e.call(http.MethodPost, "/billing/checkout", sub, map[string]string{"plan_id": "managed"})
+		require.Equal(t, http.StatusConflict, code, raw)
+		require.Contains(t, raw, "payment_in_progress")
+		require.Len(t, e.bill.starts, 1)
+		require.Empty(t, e.bill.cancels)
+	})
 }
 
 func TestSubscriptionLifecycle_ReconcilerReadsBillingWhenEventsAreLost(t *testing.T) {

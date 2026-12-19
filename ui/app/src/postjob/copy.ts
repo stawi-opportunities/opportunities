@@ -91,6 +91,7 @@ const EN = {
   optional: 'optional',
   'form.submit': 'Post the job',
   'form.submitPay': 'Post the job and pay {price}',
+  'form.payCardUsd': 'Pay by card in US dollars ({price})',
   'form.submitting': 'Posting…',
   'form.toPayment': 'Taking you to payment…',
   'form.save': 'Save changes',

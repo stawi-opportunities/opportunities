@@ -10,7 +10,7 @@ import (
 )
 
 // The posting prices come from ui/data/plans.json: the owner's price list
-// of 2026-12-19 (USD 12 a post-month, USD 8 for 14 days, no volume
+// of 2026-12-19 (USD 13 a post-month, USD 7 for 14 days, no volume
 // discount, a free 7-day first post).
 func TestPostingCatalog_IsPlansJSON(t *testing.T) {
 	t.Parallel()

@@ -5,6 +5,7 @@ import { postCopy as c } from '@/postjob/copy';
 import {
   STATE_COPY,
   applicantsHref,
+  cardUsdPrice,
   cartPrice,
   costOf,
   displayState,
@@ -51,7 +52,7 @@ export function MyPosts({
   extendId?: string | null;
   onEdit: (p: Post) => void;
   onClose: (p: Post) => void;
-  onRenew: (p: Post, days: number, posts: number) => void;
+  onRenew: (p: Post, days: number, posts: number, currency?: 'USD') => void;
 }) {
   if (!posts.length) {
     return <p className="text-secondary">{c('mine.empty')}</p>;
@@ -68,7 +69,7 @@ export function MyPosts({
           extend={extendId === p.id}
           onEdit={() => onEdit(p)}
           onClose={() => onClose(p)}
-          onRenew={(d, n) => onRenew(p, d, n)}
+          onRenew={(d, n, cur) => onRenew(p, d, n, cur)}
         />
       ))}
     </ul>
@@ -92,7 +93,7 @@ function PostRow({
   extend?: boolean;
   onEdit: () => void;
   onClose: () => void;
-  onRenew: (days: number, posts: number) => void;
+  onRenew: (days: number, posts: number, currency?: 'USD') => void;
 }) {
   const state = displayState(post, status?.state);
   const awaiting = state === 'awaiting_payment';
@@ -114,6 +115,7 @@ function PostRow({
   }, [extend]);
   const cost = costOf(config, pick.days, { newPost: awaiting });
   const one = priceFor(config, pick.days);
+  const cardUsd = cost.kind === 'price' ? cardUsdPrice(config, pick.days, pick.posts) : '';
   const open = post.status === 'open' && state !== 'removed';
   const title = post.title || post.occupation;
   const place = [post.town, post.country].filter(Boolean).join(', ');
@@ -193,6 +195,17 @@ function PostRow({
                   ? c('mine.postNow')
                   : c('mine.renewYes')}
             </Button>
+            {cardUsd && (
+              <Button
+                variant="secondary"
+                size="lg"
+                onClick={() => onRenew(pick.days, pick.posts, 'USD')}
+                disabled={busy}
+                data-testid="pay-card-usd"
+              >
+                {c('form.payCardUsd', { price: cardUsd })}
+              </Button>
+            )}
             <Button variant="ghost" onClick={() => setPanel('none')}>
               {c('form.cancel')}
             </Button>

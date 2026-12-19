@@ -57,6 +57,7 @@ const CONFIG: PostingConfig = {
   maxPostsPerPurchase: 10,
   credits: [],
   currency: 'USD',
+  usdCard: false,
   paidAvailable: true,
 };
 

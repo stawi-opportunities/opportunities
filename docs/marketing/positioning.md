@@ -118,7 +118,7 @@ every morning. / Good work, close to home.
 4. Know why your CV is rejected (US$7 ATS report).
 
 **Words to use:** fit, your CV, match, closing date, how to apply, named
-employer, US$, one month, does not renew.
+employer, US$, renews monthly until you cancel.
 **Words to avoid:** AI (as a selling word), curated, verified, guaranteed,
 unlimited discovery, priority, agent, mobile money, rewrites, "every job in
 Africa".
@@ -128,11 +128,11 @@ Africa".
 | Objection | Answer (as on /pricing/ and /faq/) |
 |---|---|
 | Why pay when browsing is free? | Browsing shows everything, but you have to search. Starter does the searching: your best 2 matches the moment they appear instead of one match 2 days later, a fit score on every match, and the exact steps to apply. |
-| Is it a scam itself? / Will I be charged again? | Card on a secure hosted checkout. Each payment covers one month and does not renew on its own; renewal reminders can be turned off from the dashboard. |
+| Is it a scam itself? / Will I be charged again? | Card on a secure hosted checkout. Plans renew every month until cancelled from the dashboard; CV reports and job posts are paid once. |
 | Are the jobs real? | From established job boards and employer sites, not forwarded chats; named employer and real apply link required; closed adverts removed; flag anything that asks for money. No check catches every fake (honest). |
 | Will anyone ask me to pay for a job? | Not through Stawi CV, and a real employer never will. |
-| Price | US$11 is one month of every match; US$7 for the ATS report, once, no plan. Prices in USD; the bank converts. |
-| Do you apply for me? | No; you apply yourself: on Stawi CV for jobs employers post here, on the employer's site for the rest. |
+| Price | Starter is US$11 a month for every match; Managed is US$97 a month; US$7 for the ATS report, once, no plan. Prices in USD; the bank converts. |
+| Do you apply for me? | On Managed, our team does. Otherwise you apply yourself: on Stawi CV for jobs employers post here, on the employer's site for the rest. |
 | Can employers post jobs? | Yes, self-serve at /post-job/: first post free for 7 days, paid posts where paid posting is open. Job posts never show contacts; applicants are never asked for money. |
 
 ## 7. Calls to action per page
