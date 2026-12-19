@@ -15,6 +15,7 @@
 import type { PostHog } from 'posthog-js';
 
 import { getConfig } from '@/utils/config';
+import { setGA4User, trackGA4 } from './ga4';
 
 // posthog-js is ~60 KB gzipped, so it is loaded after the page is idle
 // instead of on the critical path. Calls made before it arrives are queued
@@ -105,6 +106,7 @@ export function setAnalyticsUser(
     plan?: string;
   } | null
 ): void {
+  setGA4User(user?.id ?? null);
   if (!user || !user.id) {
     // reset() detaches the distinct_id from the device and starts a
     // fresh anonymous session — the right behaviour when the user
@@ -132,6 +134,12 @@ export function setAnalyticsContext(key: string, value: unknown): void {
   withClient((p) => p.setPersonProperties({ [key]: value }));
 }
 
+/** Send one event to every configured tool (PostHog and GA4). */
+function capture(name: string, props: Record<string, unknown> = {}): void {
+  withClient((p) => p.capture(name, props));
+  trackGA4(name, props);
+}
+
 // ---- Event helpers --------------------------------------------------
 //
 // Custom events go through `posthog.capture(name, properties)`. The
@@ -149,7 +157,7 @@ export interface JobViewAttrs {
 }
 
 export function trackJobView(attrs: JobViewAttrs): void {
-  withClient((p) => p.capture('job_view', { ...attrs }));
+  capture('job_view', { ...attrs });
 }
 
 export interface JobViewEngagedAttrs {
@@ -160,7 +168,7 @@ export interface JobViewEngagedAttrs {
 }
 
 export function trackJobViewEngaged(attrs: JobViewEngagedAttrs): void {
-  withClient((p) => p.capture('job_view_engaged', { ...attrs }));
+  capture('job_view_engaged', { ...attrs });
 }
 
 export interface ApplyClickAttrs {
@@ -172,14 +180,14 @@ export interface ApplyClickAttrs {
 }
 
 export function trackApplyClick(attrs: ApplyClickAttrs): void {
-  withClient((p) => p.capture('apply_click', { ...attrs }));
+  capture('apply_click', { ...attrs });
 }
 
 /** Where a WhatsApp group link was shown. */
 export type WhatsAppPlacement = 'dashboard_card' | 'onboarding' | 'settings_help';
 
 export function trackWhatsAppJoin(placement: WhatsAppPlacement): void {
-  withClient((p) => p.capture('whatsapp_join_click', { placement }));
+  capture('whatsapp_join_click', { placement });
 }
 
 /** Where an outbound link to another job board was shown. */
@@ -194,5 +202,15 @@ export interface ExternalBoardClickAttrs {
 
 /** A seeker followed a link-out to another job board (the URL itself is not sent). */
 export function trackExternalBoardClick(attrs: ExternalBoardClickAttrs): void {
-  withClient((p) => p.capture('external_board_click', { ...attrs }));
+  capture('external_board_click', { ...attrs });
+}
+
+/** How an application attempt ended. Never the note or contact data. */
+export function trackApplyResult(outcome: string, jobId?: string): void {
+  capture('apply_result', { outcome, ...(jobId ? { job_id: jobId } : {}) });
+}
+
+/** A sign-in attempt that failed (reason only, no credentials). */
+export function trackLoginFailed(reason: string): void {
+  capture('login_failed', { reason });
 }

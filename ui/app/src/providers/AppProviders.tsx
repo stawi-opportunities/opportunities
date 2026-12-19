@@ -6,6 +6,7 @@ import { ToastProvider } from './ToastProvider';
 import { ThemeProvider } from './ThemeProvider';
 import { I18nProvider } from '@/i18n/I18nProvider';
 import { initPostHog } from '@/analytics/posthog';
+import { initGA4 } from '@/analytics/ga4';
 
 // Fire the analytics init exactly once per page load ΓÇö not per React
 // island. Every Hugo page mounts its own React root through
@@ -16,6 +17,7 @@ function ensureAnalyticsInitOnce() {
   if (analyticsInitCalled) return;
   analyticsInitCalled = true;
   initPostHog();
+  initGA4();
 }
 
 /**

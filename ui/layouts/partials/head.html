@@ -170,6 +170,7 @@
     "oidcRedirectURI"    (.Site.Params.oidcRedirectURI | default "")
     "posthogApiKey"      (.Site.Params.posthogApiKey | default "")
     "posthogHost"        (.Site.Params.posthogHost | default "")
+    "ga4MeasurementId"   (.Site.Params.ga4MeasurementId | default "")
     "freeTierDashboard"  (cond (isset .Site.Params "freetierdashboard") .Site.Params.freeTierDashboard true)
     "paymentMethods"     (hugo.Data.plans.paymentMethods | default (slice "card"))
   | jsonify }}'>

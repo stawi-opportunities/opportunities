@@ -34,6 +34,15 @@ export function isPausedSubscriptionStatus(status: string | undefined | null): b
   return status === 'paused' || status === 'past_due';
 }
 
+/**
+ * True for a monthly plan on hold while a card dispute (chargeback) on one
+ * of its payments is open. The free tier applies; the plan comes back if
+ * the dispute is resolved in the payer's favour.
+ */
+export function isSuspendedSubscriptionStatus(status: string | undefined | null): boolean {
+  return status === 'suspended';
+}
+
 /** Checkout return / recovery on the dashboard URL. */
 export function isBillingReturnPath(
   search = typeof window !== 'undefined' ? window.location.search : ''
@@ -58,7 +67,8 @@ export type UserStage =
   | 'onboarding_paywall'
   | 'dashboard_setup'
   | 'dashboard_ready'
-  | 'dashboard_paused';
+  | 'dashboard_paused'
+  | 'dashboard_suspended';
 
 export type UserStageInput = {
   authReady: boolean;
@@ -150,6 +160,12 @@ const LABELS: Record<UserStage, { label: string; summary: string; homePath: stri
       'Your plan is paused because this month was not renewed. Renew to continue: your plan is back the moment you pay.',
     homePath: '/dashboard/',
   },
+  dashboard_suspended: {
+    label: 'Plan on hold',
+    summary:
+      'Your plan is on hold because a card dispute was opened on one of its payments. It comes back if the dispute is resolved in your favour.',
+    homePath: '/dashboard/',
+  },
 };
 
 /**
@@ -206,6 +222,11 @@ export function resolveUserStage(input: UserStageInput): UserStageInfo {
     return pack('dashboard_paused');
   }
 
+  // A plan on hold during a card dispute keeps its dashboard (free tier).
+  if (isSuspendedSubscriptionStatus(subscriptionStatus)) {
+    return pack('dashboard_suspended');
+  }
+
   if (entitled) {
     if (profileLoading || profileReady == null) {
       // Entitled: stay on dashboard while profile loads; do not send to onboarding.
@@ -252,6 +273,7 @@ function packStage(
     dashboardAllowed:
       (entitled && !required) ||
       stage === 'dashboard_paused' ||
+      stage === 'dashboard_suspended' ||
       stage === 'confirming_payment' ||
       stage === 'subscription_error' ||
       (freeTierDashboard && onboardingAllowed && !required),

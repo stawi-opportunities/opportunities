@@ -96,7 +96,7 @@ export function ThesaAdmin() {
                 padding: "0.25rem 0.6rem",
                 borderRadius: "var(--radius-md)",
                 border: "1px solid var(--c-border)",
-                background: path === s.path ? "#eef2ff" : "transparent",
+                background: path === s.path ? "rgb(var(--sw-brand-soft))" : "transparent",
                 fontWeight: path === s.path ? 600 : 400,
                 fontSize: "0.82rem",
                 cursor: "pointer",
@@ -115,7 +115,7 @@ export function ThesaAdmin() {
             minHeight: "28rem",
             border: "1px solid var(--c-border)",
             borderRadius: "var(--radius-md)",
-            background: "#fff",
+            background: "var(--c-surface)",
           }}
         />
       </Card>
