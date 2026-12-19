@@ -690,7 +690,7 @@ Return ONLY a single JSON object (no markdown fences, no prose outside JSON):
 1. ONLY fill a field when the conversation (including past user turns and CV text) clearly supports it.
 2. NEVER invent a job title, country, salary, or LinkedIn. If unsure, leave empty.
 3. "actively looking for full-time roles" does NOT set target_job_title.
-4. Prefer ISO country codes: Kenya=KE, Uganda=UG, Nigeria=NG, Ghana=GH, South Africa=ZA, US=US, UK=GB.
+4. Write countries as ISO 3166-1 alpha-2 codes, for any country (for example Germany=DE, India=IN, Brazil=BR, Kenya=KE, UK=GB).
 5. preferred_countries = opportunity source markets. Home country alone → country AND preferred_countries.
 6. job_types = employment kinds (map bare remote → Full-time).
 7. CV paste/upload → full useful text in extra_info; extract title/level/skills from it.

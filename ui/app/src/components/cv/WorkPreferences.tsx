@@ -122,7 +122,7 @@ export function WorkPreferences({
             <ListInput
               value={pf.preferred_locations ?? []}
               onChange={(v) => onChange({ preferred_locations: v })}
-              placeholder="For example: Kisumu, Westlands"
+              placeholder="For example: a town or neighbourhood"
             />
           </label>
           <label className="block text-sm">
@@ -130,7 +130,7 @@ export function WorkPreferences({
             <ListInput
               value={pf.languages ?? []}
               onChange={(v) => onChange({ languages: v })}
-              placeholder="English, Kiswahili"
+              placeholder="English, Spanish"
             />
           </label>
           <label className="block text-sm">

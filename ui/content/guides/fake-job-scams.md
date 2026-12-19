@@ -1,6 +1,6 @@
 ---
 title: "How to tell if a job offer is a scam"
-seoTitle: "How to spot a fake job offer in Africa · {brand}"
+seoTitle: "How to spot a fake job offer · {brand}"
 description: "Eight warning signs of a fake job, from registration fees to Gmail addresses, and what to do before you pay, send documents or travel."
 date: 2026-11-29
 weight: 10
@@ -13,8 +13,8 @@ cta:
   secondaryHref: "/login/?next=/onboarding/"
 ---
 
-Fake job adverts are now a routine part of looking for work in Kenya, Nigeria,
-Ghana, Uganda and South Africa. They copy the names of real employers
+Fake job adverts are now a routine part of looking for work, wherever you
+live. They copy the names of real employers
 (supermarkets, hospitals, tax authorities, NGOs) and spread through Facebook
 pages, WhatsApp and Telegram groups faster than the employer can deny them.
 
@@ -29,13 +29,13 @@ registration, "processing", medical, training or uniform fee to hire you.
 Public bodies say so in their own warnings: Kenya's revenue authority, for
 example, states it charges no fee at any stage of recruitment.
 
-If an advert, a "recruiter" or an offer letter asks for money (by mobile money,
-bank transfer or airtime), stop there.
+If an advert, a "recruiter" or an offer letter asks for money (by bank
+transfer, mobile money, gift card or airtime), stop there.
 
 ## 2. The contact is a personal email or phone number
 
 Large employers and government agencies recruit from their own email domain
-(name@company.co.ke, not company.jobs2025@gmail.com) and through their own
+(name@company.com, not company.jobs2025@gmail.com) and through their own
 website or a known job board. A WhatsApp number as the only contact is a
 warning sign.
 
@@ -47,7 +47,7 @@ has no matching post, treat the advert as fake until proven otherwise.
 
 ## 4. The pay is too good for the work
 
-"KSh 1,000 a day to pack tissue", "earn $50 an hour typing from home",
+"US$300 a day to pack boxes", "earn $50 an hour typing from home",
 "no experience needed, start tomorrow". When the pay is far above what the
 role normally earns, the job usually does not exist.
 
@@ -69,8 +69,7 @@ the interviewer can tell you who they are and where the office is.
 
 ## 8. A job abroad with a "travel agent" in the middle
 
-Offers of work in the Gulf, Asia or Europe that come through an agent who
-needs a placement fee, holds your passport or will not put the employer's
+Offers of work in another country that come through an agent who needs a placement fee, holds your passport or will not put the employer's
 name in writing are the most dangerous kind. Some end in forced labour. Check
 any foreign recruitment agency with your country's labour ministry before you
 pay or travel.
@@ -81,8 +80,8 @@ pay or travel.
 - Search for the employer's name with the word "scam" or "fake": many
   employers publish warnings.
 - Report the post on the platform where you saw it, and warn the group.
-- If you have already paid, report it to the police and your mobile money
-  provider straight away; some transfers can be stopped.
+- If you have already paid, report it to the police and your bank or
+  mobile money provider straight away; some transfers can be stopped.
 
 ## How {brand} helps
 
