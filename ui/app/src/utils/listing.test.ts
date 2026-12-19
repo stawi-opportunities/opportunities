@@ -63,7 +63,12 @@ describe('rowDate', () => {
     expect(rowDate(day(11), day(-2), NOW)).toEqual({ label: '11 days left', tone: 'normal' });
     expect(rowDate(day(2), null, NOW)).toEqual({ label: '2 days left', tone: 'urgent' });
     expect(rowDate(day(1), null, NOW)).toEqual({ label: '1 day left', tone: 'urgent' });
-    expect(rowDate(day(0), null, NOW)).toEqual({ label: 'Closes today', tone: 'urgent' });
+    expect(rowDate('2026-11-29T00:00:00Z', null, NOW)).toEqual({
+      label: 'Closes today',
+      tone: 'urgent',
+    });
+    expect(rowDate(day(0.25), null, NOW)).toEqual({ label: 'Closes today', tone: 'urgent' });
+    expect(rowDate(day(-0.25), null, NOW)).toEqual({ label: 'Closed', tone: 'closed' });
     expect(rowDate(day(-1), null, NOW)).toEqual({ label: 'Closed', tone: 'closed' });
     expect(rowDate(day(90), null, NOW)?.label).toBe(`Closes ${shortDate(day(90), NOW)}`);
   });

@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
-import { mockBackends } from '../support/mock';
+import { islandReady, mockBackends } from '../support/mock';
 // @ts-ignore -- plain ESM fixture module
-import { EXPIRED_SLUG, JOBS, MISSING_SLUG, NOW, SCHOLARSHIP_SLUG, XSS_SLUG } from '../fixtures/data.mjs';
+import { ENDED_TODAY_SLUG, EXPIRED_SLUG, JOBS, LAST_DAY_SLUG, MISSING_SLUG, NOW, SCHOLARSHIP_SLUG, XSS_SLUG } from '../fixtures/data.mjs';
 
 const JOB = JOBS[0];
 
@@ -107,6 +107,34 @@ test.describe('search → job → apply', () => {
     await expect(page.getByRole('status').filter({ hasText: /closed|expired|no longer/i })).toBeVisible();
     await expect(page.getByTestId('apply-button')).toHaveCount(0);
     await expect(page.getByRole('link', { name: 'Browse open jobs' }).first()).toHaveAttribute('href', '/jobs/');
+  });
+
+  // The server and the island each decide whether a listing is closed: on its
+  // deadline day they must give the same answer.
+  test('a date-only deadline keeps Apply through its whole day, on the server and after hydration', async ({ page }) => {
+    await page.clock.setFixedTime(new Date(NOW));
+    await mockBackends(page);
+    const res = await page.goto(`/jobs/${LAST_DAY_SLUG}/`);
+    expect(res?.status()).toBe(200);
+    expect(await res!.text()).toContain('data-testid="apply-button"');
+    await islandReady(page, 'mount-job-detail');
+    await expect(page.getByRole('group', { name: /Closes today/ })).toBeVisible();
+    await expect(page.getByTestId('apply-button').filter({ visible: true })).toHaveAttribute('href', JOB.apply_url);
+    await expect(page.getByRole('link', { name: 'Browse open jobs' })).toHaveCount(0);
+  });
+
+  test('a post that ended earlier today is closed, on the server and after hydration', async ({ page }) => {
+    await page.clock.setFixedTime(new Date(NOW));
+    await mockBackends(page);
+    const res = await page.goto(`/jobs/${ENDED_TODAY_SLUG}/`);
+    expect(res?.status()).toBe(410);
+    const html = await res!.text();
+    expect(html).toContain('data-testid="apply-closed"');
+    expect(html).not.toContain('data-testid="apply-in-site"');
+    await islandReady(page, 'mount-job-detail');
+    await expect(page.getByTestId('apply-closed')).toBeVisible();
+    await expect(page.getByTestId('apply-in-site')).toHaveCount(0);
+    await expect(page.getByRole('group', { name: /Closed, closes 29 Nov/ })).toBeVisible();
   });
 
   test('a missing listing answers 404 with the site not-found page and a way on', async ({ page }) => {

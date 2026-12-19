@@ -33,6 +33,28 @@ export function resolveDeadlineIso(fields: {
   return null;
 }
 
+/**
+ * A deadline with no time of day: "2026-12-27", or midnight UTC, which is how
+ * the API stores a source's date-only deadline. It means "through that day".
+ */
+export function isDateOnly(iso: string): boolean {
+  const ms = Date.parse(iso);
+  return !Number.isNaN(ms) && ms === startOfUtcDay(ms);
+}
+
+/**
+ * Whether a listing is closed. The one rule for the server-rendered page and
+ * its JobPosting (functions/_lib/job-page.ts), the job page island and every
+ * date label here: a date-only deadline is open through the end of that UTC
+ * day; one with a time of day (a job posted on Stawi CV) closes at that
+ * instant, when the backend stops taking applications.
+ */
+export function isClosed(iso: string | null | undefined, now = Date.now()): boolean {
+  const end = iso ? Date.parse(iso) : NaN;
+  if (!iso || Number.isNaN(end)) return false;
+  return now >= (isDateOnly(iso) ? end + MS_DAY : end);
+}
+
 /** Whole calendar days from `now` until the deadline (negative = past). */
 export function daysUntil(iso: string, now = Date.now()): number | null {
   const then = Date.parse(iso);
@@ -56,7 +78,7 @@ export function urgencyForDeadline(
   if (!iso) return 'none';
   const days = daysUntil(iso, now);
   if (days === null) return 'none';
-  if (days < 0) return 'expired';
+  if (isClosed(iso, now)) return 'expired';
   if (days === 0) return 'today';
   if (days <= 3) return 'urgent';
   if (days <= 7) return 'soon';
@@ -87,7 +109,16 @@ export function formatAbsoluteDate(iso: string): string {
   });
 }
 
-/** Relative remaining time: "today", "tomorrow", "in 3 days", "closed". */
+/** Job page timeline: "5 days left", "Closes today", "Closed". */
+export function timeLeftText(iso: string, now = Date.now()): string {
+  const days = daysUntil(iso, now);
+  if (days === null) return '';
+  if (isClosed(iso, now)) return 'Closed';
+  if (days === 0) return 'Closes today';
+  return `${days} ${days === 1 ? 'day' : 'days'} left`;
+}
+
+/** Relative time to or since the deadline: "today", "tomorrow", "in 3 days", "5 days ago". */
 export function formatDeadlineRelative(iso: string, now = Date.now()): string {
   const days = daysUntil(iso, now);
   if (days === null) return '';
@@ -97,7 +128,7 @@ export function formatDeadlineRelative(iso: string, now = Date.now()): string {
     if (ago < 30) return `${ago} days ago`;
     return formatAbsoluteDate(iso);
   }
-  if (days === 0) return 'today';
+  if (days === 0) return isClosed(iso, now) ? 'earlier today' : 'today';
   if (days === 1) return 'tomorrow';
   if (days < 14) return `in ${days} days`;
   if (days < 60) {
@@ -113,7 +144,7 @@ export function formatDeadlineRelative(iso: string, now = Date.now()): string {
 export function formatDeadlineShort(iso: string, now = Date.now()): string {
   const days = daysUntil(iso, now);
   if (days === null) return '';
-  if (days < 0) return 'Expired';
+  if (isClosed(iso, now)) return 'Expired';
   if (days === 0) return 'Today';
   if (days === 1) return '1d left';
   if (days <= 14) return `${days}d left`;

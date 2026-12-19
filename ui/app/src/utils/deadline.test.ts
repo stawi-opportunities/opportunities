@@ -3,8 +3,10 @@ import {
   daysUntil,
   formatDeadlineRelative,
   formatDeadlineShort,
+  isClosed,
   primaryDate,
   resolveDeadlineIso,
+  timeLeftText,
   urgencyForDeadline,
 } from './deadline';
 
@@ -49,6 +51,44 @@ describe('daysUntil / urgency', () => {
     expect(daysUntil('2026-07-15T00:00:00Z', NOW)).toBe(0);
     expect(daysUntil('2026-07-18T00:00:00Z', NOW)).toBe(3);
     expect(daysUntil('2026-07-10T00:00:00Z', NOW)).toBe(-5);
+  });
+});
+
+describe('isClosed', () => {
+  const at = (iso: string) => Date.parse(iso);
+
+  it.each(['2026-07-15T00:00:00Z', '2026-07-15'])('%s (date only) is open all that day', (dl) => {
+    expect(isClosed(dl, at('2026-07-14T23:59:59Z'))).toBe(false);
+    expect(isClosed(dl, at('2026-07-15T00:00:00Z'))).toBe(false);
+    expect(isClosed(dl, at('2026-07-15T23:59:59.999Z'))).toBe(false);
+    expect(isClosed(dl, at('2026-07-16T00:00:00Z'))).toBe(true);
+  });
+
+  it('a deadline with a time of day closes at that instant', () => {
+    const dl = '2026-07-15T12:00:00Z';
+    expect(isClosed(dl, NOW - 1)).toBe(false);
+    expect(isClosed(dl, NOW)).toBe(true);
+    expect(isClosed(dl, NOW + 1)).toBe(true);
+  });
+
+  it('a listing with no readable deadline is not closed', () => {
+    for (const dl of [null, undefined, '', 'soon']) expect(isClosed(dl, NOW)).toBe(false);
+  });
+
+  it('every label says so for a deadline earlier today', () => {
+    const dl = '2026-07-15T09:00:00Z';
+    expect(urgencyForDeadline(dl, NOW)).toBe('expired');
+    expect(formatDeadlineShort(dl, NOW)).toBe('Expired');
+    expect(formatDeadlineRelative(dl, NOW)).toBe('earlier today');
+    expect(timeLeftText(dl, NOW)).toBe('Closed');
+    expect(primaryDate({ deadline: dl, kind: 'job', now: NOW }).shortLabel).toBe('Expired');
+  });
+
+  it('timeLeftText counts the days of an open listing', () => {
+    expect(timeLeftText('2026-07-15T00:00:00Z', NOW)).toBe('Closes today');
+    expect(timeLeftText('2026-07-16T00:00:00Z', NOW)).toBe('1 day left');
+    expect(timeLeftText('2026-07-20T00:00:00Z', NOW)).toBe('5 days left');
+    expect(timeLeftText('2026-07-14T00:00:00Z', NOW)).toBe('Closed');
   });
 });
 
