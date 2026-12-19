@@ -238,13 +238,13 @@ export function CVPreferencesTab() {
                 label="Preferred countries *"
                 value={csv('preferred_countries')}
                 onChange={(v) => setCSV('preferred_countries', v)}
-                placeholder="KE, NG, Remote"
+                placeholder="US, IN, Remote"
               />
               <TextField
                 label="Preferred regions"
                 value={csv('preferred_regions')}
                 onChange={(v) => setCSV('preferred_regions', v)}
-                placeholder="East Africa, EU"
+                placeholder="Europe, South Asia"
               />
               <TextField
                 label="Preferred cities / locations"
@@ -255,7 +255,7 @@ export function CVPreferencesTab() {
                 label="Preferred timezones"
                 value={csv('preferred_timezones')}
                 onChange={(v) => setCSV('preferred_timezones', v)}
-                placeholder="EAT, CET"
+                placeholder="CET, IST"
               />
               <SelectField
                 label="Remote preference"
@@ -267,7 +267,7 @@ export function CVPreferencesTab() {
                 label="Languages"
                 value={csv('languages')}
                 onChange={(v) => setCSV('languages', v)}
-                placeholder="English, Swahili, French"
+                placeholder="English, Spanish, French"
               />
             </div>
             <div className="mt-3 flex flex-wrap gap-4 text-sm text-main">

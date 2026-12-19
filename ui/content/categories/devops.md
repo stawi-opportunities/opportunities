@@ -1,7 +1,7 @@
 ---
 title: "DevOps & Infrastructure"
-seoTitle: "IT, DevOps and cloud jobs in Africa and remote · {brand}"
-description: "IT support, systems, network, DevOps, cloud and security jobs in Africa and remote, newest first, with duplicates and closed adverts removed."
+seoTitle: "IT, DevOps and cloud jobs, local and remote · {brand}"
+description: "IT support, systems, network, DevOps, cloud and security jobs, on-site and remote, newest first, with duplicates and closed adverts removed."
 params:
   slug: "devops"
 ---

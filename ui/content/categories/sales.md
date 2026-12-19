@@ -1,7 +1,7 @@
 ---
 title: "Sales"
-seoTitle: "Sales and business development jobs in Africa · {brand}"
-description: "Sales, business development, account management and field sales jobs in Africa and remote, newest first, with closed adverts removed."
+seoTitle: "Sales and business development jobs · {brand}"
+description: "Sales, business development, account management and field sales jobs, on-site and remote, newest first, with closed adverts removed."
 params:
   slug: "sales"
 ---
