@@ -9,6 +9,7 @@ import {
   type PostingConfig,
 } from '@/api/posts';
 import { postCopy as c, type PostCopyKey } from './copy';
+import { daysUntil, isClosed } from '@/utils/deadline';
 import { formatMoney } from '@/utils/money';
 
 /** What the post form holds (strings as typed; converted on submit). */
@@ -309,19 +310,12 @@ export const STATE_COPY: Record<DisplayState, PostCopyKey> = {
   expired: 'state.expired',
 };
 
-/** Whole days from now until `iso` (rounded up), or null for no date. */
-export function daysLeft(iso: string, now: number = Date.now()): number | null {
-  const t = Date.parse(iso);
-  if (!Number.isFinite(t)) return null;
-  return Math.ceil((t - now) / 86_400_000);
-}
-
 export function expiryLabel(p: Post, now: number = Date.now()): string {
   // Not on the board: no end date to speak of.
   if (p.status === 'awaiting_payment' || p.status === 'refunded') return '';
-  const d = daysLeft(p.expiresAt, now);
+  const d = daysUntil(p.expiresAt, now);
   if (d === null) return '';
-  if (d < 0 || p.status === 'expired') {
+  if (isClosed(p.expiresAt, now) || p.status === 'expired') {
     const when = new Date(Date.parse(p.expiresAt)).toLocaleDateString('en-GB', {
       day: 'numeric',
       month: 'short',
