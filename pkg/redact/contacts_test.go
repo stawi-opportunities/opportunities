@@ -2,8 +2,11 @@ package redact
 
 import (
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/nyaruka/phonenumbers"
 )
 
 // digitRun finds a run of 7+ digits with separators: what is left of a
@@ -69,6 +72,42 @@ func TestContacts_RemovesContactDetails(t *testing.T) {
 		{name: "glued keyword", in: "Tel0722123456", gone: []string{"0722123456"}},
 		{name: "glued wa", in: "WA0722123456", gone: []string{"0722123456"}},
 		{name: "slash keyword international", in: "WhatsApp/+254712345678", gone: []string{"254712345678"}},
+		{name: "US no plus", in: "Text us: 1 (415) 555-2671 or 14155552671", gone: []string{"555-2671", "14155552671"}},
+		{name: "US no plus bare", in: "14155552671", gone: []string{"14155552671"}},
+		{name: "US no plus dashed", in: "Ask for Ann, 1-415-555-2671", gone: []string{"555-2671"}},
+		{name: "US national", in: "Ask for Ann (415) 555-2671", gone: []string{"555-2671"}, kept: []string{"Ask for Ann"}},
+		{name: "US national dashed", in: "Ann 415-555-2671.", gone: []string{"555-2671"}},
+		{name: "US national dotted", in: "Ann 415.555.2671", gone: []string{"555.2671"}},
+		{name: "UK no plus", in: "Ann 442079460958", gone: []string{"442079460958"}},
+		{name: "UK mobile no plus spaced", in: "Ann 44 7911 123456 any time", gone: []string{"7911"}, kept: []string{"any time"}},
+		{name: "UK trunk zero", in: "Ann 44 (0)20 7946 0958", gone: []string{"7946"}},
+		{name: "UK national", in: "Ann 07911 123456", gone: []string{"07911"}},
+		{name: "India no plus", in: "HR 919876543210", gone: []string{"919876543210"}},
+		{name: "India no plus spaced", in: "HR 91 98765 43210", gone: []string{"98765"}},
+		{name: "India no plus dashed", in: "HR 91-98765-43210", gone: []string{"98765"}},
+		{name: "India national after phone word", in: "Mob: 98765 43210", gone: []string{"98765"}},
+		{name: "Brazil no plus", in: "RH 5511912345678", gone: []string{"5511912345678"}},
+		{name: "Brazil no plus spaced", in: "RH 55 11 91234-5678", gone: []string{"91234"}},
+		{name: "Brazil national", in: "RH (11) 91234-5678", gone: []string{"91234"}},
+		{name: "Brazil national no parentheses", in: "RH 11 91234-5678", gone: []string{"91234"}},
+		{name: "Brazil phone word", in: "Ligue 11 912345678", gone: []string{"912345678"}},
+		{name: "Germany no plus", in: "Frau Roth 4915112345678", gone: []string{"4915112345678"}},
+		{name: "Germany no plus trunk zero", in: "Frau Roth 49 (0)151 12345678", gone: []string{"12345678"}},
+		{name: "Germany landline", in: "Frau Roth 49 30 1234567", gone: []string{"1234567"}},
+		{name: "Philippines no plus", in: "Ana 639171234567", gone: []string{"639171234567"}},
+		{name: "Philippines no plus spaced", in: "Ana 63 917 123 4567", gone: []string{"917 123"}},
+		{name: "Philippines national", in: "Ana 0917 123 4567", gone: []string{"0917"}},
+		{name: "Kenya no plus bare", in: "Mary 254722123456", gone: []string{"254722123456"}},
+		{name: "Kenya no plus trunk zero", in: "Mary 254 0722 123 456", gone: []string{"0722"}},
+		{name: "Mexico with the old mobile 1", in: "Luz 5215512345678", gone: []string{"5215512345678"}},
+		{name: "Argentina", in: "Luz 5491123456789", gone: []string{"5491123456789"}},
+		{name: "Saudi Arabia", in: "Omar 966501234567", gone: []string{"966501234567"}},
+		{name: "China", in: "Li 8613812345678", gone: []string{"8613812345678"}},
+		{name: "Singapore grouped", in: "Tan 65 9123 4567", gone: []string{"9123"}},
+		{name: "two numbers side by side", in: "Ann 447911123456 919876543210", gone: []string{"447911123456", "919876543210"}},
+		{name: "number then a year", in: "Ann 44 7911 123456 2026", gone: []string{"7911"}},
+		{name: "job word then a number", in: "For this job 447911123456", gone: []string{"447911123456"}},
+		{name: "no-break spaces as entities", in: "Ann 44&nbsp;7911&nbsp;123456", gone: []string{"7911"}},
 		{name: "telegram link", in: "Message t.me/acmejobs", gone: []string{"t.me/acmejobs"}},
 	}
 	for _, tc := range cases {
@@ -115,6 +154,31 @@ func TestContacts_KeepsNonContactNumbers(t *testing.T) {
 		{name: "reference id", in: "Ref REF0012345678 applies"},
 		{name: "keyword inside a word", in: "Engineering 2018 2019 2020"},
 		{name: "offering years", in: "offering 2018 2019 2020 bonuses"},
+		{name: "job id, eleven digits", in: "Job ID: 14155552671"},
+		{name: "job id, ten digits", in: "Posting 3812345678 on their site"},
+		{name: "requisition number", in: "Requisition No. 447911123456"},
+		{name: "reference like an Indian number", in: "Ref 919876543210 applies"},
+		{name: "hash id", in: "Opening #639171234567"},
+		{name: "dashed reference like a US number", in: "Reference: 415-555-2671"},
+		{name: "unassigned calling code", in: "Record 210123456789"},
+		{name: "no such number in the US", in: "Batch 10155552671"},
+		{name: "epoch seconds", in: "Updated 1766172000"},
+		{name: "epoch milliseconds", in: "Updated 1766172000000"},
+		{name: "ISBN", in: "ISBN 9780306406157"},
+		{name: "US salary range", in: "Pay $75 000 - 95 000 a year"},
+		{name: "Norwegian salary range", in: "Lønn 47 500 - 52 000 per måned"},
+		{name: "German salary range", in: "Gehalt 45.500 - 52.800 brutto"},
+		{name: "Indian salary", in: "INR 1200000 - 1800000 a year"},
+		{name: "Indian salary in words", in: "₹ 12,00,000 - 18,00,000"},
+		{name: "Philippine salary", in: "PHP 25 000 - 30 000 monthly"},
+		{name: "round millions", in: "Turnover of 1 500 000 000 a year"},
+		{name: "amount after a code", in: "Contract value EUR 49 301 234 567"},
+		{name: "amount after a sign", in: "Budget: € 49 301 234 567"},
+		{name: "date and hour", in: "Closes 2026-12-31 17"},
+		{name: "two dates", in: "From 01.02.2026 - 28.02.2026"},
+		{name: "day first date and year", in: "31 12 2026 2027"},
+		{name: "years and counts", in: "Founded 1998 2004 2019"},
+		{name: "opening hours", in: "Open 8 12 13 17 30 daily"},
 		{name: "plain text", in: "House help needed in Kilimani, must cook and clean."},
 		{name: "url without contact", in: "Apply at https://careers.acme.com/jobs/12345"},
 		{name: "html markup", in: "<p><strong>Duties</strong></p><ul><li>Cooking</li></ul>"},
@@ -171,5 +235,38 @@ func BenchmarkContacts_ManyDigitRuns(b *testing.B) {
 	s := strings.Repeat("Grade 1234567 pays 2345678 a year. ", 800)
 	for b.Loop() {
 		_ = Contacts(s)
+	}
+}
+
+// Every country's mobile numbers are masked when written with the calling
+// code and no "+", in one piece or in groups.
+func TestContacts_EveryCallingCode(t *testing.T) {
+	regions := phonenumbers.GetSupportedRegions()
+	if len(regions) < 200 {
+		t.Fatalf("only %d regions", len(regions))
+	}
+	checked := 0
+	for region := range regions {
+		num := phonenumbers.GetExampleNumberForType(region, phonenumbers.MOBILE)
+		if num == nil {
+			continue
+		}
+		cc := strconv.Itoa(int(num.GetCountryCode()))
+		national := phonenumbers.GetNationalSignificantNumber(num)
+		var forms []string
+		if n := len(cc + national); n >= 11 {
+			forms = append(forms, "Ann "+cc+national)
+		}
+		if n := len(cc + national); n >= 9 {
+			forms = append(forms, "Ann "+cc+" "+national, "Call "+cc+national)
+		}
+		for _, in := range forms {
+			if checked++; strings.Contains(Contacts(in), national) {
+				t.Errorf("%s: Contacts(%q) = %q", region, in, Contacts(in))
+			}
+		}
+	}
+	if checked < 600 {
+		t.Errorf("only %d numbers checked", checked)
 	}
 }
