@@ -82,7 +82,7 @@ func (s *PostSuite) TestPaidPost_FreePostOncePerPerson() {
 	require.Equal(t, "awaiting_payment", long.GetPost().GetStatus())
 	require.False(t, long.GetPost().GetFree())
 	require.Equal(t, "post_14d", long.GetPayment().GetProductId())
-	require.EqualValues(t, 800, long.GetPayment().GetUsdCents())
+	require.EqualValues(t, 700, long.GetPayment().GetUsdCents())
 	require.Equal(t, "https://pay.stawi.test/c/"+long.GetPayment().GetPaymentId(), long.GetPayment().GetRedirectUrl())
 	require.Equal(t, long.GetPayment().GetPaymentId(), long.GetPost().GetPendingPaymentId())
 	require.Empty(t, s.listing(ctx, deps, long.GetPost().GetId()), "nothing reaches the board before payment")
@@ -100,11 +100,14 @@ func (s *PostSuite) TestPaidPost_FreePostOncePerPerson() {
 	require.NoError(t, err)
 	require.False(t, cfg.GetFreePostAvailable())
 
-	again, err := me.CreatePost(ctx, &atsv1.CreatePostRequest{Post: houseHelp(), DurationDays: 7})
+	// The free length is not sold: once the free post is used it is refused.
+	_, err = me.CreatePost(ctx, &atsv1.CreatePostRequest{Post: houseHelp(), DurationDays: 7})
+	require.Equal(t, connect.CodeInvalidArgument, code(err), "one free post only")
+	again, err := me.CreatePost(ctx, &atsv1.CreatePostRequest{Post: houseHelp()})
 	require.NoError(t, err)
 	require.Equal(t, "awaiting_payment", again.GetPost().GetStatus(), "one free post only")
-	require.Equal(t, "post_7d", again.GetPayment().GetProductId())
-	require.EqualValues(t, 500, again.GetPayment().GetUsdCents())
+	require.Equal(t, "post_30d", again.GetPayment().GetProductId(), "no length picked: a month")
+	require.EqualValues(t, 1300, again.GetPayment().GetUsdCents())
 
 	// A second account with the same phone gets no free post.
 	twin := "twin-" + util.IDString()
@@ -158,7 +161,7 @@ func (s *PostSuite) TestPaidPost_PaymentPutsPostUp() {
 	row, err := deps.Ledger.GetByPromptID(repository.SystemScope(ctx, "test"), prompt)
 	require.NoError(t, err)
 	require.Equal(t, poster, row.CandidateID)
-	require.EqualValues(t, 1200, row.AmountCents)
+	require.EqualValues(t, 1300, row.AmountCents)
 	require.Equal(t, billing.StatusPending, row.Status)
 
 	st, err := me.GetPostPayment(ctx, &atsv1.GetPostPaymentRequest{PaymentId: prompt})
@@ -234,19 +237,19 @@ func (s *PostSuite) TestPaidPost_PaymentFailure() {
 
 	// The checkout being down refuses cleanly and stores nothing.
 	deps.Checkout.Down = true
-	_, err = me.RenewMyPost(ctx, &atsv1.RenewMyPostRequest{Id: id, DurationDays: 7})
+	_, err = me.RenewMyPost(ctx, &atsv1.RenewMyPostRequest{Id: id, DurationDays: 30})
 	require.Equal(t, connect.CodeUnavailable, code(err))
 	deps.Checkout.Down = false
 
-	retry, err := me.RenewMyPost(ctx, &atsv1.RenewMyPostRequest{Id: id, DurationDays: 7})
+	retry, err := me.RenewMyPost(ctx, &atsv1.RenewMyPostRequest{Id: id, DurationDays: 30})
 	require.NoError(t, err)
-	require.Equal(t, "post_7d", retry.GetPayment().GetProductId())
+	require.Equal(t, "post_30d", retry.GetPayment().GetProductId())
 	require.NotEqual(t, prompt, retry.GetPayment().GetPaymentId())
 	s.pay(ctx, deps, srv, poster, retry.GetPayment().GetPaymentId())
 	got, err = me.GetMyPost(ctx, &atsv1.GetMyPostRequest{Id: id})
 	require.NoError(t, err)
 	require.Equal(t, "open", got.GetPost().GetStatus())
-	require.WithinDuration(t, time.Now().AddDate(0, 0, 7), expiresAt(t, got.GetPost()), time.Minute)
+	require.WithinDuration(t, time.Now().AddDate(0, 0, 30), expiresAt(t, got.GetPost()), time.Minute)
 
 	// A failed checkout that later settles still counts (late payment):
 	// its credit waits for the next post, the post is not paid twice.
@@ -259,8 +262,9 @@ func (s *PostSuite) TestPaidPost_PaymentFailure() {
 	require.Equal(t, []*atsv1.PostCredits{{Days: 14, Count: 1}}, protoCredits(cfg))
 }
 
-// Packs: the catalog's prices, charged as listed, granting one credit per
-// post; prices durations × packs come from ui/data/plans.json.
+// Several posts, one payment: the catalog lists one post of each length,
+// a purchase of n posts costs n times as much (no volume discount) and
+// grants one credit per post; prices come from ui/data/plans.json.
 func (s *PostSuite) TestPaidPost_PacksAndPrices() {
 	t := s.T()
 	ctx, deps, srv := s.start(t)
@@ -273,27 +277,41 @@ func (s *PostSuite) TestPaidPost_PacksAndPrices() {
 	prices := map[string]int32{}
 	for _, p := range cfg.GetPrices() {
 		prices[p.GetProductId()] = p.GetUsdCents()
+		require.EqualValues(t, 1, p.GetPosts())
 	}
 	require.Equal(t, map[string]int32{
-		"post_7d": 500, "post_7d_x5": 2125, "post_7d_x10": 3750,
-		"post_14d": 800, "post_14d_x5": 3400, "post_14d_x10": 6000,
-		"post_30d": 1200, "post_30d_x5": 5100, "post_30d_x10": 9000,
+		"post_14d": 700, "post_30d": 1300, "post_60d": 2600, "post_90d": 3900,
 	}, prices)
+	require.EqualValues(t, 10, cfg.GetMaxPostsPerPurchase())
 
-	_, err = me.BuyPostPack(ctx, &atsv1.BuyPostPackRequest{ProductId: "starter"})
-	require.Equal(t, connect.CodeInvalidArgument, code(err), "seeker plans are not sold here")
-	_, err = me.BuyPostPack(ctx, &atsv1.BuyPostPackRequest{ProductId: "post_14d_x3"})
-	require.Equal(t, connect.CodeInvalidArgument, code(err))
+	for _, bad := range []string{"starter", "ats_report", "post_7d", "post_7d_x5", "post_21d", "post_30d_x11", "post_120d"} {
+		_, err = me.BuyPostPack(ctx, &atsv1.BuyPostPackRequest{ProductId: bad})
+		require.Equal(t, connect.CodeInvalidArgument, code(err), "%s is not sold here", bad)
+	}
+
+	// 3 jobs × 1 month and 1 job × 3 months are the same money, one payment.
+	for _, tc := range []struct {
+		id          string
+		cents       int32
+		posts, days int32
+	}{{"post_30d_x3", 3900, 3, 30}, {"post_90d", 3900, 1, 90}} {
+		b, err := me.BuyPostPack(ctx, &atsv1.BuyPostPackRequest{ProductId: tc.id})
+		require.NoError(t, err)
+		require.EqualValues(t, tc.cents, b.GetPayment().GetUsdCents(), tc.id)
+		require.EqualValues(t, tc.posts, b.GetPayment().GetPosts(), tc.id)
+		require.EqualValues(t, tc.days, b.GetPayment().GetDays(), tc.id)
+		require.Equal(t, "US$39", b.GetPayment().GetDisplay(), tc.id)
+	}
 
 	bought, err := me.BuyPostPack(ctx, &atsv1.BuyPostPackRequest{ProductId: "post_14d_x5"})
 	require.NoError(t, err)
 	pay := bought.GetPayment()
-	require.EqualValues(t, 3400, pay.GetUsdCents())
+	require.EqualValues(t, 3500, pay.GetUsdCents(), "5 × US$7")
 	require.EqualValues(t, 5, pay.GetPosts())
 	require.EqualValues(t, 14, pay.GetDays())
 	row, err := deps.Ledger.GetByPromptID(repository.SystemScope(ctx, "test"), pay.GetPaymentId())
 	require.NoError(t, err)
-	require.EqualValues(t, 3400, row.AmountCents)
+	require.EqualValues(t, 3500, row.AmountCents)
 	require.Equal(t, "post_14d_x5", row.PlanID)
 	st := s.pay(ctx, deps, srv, poster, pay.GetPaymentId())
 	require.Empty(t, st.GetPostId(), "a pack bought on its own is for no post yet")
@@ -337,7 +355,7 @@ func (s *PostSuite) TestPaidPost_ExtendAndExpiry() {
 	ext, err := me.RenewMyPost(ctx, &atsv1.RenewMyPostRequest{Id: id, DurationDays: 14})
 	require.NoError(t, err)
 	require.Equal(t, "post_14d", ext.GetPayment().GetProductId())
-	require.EqualValues(t, 800, ext.GetPayment().GetUsdCents())
+	require.EqualValues(t, 700, ext.GetPayment().GetUsdCents())
 	require.Equal(t, "open", ext.GetPost().GetStatus(), "it keeps running meanwhile")
 	require.Equal(t, end, expiresAt(t, ext.GetPost()), "no days before payment")
 
@@ -378,13 +396,15 @@ func (s *PostSuite) TestPaidPost_ExtendAndExpiry() {
 	require.Equal(t, models.ListingReasonExpired, ls[len(ls)-1].Reason)
 
 	// Paying for an expired post puts it back up from the payment.
-	back, err := me.RenewMyPost(ctx, &atsv1.RenewMyPostRequest{Id: id, DurationDays: 7})
+	back, err := me.RenewMyPost(ctx, &atsv1.RenewMyPostRequest{Id: id, DurationDays: 90})
 	require.NoError(t, err)
+	require.Equal(t, "post_90d", back.GetPayment().GetProductId())
+	require.EqualValues(t, 3900, back.GetPayment().GetUsdCents(), "3 months: 3 × US$13")
 	s.pay(ctx, deps, srv, poster, back.GetPayment().GetPaymentId())
 	got, err = me.GetMyPost(ctx, &atsv1.GetMyPostRequest{Id: id})
 	require.NoError(t, err)
 	require.Equal(t, "open", got.GetPost().GetStatus())
-	require.WithinDuration(t, time.Now().AddDate(0, 0, 7), expiresAt(t, got.GetPost()), time.Minute)
+	require.WithinDuration(t, time.Now().AddDate(0, 0, 90), expiresAt(t, got.GetPost()), time.Minute, "a 3-month post stays up 3 months")
 	ls = s.listing(ctx, deps, id)
 	require.True(t, ls[len(ls)-1].Listed)
 }
@@ -443,10 +463,10 @@ func (s *PostSuite) TestPaidPost_Refund() {
 	require.Empty(t, out["posts_taken_down"])
 
 	// A pack: the posts it put up come down, its unused credits go.
-	pack, err := me.BuyPostPack(ctx, &atsv1.BuyPostPackRequest{ProductId: "post_7d_x5"})
+	pack, err := me.BuyPostPack(ctx, &atsv1.BuyPostPackRequest{ProductId: "post_30d_x5"})
 	require.NoError(t, err)
 	s.pay(ctx, deps, srv, poster, pack.GetPayment().GetPaymentId())
-	used, err := me.CreatePost(ctx, &atsv1.CreatePostRequest{Post: houseHelp()})
+	used, err := me.CreatePost(ctx, &atsv1.CreatePostRequest{Post: houseHelp()}) // a month: uses a credit
 	require.NoError(t, err)
 	require.Equal(t, "open", used.GetPost().GetStatus())
 	status, out = refund(pack.GetPayment().GetPaymentId())
@@ -582,10 +602,10 @@ func (s *PostSuite) TestPaidPost_RefundExtensionTakesBackItsDays() {
 
 	// Extended in its last day, refunded after the earlier end passed:
 	// it comes down.
-	ext2, err := me.RenewMyPost(ctx, &atsv1.RenewMyPostRequest{Id: id, DurationDays: 7})
+	ext2, err := me.RenewMyPost(ctx, &atsv1.RenewMyPostRequest{Id: id, DurationDays: 14})
 	require.NoError(t, err)
 	s.pay(ctx, deps, srv, poster, ext2.GetPayment().GetPaymentId())
-	s.setExpiry(ctx, deps, id, time.Now().Add(6*24*time.Hour)) // 7 days added, earlier end a day ago
+	s.setExpiry(ctx, deps, id, time.Now().Add(13*24*time.Hour)) // 14 days added, earlier end a day ago
 	_, out = s.adminRefund(ctx, deps, ext2.GetPayment().GetPaymentId())
 	require.Equal(t, []any{id}, out["posts_taken_down"])
 	got, err = me.GetMyPost(ctx, &atsv1.GetMyPostRequest{Id: id})
@@ -660,7 +680,7 @@ func (s *PostSuite) TestPaidPost_LimitsCheckedBeforeCheckout() {
 	require.NotNil(t, second.GetPayment())
 	s.pay(ctx, deps, srv, poster, second.GetPayment().GetPaymentId())
 	opened = deps.Checkout.Opened()
-	_, err = me.CreatePost(ctx, &atsv1.CreatePostRequest{Post: houseHelp(), DurationDays: 7})
+	_, err = me.CreatePost(ctx, &atsv1.CreatePostRequest{Post: houseHelp(), DurationDays: 30})
 	require.Equal(t, connect.CodeResourceExhausted, code(err))
 	require.Equal(t, opened, deps.Checkout.Opened())
 
@@ -669,10 +689,10 @@ func (s *PostSuite) TestPaidPost_LimitsCheckedBeforeCheckout() {
 	_, err = deps.Svc.ExpirePosts(ctx, 10)
 	require.NoError(t, err)
 	deps.Svc.PostLimits = repository.PostLimits{PerPosterPerDay: 5, OpenPerPoster: 1, GlobalPerDay: 100}
-	third, err := me.BuyPostPack(ctx, &atsv1.BuyPostPackRequest{ProductId: "post_7d_x5"})
+	third, err := me.BuyPostPack(ctx, &atsv1.BuyPostPackRequest{ProductId: "post_30d_x5"})
 	require.NoError(t, err)
 	s.pay(ctx, deps, srv, poster, third.GetPayment().GetPaymentId())
-	_, err = me.CreatePost(ctx, &atsv1.CreatePostRequest{Post: houseHelp()}) // a paid post, running
+	_, err = me.CreatePost(ctx, &atsv1.CreatePostRequest{Post: houseHelp()}) // a paid month, running
 	require.NoError(t, err)
 	opened = deps.Checkout.Opened()
 	_, err = me.RenewMyPost(ctx, &atsv1.RenewMyPostRequest{Id: second.GetPost().GetId(), DurationDays: 14})
@@ -760,13 +780,13 @@ func (s *PostSuite) TestPaidPost_ExtensionOfLapsedPostRunsFromNow() {
 	created, err := me.CreatePost(ctx, &atsv1.CreatePostRequest{Post: houseHelp()})
 	require.NoError(t, err)
 	id := created.GetPost().GetId()
-	ext, err := me.RenewMyPost(ctx, &atsv1.RenewMyPostRequest{Id: id, DurationDays: 7})
+	ext, err := me.RenewMyPost(ctx, &atsv1.RenewMyPostRequest{Id: id, DurationDays: 14})
 	require.NoError(t, err)
 	s.setExpiry(ctx, deps, id, time.Now().Add(-3*time.Hour)) // lapsed, not swept yet
 	s.pay(ctx, deps, srv, poster, ext.GetPayment().GetPaymentId())
 	got, err := me.GetMyPost(ctx, &atsv1.GetMyPostRequest{Id: id})
 	require.NoError(t, err)
-	require.WithinDuration(t, time.Now().AddDate(0, 0, 7), expiresAt(t, got.GetPost()), time.Minute)
+	require.WithinDuration(t, time.Now().AddDate(0, 0, 14), expiresAt(t, got.GetPost()), time.Minute)
 }
 
 // A paid checkout whose activation never completed can be recorded as
@@ -777,7 +797,7 @@ func (s *PostSuite) TestPaidPost_ForceRefundOfStuckActivation() {
 	poster := "poster-" + util.IDString()
 	deps.Emails.VerifyPhone(poster, newPhone())
 	me := srv.as(poster, "")
-	bought, err := me.BuyPostPack(ctx, &atsv1.BuyPostPackRequest{ProductId: "post_7d_x5"})
+	bought, err := me.BuyPostPack(ctx, &atsv1.BuyPostPackRequest{ProductId: "post_30d_x5"})
 	require.NoError(t, err)
 	prompt := bought.GetPayment().GetPaymentId()
 	// Paid at the provider, activation not run (as after exhausted retries).

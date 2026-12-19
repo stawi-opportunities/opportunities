@@ -31,13 +31,29 @@ const (
 	postRenewAfterExpired = 60 * 24 * time.Hour
 )
 
-// PostDurations are the listing lives a poster can pick, in days (the
-// posting catalog's lengths).
-func PostDurations() []int { return postingDays() }
+// PostDurations are the listing lives a poster can pick, in days: the free
+// post's length and every length on sale (the posting catalog's), shortest
+// first. The free length is posted only as the free post or with a credit
+// of it (bought from an earlier price list) when it is not on sale.
+func PostDurations() []int {
+	out := append([]int{billing.Posting().FreePostDays}, postingDays()...)
+	slices.Sort(out)
+	return slices.Compact(out)
+}
 
 // DefaultPostDays is the length a post gets when none is picked: the free
 // post's.
 func DefaultPostDays() int { return billing.Posting().FreePostDays }
+
+// DefaultPaidPostDays is the length offered first to a poster whose free
+// post is used: a month where it is on sale, else the shortest length.
+func DefaultPaidPostDays() int {
+	days := postingDays()
+	if slices.Contains(days, 30) || len(days) == 0 {
+		return 30
+	}
+	return days[0]
+}
 
 var (
 	currencyRe = regexp.MustCompile(`^[A-Z]{3}$`)

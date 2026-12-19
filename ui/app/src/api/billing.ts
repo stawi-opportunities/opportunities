@@ -190,21 +190,6 @@ export async function fetchCardAlternative(q: {
   return authRuntime().fetch<CardAlternative>(`/matching/billing/checkout/alternative?${qs}`);
 }
 
-// ── Plan change ──────────────────────────────────────────────────
-
-export interface ChangePlanInput {
-  plan_id: PlanId;
-}
-
-export interface ChangePlanResponse {
-  success: boolean;
-  new_plan: string;
-  prorated_amount: number;
-  prorated_credit: number;
-  /** When the current paid period ends (changing plan does not extend it). */
-  access_until: string;
-}
-
 /** POST to /matching/billing/<path>, falling back to the legacy /billing/<path> on 404. */
 async function postBilling<T>(path: string, input: unknown): Promise<T> {
   const init = {
@@ -219,15 +204,6 @@ async function postBilling<T>(path: string, input: unknown): Promise<T> {
     if (!/404|not found/i.test(msg)) throw err;
     return authRuntime().fetch<T>(`/billing/${path}`, init);
   }
-}
-
-/** POST /billing/change-plan — auth'd. */
-export async function changePlan(input: ChangePlanInput): Promise<ChangePlanResponse> {
-  const res = await postBilling<ChangePlanResponse & LegacySubscriptionFields>(
-    'change-plan',
-    input
-  );
-  return { ...res, access_until: passEnd(res) ?? '' };
 }
 
 // ── Cancellation ─────────────────────────────────────────────────
@@ -287,6 +263,8 @@ export interface Invoice {
   amount: number;
   currency: string;
   status: 'paid' | 'pending' | 'failed';
+  /** The product paid for (a plan id); missing on a renewal billing charged itself. */
+  plan_id?: string;
   pdf_url?: string;
 }
 

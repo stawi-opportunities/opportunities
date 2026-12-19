@@ -16,7 +16,7 @@ import { ATS_REPORT_USD_CENTS, planById, type PlanId } from '@/utils/plans';
 export type PricedProduct = PlanId | 'ats_report';
 
 export interface ProductPrice {
-  /** What the visitor is charged by default: "KES 1,300", "US$10". */
+  /** What the visitor is charged by default: "KES 1,429", "US$11". */
   display: string;
   /**
    * The currency of display, for checkout to charge exactly what is shown
@@ -59,7 +59,7 @@ export function productPriceFrom(
 }
 
 /**
- * The card-in-USD price ("US$10") offered beside a local default (KES by
+ * The card-in-USD price ("US$11") offered beside a local default (KES by
  * mobile money) from a /billing/plans answer; null when the default is
  * already USD, or no USD price is offered.
  */

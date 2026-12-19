@@ -185,7 +185,7 @@ describe('onboarding without a CV: one simple question per screen', () => {
     // The phone number is never written to the autosaved draft.
     for (const call of saveDraft.mock.calls) expect(JSON.stringify(call)).not.toContain('111222');
 
-    expect(await screen.findByTestId('plan-price')).toHaveTextContent('KES 1,300');
+    expect((await screen.findAllByTestId('plan-price'))[0]).toHaveTextContent('KES 1,300');
   });
 
   it('Subscribe opens checkout after the answers are saved', async () => {
@@ -197,8 +197,10 @@ describe('onboarding without a CV: one simple question per screen', () => {
     fireEvent.click(await screen.findByTestId('simple-skip'));
     await question('Can we reach you on your phone?');
     fireEvent.click(screen.getByTestId('simple-finish'));
-    const pay = await screen.findByTestId('confirm-payment');
-    await waitFor(() => expect(pay).toHaveTextContent('Subscribe: KES 1,300 a month'));
+    const pay = await screen.findByTestId('subscribe-starter');
+    await waitFor(() =>
+      expect(pay).toHaveAccessibleName('Subscribe to Starter: KES 1,300 a month')
+    );
     fireEvent.click(pay);
     await waitFor(() => expect(startCheckout).toHaveBeenCalledWith({ plan_id: 'starter' }));
     expect(submit).toHaveBeenCalledTimes(1);

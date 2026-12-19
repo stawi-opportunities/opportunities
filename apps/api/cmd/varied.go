@@ -23,43 +23,44 @@ const variedWindow = 7 * 24 * time.Hour
 
 const variedPrefix = "varied|"
 
-// variedOrder is the order context of one varied listing: the start of its
-// window, which a page cursor carries so later pages keep the same window.
+// variedOrder is the order context of one varied listing: when its first
+// page was read. A page cursor carries it, so later pages deal the same
+// listings: one that arrives in between joins after the rounds and moves no
+// listing to another page.
 type variedOrder struct {
-	since time.Time
+	at time.Time
 }
 
-// newVariedOrder starts the window on a UTC day, so every request of a day
-// shares one order.
 func newVariedOrder(now time.Time) variedOrder {
-	return variedOrder{since: now.UTC().Truncate(24 * time.Hour).Add(-variedWindow)}
+	return variedOrder{at: now.UTC().Truncate(time.Microsecond)}
 }
 
-// String is the cursor form, "varied|2026-12-12".
+// String is the cursor form, "varied|2026-12-19T15:04:05.123456Z".
 func (o variedOrder) String() string {
-	return variedPrefix + o.since.Format(time.DateOnly)
+	return variedPrefix + o.at.Format(time.RFC3339Nano)
 }
 
 // cursorVariedOrder is the varied order a cursor was cut from; false for a
 // malformed cursor or one of another order.
 func cursorVariedOrder(cursor string) (variedOrder, bool) {
-	day, ok := strings.CutPrefix(cursorOrder(cursor), variedPrefix)
+	raw, ok := strings.CutPrefix(cursorOrder(cursor), variedPrefix)
 	if !ok {
 		return variedOrder{}, false
 	}
-	since, err := time.Parse(time.DateOnly, day)
-	if err != nil {
+	at, err := time.Parse(time.RFC3339Nano, raw)
+	if err != nil || at.Year() < 2000 { // a forged date PostgreSQL may refuse
 		return variedOrder{}, false
 	}
-	return variedOrder{since: since}, true
+	return newVariedOrder(at), true
 }
 
 // join deals the fresh listings that match where (the fragment after
 // activePred(), whose arguments the page query already binds) into rounds.
 // employer_turn counts an employer's listings worldwide; a listing's round is
 // its place within its country, pushed back to its employer's turn. The
-// window start is a formatted date, so it is safe as a literal.
+// bounds are formatted times, so they are safe as literals.
 func (o variedOrder) join(where string) string {
+	literal := func(t time.Time) string { return `'` + t.Format(time.RFC3339Nano) + `'::timestamptz` }
 	return `
 	          LEFT JOIN (
 	            SELECT fresh_id, GREATEST(employer_turn, row_number() OVER (
@@ -70,7 +71,8 @@ func (o variedOrder) join(where string) string {
 	                                        ORDER BY posted_at DESC, canonical_id) AS employer_turn
 	              FROM opportunities
 	              WHERE ` + activePred() + where + `
-	                AND posted_at >= '` + o.since.Format(time.RFC3339) + `'::timestamptz
+	                AND posted_at >= ` + literal(o.at.Add(-variedWindow)) + `
+	                AND first_seen_at <= ` + literal(o.at) + `
 	            ) fresh
 	          ) dealt ON dealt.fresh_id = canonical_id`
 }

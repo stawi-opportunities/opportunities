@@ -6,18 +6,21 @@ import type { PostingConfig } from '@/api/posts';
 import { postCopy as c } from '@/postjob/copy';
 import {
   PAY_PERIODS,
-  costLabel,
-  costNote,
+  cardUsdPrice,
+  cartPrice,
   costOf,
   leakWarning,
-  offeredDays,
+  lengthOptions,
   offeredOr,
+  priceFor,
+  priceText,
   startBounds,
   validate,
   type FieldName,
   type FormErrors,
   type PostForm as Form,
 } from '@/postjob/form';
+import { LengthPicker } from './LengthPicker';
 
 /** Order the fields appear in, so the first error gets focus. */
 const ORDER: FieldName[] = [
@@ -34,9 +37,9 @@ const ORDER: FieldName[] = [
  * One screen, top to bottom in the order a household thinks of it: the
  * job, where, pay, what it involves, when, how long to
  * show it. Every control is at least 48 px tall for a thumb on a 360 px
- * phone. Submitting calls `onSubmit`
- * to pay by card in USD instead); server-side errors come back through
- * `serverErrors` / `formError`.
+ * phone. Submitting calls `onSubmit`, with "USD" when the poster chose to
+ * pay by card in US dollars instead of the local price; server-side errors
+ * come back through `serverErrors` / `formError`.
  */
 export function PostForm({
   config,
@@ -57,12 +60,12 @@ export function PostForm({
   formError?: string;
   /** Saved; the browser is on its way to the checkout. */
   redirecting?: boolean;
-  onSubmit: (f: Form) => void;
+  onSubmit: (f: Form, currency?: 'USD') => void;
   onCancel?: () => void;
 }) {
   // While paid posting is off only the free length (or one the poster has
   // an unused paid post of) is offered; start on one that is.
-  const offered = offeredDays(config, { newPost: true });
+  const offered = lengthOptions(config, { newPost: true }).flatMap((o) => o.days);
   const [f, setF] = useState<Form>(() => ({
     ...initial,
     durationDays: offeredOr(initial.durationDays, offered),
@@ -90,9 +93,13 @@ export function PostForm({
   const warning = leakWarning(f);
   const descLen = f.description.trim().length;
   const cost = costOf(config, f.durationDays, { newPost: true });
-  const note = costNote(cost, f.durationDays);
+  const one = priceFor(config, f.durationDays);
+  const total = one ? priceText(cartPrice(one, f.posts)) : '';
 
-  function submit(e?: FormEvent) {
+  const cardUsd =
+    mode === 'create' && cost.kind === 'price' ? cardUsdPrice(config, f.durationDays, f.posts) : '';
+
+  function submit(e?: FormEvent, currency?: 'USD') {
     e?.preventDefault();
     if (busy || redirecting) return;
     const errs = validate(f, config);
@@ -102,7 +109,8 @@ export function PostForm({
       document.getElementById(ids[first])?.focus();
       return;
     }
-    onSubmit(f);
+    if (currency) onSubmit(f, currency);
+    else onSubmit(f);
   }
 
   const err = (k: FieldName) =>
@@ -312,22 +320,15 @@ export function PostForm({
 
       {mode === 'create' && offered.length > 0 && (
         <div className="flex flex-col gap-2">
-          <Choices
+          <LengthPicker
+            config={config}
+            newPost
+            jobs
             label={c('run.title')}
-            value={String(f.durationDays)}
-            options={offered.map((d) => ({
-              value: String(d),
-              label: <DaysLabel days={d} tag={costLabel(costOf(config, d, { newPost: true }))} />,
-            }))}
-            onChange={(v) => set({ durationDays: Number(v) })}
             name="duration"
-            big
+            value={{ days: f.durationDays, posts: f.posts }}
+            onChange={(v) => set({ durationDays: v.days, posts: v.posts })}
           />
-          {note && (
-            <p className="text-sm text-secondary" data-testid="cost-note">
-              {note}
-            </p>
-          )}
         </div>
       )}
 
@@ -382,9 +383,22 @@ export function PostForm({
               : busy
                 ? c('form.submitting')
                 : cost.kind === 'price'
-                  ? c('form.submitPay', { price: cost.price })
+                  ? c('form.submitPay', { price: total || cost.price })
                   : c('form.submit')}
         </Button>
+        {cardUsd && (
+          <Button
+            type="button"
+            variant="secondary"
+            size="lg"
+            block
+            onClick={() => submit(undefined, 'USD')}
+            disabled={busy || redirecting}
+            data-testid="pay-card-usd"
+          >
+            {c('form.payCardUsd', { price: cardUsd })}
+          </Button>
+        )}
         {onCancel && (
           <Button type="button" variant="ghost" block onClick={onCancel}>
             {c('form.cancel')}
@@ -392,23 +406,6 @@ export function PostForm({
         )}
       </div>
     </form>
-  );
-}
-
-/** "14 days" over what it costs (Free / Uses 1 of your paid posts / US$8). */
-export function DaysLabel({ days, tag }: { days: number; tag: string }) {
-  return (
-    <span className="flex flex-col items-center leading-tight">
-      <span>{c('run.days', { n: days })}</span>
-      {tag && (
-        <>
-          {' '}
-          <span className="text-sm font-normal" data-testid="cost-tag">
-            {tag}
-          </span>
-        </>
-      )}
-    </span>
   );
 }
 

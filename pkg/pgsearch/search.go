@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+
+	"github.com/stawi-opportunities/opportunities/pkg/domain"
 )
 
 // Hit is one row returned by KNNWithFilters / ListNewJobs. The match
@@ -82,7 +84,7 @@ type KNNRequest struct {
 //	       1 - (embedding <=> $1::vector) AS score
 //	FROM opportunities
 //	WHERE status = 'active' AND hidden = false
-//	  AND (deadline IS NULL OR deadline > now())
+//	  AND <deadline open: domain.DeadlineOpenSQL>
 //	  AND <filter SQL>
 //	ORDER BY embedding <=> $1::vector
 //	LIMIT $N
@@ -108,7 +110,7 @@ func (s *Search) KNNWithFilters(ctx context.Context, req KNNRequest) ([]Hit, err
 
 	where := `status = 'active'
 	          AND hidden = false
-	          AND (deadline IS NULL OR deadline > now())`
+	          AND ` + domain.DeadlineOpenSQL("deadline")
 	if whereSQL != "" {
 		where += " AND " + whereSQL
 	}
@@ -141,6 +143,7 @@ func (s *Search) ListNewJobs(ctx context.Context, since time.Time, country strin
 	wheres := []string{
 		"status = 'active'",
 		"hidden = false",
+		domain.DeadlineOpenSQL("deadline"),
 		"COALESCE(posted_at, first_seen_at) >= $1",
 	}
 	n := 2

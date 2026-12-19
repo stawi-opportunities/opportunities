@@ -55,8 +55,8 @@ func TestChoosePayerPrice(t *testing.T) {
 		{"US: USD", "US", "", "",
 			billing.PayerReach{Phones: []string{"+15550000000"}, MobileMoney: ugGhMobileMoney}, "USD", false, nil},
 		{"no country: USD", "", "", "", billing.PayerReach{}, "USD", false, nil},
-		{"ZA email-only: ZAR (local card)", "ZA", "", "", billing.PayerReach{}, "ZAR", false, nil},
-		{"NG email-only: NGN (local card)", "NG", "", "", billing.PayerReach{}, "NGN", false, nil},
+		{"ZA email-only: USD (card is charged in USD)", "ZA", "", "", billing.PayerReach{}, "USD", false, nil},
+		{"NG email-only: USD (mobile money cannot reach them)", "NG", "", "", billing.PayerReach{}, "USD", false, nil},
 		{"explicit UGX honoured for a UG phone", "UG", "UGX", "",
 			billing.PayerReach{Phones: []string{ugPhone}, MobileMoney: ugGhMobileMoney}, "UGX", false, nil},
 		{"explicit KES with no method: USD", "KE", "KES", "",
@@ -65,7 +65,7 @@ func TestChoosePayerPrice(t *testing.T) {
 			billing.PayerReach{MobileMoney: ugGhMobileMoney}, "USD", false, nil},
 		{"explicit USD from a UG phone", "UG", "USD", "",
 			billing.PayerReach{Phones: []string{ugPhone}, MobileMoney: ugGhMobileMoney}, "USD", false, nil},
-		{"explicit currency not offered", "ZA", "USD", "", billing.PayerReach{}, "", false, billing.ErrCurrencyNotOffered},
+		{"explicit currency not offered", "ZA", "ZAR", "", billing.PayerReach{}, "", false, billing.ErrCurrencyNotOffered},
 		{"preferred KES with no method: USD, not preferred", "KE", "", "KES",
 			billing.PayerReach{Phones: []string{kePhone}, MobileMoney: ugGhMobileMoney}, "USD", false, nil},
 		{"preferred USD from a UG phone", "UG", "", "USD",
@@ -121,4 +121,29 @@ func TestHTTPMobileMoneyCapability(t *testing.T) {
 	fail.Store(true)
 	down := billing.NewHTTPMobileMoneyCapability(srv.URL)
 	require.Empty(t, down.Localities(ctx), "unread with no earlier answer: mobile money unavailable")
+}
+
+// A buyer in any country, with no phone mobile money serves, can always pay:
+// every product is priced in USD, by card.
+func TestChoosePayerPrice_EveryCountryCanPayByCard(t *testing.T) {
+	t.Parallel()
+	plans := append(billing.Catalog(), billing.ATSReportProduct())
+	for _, p := range billing.Posting().Products() {
+		plans = append(plans, p.Plan)
+	}
+	mobileMoney := billing.StaticMobileMoney{{Country: "KE", Prefix: "254", Currencies: []string{"KES"}}}.Localities(t.Context())
+	countries := []string{""}
+	for a := 'A'; a <= 'Z'; a++ {
+		for b := 'A'; b <= 'Z'; b++ {
+			countries = append(countries, string([]rune{a, b}))
+		}
+	}
+	for _, plan := range plans {
+		for _, country := range countries {
+			got, err := billing.ChoosePayerPrice(plan, country, "", "", billing.PayerReach{MobileMoney: mobileMoney})
+			require.NoError(t, err)
+			require.Equal(t, billing.CurrencyUSD, got.Currency, "%s in %q", plan.ID, country)
+			require.Contains(t, got.Methods, "card", "%s in %q", plan.ID, country)
+		}
+	}
 }

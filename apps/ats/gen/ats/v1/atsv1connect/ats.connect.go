@@ -613,9 +613,11 @@ type AtsServiceClient interface {
 	// unused credit of that length is used at once; otherwise payment
 	// carries the checkout and the days are added when it is paid.
 	RenewMyPost(context.Context, *v1.RenewMyPostRequest) (*v1.RenewMyPostResponse, error)
-	// BuyPostPack starts the checkout for a posting product (a pack of posts
-	// of one length, GetPostingConfig.prices): its credits are used by the
-	// next posts and renewals of that length.
+	// BuyPostPack starts the checkout for a posting product: product_id
+	// "post_<days>d_x<posts>" (or "post_<days>d" for one) is posts posts of
+	// one length on sale (GetPostingConfig.prices), at most
+	// max_posts_per_purchase, paid once at posts × the one-post price. Its
+	// credits are used by the next posts and renewals of that length.
 	BuyPostPack(context.Context, *v1.BuyPostPackRequest) (*v1.BuyPostPackResponse, error)
 	// GetPostPayment is the state of one of the caller's posting checkouts
 	// (the page the checkout returns to polls it): a paid checkout is
@@ -742,9 +744,11 @@ type AtsServiceHandler interface {
 	// unused credit of that length is used at once; otherwise payment
 	// carries the checkout and the days are added when it is paid.
 	RenewMyPost(context.Context, *v1.RenewMyPostRequest) (*v1.RenewMyPostResponse, error)
-	// BuyPostPack starts the checkout for a posting product (a pack of posts
-	// of one length, GetPostingConfig.prices): its credits are used by the
-	// next posts and renewals of that length.
+	// BuyPostPack starts the checkout for a posting product: product_id
+	// "post_<days>d_x<posts>" (or "post_<days>d" for one) is posts posts of
+	// one length on sale (GetPostingConfig.prices), at most
+	// max_posts_per_purchase, paid once at posts × the one-post price. Its
+	// credits are used by the next posts and renewals of that length.
 	BuyPostPack(context.Context, *v1.BuyPostPackRequest) (*v1.BuyPostPackResponse, error)
 	// GetPostPayment is the state of one of the caller's posting checkouts
 	// (the page the checkout returns to polls it): a paid checkout is

@@ -109,6 +109,13 @@ type Config struct {
 	// opportunities-matching's). Empty: only free posts can be posted (paid
 	// ones answer UNAVAILABLE).
 	CheckoutServiceURI string `env:"CHECKOUT_SERVICE_URI" envDefault:""`
+	// MobileMoneyCapabilityURL is the mobile money rail's live collection
+	// capability (the same GET /capability matching reads). Set: a posting
+	// checkout is priced in the local currency only for a poster mobile
+	// money can charge (or where a local card is offered), else in USD by
+	// card, as the seeker products are. Empty: the local price of the
+	// poster's country (mobile money assumed to collect).
+	MobileMoneyCapabilityURL string `env:"MOBILE_MONEY_CAPABILITY_URL" envDefault:""`
 	// CheckoutInternalToken must match the checkout service's
 	// CHECKOUT_INTERNAL_TOKEN.
 	CheckoutInternalToken string `env:"CHECKOUT_INTERNAL_TOKEN" envDefault:""`

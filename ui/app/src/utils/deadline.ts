@@ -14,21 +14,23 @@ export type DateSource = 'deadline' | 'posted' | 'none';
 
 const MS_DAY = 86_400_000;
 
-/** Resolve the action deadline from the usual wire fields. */
+/** An ISO date and time that names no zone: "2026-12-27T15:30:00", "2026-12-27 15:30". */
+const ZONELESS = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)$/;
+
+/**
+ * Resolve the action deadline from the usual wire fields. One with a time but
+ * no zone is read as UTC: Date.parse would use the reader's own zone, so the
+ * server and each browser would close the listing at different instants.
+ */
 export function resolveDeadlineIso(fields: {
   deadline?: string | null;
   expires_at?: string | null;
   attributes?: Record<string, unknown> | null;
 }): string | null {
-  if (fields.deadline && !Number.isNaN(Date.parse(fields.deadline))) {
-    return fields.deadline;
-  }
-  if (fields.expires_at && !Number.isNaN(Date.parse(fields.expires_at))) {
-    return fields.expires_at;
-  }
-  const attrExpiry = fields.attributes?.expiry;
-  if (typeof attrExpiry === 'string' && !Number.isNaN(Date.parse(attrExpiry))) {
-    return attrExpiry;
+  for (const raw of [fields.deadline, fields.expires_at, fields.attributes?.expiry]) {
+    if (typeof raw !== 'string') continue;
+    const iso = raw.trim().replace(ZONELESS, '$1T$2Z');
+    if (iso && !Number.isNaN(Date.parse(iso))) return iso;
   }
   return null;
 }

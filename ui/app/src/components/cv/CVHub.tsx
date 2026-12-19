@@ -8,6 +8,8 @@ import { CVPreferencesTab } from './CVPreferencesTab';
 import { CVExportTab } from './CVExportTab';
 import { CVWorkTab } from './CVWorkTab';
 import { usePortfolio } from '@/hooks/usePortfolio';
+import { formatMoney } from '@/utils/money';
+import { ATS_REPORT_USD_CENTS } from '@/utils/plans';
 import { useI18n } from '@/i18n/I18nProvider';
 
 type CVTab = 'details' | 'work' | 'preferences' | 'export';
@@ -74,7 +76,7 @@ export function CVHub() {
             ? showWork
               ? 'Show employers your work with photos, and tell us the jobs you want. A CV is optional.'
               : 'Tell us the jobs you want. A CV is optional.'
-            : 'Maintain a living profile for matching: edit sections like LinkedIn, order a $2 ATS report scored against your matched jobs (emailed to you), set match preferences, and export polished applications.'}
+            : `Maintain a living profile for matching: edit sections like LinkedIn, order an ATS report (${formatMoney(ATS_REPORT_USD_CENTS, 'USD')}) scored against your matched jobs (emailed to you), set match preferences, and export polished applications.`}
         </p>
       </div>
 

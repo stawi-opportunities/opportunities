@@ -276,7 +276,7 @@ func TestDispatcher_FreeTeaser(t *testing.T) {
 	require.NotContains(t, fmt.Sprint(vars), "x.test", "no apply link")
 	require.EqualValues(t, 1, vars["count"])
 	require.EqualValues(t, 4, vars["more_count"])
-	require.Equal(t, "KES 1,300", vars["price"])
+	require.Equal(t, "KES 1,429", vars["price"])
 	require.Equal(t, "2 days", vars["delay_text"])
 	require.Equal(t, "https://site.test/dashboard/?renew=starter#billing", vars["subscribe_url"])
 	require.Equal(t, "https://site.test/jobs/free-1-o01/", vars["job_url"])
@@ -285,11 +285,11 @@ func TestDispatcher_FreeTeaser(t *testing.T) {
 		require.Contains(t, parts[part], "Title free-1-o01", part)
 		require.Contains(t, parts[part], "2 days ago", part)
 		require.Contains(t, parts[part], "4 more strong matches", part)
-		require.Contains(t, parts[part], "KES 1,300", part)
+		require.Contains(t, parts[part], "KES 1,429", part)
 		require.Contains(t, parts[part], "https://site.test/dashboard/?renew=starter#billing", part)
 	}
 	require.Contains(t, parts["whatsapp"], "Title free-1-o01")
-	require.Contains(t, parts["whatsapp"], "KES 1,300")
+	require.Contains(t, parts["whatsapp"], "KES 1,429")
 
 	// The next window's teaser names the next best; a match is never named twice.
 	_, err = db.ExecContext(ctx, `UPDATE match_alert_outbox SET created_at = now() - interval '3 days' WHERE candidate_id = 'free-1'`)
