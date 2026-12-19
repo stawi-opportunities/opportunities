@@ -24,14 +24,13 @@ import {
   formFromPost,
   applicantsHref,
   costOf,
-  creditsFor,
   isPaid,
   mapServerError,
   needsVerification,
   newIdempotencyKey,
   offeredDays,
-  packPrices,
-  priceText,
+  lengthLabel,
+  parsePostingProductId,
   takeParam,
   toPostInput,
   type FormErrors,
@@ -182,12 +181,14 @@ function Poster({ config, draftToken }: { config: PostingConfig; draftToken: str
   };
 
   const create = useMutation({
-    mutationFn: ({ f }: { f: Form }) =>
+    mutationFn: ({ f, currency }: { f: Form; currency?: 'USD' }) =>
       postsApi.createPost(
         toPostInput(f),
         f.durationDays,
+        f.posts,
         attemptKey.current,
-        draft ? draftToken : null
+        draft ? draftToken : null,
+        currency
       ),
     onMutate: () => {
       setServerErrors({});
@@ -226,12 +227,15 @@ function Poster({ config, draftToken }: { config: PostingConfig; draftToken: str
       kind: 'close' | 'renew';
       post: Post;
       days?: number;
+      posts?: number;
+      currency?: 'USD';
     }): Promise<PostPayment | null> => {
       if (a.kind === 'close') {
         await postsApi.closeMyPost(a.post.id);
         return null;
       }
-      return (await postsApi.renewMyPost(a.post.id, a.days ?? config.defaultDurationDays)).payment;
+      const days = a.days ?? config.defaultDurationDays;
+      return (await postsApi.renewMyPost(a.post.id, days, a.posts, a.currency)).payment;
     },
     onMutate: (a) => setBusyId(a.post.id),
     onSettled: () => setBusyId(null),
@@ -246,15 +250,6 @@ function Poster({ config, draftToken }: { config: PostingConfig; draftToken: str
         isPaid(costOf(config, a.days ?? config.defaultDurationDays, { newPost: false }));
       toast(mapServerError(toRpcError(e), { paid }).message, 'error');
     },
-  });
-
-  const buyPack = useMutation({
-    mutationFn: ({ productId }: { productId: string }) => postsApi.buyPostPack(productId),
-    onSuccess: (payment) => {
-      if (payment) pay(payment);
-      else toast(c('err.generic'), 'error');
-    },
-    onError: (e) => toast(mapServerError(toRpcError(e), { paid: true }).message, 'error'),
   });
 
   const initial = useMemo(
@@ -276,11 +271,12 @@ function Poster({ config, draftToken }: { config: PostingConfig; draftToken: str
             config={config}
             busy={act.isPending || redirecting}
             onSettled={refresh}
-            onRetry={(postId, days) =>
+            onRetry={(postId, days, posts) =>
               act.mutate({
                 kind: 'renew',
                 post: (postsQ.data ?? []).find((p) => p.id === postId) ?? toPostStub(postId),
                 days,
+                posts,
               })
             }
             onDismiss={() => setPaymentId(null)}
@@ -315,6 +311,7 @@ function Poster({ config, draftToken }: { config: PostingConfig; draftToken: str
               </h1>
               {view.kind === 'form' && <p className="lead mt-3">{c('page.lead')}</p>}
             </header>
+            {view.kind === 'form' && <PaidPosts config={config} />}
             {view.kind === 'form' && draft && (
               <p className="callout mb-6" role="status" data-testid="draft-note">
                 {c('draft.note')}
@@ -347,10 +344,10 @@ function Poster({ config, draftToken }: { config: PostingConfig; draftToken: str
                 redirecting={redirecting}
                 serverErrors={serverErrors}
                 formError={formError}
-                onSubmit={(f) =>
+                onSubmit={(f, currency) =>
                   view.kind === 'edit'
                     ? update.mutate({ id: view.post.id, f })
-                    : create.mutate({ f })
+                    : create.mutate({ f, currency })
                 }
                 onCancel={
                   view.kind === 'edit'
@@ -403,18 +400,12 @@ function Poster({ config, draftToken }: { config: PostingConfig; draftToken: str
                 requestAnimationFrame(() => topRef.current?.scrollIntoView({ block: 'start' }));
               }}
               onClose={(p) => act.mutate({ kind: 'close', post: p })}
-              onRenew={(p, days) => act.mutate({ kind: 'renew', post: p, days })}
+              onRenew={(p, days, posts, currency) =>
+                act.mutate({ kind: 'renew', post: p, days, posts, currency })
+              }
             />
           )}
         </section>
-
-        {view.kind !== 'edit' && (
-          <Packs
-            config={config}
-            busy={buyPack.isPending || redirecting}
-            onBuy={(productId) => buyPack.mutate({ productId })}
-          />
-        )}
       </div>
     </div>
   );
@@ -463,7 +454,7 @@ function PaymentReturn({
   config: PostingConfig;
   busy: boolean;
   onSettled: () => void;
-  onRetry: (postId: string, days: number) => void;
+  onRetry: (postId: string, days: number, posts: number) => void;
   onDismiss: () => void;
 }) {
   const [started, setStarted] = useState(() => Date.now());
@@ -493,9 +484,11 @@ function PaymentReturn({
     return () => clearTimeout(t);
   }, [started, status]);
 
-  const product = config.prices.find((p) => p.productId === q.data?.productId);
+  // What the payment bought, read from its product id (any length or count).
+  const product = parsePostingProductId(q.data?.productId ?? '');
   const days = product?.days ?? config.defaultDurationDays;
-  const pack = !q.data?.postId && (product?.posts ?? 1) > 1;
+  // Bought on its own (no post waited on it): posts to use later.
+  const pack = !!product && !q.data?.postId;
 
   let tone = 'callout';
   let title = c('paid.pending');
@@ -507,7 +500,11 @@ function PaymentReturn({
     lead = '';
   } else if (status === 'paid') {
     tone = 'callout';
-    title = pack ? c('paid.pack', { n: product?.posts ?? 1 }) : c('paid.post');
+    title = pack
+      ? product.posts > 1
+        ? c('paid.pack', { n: product.posts })
+        : c('paid.one')
+      : c('paid.post');
     lead = pack ? c('paid.packLead') : c('paid.postLead');
   } else if (status === 'failed') {
     tone = 'callout-warn';
@@ -516,7 +513,7 @@ function PaymentReturn({
     if (q.data?.postId) {
       const postId = q.data.postId;
       body = (
-        <Button size="lg" loading={busy} onClick={() => onRetry(postId, days)}>
+        <Button size="lg" loading={busy} onClick={() => onRetry(postId, days, product?.posts ?? 1)}>
           {c('paid.retry')}
         </Button>
       );
@@ -563,77 +560,15 @@ function PaymentReturn({
   );
 }
 
-/** The packs on sale (from the server's prices), and the paid posts the poster has. */
-function Packs({
-  config,
-  busy,
-  onBuy,
-}: {
-  config: PostingConfig;
-  busy: boolean;
-  onBuy: (productId: string) => void;
-}) {
-  const packs = packPrices(config);
-  const [buying, setBuying] = useState('');
-  const have = config.durationDays
-    .map((d) => ({ days: d, n: creditsFor(config, d) }))
-    .filter((x) => x.n > 0);
-  if (!packs.length && !have.length) return null;
+/** The paid posts the poster has not used yet. */
+function PaidPosts({ config }: { config: PostingConfig }) {
+  const have = config.credits.filter((x) => x.count > 0).sort((a, b) => a.days - b.days);
+  if (!have.length) return null;
   return (
-    <section
-      aria-labelledby="packs-heading"
-      className="border-t border-muted pt-8"
-      data-testid="post-packs"
-    >
-      {have.length > 0 && (
-        <p className="callout mb-6" data-testid="post-credits">
-          {c('packs.have')}{' '}
-          {have.map((x) => c('packs.haveItem', { n: x.n, days: x.days })).join(', ')}
-        </p>
-      )}
-      {packs.length > 0 && (
-        <>
-          <h2 id="packs-heading" className="text-2xl">
-            {c('packs.title')}
-          </h2>
-          <p className="mb-4 mt-1 text-secondary">{c('packs.lead')}</p>
-          <ul className="flex flex-col gap-3">
-            {packs.map((p) => (
-              <li
-                key={p.productId}
-                className="panel flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"
-                data-product={p.productId}
-              >
-                <div>
-                  <p className="font-bold text-main">
-                    {c('packs.item', { posts: p.posts, days: p.days })}
-                  </p>
-                  {p.discountPercent > 0 && (
-                    <p className="text-sm text-secondary">
-                      {c('packs.save', { pct: p.discountPercent })}
-                    </p>
-                  )}
-                </div>
-                <div className="flex flex-col items-start gap-2 sm:items-end">
-                  <Button
-                    variant="secondary"
-                    size="lg"
-                    loading={busy && buying === p.productId}
-                    disabled={busy}
-                    onClick={() => {
-                      setBuying(p.productId);
-                      onBuy(p.productId);
-                    }}
-                  >
-                    {c('packs.buy', { price: priceText(p) })}
-                  </Button>
-                </div>
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
-    </section>
+    <p className="callout mb-6" data-testid="post-credits">
+      {c('packs.have')}{' '}
+      {have.map((x) => c('packs.haveItem', { n: x.count, length: lengthLabel(x.days) })).join(', ')}
+    </p>
   );
 }
 

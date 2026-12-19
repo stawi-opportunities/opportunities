@@ -18,7 +18,7 @@ export interface ATSReportCheckoutResponse {
   product_id: string;
   amount_usd: number;
   usd_cents: number;
-  /** What the payer is charged: hundredths of the unit, the currency, "KES 260". */
+  /** What the payer is charged: hundredths of the unit, the currency, "KES 1,050". */
   amount_minor?: number;
   display?: string;
   currency: string;

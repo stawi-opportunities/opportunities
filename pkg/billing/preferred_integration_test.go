@@ -25,7 +25,7 @@ func TestPreferredCurrency_NeverChangesASubscriptionsCurrency(t *testing.T) {
 	g, err := gorm.Open(postgres.New(postgres.Config{Conn: db}), &gorm.Config{})
 	require.NoError(t, err)
 	bindings := billing.NewBindingStore(func(context.Context, bool) *gorm.DB { return g })
-	_, err = billing.SyncCatalogs(ctx, newFakeCatalog(), bindings, billing.RecurringPlans(), time.Now())
+	_, err = billing.SyncCatalogs(ctx, newFakeCatalog(), bindings, billing.RecurringPlans(), nil, time.Now())
 	require.NoError(t, err)
 	plan := starterPlan(t)
 
@@ -61,5 +61,5 @@ func TestPreferredCurrency_NeverChangesASubscriptionsCurrency(t *testing.T) {
 	row, err := store.GetByPromptID(ctx, "sess_renew1")
 	require.NoError(t, err)
 	require.Equal(t, "KES", row.Currency, "the renewal keeps the subscription's currency")
-	require.Equal(t, int64(130000), row.AmountCents)
+	require.Equal(t, int64(142900), row.AmountCents)
 }

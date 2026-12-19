@@ -6,15 +6,13 @@ date: 2026-11-29
 weight: 20
 cta:
   title: "Find out why your CV gets rejected"
-  text: "The {brand} ATS report scores your CV the way screening software reads it, lists what to fix first and why, and checks your keywords against the jobs you are matched to. US$2, once."
+  text: "The {brand} ATS report scores your CV the way screening software reads it, lists what to fix first and why, and checks your keywords against the jobs you are matched to. {atsReport}, once."
   label: "Get my ATS report"
   href: "/login/?next=%2Fdashboard%2F%23cv"
-  secondaryLabel: "See plans"
-  secondaryHref: "/pricing/"
+product: atsReport
 ---
 
-Many employers in Africa now receive hundreds of applications for one
-advert, so banks, telcos, NGOs, multinationals and the bigger local firms use
+Many employers now receive hundreds of applications for one advert, so banks, telcos, NGOs, multinationals and the bigger local firms use
 an applicant tracking system (ATS). The ATS reads your CV, pulls out your
 details and ranks you against the job description. Recruiters often look at
 the top of that ranking first.
@@ -61,9 +59,9 @@ person who reads it next.
 
 ## 7. Spell out abbreviations once
 
-Write "Certified Public Accountant (CPA)", "Kenya Certificate of Secondary
-Education (KCSE)" or "West African Senior School Certificate Examination
-(WASSCE)" the first time, so a search for either form finds you.
+Write "Certified Public Accountant (CPA)", "General Educational Development
+(GED)" or "Kenya Certificate of Secondary Education (KCSE)" the first time,
+so a search for either form finds you.
 
 ## 8. Dates the same way everywhere
 
@@ -88,6 +86,6 @@ way screening software does and gives you:
   reason it costs you;
 - keyword fit against the jobs {brand} has matched you to.
 
-It costs US$2, once, and arrives by email. To check one advert first, the free
+It costs {atsReport}, once, and arrives by email. To check one advert first, the free
 job-fit check in your {brand} dashboard compares your profile with any job
 description you paste in.

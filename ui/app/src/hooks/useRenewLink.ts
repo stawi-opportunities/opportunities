@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { MeSubscription } from '@/api/profile';
 import { startCheckoutAndNavigate } from '@/utils/checkout';
+import { PriceChangedError } from '@/utils/priceChanged';
 import { offeredPlan, type PlanId } from '@/utils/plans';
 import { isSubscription, renewalOpen, renewPlanFrom, withoutRenew } from '@/utils/pass';
 import { isPaidSubscriptionStatus, isPausedSubscriptionStatus } from '@/utils/userStage';
@@ -50,7 +51,10 @@ export function useRenewLink(sub: MeSubscription | undefined): {
       setState({
         kind: 'error',
         plan,
-        message: "We couldn't open checkout. You have not been charged.",
+        message:
+          e instanceof PriceChangedError
+            ? msg
+            : "We couldn't open checkout. You have not been charged.",
       });
     }
   };

@@ -7,10 +7,7 @@ import { PageHeader, useToast } from "../components/ui";
 import { EmbedJobs } from "./EmbedJobs";
 import { Team } from "./Team";
 
-/** Zones listed first: where Hire's employers are. The full IANA list follows. */
-const COMMON = ["Africa/Nairobi", "Africa/Kampala", "Africa/Dar_es_Salaam", "Africa/Kigali", "Africa/Lagos", "Africa/Accra", "Africa/Johannesburg", "Africa/Cairo", "UTC"];
-
-/** Every IANA zone the browser knows (Intl.supportedValuesOf), common ones first. */
+/** Every IANA zone the browser knows, the browser's own first, then UTC. */
 export function timeZones(local: string = browserZone()): string[] {
   let all: string[] = [];
   try {
@@ -18,11 +15,7 @@ export function timeZones(local: string = browserZone()): string[] {
   } catch {
     all = [];
   }
-  // The browser's own zone is always offered first, even when the list
-  // above lacks it (older browsers, or an alias like "Etc/UTC").
-  const first = local && !COMMON.includes(local) ? [local] : [];
-  const rest = all.filter((z) => !COMMON.includes(z) && z !== local);
-  return [...first, ...COMMON, ...rest];
+  return [...new Set([local, "UTC", ...all].filter(Boolean))];
 }
 
 function browserZone(): string {
@@ -39,15 +32,12 @@ export function zoneLabel(z: string): string {
   if (i < 0) return z;
   const city = z.slice(i + 1).replace(/_/g, " ");
   const region = z.slice(0, i);
-  return region === "Africa" ? city : `${city} (${region.replace(/_/g, " ")})`;
+  return `${city} (${region.replace(/_/g, " ")})`;
 }
 
 export function Settings({ onSignedOut }: { onSignedOut: () => void }) {
-  const zones = useMemo(timeZones, []);
-  const [tz, setTz] = useState(() => {
-    const local = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    return local && zones.includes(local) ? local : "Africa/Nairobi";
-  });
+  const zones = useMemo(() => timeZones(), []);
+  const [tz, setTz] = useState(zones[0] ?? "UTC");
   const [busy, setBusy] = useState(false);
   const toast = useToast();
 

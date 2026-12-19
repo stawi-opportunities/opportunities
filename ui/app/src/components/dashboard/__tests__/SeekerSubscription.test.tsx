@@ -23,7 +23,7 @@ const UNTIL = '2026-12-28T00:00:00Z';
 const DATE = passDate(UNTIL);
 
 function panel(props: Partial<Parameters<typeof BillingPanel>[0]> = {}) {
-  const handlers = { onRenew: vi.fn(), onOpenPlanChange: vi.fn(), onOpenCancel: vi.fn() };
+  const handlers = { onRenew: vi.fn(), onOpenCancel: vi.fn() };
   render(
     <BillingPanel plan="starter" accessUntil={UNTIL} now={NOW} t={t} {...handlers} {...props} />
   );
@@ -45,6 +45,12 @@ describe('BillingPanel: monthly subscription', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Cancel renewal' }));
     expect(h.onOpenCancel).toHaveBeenCalledOnce();
     await waitFor(() => expect(billing.fetchInvoices).toHaveBeenCalled());
+  });
+
+  it('an unexpected receipts answer leaves the panel up, at the list price', async () => {
+    vi.mocked(billing.fetchInvoices).mockResolvedValueOnce({ items: [] } as never);
+    panel({ kind: 'subscription', renews: true, status: 'active' });
+    expect(await screen.findByText('US$11')).toBeInTheDocument();
   });
 
   it("carried pass days: renews on billing's charge date, access runs on to the period end", () => {

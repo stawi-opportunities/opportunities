@@ -405,7 +405,7 @@ function CvReviewForm({
           className="input-field"
           value={r.town}
           onChange={(e) => set({ town: e.target.value })}
-          placeholder="For example: Kisumu, Westlands"
+          placeholder="Your town or neighbourhood"
           autoComplete="address-level2"
           maxLength={80}
         />

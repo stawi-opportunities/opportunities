@@ -15,6 +15,26 @@
   "author" (dict "@type" "Organization" "name" $brand.name "url" site.BaseURL)
   "publisher" (dict "@type" "Organization" "name" $brand.name "logo" (dict "@type" "ImageObject" "url" ($brand.markSvg | absURL)))
   | jsonify | safeJS }}</script>
+{{- /* A guide that sells a one-time product (front matter "product": its key
+       in data/plans.json) carries its Product JSON-LD: the CV report is sold
+       here and on the CV pages, not among the subscriptions. */}}
+{{- with .Params.product }}{{ with index hugo.Data.plans . }}
+<script type="application/ld+json">{{ dict
+  "@context" "https://schema.org"
+  "@type" "Product"
+  "name" (printf "%s %s" $brand.name (replaceRE "^CV " "" .name))
+  "sku" .id
+  "description" (printf "%s %s." .summary (delimit .features ". "))
+  "brand" (dict "@type" "Brand" "name" $brand.name)
+  "image" ($brand.ogImage | absURL)
+  "offers" (dict
+    "@type" "Offer"
+    "price" (printf "%d.00" (int .price))
+    "priceCurrency" hugo.Data.plans.currency
+    "availability" "https://schema.org/InStock"
+    "url" $.Permalink)
+  | jsonify | safeJS }}</script>
+{{- end }}{{ end }}
 <article class="container-narrow py-10 sm:py-16">
   <nav aria-label="Breadcrumb" class="mb-5 text-sm text-secondary">
     <ol class="flex flex-wrap items-center gap-1.5">

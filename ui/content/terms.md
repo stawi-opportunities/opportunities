@@ -15,7 +15,8 @@ Service, you agree to them.
 {{< brand >}} aggregates public job listings from employers and third-party
 job boards, applies quality checks, and presents them for your personal,
 non-commercial use. Every listing links to the employer's own
-application page — we do not apply on your behalf.
+application page. We apply on your behalf only if you buy the Managed
+plan.
 
 We do **not** guarantee employment outcomes, response rates, salary
 ranges, or the accuracy of listings sourced from employers.
@@ -43,17 +44,21 @@ We may suspend or terminate accounts that violate these rules.
 ## Plans, payment and refunds
 
 - Free accounts remain free, with no hidden charges.
-- Paid products and their current prices are on the
-  [pricing page](/pricing/): the Starter plan, a monthly subscription
-  at {{< plan-price "starter" >}} a month, and the one-time CV ATS report at
-  {{< plan-price "ats_report" >}}. Prices are listed in US dollars. In
-  Kenya, Nigeria, Ghana, Uganda and South Africa you are charged the
-  price in your local currency that checkout shows before you pay. All
-  prices are paid in advance.
+- Paid products are the Starter plan at {{< plan-price "starter" >}} a
+  month and the Managed plan at {{< plan-price "managed" >}} a month, both
+  monthly subscriptions (see [pricing](/pricing/)); the
+  one-time CV ATS report at {{< plan-price "ats_report" >}}; and job posts,
+  paid once per job (see [prices for employers](/pricing/employers/)).
+  Prices are listed in US dollars. In Kenya, Nigeria, Ghana and Uganda you
+  can pay the price in your local currency that checkout shows before you
+  pay; card payments are in US dollars. All prices are paid in advance.
 - Card and mobile money payments are collected by Stawi Labs Limited
   through our payment partner. We never see or store your full card
   details.
-- The Starter plan renews every month until you cancel. Where a
+- On the Managed plan our team applies on your behalf to at least 1 to 2
+  suitable opportunities as they show up, using your profile and CV. By
+  buying it you agree to that. We do not promise an interview or a job.
+- A plan renews every month until you cancel. Where a
   payment can be taken automatically (for example a saved card), we
   charge it on the renewal date. Where it cannot (for example mobile
   money), we email you a reminder with a link to pay for the next

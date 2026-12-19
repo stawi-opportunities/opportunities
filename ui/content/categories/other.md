@@ -1,7 +1,7 @@
 ---
 title: "Other"
-seoTitle: "Finance, admin, HR and operations jobs in Africa · {brand}"
-description: "Accounting, finance, administration, HR, procurement, logistics, legal and operations jobs in Africa, with closed adverts removed."
+seoTitle: "Finance, admin, HR and operations jobs · {brand}"
+description: "Accounting, finance, administration, HR, procurement, logistics, legal and operations jobs, with closed adverts removed."
 params:
   slug: "other"
 ---
