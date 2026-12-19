@@ -14,6 +14,7 @@
 
 import type { PostHog } from 'posthog-js';
 
+import { optional } from '@/pageFiles';
 import { getConfig } from '@/utils/config';
 import { setGA4User, trackGA4 } from './ga4';
 
@@ -83,11 +84,14 @@ export function initPostHog(): boolean {
   }
   initialised = true;
   whenIdle(() => {
-    void import('posthog-js').then(({ default: posthog }) => {
-      posthog.init(posthogApiKey, posthogOptions(posthogHost));
-      client = posthog;
-      for (const fn of queue.splice(0)) fn(posthog);
-    });
+    optional(import('posthog-js')).then(
+      ({ default: posthog }) => {
+        posthog.init(posthogApiKey, posthogOptions(posthogHost));
+        client = posthog;
+        for (const fn of queue.splice(0)) fn(posthog);
+      },
+      (err: unknown) => console.debug('[posthog] not loaded:', err)
+    );
   });
   return true;
 }

@@ -10,6 +10,8 @@ export default defineConfig({
       '@design': path.resolve(__dirname, '../design'),
     },
   },
+  // ?raw imports from ui/ (assets/js), as in vite.config.ts.
+  server: { fs: { allow: ['..'] } },
   test: {
     environment: 'jsdom',
     setupFiles: ['./vitest.setup.ts'],

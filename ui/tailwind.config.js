@@ -4,7 +4,7 @@
 module.exports = {
   presets: [require('./design/tailwind-preset.cjs')],
   // functions/: the Pages Functions emit server-rendered markup with these classes.
-  content: ['./layouts/**/*.html', './content/**/*.md', './app/src/**/*.{ts,tsx}', './design/**/*.{css,ts}', '../functions/**/*.ts'],
+  content: ['./layouts/**/*.html', './assets/js/**/*.js', './content/**/*.md', './app/src/**/*.{ts,tsx}', './design/**/*.{css,ts}', '../functions/**/*.ts'],
   theme: {
     extend: {
       // Long-form pages (about, terms, FAQ answers) on tokens, both themes.
