@@ -12,9 +12,9 @@ import (
 // PostgresJobsLister implements NewJobsLister against opportunities.
 //
 // The lister speaks the same "what would a user see" baseline as the
-// public API: status='active' AND hidden=false AND
-// (deadline IS NULL OR deadline > now()). Anything else would put the
-// digest out of sync with the search UI.
+// public API: status='active' AND hidden=false AND the deadline still open
+// (domain.DeadlineOpenSQL). Anything else would put the digest out of sync
+// with the search UI.
 type PostgresJobsLister struct {
 	s *pgsearch.Search
 }
