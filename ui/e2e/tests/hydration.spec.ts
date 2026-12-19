@@ -2,7 +2,7 @@ import type { Page } from '@playwright/test';
 import { expect, test } from '../support/test';
 import { islandReady, mockBackends } from '../support/mock';
 // @ts-ignore -- plain ESM fixture module
-import { JOBS, SCHOLARSHIP_SLUG } from '../fixtures/data.mjs';
+import { JOBS, NOW, SCHOLARSHIP_SLUG } from '../fixtures/data.mjs';
 
 // The island must take over the server's markup without repainting it
 // (ui/app/src/ssr/mount.tsx). createRoot over server HTML replaces every
@@ -64,6 +64,10 @@ for (const path of ['/jobs/', '/l/ke/', '/categories/healthcare/']) {
 }
 
 test('job page: the server article (and its heading) stays; the island adds the actions', async ({ page }) => {
+  // A job page is rendered on the fixture clock (E2E_NOW); pin the island's
+  // to it, or the listing reads as closed once its fixture deadline passes
+  // in real time. (List pages render on the real clock on both sides.)
+  await page.clock.setFixedTime(new Date(NOW));
   const errors = collectErrors(page);
   await mockBackends(page);
   const release = await holdBundle(page);
