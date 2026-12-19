@@ -25,6 +25,7 @@ import {
   applicantsHref,
   cardUsdPrice,
   changedPrice,
+  shownRateId,
   costOf,
   isPaid,
   mapServerError,
@@ -200,6 +201,7 @@ function Poster({ config, draftToken }: { config: PostingConfig; draftToken: str
         posts: f.posts,
         draftToken: draft ? draftToken : null,
         currency,
+        rateId: shownRateId(config, currency),
       }),
     onMutate: () => {
       setServerErrors({});
@@ -245,7 +247,8 @@ function Poster({ config, draftToken }: { config: PostingConfig; draftToken: str
         return null;
       }
       const days = a.days ?? config.defaultDurationDays;
-      return (await postsApi.renewMyPost(a.post.id, days, a.posts, a.currency)).payment;
+      const rateId = shownRateId(config, a.currency);
+      return (await postsApi.renewMyPost(a.post.id, days, a.posts, a.currency, rateId)).payment;
     },
     onMutate: (a) => setBusyId(a.post.id),
     onSettled: () => setBusyId(null),

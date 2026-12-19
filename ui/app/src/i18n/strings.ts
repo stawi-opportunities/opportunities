@@ -405,7 +405,6 @@ export interface Strings {
   'onboard.choosePlan': string;
   'onboard.aboutYouHint': string;
   'onboard.preferencesHint': string;
-  'onboard.choosePlanHint': string;
   'onboard.targetJobTitle': string;
   'onboard.targetJobTitlePlaceholder': string;
   'onboard.experienceLevel': string;
@@ -447,7 +446,6 @@ export interface Strings {
   'onboard.freelance': string;
   'onboard.internship': string;
   'onboard.country': string;
-  'onboard.planUpgradeHint': string;
   'onboard.matchesPerWeek': string;
   'onboard.agreeTermsLabel': string;
   'onboard.agreeTermsAnd': string;
@@ -938,8 +936,6 @@ const en: Strings = {
   'onboard.aboutYouHint':
     "Tell us what you're looking for so we can surface the most relevant roles.",
   'onboard.preferencesHint': "We'll filter out roles that don't match your location and timezone.",
-  'onboard.choosePlanHint':
-    'Renews every month until you cancel. Every plan unlocks all your matches above 70% fit, instant alerts and how to apply.',
   'onboard.targetJobTitle': 'Target job title',
   'onboard.targetJobTitlePlaceholder': 'e.g. Senior Software Engineer',
   'onboard.experienceLevel': 'Experience level',
@@ -981,8 +977,6 @@ const en: Strings = {
   'onboard.freelance': 'Freelance',
   'onboard.internship': 'Internship',
   'onboard.country': 'Country',
-  'onboard.planUpgradeHint':
-    'Renews every month until you cancel. Every plan unlocks all your matches above 70% fit, instant alerts and how to apply.',
   'onboard.matchesPerWeek': 'Up to {count} matches per week',
   'onboard.agreeTermsLabel': 'I agree to the',
   'onboard.agreeTermsAnd': 'and',

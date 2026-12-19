@@ -260,7 +260,7 @@ describe('BillingPanel: legacy one-month pass', () => {
     (kind) => {
       const h = panel({ kind, status: 'active' });
       expect(screen.getByText(/one-month pass/)).toBeInTheDocument();
-      expect(screen.getByText(/Passes do not renew on their own/)).toBeInTheDocument();
+      expect(screen.getByText(/nothing renews by itself/)).toBeInTheDocument();
       expect(screen.getByTestId('access-until')).toHaveTextContent(`Access until ${DATE}`);
       fireEvent.click(screen.getByTestId('buy-next-month'));
       expect(h.onRenew).toHaveBeenCalledWith('starter');

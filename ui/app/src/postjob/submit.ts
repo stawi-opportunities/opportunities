@@ -9,6 +9,8 @@ export interface PostAttempt {
   draftToken: string | null;
   /** "USD" pays by card in US dollars; omitted is the local price. */
   currency?: 'USD';
+  /** The rate of the local amount on the button. */
+  rateId?: string;
 }
 
 type Api = Pick<typeof postsApi, 'createPost' | 'updateMyPost' | 'renewMyPost'>;
@@ -50,7 +52,8 @@ export function createPostSubmitter(
           first.posts,
           current.key,
           first.draftToken,
-          first.currency
+          first.currency,
+          first.rateId
         );
       } catch (e) {
         if (!answered(e)) throw e;
@@ -73,7 +76,13 @@ export function createPostSubmitter(
       }
       // Already up (the free post, or one paid for earlier): nothing to pay.
       const res = current.saved.payment
-        ? await api.renewMyPost(post.id, attempt.days, attempt.posts, attempt.currency)
+        ? await api.renewMyPost(
+            post.id,
+            attempt.days,
+            attempt.posts,
+            attempt.currency,
+            attempt.rateId
+          )
         : { post, payment: null };
       open = null;
       return res;

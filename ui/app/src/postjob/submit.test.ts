@@ -45,7 +45,7 @@ describe('createPostSubmitter', () => {
     expect(await submit(card)).toEqual(result('p1', 'b'));
     // The lost request is repeated exactly: same key, same body.
     expect(api.createPost.mock.calls[1]).toEqual(api.createPost.mock.calls[0]);
-    expect(api.renewMyPost).toHaveBeenCalledWith('p1', 30, 2, 'USD');
+    expect(api.renewMyPost).toHaveBeenCalledWith('p1', 30, 2, 'USD', undefined);
     expect(api.updateMyPost).not.toHaveBeenCalled();
   });
 

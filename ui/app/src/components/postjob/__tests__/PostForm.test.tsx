@@ -59,6 +59,7 @@ const CONFIG: PostingConfig = {
   currency: 'USD',
   usdCard: false,
   paidAvailable: true,
+  rate: null,
 };
 
 function setup(over: Partial<Parameters<typeof PostForm>[0]> = {}) {

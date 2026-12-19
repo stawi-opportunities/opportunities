@@ -1,0 +1,72 @@
+{{/*
+  Prices for the visitor's country on a pricing page, from GET /billing/plans
+  (the country is the connection's, read at the edge; the page itself is the
+  same for everyone). Each article[data-plan] holds:
+    data-role="amount"  the price: the local amount mobile money charges, or
+                        the US$ price a card is charged;
+    data-role="about"   under it: what a local amount is in US$, or roughly
+                        what a US$ price is in the visitor's currency. Its line
+                        is always kept, so nothing moves;
+    data-role="terms"   (subscriptions) how the plan is paid at that price.
+  Without an answer the US$ prices from data/plans.json stay. The answer is
+  left on window.stawiPlans and refreshed by "stawi:prices", so checkout
+  (ui/app utils/localPrice.ts) charges exactly what the cards show.
+*/}}
+<script>
+(function () {
+  var base = (function () {
+    var meta = document.querySelector('meta[name="site-params"]');
+    if (!meta) return "";
+    try { return (JSON.parse(meta.getAttribute("content")) || {}).candidatesAPIURL || ""; }
+    catch (e) { return ""; }
+  })();
+  if (!base) return;
+
+  function usd(cents) {
+    return "US$" + (cents % 100 === 0 ? cents / 100 : (cents / 100).toFixed(2));
+  }
+  function text(root, role, value) {
+    var el = root && root.querySelector('[data-role="' + role + '"]');
+    if (el) el.textContent = value;
+  }
+  function isLocal(p) { return p.price.currency && p.price.currency !== "USD"; }
+
+  function show(p) {
+    if (!p || !p.price || !p.price.display) return;
+    var card = document.querySelector('article[data-plan="' + p.id + '"]');
+    if (!card) return;
+    text(card, "amount", p.price.display);
+    text(card, "about", isLocal(p)
+      ? (p.usd_cents ? usd(p.usd_cents) + " at today's rate" : "")
+      : (p.about ? "about " + p.about : ""));
+    text(card, "terms", isLocal(p) ? "Paid one month at a time." : "Renews monthly until you cancel.");
+  }
+
+  function render(body) {
+    if (!body || !Array.isArray(body.plans)) return;
+    body.plans.concat(body.posts || []).forEach(show);
+    var first = body.plans[0];
+    var hint = document.getElementById("pricing-provider-hint");
+    if (!hint || !first || !first.price) return;
+    // Every method the answer names: those checkout always offers there;
+    // card when none is known.
+    var names = [];
+    (first.price.methods || []).forEach(function (m) {
+      var name = m === "mobile_money" ? "mobile money" : m === "card" ? "card" : "";
+      if (name && names.indexOf(name) < 0) names.push(name);
+    });
+    if (!names.length) names.push("card");
+    var usdCard = (first.prices || []).some(function (x) { return x.currency === "USD"; });
+    hint.textContent = "Pay by " + names.join(" or ") + (isLocal(first) ? "" : ", in US dollars,") + " on a secure hosted checkout. " + (isLocal(first)
+      ? "You pay one month at a time and nothing renews by itself: each month is the US dollar price at that day's rate, shown before you pay." +
+        (usdCard ? " By card, in US dollars, the plan renews every month until you cancel." : "")
+      : "Renews every month until you cancel.");
+  }
+
+  window.stawiPlans = fetch(base.replace(/\/$/, "") + "/matching/billing/plans", { credentials: "omit" })
+    .then(function (r) { return r.ok ? r.json() : null; })
+    .catch(function () { return null; });
+  window.stawiPlans.then(render);
+  window.addEventListener("stawi:prices", function (e) { render(e.detail); });
+})();
+</script>

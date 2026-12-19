@@ -2,7 +2,7 @@ import type { Invoice } from '@/api/billing';
 import type { StringKey } from '@/i18n/strings';
 import { formatMoney } from '@/utils/money';
 
-/** A receipt's own charge ("KES 1,429", "US$11"); amount is in major units. */
+/** A receipt's own charge ("KES 1,433", "US$11"); amount is in major units. */
 const amountText = (inv: Invoice) => formatMoney(Math.round(inv.amount * 100), inv.currency);
 
 const STATUS_LABEL: Record<string, StringKey> = {

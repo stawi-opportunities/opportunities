@@ -198,6 +198,7 @@
       "min-[360px]:h-7",
       "min-[360px]:text-[1.6rem]",
       "min-h-[1.5rem]",
+      "min-h-[1lh]",
       "min-h-[2.25rem]",
       "min-h-[40px]",
       "min-h-[44px]",

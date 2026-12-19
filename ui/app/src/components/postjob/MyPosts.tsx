@@ -189,7 +189,7 @@ function PostRow({
             <Button size="lg" loading={busy} onClick={() => onRenew(pick.days, pick.posts)}>
               {cost.kind === 'price'
                 ? c('mine.renewPay', {
-                    price: one ? priceText(cartPrice(one, pick.posts)) : cost.price,
+                    price: one ? priceText(cartPrice(one, pick.posts, config.rate)) : cost.price,
                   })
                 : awaiting
                   ? c('mine.postNow')

@@ -431,15 +431,16 @@ describe('PostJob: local prices', () => {
   // GetPostingConfig for a Kenyan caller: KES prices (int64 amountMinor as
   // a string, as protojson writes it) and card in USD offered.
   const KES: Record<string, [string, string]> = {
-    post_14d: ['91900', 'KES 919'],
-    post_30d: ['166900', 'KES 1,669'],
-    post_60d: ['333800', 'KES 3,338'],
-    post_90d: ['500700', 'KES 5,007'],
+    post_14d: ['91200', 'KES 912'],
+    post_30d: ['169300', 'KES 1,693'],
+    post_60d: ['338600', 'KES 3,386'],
+    post_90d: ['507900', 'KES 5,079'],
   };
   const kenya = (over: Record<string, unknown> = {}) =>
     config({
       currency: 'KES',
       usdCard: true,
+      rate: { currency: 'KES', micros: 130230000, id: 'r1' },
       prices: PRICES.map((p) => ({
         ...p,
         amountMinor: KES[p.productId]![0],
@@ -457,9 +458,9 @@ describe('PostJob: local prices', () => {
     });
     renderAt('/post-job/');
     const form = await fillForm();
-    expect(within(form).getByRole('radio', { name: '14 days KES 919' })).toBeInTheDocument();
-    fireEvent.click(within(form).getByRole('radio', { name: '14 days KES 919' }));
-    const pay = within(form).getByRole('button', { name: 'Post the job and pay KES 919' });
+    expect(within(form).getByRole('radio', { name: '14 days KES 912' })).toBeInTheDocument();
+    fireEvent.click(within(form).getByRole('radio', { name: '14 days KES 912' }));
+    const pay = within(form).getByRole('button', { name: 'Post the job and pay KES 912' });
     expect(pay).toBeInTheDocument();
     fireEvent.click(pay);
     await waitFor(() => expect(go).toHaveBeenCalledWith('https://pay.test/pay_5'));
@@ -476,7 +477,7 @@ describe('PostJob: local prices', () => {
     });
     renderAt('/post-job/');
     const form = await fillForm();
-    fireEvent.click(within(form).getByRole('radio', { name: '14 days KES 919' }));
+    fireEvent.click(within(form).getByRole('radio', { name: '14 days KES 912' }));
     fireEvent.click(
       within(form).getByRole('button', {
         name: 'More: How many jobs',
@@ -484,7 +485,7 @@ describe('PostJob: local prices', () => {
     );
     expect(within(form).getAllByRole('button', { name: /\bpay\b/i })).toHaveLength(2);
     expect(
-      within(form).getByRole('button', { name: 'Post the job and pay KES 1,838' })
+      within(form).getByRole('button', { name: 'Post the job and pay KES 1,823' })
     ).toBeInTheDocument();
     fireEvent.click(
       within(form).getByRole('button', { name: 'Pay by card in US dollars (US$14)' })
@@ -547,8 +548,8 @@ describe('PostJob: local prices', () => {
     handlers.RenewMyPost = () => ({ post: { id: 'p7' }, payment: checkout('pay_card') });
     renderAt('/post-job/');
     const form = await fillForm();
-    fireEvent.click(within(form).getByRole('radio', { name: '14 days KES 919' }));
-    fireEvent.click(within(form).getByRole('button', { name: 'Post the job and pay KES 919' }));
+    fireEvent.click(within(form).getByRole('radio', { name: '14 days KES 912' }));
+    fireEvent.click(within(form).getByRole('button', { name: 'Post the job and pay KES 912' }));
     await waitFor(() => expect(n).toBe(1));
     const card = within(form).getByTestId('pay-card-usd');
     await waitFor(() => expect(card).toBeEnabled());
@@ -570,11 +571,11 @@ describe('PostJob: local prices', () => {
     });
     renderAt('/post-job/');
     const form = await fillForm();
-    fireEvent.click(within(form).getByRole('radio', { name: '14 days KES 919' }));
-    fireEvent.click(within(form).getByRole('button', { name: 'Post the job and pay KES 919' }));
+    fireEvent.click(within(form).getByRole('radio', { name: '14 days KES 912' }));
+    fireEvent.click(within(form).getByRole('button', { name: 'Post the job and pay KES 912' }));
     const box = await screen.findByTestId('repriced');
     expect(box).toHaveTextContent('The price is KES 1,050');
-    expect(box).toHaveTextContent('This page showed KES 919');
+    expect(box).toHaveTextContent('This page showed KES 912');
     expect(go).not.toHaveBeenCalled();
     fireEvent.click(within(box).getByRole('button', { name: 'Pay KES 1,050' }));
     expect(go).toHaveBeenCalledWith('https://pay.test/pay_8');
@@ -588,13 +589,13 @@ describe('PostJob: local prices', () => {
         ...checkout('pay_9'),
         ...(body.currency
           ? { amountMinor: '700', currency: 'USD' }
-          : { amountMinor: '91900', currency: 'KES' }),
+          : { amountMinor: '91200', currency: 'KES' }),
       },
     });
-    for (const name of ['Post the job and pay KES 919', 'Pay by card in US dollars (US$7)']) {
+    for (const name of ['Post the job and pay KES 912', 'Pay by card in US dollars (US$7)']) {
       const view = renderAt('/post-job/');
       const form = await fillForm();
-      fireEvent.click(within(form).getByRole('radio', { name: '14 days KES 919' }));
+      fireEvent.click(within(form).getByRole('radio', { name: '14 days KES 912' }));
       fireEvent.click(within(form).getByRole('button', { name }));
       await waitFor(() => expect(go).toHaveBeenCalledWith('https://pay.test/pay_9'));
       go.mockClear();
@@ -612,13 +613,14 @@ describe('PostJob: local prices', () => {
     const list = await screen.findByTestId('my-posts');
     const row = list.querySelector('li')!;
     fireEvent.click(within(row).getByRole('button', { name: 'Pay now' }));
-    const pay = within(row).getByRole('button', { name: 'Pay KES 1,669' });
+    const pay = within(row).getByRole('button', { name: 'Pay KES 1,693' });
     expect(pay).toBeInTheDocument();
     fireEvent.click(pay);
     await waitFor(() => expect(go).toHaveBeenCalledWith('https://pay.test/pay_7'));
     expect(calls.find((c) => c.method === 'RenewMyPost')!.body).toEqual({
       id: 'p1',
       duration_days: 30,
+      rate_id: 'r1',
     });
   });
 

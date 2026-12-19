@@ -2,6 +2,7 @@ import {
   cardInUsdFrom,
   loadBillingPlans,
   productPriceFrom,
+  resetBillingPlansCache,
   type PricedProduct,
 } from '@/utils/localPrice';
 import { formatMoney } from '@/utils/money';
@@ -10,7 +11,9 @@ import { formatMoney } from '@/utils/money';
 export class PriceChangedError extends Error {
   constructor(charged: string, shown: string) {
     super(
-      `The price is ${charged}, not the ${shown} shown here. You have not been charged. ` +
+      (shown === charged
+        ? `The price is now ${charged}. You have not been charged. `
+        : `The price is ${charged}, not the ${shown} shown here. You have not been charged. `) +
         `To pay ${charged}, tap again.`
     );
     this.name = 'PriceChangedError';
@@ -19,6 +22,46 @@ export class PriceChangedError extends Error {
 
 /** The price each buyer was already told about, so their next tap goes through. */
 const told = new Map<string, string>();
+
+/**
+ * What a checkout sends to be charged exactly the price on screen: its
+ * currency and, for a local amount, the rate it was worked out at. A tap on
+ * "pay by card" (requested "USD") has no rate.
+ */
+export async function shownCharge(
+  product: PricedProduct,
+  requested?: string
+): Promise<{ currency?: string; rate_id?: string }> {
+  if (requested === 'USD') return { currency: 'USD' };
+  const p = productPriceFrom(await loadBillingPlans(), product);
+  const currency = requested || (p.rateId ? p.currency : '');
+  return {
+    ...(currency ? { currency } : {}),
+    ...(p.rateId && currency === p.currency ? { rate_id: p.rateId } : {}),
+  };
+}
+
+/**
+ * Runs a checkout started for the price on screen. When the server answers
+ * that this local amount is no longer honoured (price_changed: the page was
+ * open for more than a day), nothing has started: the new price is read, every
+ * price on the page shows it, and the buyer is told; their next tap pays it.
+ */
+export async function atShownPrice<T>(product: PricedProduct, start: () => Promise<T>): Promise<T> {
+  const before = productPriceFrom(await loadBillingPlans(), product).display;
+  try {
+    return await start();
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    if (!/price_changed/i.test(msg)) throw e;
+    resetBillingPlansCache();
+    const fresh = await loadBillingPlans();
+    const answered = /the price is now ((?:US\$|[A-Z]{3} )[\d,.]*\d)/.exec(msg)?.[1];
+    const now = answered ?? productPriceFrom(fresh, product).display;
+    told.set(product, now);
+    throw new PriceChangedError(now, before);
+  }
+}
 
 /**
  * Refuses a started checkout whose amount is not the one the pages show,

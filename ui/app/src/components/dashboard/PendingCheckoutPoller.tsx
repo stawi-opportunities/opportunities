@@ -257,7 +257,7 @@ export function PendingCheckoutPoller() {
     setRetryBusy(true);
     setError(null);
     try {
-      await startCheckoutAndNavigate({ plan_id: plan });
+      await startCheckoutAndNavigate({ plan_id: plan }, { priceShown: false });
     } catch (e) {
       setError(checkoutRefusal(e) ?? (e instanceof Error ? e.message : 'Could not open checkout.'));
       setRetryBusy(false);

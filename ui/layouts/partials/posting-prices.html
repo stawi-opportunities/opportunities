@@ -28,15 +28,15 @@
         <span class="text-4xl font-bold text-main" data-role="amount">{{ partial "inline/usd-cents.html" (int .usdCents) }}</span>
         <span class="text-sm text-secondary">per job{{ if $monthly }}, per month{{ end }}</span>
       </p>
+      <p class="mt-1 min-h-[1lh] text-sm text-secondary" data-role="about"></p>
       <p class="mt-2 text-sm text-secondary">{{ if $monthly }}Choose 1 to {{ .maxPeriods }} months. For a role that takes longer to fill.{{ else }}For a job you need to fill soon.{{ end }}</p>
     </article>
     {{- end }}
     {{- end }}
   </div>
   <p class="mt-4 text-center text-sm text-secondary">Hiring for several jobs? Set how many, up to {{ $p.maxPosts }}, and see the total before you pay. Jobs you have not posted yet wait for you. You can add days to a live post at the same prices.</p>
-  {{- with hugo.Data.plans.localPrices }}
-  <p class="mt-2 text-center text-sm text-secondary">Where mobile money is available you pay in your local currency; by card you pay in US dollars. Checkout shows the amount before you pay.</p>
-  {{- end }}
+  <p class="mt-2 text-center text-sm text-secondary">Card is charged in US dollars. Where mobile money is available you pay in your own currency, at the day's rate. You see the total before you pay.</p>
   </div>
   <p class="mt-6 text-center"><a href="/post-job/" class="btn-primary">Post a job</a></p>
 </div>
+{{ partial "local-prices.html" . }}

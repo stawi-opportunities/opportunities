@@ -2,6 +2,7 @@ import { OCCUPATIONS } from '@/onboarding/basics';
 import {
   RpcError,
   type BoardState,
+  type ExchangeRate,
   type PayPeriod,
   type Post,
   type PostInput,
@@ -11,7 +12,7 @@ import {
 } from '@/api/posts';
 import { postCopy as c, type PostCopyKey } from './copy';
 import { daysUntil, isClosed } from '@/utils/deadline';
-import { formatMoney } from '@/utils/money';
+import { aboutMoney, aboutNote, atTodaysRate, formatMoney } from '@/utils/money';
 
 /** What the post form holds (strings as typed; converted on submit). */
 export interface PostForm {
@@ -389,14 +390,21 @@ export function parsePostingProductId(id: string): { days: number; posts: number
 }
 
 /**
- * What `posts` posts of one length cost, paid once: posts × the one-post
- * price, in the caller's currency (no volume discount, as the server
- * charges: billing.PostPrice).
+ * What `posts` posts of one length cost, paid once: posts × the one-post US$
+ * price (no volume discount). A local price is that total at the day's rate,
+ * in whole units, exactly as the server charges it (billing.PostPrice).
  */
-export function cartPrice(one: PostPrice, posts: number): PostPrice {
+export function cartPrice(
+  one: PostPrice,
+  posts: number,
+  rate: ExchangeRate | null = null
+): PostPrice {
   const n = Math.max(1, Math.floor(posts));
-  const amountMinor = one.amountMinor * n;
   const usdCents = one.usdCents * n;
+  const converted = rate && one.currency !== 'USD' && one.currency === rate.currency;
+  const amountMinor = converted
+    ? Math.round((usdCents * rate.micros) / 1e8) * 100
+    : one.amountMinor * n;
   return {
     productId: postingProductId(one.days, n),
     days: one.days,
@@ -414,13 +422,13 @@ export function cartPrice(one: PostPrice, posts: number): PostPrice {
  * different releases); null when they agree or either is unknown.
  */
 export function changedPrice(
-  config: Pick<PostingConfig, 'prices'>,
+  config: Pick<PostingConfig, 'prices' | 'rate'>,
   payment: PostPayment,
   currency?: 'USD'
 ): { price: string; shown: string } | null {
   const one = priceFor(config, payment.days);
   if (!one || payment.amountMinor <= 0 || !payment.currency) return null;
-  const cart = cartPrice(one, payment.posts);
+  const cart = cartPrice(one, payment.posts, config.rate);
   const local = currency !== 'USD' && cart.amountMinor > 0 && cart.currency;
   const [amount, cur] = local ? [cart.amountMinor, cart.currency] : [cart.usdCents, 'USD'];
   if (amount === payment.amountMinor && cur === payment.currency) return null;
@@ -439,6 +447,23 @@ export function cardUsdPrice(config: PostingConfig, days: number, posts: number)
   const one = priceFor(config, days);
   if (!one || !config.usdCard || !one.currency || one.currency === 'USD') return '';
   return formatMoney(cartPrice(one, posts).usdCents, 'USD');
+}
+
+/**
+ * The line under a total: what a local amount is in US dollars, or roughly
+ * what a card price in US dollars is in the caller's own currency. "" when
+ * there is neither (dollar countries, or no rate to use).
+ */
+export function totalNote(config: PostingConfig, total: PostPrice): string {
+  if (total.currency && total.currency !== 'USD') return atTodaysRate(total.usdCents);
+  return config.rate ? aboutNote(aboutMoney(total.usdCents, config.rate)) : '';
+}
+
+/** The rate of the local amount on a pay button, to be charged exactly that; none for US dollars. */
+export function shownRateId(config: PostingConfig, currency?: 'USD'): string | undefined {
+  return currency !== 'USD' && config.rate && config.rate.currency === config.currency
+    ? config.rate.id
+    : undefined;
 }
 
 /** "14 days", "1 month", "3 months" (a month is a 30-day period). */
