@@ -31,27 +31,30 @@ export function PendingCheckoutPoller() {
   const [phase, setPhase] = useState<Phase>('idle');
   const [error, setError] = useState<string | null>(null);
   const [retryBusy, setRetryBusy] = useState(false);
+  // The checkout query as the page was opened, read once before any effect
+  // can strip it from the address bar.
+  const [opened] = useState(() => window.location.search);
 
-  // If entitlement already active, nothing to confirm.
+  // Entitlement already active and this is not a checkout return: nothing
+  // to confirm. Forget the pending prompt too, or the recovery poll would
+  // find it, see the paid checkout's pay URL and open the receipt again
+  // (the receipt then sends the payer back here: an endless loop).
   useEffect(() => {
-    if (isPaidSubscriptionStatus(subQ.data?.status) && phase === 'idle') {
-      // Clean leftover billing query if present.
-      const u = new URL(window.location.href);
-      if (u.searchParams.has('billing')) {
-        u.searchParams.delete('billing');
-        u.searchParams.delete('prompt_id');
-        u.searchParams.delete('session');
-        window.history.replaceState(null, '', u.pathname + u.hash + (u.search || ''));
-      }
-    }
-  }, [subQ.data?.status, phase]);
+    if (phase !== 'idle' || !isPaidSubscriptionStatus(subQ.data?.status)) return;
+    if (isSuccessCheckoutReturn(new URLSearchParams(opened))) return;
+    clearPendingPrompt();
+    cleanCheckoutQuery();
+  }, [subQ.data?.status, phase, opened]);
 
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const billing = params.get('billing');
+    const params = new URLSearchParams(opened);
+    const billing = isSuccessCheckoutReturn(params) ? 'success' : params.get('billing');
     const urlPromptId = params.get('prompt_id');
     const stashed = readStash();
-    const promptId = urlPromptId ?? stashed;
+    // The hosted checkout returns ?session=<ref>: billing's checkout session
+    // ref, which is the prompt id the status poll takes.
+    const returnedRef = billing === 'success' ? params.get('session') : null;
+    const promptId = urlPromptId ?? returnedRef ?? stashed;
 
     // ── Return from a cancelled checkout ───────────────────────────
     // The payer closed the payment page: forget the pending prompt and
@@ -103,13 +106,7 @@ export function PendingCheckoutPoller() {
         }
         setPhase('success');
         // Clean URL so refresh doesn't re-enter confirm loop.
-        const u = new URL(window.location.href);
-        if (u.searchParams.has('billing') || u.searchParams.has('prompt_id')) {
-          u.searchParams.delete('billing');
-          u.searchParams.delete('prompt_id');
-          u.searchParams.delete('session');
-          window.history.replaceState(null, '', u.pathname + u.hash + (u.search || ''));
-        }
+        cleanCheckoutQuery();
       })();
       return () => {
         cancelled = true;
@@ -138,11 +135,6 @@ export function PendingCheckoutPoller() {
       try {
         const res = await pollCheckoutStatus(promptId);
         if (cancelled) return;
-        if (res.redirect_url && billing !== 'success') {
-          stash(promptId);
-          window.location.assign(res.redirect_url);
-          return;
-        }
         if (res.status === 'paid') {
           clearPendingPrompt();
           const subOk = await waitForActiveSubscription(qc, () => cancelled);
@@ -165,6 +157,14 @@ export function PendingCheckoutPoller() {
           replaceBillingQuery('failed');
           return;
         }
+        // Only a checkout still waiting for its payment goes back to the pay
+        // page; a paid or failed one never does (the receipt would send the
+        // payer straight back here).
+        if (res.redirect_url && isAwaitingPayment(res.status)) {
+          stash(promptId);
+          window.location.assign(res.redirect_url);
+          return;
+        }
       } catch {
         /* transient */
       }
@@ -180,7 +180,7 @@ export function PendingCheckoutPoller() {
     return () => {
       cancelled = true;
     };
-  }, [qc]);
+  }, [qc, opened]);
 
   const retry = async () => {
     const plan = normalizePlan(subQ.data?.plan ?? null);
@@ -259,6 +259,21 @@ export function isCancelledCheckoutReturn(params: URLSearchParams): boolean {
     billing === 'canceled' ||
     params.get('cancelled') === '1'
   );
+}
+
+/**
+ * True when the URL is the return from a paid hosted checkout: the product's
+ * ?billing=success, or the checkout page's own session=…&status=completed.
+ * Access still comes only from the server (checkout status, /me/subscription).
+ */
+export function isSuccessCheckoutReturn(params: URLSearchParams): boolean {
+  if ((params.get('billing') ?? '').toLowerCase() === 'success') return true;
+  return (params.get('status') ?? '').toLowerCase() === 'completed' && params.has('session');
+}
+
+/** A checkout whose payment has not happened yet (its pay page is still useful). */
+function isAwaitingPayment(status: string | undefined): boolean {
+  return status === 'pending' || status === 'redirect';
 }
 
 /** Drops the checkout query from the address bar. */
