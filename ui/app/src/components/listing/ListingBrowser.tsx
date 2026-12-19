@@ -45,13 +45,13 @@ export interface ListingBrowserProps {
   /** The page's query string and path (from the island environment, so SSR works). */
   search?: string;
   pathname?: string;
-  /** Visitor's African country the server rendered the default listing for (data-near). */
+  /** Visitor's country the server rendered the default listing for (data-near). */
   near?: string;
 }
 
 /**
  * The /api/search request for a list state: one definition for the island and
- * the server renderer. near (the visitor's African country) goes only with
+ * the server renderer. near (the visitor's country) goes only with
  * the default listing, the one the API orders by it.
  */
 export function searchParamsFor(kind: string, state: ListingState, near = ''): SearchParams {

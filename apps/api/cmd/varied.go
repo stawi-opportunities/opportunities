@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -26,7 +28,8 @@ const variedPrefix = "varied|"
 // variedOrder is the order context of one varied listing: when its first
 // page was read. A page cursor carries it, so later pages deal the same
 // listings: one that arrives in between joins after the rounds and moves no
-// listing to another page.
+// listing to another page. One that closes in between does: the listings dealt
+// after it move up, so a few can repeat or be skipped.
 type variedOrder struct {
 	at time.Time
 }
@@ -82,4 +85,43 @@ func (o variedOrder) join(where string) string {
 func (o variedOrder) keys() []sortKey {
 	round := sortKey{expr: "COALESCE(dealt.round, " + strconv.Itoa(math.MaxInt32) + ")::int", typ: "int"}
 	return append([]sortKey{round}, browseKeys("recent")...)
+}
+
+// variedPage is the part of a varied first page the shared cache keeps. The
+// category labels are beside the hits because a job does not marshal its own.
+type variedPage struct {
+	Hits       []job
+	Categories []string
+	Next       string
+}
+
+// sharesVariedPage reports whether r is the first page of the unfiltered
+// worldwide feed: the same for every visitor and the costly one, since it
+// ranks the whole week. Filtered pages are too many to keep.
+func sharesVariedPage(r searchRequest) bool {
+	return r.Varied != nil && r.Q == "" && r.After == "" && r.Offset == 0 && !r.Count && !r.Facets &&
+		len(r.Filter) == 1 && r.Filter[0]["since"] == "alltime"
+}
+
+// sharedVariedPage reads that page once per cache lifetime for every country.
+func (p *jobsPostgres) sharedVariedPage(ctx context.Context, r searchRequest) (searchPage, error) {
+	v, err := cachedAggregate(ctx, p.aggs, p.aggs.varied, strconv.Itoa(r.Limit), func(ctx context.Context) (variedPage, error) {
+		page, err := p.readPage(ctx, r)
+		if err != nil {
+			return variedPage{}, err
+		}
+		out := variedPage{Hits: page.Hits, Categories: make([]string, len(page.Hits)), Next: page.Next}
+		for i, h := range page.Hits {
+			out.Categories[i] = h.Category
+		}
+		return out, nil
+	})
+	if err != nil {
+		return searchPage{}, err
+	}
+	hits := slices.Clone(v.Hits)
+	for i := range hits {
+		hits[i].Category = v.Categories[i]
+	}
+	return searchPage{Hits: hits, Total: -1, Next: v.Next}, nil
 }

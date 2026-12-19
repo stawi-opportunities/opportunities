@@ -9,55 +9,102 @@ import (
 	"github.com/nyaruka/phonenumbers"
 )
 
-// Normalize returns raw as E.164 ("+254712345678"). A number written the
-// local way ("0712 345 678", "(11) 91234-5678") is read in country (ISO-3166
-// alpha-2); without a country only an international number is accepted. ok is
-// false when raw is not a phone number.
-func Normalize(raw, country string) (string, bool) {
+// Normalize returns raw as E.164 ("+254712345678"). phoneCountry (ISO-3166
+// alpha-2) is the country the person said the phone is from, "" when they did
+// not: never where they are or where they want to work, which would turn the
+// number into a stranger's. A number without its international prefix is read
+// as an international one when it is one ("254712345678"), else the local way
+// ("0712 345 678") when it is a number of phoneCountry. ok is false for
+// anything else: the number is then not known.
+func Normalize(raw, phoneCountry string) (string, bool) {
 	s := strings.TrimSpace(raw)
+	digits, ok := digitsOf(s)
+	if !ok {
+		return "", false
+	}
+	if strings.HasPrefix(s, "+") {
+		return international(digits)
+	}
+	if rest, found := strings.CutPrefix(digits, "00"); found {
+		return international(rest)
+	}
+	local := readLocal(digits, phoneCountry)
+	if digits[0] != '0' && (local == nil || !writtenLocally(s, digits, local)) {
+		if n := parseInternational(digits); n != nil && phonenumbers.IsValidNumber(n) {
+			return phonenumbers.Format(n, phonenumbers.E164), true
+		}
+	}
+	if local != nil {
+		return phonenumbers.Format(local, phonenumbers.E164), true
+	}
+	return "", false
+}
+
+// digitsOf is a phone number's digits; ok is false when s holds anything else
+// than a number and the separators people write in it, or too few digits.
+func digitsOf(s string) (string, bool) {
 	var b strings.Builder
 	for i, r := range s {
 		switch {
 		case r >= '0' && r <= '9':
 			b.WriteRune(r)
-		case r == '+' && i == 0:
-		case strings.ContainsRune(" -().", r):
+		case r == '+' && i == 0, strings.ContainsRune(" -().", r):
 		default:
 			return "", false
 		}
 	}
-	digits := b.String()
-	international := strings.HasPrefix(s, "+")
-	if !international && strings.HasPrefix(digits, "00") {
-		international, digits = true, digits[2:]
+	return b.String(), b.Len() >= 5
+}
+
+// readLocal reads digits the way they are dialled inside country; nil when
+// they are not a number there.
+func readLocal(digits, country string) *phonenumbers.PhoneNumber {
+	country = strings.ToUpper(strings.TrimSpace(country))
+	n, err := phonenumbers.Parse(digits, country)
+	if err != nil || !phonenumbers.IsValidNumberForRegion(n, country) {
+		return nil
 	}
-	if len(digits) < 5 {
-		return "", false
-	}
-	if !international {
-		if n, err := phonenumbers.Parse(digits, strings.ToUpper(strings.TrimSpace(country))); err == nil && phonenumbers.IsPossibleNumber(n) {
-			return phonenumbers.Format(n, phonenumbers.E164), true
-		}
-		if digits[0] == '0' {
-			return "", false
-		}
-		// An international number without its plus ("254712345678"), as
-		// message senders are often given.
-		n, err := phonenumbers.Parse("+"+digits, "")
-		if err != nil || !phonenumbers.IsValidNumber(n) {
-			return "", false
-		}
+	return n
+}
+
+// writtenLocally reports whether a local number's form rules the
+// international reading out: an area code in brackets, or the ten digits of
+// North America ("479 555 0123" is Arkansas, not Norway).
+func writtenLocally(raw, digits string, local *phonenumbers.PhoneNumber) bool {
+	return strings.HasPrefix(raw, "(") || (local.GetCountryCode() == 1 && len(digits) == 10)
+}
+
+// international reads digits that follow a "+" or "00".
+func international(digits string) (string, bool) {
+	if n := parseInternational(digits); n != nil && phonenumbers.IsPossibleNumber(n) {
 		return phonenumbers.Format(n, phonenumbers.E164), true
 	}
-	if n, err := phonenumbers.Parse("+"+digits, ""); err == nil && phonenumbers.IsPossibleNumber(n) {
-		return phonenumbers.Format(n, phonenumbers.E164), true
-	}
-	// A number in full international form is kept even when the metadata does
-	// not know its range yet.
-	if len(digits) < 8 || len(digits) > 15 || digits[0] == '0' {
+	return Plain(digits)
+}
+
+// Plain is digits as an international number without checking its range, for
+// numbers the metadata does not know: a new range, or an older way of writing
+// one ("5215512345678", a Mexican mobile with the former 1).
+func Plain(raw string) (string, bool) {
+	digits, ok := digitsOf(strings.TrimSpace(raw))
+	if !ok || len(digits) < 8 || len(digits) > 15 || digits[0] == '0' {
 		return "", false
 	}
 	return "+" + digits, true
+}
+
+func parseInternational(digits string) *phonenumbers.PhoneNumber {
+	n, err := phonenumbers.Parse("+"+digits, "")
+	if err != nil {
+		return nil
+	}
+	return n
+}
+
+// IsValid reports whether an E.164 number is in a range in use.
+func IsValid(e164 string) bool {
+	n, err := phonenumbers.Parse(e164, "")
+	return err == nil && phonenumbers.IsValidNumber(n)
 }
 
 // Country is the country (ISO-3166 alpha-2) of an E.164 number; "" when it
@@ -78,11 +125,11 @@ func Country(e164 string) string {
 }
 
 var (
-	// amountRangeRe is a pay range with grouped thousands: "12,000 - 15,000",
+	// amountRangeRe is a pay range with grouped thousands: "12.000 - 15.000",
 	// "850.000 - 950.000", "12 500 - 15 750".
-	amountRangeRe = regexp.MustCompile(`^\d{1,3}(?:[.,\s]\d{3})+\s*[-–]\s*\d{1,3}(?:[.,\s]\d{3})+$`)
-	// amountRe is one figure with grouped thousands: "1,200,000".
-	amountRe = regexp.MustCompile(`^\d{1,3}(?:,\d{2,3})+$`)
+	amountRangeRe = regexp.MustCompile(`^\d{1,3}(?:[.\s]\d{3})+\s*[-–]\s*\d{1,3}(?:[.\s]\d{3})+$`)
+	// amountRe is one figure with grouped thousands: "12.500.000".
+	amountRe = regexp.MustCompile(`^\d{1,3}(?:\.\d{3})+$`)
 	yearRe   = regexp.MustCompile(`^(?:19|20)\d\d$`)
 	groupsRe = regexp.MustCompile(`\d+`)
 )
@@ -92,27 +139,28 @@ var (
 // (pay, dates, hours): "(11) 91234-5678" in BR is, "65000-80000" in IN is
 // not.
 func LooksLocal(run, country string) bool {
-	run = strings.TrimSpace(run)
+	// A comma never stands inside a phone number: it groups thousands or
+	// separates two numbers.
+	for part := range strings.SplitSeq(run, ",") {
+		if localNumber(strings.TrimSpace(part), country) {
+			return true
+		}
+	}
+	return false
+}
+
+func localNumber(run, country string) bool {
 	if country == "" || amountRangeRe.MatchString(run) || amountRe.MatchString(run) {
 		return false
 	}
 	groups := groupsRe.FindAllString(run, -1)
-	round := 0
+	figures := true // every group is a round figure of four digits or more: "65000-80000", "35500 42250"
 	for _, g := range groups {
 		if yearRe.MatchString(g) && len(groups) > 1 && len(groups) < 4 {
 			return false // a date or a span of years
 		}
-		if strings.HasSuffix(g, "00") {
-			round++
-		}
-	}
-	if round == len(groups) {
-		return false // "65000-80000", "100000000"
+		figures = figures && len(g) >= 4 && strings.HasSuffix(g, "0")
 	}
 	digits := strings.Join(groups, "")
-	if len(digits) < 8 {
-		return false
-	}
-	n, err := phonenumbers.Parse(digits, strings.ToUpper(country))
-	return err == nil && phonenumbers.IsValidNumberForRegion(n, strings.ToUpper(country))
+	return !figures && len(digits) >= 8 && readLocal(digits, country) != nil
 }

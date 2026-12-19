@@ -182,3 +182,31 @@ func TestOffsetPaged_NumericPagingIsExplicit(t *testing.T) {
 		})
 	}
 }
+
+// A tab open across the release that changed the order keeps paging.
+func TestPlainCursor_ResumesCursorsOfEarlierOrders(t *testing.T) {
+	recent := browseKeys("recent")
+	posted := time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)
+	row := []any{posted, posted, "c-7"}
+	want := encodeCursor(orderSignature(recent, "", ""), "", recent, row)
+
+	earlier := append([]sortKey{{expr: "(CASE earlier tiers END)", typ: "int"}}, recent...)
+	for _, order := range []string{"KE|2026-12-11", "|2026-12-11"} {
+		got, ok := plainCursor(encodeCursor(orderSignature(earlier, "", ""), order, earlier, append([]any{int64(1)}, row...)))
+		require.True(t, ok, order)
+		require.Equal(t, want, got, order)
+	}
+	got, ok := plainCursor(want)
+	require.True(t, ok, "the feed was plain recency before the varied order")
+	require.Equal(t, want, got)
+
+	lf, v := newLocalFirst("DE", posted), newVariedOrder(posted)
+	for _, current := range []string{
+		encodeCursor(orderSignature(lf.keys(), "", ""), lf.String(), lf.keys(), append([]any{int64(1)}, row...)),
+		encodeCursor(orderSignature(v.keys(), "", ""), v.String(), v.keys(), append([]any{int64(1)}, row...)),
+		"", "not a cursor", encodeCursor("other", "", recent, row),
+	} {
+		_, ok := plainCursor(current)
+		require.False(t, ok, current)
+	}
+}

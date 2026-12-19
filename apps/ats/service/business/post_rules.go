@@ -75,10 +75,15 @@ var payPeriods = map[string]bool{
 var employmentTypes = map[string]bool{"full_time": true, "part_time": true, "temporary": true, "casual": true}
 
 // NormalizePhone returns raw as E.164 ("+254712345678"), reading a number
-// written the local way ("0712 345 678") in country. ok is false when raw
-// is not a phone number.
-func NormalizePhone(raw, country string) (string, bool) {
-	return phonenumber.Normalize(raw, country)
+// written the local way ("0712 345 678") in phoneCountry, the country the
+// phone itself is known to be from ("" when it is not). A number in
+// international digits is kept even when its range is not a known one. ok is
+// false when raw is not a phone number.
+func NormalizePhone(raw, phoneCountry string) (string, bool) {
+	if n, ok := phonenumber.Normalize(raw, phoneCountry); ok {
+		return n, true
+	}
+	return phonenumber.Plain(raw)
 }
 
 // plainText rejects markup and control characters.
@@ -103,12 +108,32 @@ func contactLeak(s, country string) string {
 	case urlRe.MatchString(s):
 		return "a web address"
 	}
-	for _, run := range phoneRunRe.FindAllString(s, -1) {
-		if looksLikePhone(run) || phonenumber.LooksLocal(run, country) {
+	for _, at := range phoneRunRe.FindAllStringIndex(s, -1) {
+		run := s[at[0]:at[1]]
+		if looksLikePhone(run) || (phonenumber.LooksLocal(run, country) && !payOrReference(s[:at[0]], s[at[1]:])) {
 			return "a phone number"
 		}
 	}
 	return ""
+}
+
+const currencyWords = `usd|eur|gbp|chf|kes|ksh|ugx|tzs|rwf|ngn|ghs|zar|egp|aed|sar|qar|inr|rs|pkr|bdt|lkr|php|idr|rp|myr|sgd|thb|vnd|jpy|brl|mxn|cop|ars|clp|cad|aud|nzd|pln|czk|huf|ron|sek|nok|dkk|try`
+
+var (
+	// callWordRe ends the text before a number someone is asked to call.
+	callWordRe = regexp.MustCompile(`(?i)(?:\b(?:call|calls|tel|telephone|phone|mobile|cell|whats ?app|sms|text|contact|dial|ring|ligue|fone|telefone|celular|telefon|handy|anruf|rufen|appelez|llama|llame|tel[eé]fono|hubungi|telp|hp)|☎|📞)[^\pL\pN]*$`)
+	// figureWordRe ends the text before a pay figure or a reference number.
+	figureWordRe = regexp.MustCompile(`(?i)(?:\b(?:ref|reference|requisition|req|id|code|licen[cs]e|permit|registration|invoice|salary|pay|paid|pays|wages?|budget|earn|sal[aá]rio|sueldo|salaire|gehalt|lohn|gaji|` +
+		`(?:job|vacancy|position|ref|reference|requisition|licen[cs]e|permit|registration|invoice)\s+(?:no|nr|id|code|number)|` + currencyWords + `)|[$€£₹₦₱])[^\pL\pN(+]*$`)
+	// payAfterRe starts the text after a pay figure.
+	payAfterRe = regexp.MustCompile(`(?i)^\s*(?:/-|[$€£₹₦₱]|(?:` + currencyWords + `)\b|/?\s*(?:an?|per|por|pro|par|im)?\s*(?:month|week|day|hour|year|annum|pm|m[eê]s|monat|mois|bulan|stunde|hora)(?:ly)?\b)`)
+)
+
+// payOrReference reports whether the text around a figure says it is pay or
+// a reference ("Job ref 98765 43210", "Salary 35500 45750 a month") and not
+// a number to call.
+func payOrReference(before, after string) bool {
+	return !callWordRe.MatchString(before) && (figureWordRe.MatchString(before) || payAfterRe.MatchString(after))
 }
 
 // looksLikePhone tells a phone number written any way ("+254 712 345 678",
@@ -161,7 +186,7 @@ func phoneDigits(d string, compact bool) bool {
 	case 10:
 		return d[0] == '0' && (d[1] == '7' || d[1] == '1')
 	case 12:
-		return d[0] == '2' && (d[3] == '7' || d[3] == '1') && phonenumber.Country("+"+d) != ""
+		return d[0] == '2' && (d[3] == '7' || d[3] == '1') && phonenumber.IsValid("+"+d)
 	case 9:
 		return compact && (d[0] == '7' || d[0] == '1')
 	}

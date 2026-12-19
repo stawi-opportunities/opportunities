@@ -153,9 +153,9 @@ func regionHas(r, cc string) bool {
 	case RegionAfrica:
 		return africaRegions[region]
 	case RegionEurope:
-		return europeRegions[region]
+		return inEurope(cc)
 	case RegionEMEA:
-		return africaRegions[region] || europeRegions[region] || region == locale.RegionMiddleEast
+		return africaRegions[region] || inEurope(cc) || region == locale.RegionMiddleEast
 	case RegionMiddleEast:
 		return region == locale.RegionMiddleEast || cc == "EG"
 	case RegionNorthAmerica:
@@ -166,6 +166,12 @@ func regionHas(r, cc string) bool {
 		return asiaPacificRegions[region]
 	}
 	return false
+}
+
+// inEurope reports whether a listing open to "Europe" is open to residents of
+// cc. Employers that say so do not hire in Russia or Belarus.
+func inEurope(cc string) bool {
+	return europeRegions[locale.RegionOf(cc)] && cc != "RU" && cc != "BY"
 }
 
 var (
@@ -179,7 +185,7 @@ var (
 	}
 	asiaPacificRegions = map[locale.Region]bool{
 		locale.RegionSouthAsia: true, locale.RegionSoutheastAsia: true,
-		locale.RegionEastAsia: true, locale.RegionOceania: true, locale.RegionCentralAsia: true,
+		locale.RegionEastAsia: true, locale.RegionOceania: true,
 	}
 )
 
@@ -216,6 +222,9 @@ func parsePlace(text string, isoSegments bool) (p Place) {
 	}
 	if reRemoteCue.MatchString(text) {
 		p.RemoteWord = true
+	}
+	if isoSegments {
+		text = withoutTownNames(text)
 	}
 	lower := strings.ToLower(text)
 	worldwide := false
@@ -312,6 +321,36 @@ func parsePlace(text string, isoSegments bool) (p Place) {
 	// place is named.
 	p.Worldwide = worldwide && len(p.Countries) == 0 && len(p.Regions) == 0
 	return p
+}
+
+// usTownNames are towns of the United States that carry a country's name.
+var usTownNames = map[string]bool{
+	"angola": true, "brazil": true, "china": true, "cuba": true, "denmark": true, "egypt": true, "finland": true,
+	"greece": true, "italy": true, "jamaica": true, "lebanon": true, "malta": true, "mexico": true, "monaco": true,
+	"morocco": true, "norway": true, "palestine": true, "panama": true, "peru": true, "poland": true, "sudan": true,
+	"sweden": true, "turkey": true,
+}
+
+// withoutTownNames replaces a country's name that the state after it shows to
+// be a town's: "Lebanon, PA" and "Cuba, Missouri" are in the United States.
+// "Israel, IL" is not: the code is the country's own.
+func withoutTownNames(text string) string {
+	if !strings.Contains(text, ",") {
+		return text
+	}
+	places := strings.Split(text, ";")
+	for i, place := range places {
+		town, rest, ok := strings.Cut(place, ",")
+		name := strings.ToLower(strings.TrimSpace(town))
+		if !ok || !usTownNames[name] {
+			continue
+		}
+		state, _, _ := strings.Cut(rest, ",")
+		if state = strings.TrimSpace(state); locale.IsUSState(state) && !strings.EqualFold(state, countryNames[name]) {
+			places[i] = "US," + rest
+		}
+	}
+	return strings.Join(places, ";")
 }
 
 // namedPlace is one place name found in a text.

@@ -819,7 +819,15 @@ func (p *jobsPostgres) planSearch(ctx context.Context, db *sql.DB, r searchReque
 	snapshotCount := func() {
 		countWhere, countArgs, counted = where, append([]any{}, args...), true
 	}
+	// A cursor cut before its listing had the order it has now resumes plain
+	// recency, so a tab open across a release keeps paging.
+	resumed, plain := "", false
+	if q == "" && (r.LocalFirst != nil || r.Varied != nil) {
+		resumed, plain = plainCursor(r.After)
+	}
 	switch {
+	case plain:
+		keys, r.After = browseKeys("recent"), resumed
 	case q == "" && r.LocalFirst != nil:
 		lf := *r.LocalFirst
 		if c, ok := cursorLocalFirst(r.After); ok {
@@ -981,8 +989,19 @@ func (p *jobsPostgres) planSearch(ctx context.Context, db *sql.DB, r searchReque
 //	plain:  ILIKE substring fallback (SEARCH_BACKEND=plain)
 //
 // Every order ends with canonical_id, and the next page starts strictly
-// after the last row's sort tuple, so pages never repeat or skip rows.
+// after the last row's sort tuple, so pages of unchanged rows never repeat or
+// skip one. The varied order (varied.go) is the exception to what happens
+// under writes: a listing's place there depends on its neighbours, so one
+// that closes mid-walk can make a few others repeat or be skipped.
 func (p *jobsPostgres) SearchPage(ctx context.Context, r searchRequest) (searchPage, error) {
+	if p.aggs != nil && sharesVariedPage(r) {
+		return p.sharedVariedPage(ctx, r)
+	}
+	return p.readPage(ctx, r)
+}
+
+// readPage is SearchPage read from the database.
+func (p *jobsPostgres) readPage(ctx context.Context, r searchRequest) (searchPage, error) {
 	db, err := p.sqlDB(ctx, true)
 	if err != nil {
 		return searchPage{}, err

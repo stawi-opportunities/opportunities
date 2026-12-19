@@ -83,6 +83,14 @@ func TestFeed_WorldwideTierMixesCountriesAndEmployers(t *testing.T) {
 		require.Equal(t, []string{"gb-old", "fr-old"}, all[len(all)-2:])
 	})
 
+	t.Run("a cursor of the plain order this feed had before still pages", func(t *testing.T) {
+		keys := browseKeys("recent")
+		old := encodeCursor(orderSignature(keys, "", ""), "", keys, []any{time.Now().Add(-9 * 24 * time.Hour), time.Now(), "x"})
+		var page feedTierWire
+		require.Equal(t, http.StatusOK, getJSON(t, feedTierHandler(jm), "/api/feed/tier?tier=global&cursor="+old, &page))
+		require.Equal(t, []string{"gb-old", "fr-old"}, tierSlugs(page))
+	})
+
 	t.Run("a filter applies inside the rounds", func(t *testing.T) {
 		_, err := db.ExecContext(ctx, `UPDATE opportunities SET employment_type = 'contract' WHERE canonical_id IN ('au-mine','ng-3','ng-4')`)
 		require.NoError(t, err)
@@ -96,6 +104,39 @@ func TestFeed_WorldwideTierMixesCountriesAndEmployers(t *testing.T) {
 			require.Contains(t, []string{"KE", "NG"}, country[id])
 		}
 	})
+}
+
+// Every country reads one shared first page, so the ranking runs once.
+func TestFeed_WorldwideTierIsSharedByCountries(t *testing.T) {
+	ctx := context.Background()
+	jm, db := apiBackend(t, ctx)
+	c := newAggregateCache(time.Minute)
+	defer func() { _ = c.Close() }()
+	jm.withAggregateCache(c)
+	seedListings(t, ctx, db, []fixtureListing{
+		{id: "de-1", title: "Cook", country: "DE", categories: []string{"Hospitality"}},
+		{id: "br-1", title: "Cook", country: "BR", postedDaysAgo: 1},
+	})
+	global := func(target string) feedTierWire {
+		var got feedWire
+		require.Equal(t, http.StatusOK, getJSON(t, feedHandler(jm), target, &got))
+		return got.Tiers[len(got.Tiers)-1]
+	}
+	first := global("/api/feed?country=US&tier_limit=1")
+	seedListings(t, ctx, db, []fixtureListing{{id: "in-1", title: "Cook", country: "IN"}})
+
+	shared := global("/api/feed?country=FR&tier_limit=1")
+	require.Equal(t, first, shared)
+	require.Equal(t, []string{"de-1"}, tierSlugs(shared))
+	require.Equal(t, "Hospitality", shared.Jobs[0].Category)
+
+	require.Contains(t, tierSlugs(global("/api/feed?country=FR&tier_limit=9")), "in-1", "another size is another page")
+	require.Contains(t, tierSlugs(global("/api/feed?tier_limit=1&employment_type=&kind=job")), "in-1", "a filtered feed is read fresh")
+
+	var next feedTierWire
+	require.Equal(t, http.StatusOK, getJSON(t, feedTierHandler(jm), "/api/feed/tier?tier=global&limit=5&cursor="+shared.CursorNext, &next))
+	require.Contains(t, tierSlugs(next), "br-1")
+	require.NotContains(t, tierSlugs(next), "de-1")
 }
 
 // TestSearchPlan_VariedFirstPageCost measures the worldwide tier against the

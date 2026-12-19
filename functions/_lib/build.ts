@@ -62,8 +62,8 @@ export function isEmptyList(first: unknown): boolean {
 }
 
 /**
- * The visitor's country bucket from Cloudflare's CF-IPCountry: the code for
- * an African country, '' for everyone else (listingState.nearBucket).
+ * The visitor's country from Cloudflare's CF-IPCountry, '' when it is unknown
+ * (listingState.nearBucket).
  */
 export function visitorNear(request: Request): string {
   return nearBucket(request.headers.get('cf-ipcountry'));
@@ -78,13 +78,19 @@ export function nearCacheKey(params: Record<string, string> | undefined): string
   return params?.near ? `&__near=${encodeURIComponent(params.near)}` : '';
 }
 
-/** An African bucket, to ask a spec whether a page would be ordered by the visitor. */
+/** Any country, to ask a spec whether a page would be ordered by the visitor. */
 export const NEAR_PROBE = 'KE';
 
 /**
  * Edge-cache key part for a page ordered by the visitor (the default
- * listing): its bucket, or "-" for the generic order every visitor outside
- * Africa gets. '' for a page whose order is the same for everyone.
+ * listing): their country, or "-" for the plain newest-first order of a
+ * visitor whose country is unknown. '' for a page whose order is the same for
+ * everyone.
+ *
+ * Entries stay few: only a clean list URL (no search, filter or other sort)
+ * is ordered by the visitor, nearBucket admits ISO country codes only, and
+ * caches.default is per Cloudflare location, which serves a handful of
+ * countries each. Every other URL keeps one entry for all visitors.
  */
 export function visitorCacheKey(ordered: boolean, near: string): string {
   return ordered ? `&__near=${encodeURIComponent(near || '-')}` : '';
