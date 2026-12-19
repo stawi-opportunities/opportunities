@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { RpcError, toPost, type PostingConfig } from '@/api/posts';
 import {
   contactLeak,
@@ -327,6 +327,23 @@ describe('labels', () => {
     ['nope', ''],
   ])('an open post that ends at %s reads "%s"', (expiresAt, label) => {
     expect(expiryLabel(toPost({ status: 'open', expiresAt }), now)).toBe(label);
+  });
+
+  it.each([
+    ['UTC', 0],
+    ['Africa/Nairobi', -180],
+    ['America/Los_Angeles', 480],
+  ])('names the UTC day a post ended to a reader in %s', (zone, offset) => {
+    vi.stubEnv('TZ', zone);
+    try {
+      expect(new Date(now).getTimezoneOffset()).toBe(offset); // the zone took effect
+      for (const expiresAt of ['2026-12-02T00:30:00Z', '2026-12-01T23:30:00Z']) {
+        const day = Number(expiresAt.slice(8, 10));
+        expect(expiryLabel(toPost({ status: 'expired', expiresAt }), now)).toBe(`Ended ${day} Dec`);
+      }
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("links a post's applicants in its personal Hire workspace", () => {

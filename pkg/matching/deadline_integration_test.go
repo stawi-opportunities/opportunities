@@ -77,3 +77,26 @@ func TestStore_DeadlineRule(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{"today"}, found(claimed), "a closed listing is never claimed for an alert")
 }
+
+// A closed listing takes no recall slot: with room for one, the open listing
+// is found although the closed ones are nearer.
+func TestReverseKNN_ClosedListingsTakeNoRecallSlot(t *testing.T) {
+	db, ctx := setupStoreDB(t)
+	_, err := db.ExecContext(ctx, `INSERT INTO opportunities
+		(canonical_id, slug, kind, title, apply_url, status, hidden, embedding, deadline)
+		SELECT id, id, 'job', 'Cook', 'https://x.test/'||id, 'active', false,
+		       (ARRAY[1.0::real, off::real] || array_fill(0::real, ARRAY[1022]))::vector, deadline
+		FROM (VALUES
+			('today', 0.3, date_trunc('day', now(), 'UTC')),
+			('yesterday', 0, date_trunc('day', now(), 'UTC') - interval '1 day'),
+			('timed', 0.1, now() - interval '1 second')) v(id, off, deadline)`)
+	require.NoError(t, err)
+	vec := make([]float32, 1024)
+	vec[0] = 1
+	for _, limit := range []int{1, 10} {
+		hits, err := matching.NewKNN(db).ReverseKNN(ctx, matching.ReverseKNNParams{CandidateEmbedding: vec, Limit: limit})
+		require.NoError(t, err)
+		require.Len(t, hits, 1)
+		require.Equal(t, "today", hits[0].OpportunityID)
+	}
+}
