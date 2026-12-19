@@ -42,11 +42,11 @@ categories:
       - q: "Why pay when I can browse for free?"
         a: "Browsing shows you everything, but you have to search. Starter does the searching: your best 2 matches the moment they appear instead of one match {alertDelayDays} days later, a fit score on every match, and the exact steps to apply."
       - q: "How do I pay?"
-        a: "On a secure hosted checkout that shows the amount before you pay. Where mobile money is available (for example in Kenya, Ghana and Uganda) you can pay in your local currency with it. By card you pay in US dollars, and your bank converts them."
+        a: "On a secure hosted checkout that shows the amount before you pay. Our prices are in US dollars, and a card is charged in US dollars: your bank converts them, so an amount in your own currency beside the price is only a guide. Where mobile money is available you pay in your own currency instead, at the day's exchange rate, and the amount you see is exactly the amount you pay."
       - q: "Can I get a refund?"
         a: "Yes. Every payment has a 14-day money-back guarantee: ask within 14 days and we refund it in full, no questions asked, whether or not you found a job. Card refunds go back to the original card, usually within 5 to 10 business days. Read the [refund policy](/refunds/)."
       - q: "Will I be charged again automatically?"
-        a: "Yes. Both plans are monthly subscriptions: they renew every month until you cancel. Where we cannot take the payment automatically (for example mobile money), we email you a reminder with a link to pay. If the month ends before it is paid, your plan pauses (you are on the free plan meanwhile) and comes back the moment you pay, for a full month from that day: renew from your dashboard. Cancel any time from your dashboard (Settings, Subscription, \"Cancel renewal\"): you keep access to the end of the month you paid for and are not charged again."
+        a: "By card, yes: your plan renews every month until you cancel, at the same US dollar price. By mobile money, no: you pay one month at a time. We remind you 3 days before the month ends, with the US dollar price and that day's amount in your currency. Pay in the last 7 days and the next month starts when this one ends, so you lose no days. If you do not pay, you go back to the free plan when the month ends, and a new month starts whenever you pay. Cancel a card plan any time from your dashboard (Settings, Subscription, \"Cancel renewal\"): you keep access to the end of the month you paid for and are not charged again."
       - q: "How much does it cost to post a job?"
         a: "Your first job post is free for {freePostDays} days. After that a job costs {post14} for 14 days or {post30} a month, for up to 3 months. Hiring for several jobs? Pick how many (up to {maxPosts}) and for how long, and pay once on our secure checkout; the price per job is the same. See [prices for employers](/pricing/employers/). You can add days to a live post at the same prices, and nothing renews on its own."
       - q: "Can I get a refund for a job post?"
@@ -57,7 +57,7 @@ categories:
       - q: "What is the difference between Starter and Managed?"
         a: "On Starter ({starter} a month) we find the jobs that fit you and you apply yourself. Managed ({managed} a month) includes everything in Starter, and our team applies for you to at least 1 to 2 suitable opportunities as they show up, using your profile and CV. Neither plan promises an interview or a job."
       - q: "Can I move from Starter to Managed?"
-        a: "Yes. Cancel the renewal from your dashboard (Settings, Subscription, \"Cancel renewal\"), then choose Managed when the month you paid for ends. You hold one plan at a time, so you never pay for both."
+        a: "Yes. If you pay by card, cancel the renewal from your dashboard (Settings, Subscription, \"Cancel renewal\"), then choose Managed when the month you paid for ends. If you pay by mobile money, choose Managed for your next month, in the last 7 days of this one. You hold one plan at a time, so you never pay for both."
 
   - category: "Trust and safety"
     questions:

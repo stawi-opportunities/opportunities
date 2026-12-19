@@ -106,9 +106,13 @@ func detectPriorityFixes(cvText string, fields *extraction.CVFields, family Role
 
 	// ── Role-fit fixes ─────────────────────────────────────────────
 	if c.RoleFit < 60 {
+		target := "targeting " + string(family) + " roles"
+		if family == FamilyGeneral {
+			target = "focusing on the job you want"
+		}
 		fixes = append(fixes, PriorityFix{
 			ID:             "tighten-role-fit",
-			Title:          "Tighten role alignment — your CV reads generally instead of targeting " + string(family),
+			Title:          "Tighten role alignment — your CV reads generally instead of " + target,
 			Impact:         "medium",
 			Category:       "role_fit",
 			Why:            "The profile embedding sits far from the reference for your target role. Lead with the parts of your experience that match the role; demote unrelated history.",

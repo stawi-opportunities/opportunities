@@ -33,11 +33,11 @@ export function useRenewLink(sub: MeSubscription | undefined): {
   const [state, setState] = useState<RenewState>({ kind: 'idle' });
   const done = useRef(false);
 
-  const renew = async (requested: PlanId) => {
+  const renew = async (requested: PlanId, priceShown = true) => {
     const plan = offeredPlan(requested);
     setState({ kind: 'starting', plan });
     try {
-      await startCheckoutAndNavigate({ plan_id: plan });
+      await startCheckoutAndNavigate({ plan_id: plan }, { priceShown });
     } catch (e) {
       const msg = e instanceof Error ? e.message : '';
       if (/already_subscribed/i.test(msg)) {
@@ -75,8 +75,9 @@ export function useRenewLink(sub: MeSubscription | undefined): {
       setState({ kind: 'too_early', plan });
       return;
     }
-    void renew(plan);
+    // The email may be days old: the pay page shows today's amount first.
+    void renew(plan, false);
   }, [sub]);
 
-  return { state, renew, dismiss: () => setState({ kind: 'idle' }) };
+  return { state, renew: (plan) => renew(plan), dismiss: () => setState({ kind: 'idle' }) };
 }

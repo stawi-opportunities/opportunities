@@ -113,8 +113,7 @@ type Config struct {
 	// capability (the same GET /capability matching reads). Set: a posting
 	// checkout is priced in the local currency only for a poster mobile
 	// money can charge (or where a local card is offered), else in USD by
-	// card, as the seeker products are. Empty: the local price of the
-	// poster's country (mobile money assumed to collect).
+	// card, as the seeker products are. Empty: USD by card everywhere.
 	MobileMoneyCapabilityURL string `env:"MOBILE_MONEY_CAPABILITY_URL" envDefault:""`
 	// CheckoutInternalToken must match the checkout service's
 	// CHECKOUT_INTERNAL_TOKEN.

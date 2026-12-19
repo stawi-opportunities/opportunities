@@ -3,7 +3,8 @@ import { fetchBillingPlans, type BillingPlan, type BillingPlansResponse } from '
 import { authRuntime } from '@/auth/runtime';
 import { isSessionPresent } from '@/auth/session';
 import { getConfig } from '@/utils/config';
-import { formatMoney } from '@/utils/money';
+import { aboutNote, atTodaysRate, formatMoney } from '@/utils/money';
+import { paymentMethodsSentence } from '@/utils/paymentMethods';
 import { ATS_REPORT_USD_CENTS, planById, type PlanId } from '@/utils/plans';
 
 // GET /billing/plans prices every seeker product for the visitor's country
@@ -16,7 +17,7 @@ import { ATS_REPORT_USD_CENTS, planById, type PlanId } from '@/utils/plans';
 export type PricedProduct = PlanId | 'ats_report';
 
 export interface ProductPrice {
-  /** What the visitor is charged by default: "KES 1,429", "US$11". */
+  /** What the visitor is charged by default: "KES 1,433", "US$11". */
   display: string;
   /**
    * The currency of display, for checkout to charge exactly what is shown
@@ -26,6 +27,26 @@ export interface ProductPrice {
   currency: string;
   /** The checkout methods of that price ("mobile_money", "card"). */
   methods: string[];
+  /** The price in US cents, the only one kept: a local price is this at the day's rate. */
+  usdCents: number;
+  /** Roughly the US$ price in the visitor's own currency ("€10"); "" when not shown. */
+  about: string;
+  /** The rate of a local amount, for checkout to charge exactly it; "" for US dollars. */
+  rateId: string;
+}
+
+/** Whether the price is a local amount by mobile money (card is always in US dollars). */
+export const isLocalPrice = (p: ProductPrice) => p.currency !== '' && p.currency !== 'USD';
+
+/**
+ * The line under a price: the US$ price of a local amount, or roughly what a
+ * card price is in the visitor's own currency; "" in dollar countries and
+ * when there is no rate to use. short leaves out that a card is charged in US
+ * dollars, where planTerms says it.
+ */
+export function priceNote(p: ProductPrice, short = false): string {
+  if (isLocalPrice(p)) return atTodaysRate(p.usdCents);
+  return short && p.about ? `about ${p.about}` : aboutNote(p.about);
 }
 
 function staticUsdCents(id: PricedProduct): number {
@@ -42,19 +63,31 @@ export function productPriceFrom(
 ): ProductPrice {
   const plan: BillingPlan | undefined =
     id === 'ats_report' ? res?.ats_report : res?.plans?.find((p) => p.id === id);
+  const usdCents = plan && plan.usd_cents > 0 ? plan.usd_cents : staticUsdCents(id);
   const preferred = (plan?.prices ?? []).find((p) => p.preferred);
-  const price = preferred ?? plan?.price;
+  let price = preferred ?? plan?.price;
+  // A local amount without a rate is an API from before day rates: its fixed
+  // price renews by itself, which no page says any more. Card in US dollars.
+  if (price?.currency && price.currency !== 'USD' && !price.rate_id) {
+    price = { amount_minor: usdCents, currency: 'USD', display: '', methods: ['card'] };
+  }
   if (!plan || !price || !price.currency || !(price.amount_minor > 0)) {
     return {
       display: formatMoney(staticUsdCents(id), 'USD'),
       currency: '',
       methods: getConfig().paymentMethods,
+      usdCents: staticUsdCents(id),
+      about: '',
+      rateId: '',
     };
   }
   return {
     display: priceText(price),
     currency: price.currency,
     methods: price.methods?.length ? price.methods : getConfig().paymentMethods,
+    usdCents,
+    about: plan.about ?? '',
+    rateId: price.rate_id ?? '',
   };
 }
 
@@ -72,7 +105,39 @@ export function cardInUsdFrom(res: BillingPlansResponse | null, id: PricedProduc
   return usd ? priceText(usd) : null;
 }
 
+/**
+ * How a plan is paid at this price, beside the button that buys it. Mobile
+ * money pays one month at a time; only a card renews by itself.
+ */
+export function planTerms(p: ProductPrice, cardUsd: string | null): string {
+  if (!isLocalPrice(p)) {
+    return `Renews every month until you cancel. ${paymentMethodsSentence(p.methods)}${p.about ? ' Card is charged in US dollars.' : ''}`;
+  }
+  return (
+    `${paymentMethodsSentence(p.methods)} You pay one month at a time and nothing renews by itself: ` +
+    `each month is ${formatMoney(p.usdCents, 'USD')} at that day's rate, shown before you pay.` +
+    (cardUsd ? ' By card, in US dollars, the plan renews every month until you cancel.' : '')
+  );
+}
+
 const plansPromises = new Map<boolean, Promise<BillingPlansResponse | null>>();
+/** The pages showing a price, told when it is read again. */
+const listeners = new Set<() => void>();
+
+declare global {
+  interface Window {
+    /** The answer the pricing pages' own script asked for (layouts/partials/local-prices.html). */
+    stawiPlans?: Promise<BillingPlansResponse | null>;
+  }
+}
+
+/** The answer already on screen on a pricing page, once: checkout charges what it shows. */
+function takePagePlans(): Promise<BillingPlansResponse> | null {
+  const p = typeof window === 'undefined' ? undefined : window.stawiPlans;
+  if (!p) return null;
+  delete window.stawiPlans;
+  return p.then((res) => res ?? fetchBillingPlans(false));
+}
 
 function signedIn(): boolean {
   try {
@@ -92,16 +157,24 @@ export function loadBillingPlans(): Promise<BillingPlansResponse | null> {
   let p = plansPromises.get(authed);
   if (!p) {
     p = Promise.resolve()
-      .then(() => fetchBillingPlans(authed))
-      .catch(() => null);
+      .then(() => (authed ? null : takePagePlans()) ?? fetchBillingPlans(authed))
+      .catch(() => {
+        plansPromises.delete(authed); // read again next time
+        return null;
+      });
     plansPromises.set(authed, p);
+    // The pricing pages' own cards follow what checkout will charge.
+    void p.then((res) => {
+      if (res) window.dispatchEvent(new CustomEvent('stawi:prices', { detail: res }));
+    });
   }
   return p;
 }
 
-/** Forget the cached answers (after the preferred currency changes; tests). */
+/** Forget the cached answers and read them again wherever a price is on screen. */
 export function resetBillingPlansCache(): void {
   plansPromises.clear();
+  listeners.forEach((l) => l());
 }
 
 /** The /billing/plans answer; null until it arrives (or when it fails). */
@@ -109,11 +182,16 @@ export function useBillingPlans(): BillingPlansResponse | null {
   const [res, setRes] = useState<BillingPlansResponse | null>(null);
   useEffect(() => {
     let live = true;
-    void loadBillingPlans().then((r) => {
-      if (live) setRes(r);
-    });
+    const read = () =>
+      void loadBillingPlans().then((r) => {
+        // A failed second read keeps the prices on screen.
+        if (live) setRes((shown) => r ?? shown);
+      });
+    read();
+    listeners.add(read);
     return () => {
       live = false;
+      listeners.delete(read);
     };
   }, []);
   return res;

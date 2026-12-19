@@ -35,8 +35,7 @@ func newConnectBilling(ctx context.Context, cfg *candidatesconfig.CandidatesConf
 }
 
 // syncBillingCatalog is the setup Job's billing catalog step: it publishes
-// the monthly seeker plans to service-billing, one catalog per charge
-// currency, and records their ids
+// the monthly seeker plans to service-billing and records their ids
 // (billing_plan_bindings). Skipped when subscriptions are not configured
 // (local and test runs). Otherwise every plan on sale needs its card
 // product: without one the Job fails before it publishes anything.
@@ -56,14 +55,12 @@ func syncBillingCatalog(ctx context.Context, cfg *candidatesconfig.CandidatesCon
 	if err != nil {
 		return fmt.Errorf("billing catalog sync: %w", err)
 	}
-	results, err := billing.SyncCatalogs(ctx, cb.Catalog(), billing.NewBindingStore(db), billing.RecurringPlans(), products, time.Now().UTC())
+	res, err := billing.SyncCatalog(ctx, cb.Catalog(), billing.NewBindingStore(db), billing.RecurringPlans(), products, time.Now().UTC())
 	if err != nil {
 		return fmt.Errorf("billing catalog sync: %w", err)
 	}
-	for _, res := range results {
-		util.Log(ctx).WithField("currency", res.Currency).WithField("catalog_version_id", res.CatalogVersionID).
-			WithField("created", res.Created).Info("billing catalog sync: seeker plans published")
-	}
+	util.Log(ctx).WithField("catalog_version_id", res.CatalogVersionID).
+		WithField("created", res.Created).Info("billing catalog sync: seeker plans published")
 	return nil
 }
 

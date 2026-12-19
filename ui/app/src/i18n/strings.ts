@@ -313,6 +313,7 @@ export interface Strings {
   'dash.payPerMonth': string;
   'dash.perMonth': string;
   'dash.statusActive': string;
+  'dash.statusPaid': string;
   'dash.statusPastDue': string;
   'dash.statusCancelled': string;
   'dash.emptyFeedTitle': string;
@@ -325,6 +326,9 @@ export interface Strings {
   'dash.celebrationStep1': string;
   'dash.celebrationStep2': string;
   'dash.celebrationStep3': string;
+  'dash.managedStep1': string;
+  'dash.managedStep2': string;
+  'dash.managedStep3': string;
   'dash.finishPaymentTitle': string;
   'dash.finishPaymentBody': string;
   'dash.finishPaymentCta': string;
@@ -406,7 +410,6 @@ export interface Strings {
   'onboard.choosePlan': string;
   'onboard.aboutYouHint': string;
   'onboard.preferencesHint': string;
-  'onboard.choosePlanHint': string;
   'onboard.targetJobTitle': string;
   'onboard.targetJobTitlePlaceholder': string;
   'onboard.experienceLevel': string;
@@ -448,7 +451,6 @@ export interface Strings {
   'onboard.freelance': string;
   'onboard.internship': string;
   'onboard.country': string;
-  'onboard.planUpgradeHint': string;
   'onboard.matchesPerWeek': string;
   'onboard.agreeTermsLabel': string;
   'onboard.agreeTermsAnd': string;
@@ -940,8 +942,6 @@ const en: Strings = {
   'onboard.aboutYouHint':
     "Tell us what you're looking for so we can surface the most relevant roles.",
   'onboard.preferencesHint': "We'll filter out roles that don't match your location and timezone.",
-  'onboard.choosePlanHint':
-    'Renews every month until you cancel. Every plan unlocks all your matches above 70% fit, instant alerts and how to apply.',
   'onboard.targetJobTitle': 'Target job title',
   'onboard.targetJobTitlePlaceholder': 'e.g. Senior Software Engineer',
   'onboard.experienceLevel': 'Experience level',
@@ -983,8 +983,6 @@ const en: Strings = {
   'onboard.freelance': 'Freelance',
   'onboard.internship': 'Internship',
   'onboard.country': 'Country',
-  'onboard.planUpgradeHint':
-    'Renews every month until you cancel. Every plan unlocks all your matches above 70% fit, instant alerts and how to apply.',
   'onboard.matchesPerWeek': 'Up to {count} matches per week',
   'onboard.agreeTermsLabel': 'I agree to the',
   'onboard.agreeTermsAnd': 'and',
@@ -1082,6 +1080,7 @@ const en: Strings = {
   'dash.payPerMonth': 'Pay',
   'dash.perMonth': 'for one month',
   'dash.statusActive': 'Active',
+  'dash.statusPaid': 'Paid',
   'dash.statusPastDue': 'Past due',
   'dash.statusCancelled': 'Cancelled',
   'dash.emptyFeedTitle': 'No opportunities yet',
@@ -1094,6 +1093,10 @@ const en: Strings = {
   'dash.celebrationStep1': "We're now matching you with opportunities",
   'dash.celebrationStep2': "You'll receive email notifications for new matches",
   'dash.celebrationStep3': 'Your first matches will appear within 24 hours',
+  'dash.managedStep1':
+    'Send us your CV, or check that the one you added is complete. No CV? Fill in your work and skills instead.',
+  'dash.managedStep2': 'Our team uses it to apply for you when jobs that suit you show up.',
+  'dash.managedStep3': 'Questions, or something changed? Write to {email}.',
   'dash.finishPaymentTitle': 'Finish your payment',
   'dash.finishPaymentBody': 'Your plan starts as soon as your payment goes through.',
   'dash.finishPaymentCta': 'Continue to payment',

@@ -591,6 +591,7 @@ const feedTierGlobal = "global"
 // seniority, kind, salary) apply to every tier, and a query ranks by
 // relevance. Tiers with no matching listing are left out, so a search that
 // matches nothing returns no tiers and the SPA shows its empty state.
+// fresh=1 asks for the home page's pools of recent jobs instead (fresh.go).
 func feedHandler(jm JobsBackend) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		ctx := req.Context()
@@ -599,6 +600,10 @@ func feedHandler(jm JobsBackend) http.HandlerFunc {
 		country := strings.ToUpper(strings.TrimSpace(qs.Get("country")))
 		if country == "" {
 			country = strings.ToUpper(strings.TrimSpace(req.Header.Get("CF-IPCountry")))
+		}
+		if wantsFresh(qs) {
+			serveFreshFeed(w, req, jm, country)
+			return
 		}
 		limitParam := qs.Get("tier_limit")
 		if limitParam == "" {

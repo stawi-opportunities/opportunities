@@ -88,20 +88,19 @@ func TestCardAlternative_NoneWhenAlreadyCardInUSD(t *testing.T) {
 	require.Empty(t, e.sessions.last().Alternatives)
 }
 
-// TestCardAlternative_SubscriptionCheckoutResolvesToItsPlan: a KES Starter
-// subscription asks billing to link card in USD by plan (billing's session
-// ref is not known yet); the dashboard resolves the plan, or the session
-// ref checkout hands back, to "start Starter by card in USD" for the payer's
+// TestCardAlternative_SubscriptionCheckoutResolvesToItsPlan: a month of
+// Starter in KES links card in USD by its checkout; the dashboard resolves
+// that ref, or the plan, to "start Starter by card in USD" for the payer's
 // own checkout only.
 func TestCardAlternative_SubscriptionCheckoutResolvesToItsPlan(t *testing.T) {
 	e := newLocalEnv(t)
 	code, body, raw := e.call(http.MethodPost, "/billing/checkout", "prof_sub", "KE", map[string]string{"plan_id": "starter"})
 	require.Equal(t, http.StatusOK, code, raw)
 	ref := body["prompt_id"].(string)
-	alts := e.bill.starts[0].Alternatives
+	alts := e.invoices.last().Alternatives
 	require.Len(t, alts, 1)
 	require.Equal(t, "Pay by card in USD (US$11)", alts[0].Label)
-	require.Equal(t, "https://stawicv.test/dashboard/?checkout_alternative=card&checkout_plan=starter", alts[0].URL)
+	require.Equal(t, "https://stawicv.test/dashboard/?checkout_alternative=card&checkout_ref="+ref, alts[0].URL)
 
 	for _, q := range []string{"ref=" + url.QueryEscape(ref), "plan=starter"} {
 		code, body, raw = e.call(http.MethodGet, "/billing/checkout/alternative?"+q, "prof_sub", "KE", nil)
@@ -160,10 +159,13 @@ func TestCardAlternative_PlanLinkSkipsClosedCheckouts(t *testing.T) {
 type invoiceCollector struct {
 	mu       sync.Mutex
 	collects []billing.CollectPaymentRequest
+	voids    []string
+	// bill, when set, is told which sessions are of voided invoices.
+	bill *billingFake
 }
 
 func (c *invoiceCollector) CreateInvoice(_ context.Context, in billing.InvoiceRequest) (billing.Invoice, error) {
-	return billing.Invoice{ID: "inv_" + in.SourceRef, State: billing.InvoiceStateIssued}, nil
+	return billing.Invoice{ID: "inv_" + in.SourceRef, State: billing.InvoiceStateIssued, TotalMinor: in.AmountMinor}, nil
 }
 
 func (c *invoiceCollector) CollectPayment(_ context.Context, in billing.CollectPaymentRequest) (billing.StartSubscriptionResult, error) {
@@ -174,7 +176,21 @@ func (c *invoiceCollector) CollectPayment(_ context.Context, in billing.CollectP
 	return billing.StartSubscriptionResult{PageURL: "https://pay.stawi.test/c/" + ref, SessionRef: ref, InvoiceID: in.InvoiceID}, nil
 }
 
-func (c *invoiceCollector) VoidInvoice(context.Context, string) error { return nil }
+func (c *invoiceCollector) VoidInvoice(_ context.Context, id string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.voids = append(c.voids, id)
+	if c.bill != nil {
+		c.bill.set(func(f *billingFake) { f.voided["bsess_"+id] = true })
+	}
+	return nil
+}
+
+func (c *invoiceCollector) voided() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]string(nil), c.voids...)
+}
 
 func (c *invoiceCollector) last() billing.CollectPaymentRequest {
 	c.mu.Lock()
@@ -202,7 +218,7 @@ func TestCardAlternative_InvoicedPurchaseLinksCardInUSD(t *testing.T) {
 	auth := httpmw.NewCandidateAuth(nil)
 	e.mux = http.NewServeMux()
 	e.mux.Handle("POST /me/tools/ats-report", auth(httpv1.ATSReportCheckoutHandler(httpv1.ATSReportDeps{
-		DB: e.db, Gateway: gw, Store: e.store, Phones: e.phones(), MobileMoney: kenyaMobileMoney})))
+		DB: e.db, Gateway: gw, Store: e.store, Phones: e.phones(), Markets: marketsOf(kenyaMobileMoney)})))
 	e.mux.Handle("GET /billing/checkout/alternative", auth(httpv1.CardAlternativeHandler(httpv1.BillingLifecycleDeps{
 		Candidates: e.repo, Store: e.store})))
 

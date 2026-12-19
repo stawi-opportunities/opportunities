@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  countryInSentence,
+  postedAge,
   applyHost,
   countryName,
   displayTitle,
@@ -55,6 +57,24 @@ describe('placeLabel', () => {
 
   it('keeps non-ISO countries readable', () => {
     expect(countryName('SOUTH AFRICA')).toBe('South Africa');
+  });
+});
+
+describe('home row wording', () => {
+  it('says added, not posted, when the source gave no date', () => {
+    const now = Date.parse('2026-12-19T12:00:00Z');
+    expect(postedAge('2026-12-18T09:00:00Z', false, now)).toBe('Posted yesterday');
+    expect(postedAge('2026-12-18T09:00:00Z', true, now)).toBe('Added yesterday');
+    expect(postedAge(null, false, now)).toBe('');
+  });
+
+  it('reads country names as a sentence does', () => {
+    expect(['US', 'GB', 'DE', 'KE'].map(countryInSentence)).toEqual([
+      'the United States',
+      'the United Kingdom',
+      'Germany',
+      'Kenya',
+    ]);
   });
 });
 

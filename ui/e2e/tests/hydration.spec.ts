@@ -48,16 +48,21 @@ async function stillTagged(page: Page, selector: string): Promise<boolean> {
     .evaluate((el) => (el as unknown as { __server?: boolean }).__server === true);
 }
 
-for (const path of ['/jobs/', '/l/ke/', '/categories/healthcare/']) {
+for (const [path, mount] of [
+  ['/?country=IN', 'mount-home-live-jobs'],
+  ['/jobs/', 'mount-listing'],
+  ['/l/ke/', 'mount-listing'],
+  ['/categories/healthcare/', 'mount-listing'],
+] as const) {
   test(`${path}: the island hydrates the server rows in place`, async ({ page }) => {
     const errors = collectErrors(page);
     await mockBackends(page);
     const release = await holdBundle(page);
     await page.goto(path, { waitUntil: 'commit' });
-    const row = '#mount-listing [data-testid="job-row-title"]';
+    const row = `#${mount} [data-testid="job-row-title"]`;
     await tag(page, row);
     release();
-    await islandReady(page, 'mount-listing');
+    await islandReady(page, mount);
     expect(await stillTagged(page, row)).toBe(true);
     expect(errors.filter((e) => MISMATCH.test(e))).toEqual([]);
   });

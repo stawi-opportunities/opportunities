@@ -26,7 +26,6 @@ type PreferenceStore interface {
 type currencyOption struct {
 	Currency string   `json:"currency"`
 	Methods  []string `json:"methods"`
-	Display  string   `json:"display"`
 }
 
 // mePreferences mirrors ui/app/src/api/preferences.ts MePreferences.
@@ -50,10 +49,10 @@ type mePreferencesInput struct {
 }
 
 func currencyOptionsFor(country string) []currencyOption {
-	prices := billing.OfferedCurrencies(country)
-	out := make([]currencyOption, len(prices))
-	for i, p := range prices {
-		out[i] = currencyOption{Currency: p.Currency, Methods: p.AdvertisedMethods(), Display: billing.FormatPrice(p.AmountMinor, p.Currency)}
+	currencies := billing.OfferedCurrencies(country)
+	out := make([]currencyOption, len(currencies))
+	for i, c := range currencies {
+		out[i] = currencyOption{Currency: c, Methods: billing.MethodsFor(c)}
 	}
 	return out
 }

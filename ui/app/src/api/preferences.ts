@@ -3,11 +3,10 @@ import { authRuntime } from '@/auth/runtime';
 // Payment currency + message language, kept on the signed-in person's own
 // profile (GET/PUT /matching/me/preferences).
 
-/** A currency the visitor's country may pay in; display is the monthly plan in it. */
+/** A currency the visitor's country may pay in. */
 export interface CurrencyOption {
   currency: string;
   methods: string[];
-  display: string;
 }
 
 export interface LanguageOption {

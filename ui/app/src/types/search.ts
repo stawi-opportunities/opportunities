@@ -18,6 +18,9 @@ export interface SearchResult {
   salary_max: number;
   currency: string;
   posted_at: string | null;
+  /** The source gave no date: posted_at is when the listing was first seen
+   *  (the fresh feed only). */
+  first_seen?: boolean;
   /** Application / closing / expiry deadline (primary user-facing date). */
   deadline: string | null;
   quality_score: number;
@@ -157,6 +160,8 @@ export interface FeedParams extends SearchParams {
   lang?: string;
   /** Max jobs per tier (default 25). */
   tier_limit?: number;
+  /** 1: pools of recent jobs for the home page (utils/freshJobs.ts). */
+  fresh?: 1;
 }
 
 export interface TierPageResponse {

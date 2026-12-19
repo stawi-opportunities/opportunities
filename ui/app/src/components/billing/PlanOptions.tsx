@@ -1,6 +1,6 @@
 import { Button } from '@/components/ui/Button';
 import { OFFERED_PLANS, type PlanId } from '@/utils/plans';
-import { cardInUsdFrom, productPriceFrom, useBillingPlans } from '@/utils/localPrice';
+import { cardInUsdFrom, priceNote, productPriceFrom, useBillingPlans } from '@/utils/localPrice';
 
 /**
  * The subscriptions a seeker chooses from, side by side (stacked on a
@@ -49,6 +49,13 @@ export function PlanOptions({
                 <span className="block text-xs font-medium text-secondary">a month</span>
               </p>
             </div>
+            {/* Its line is kept, so nothing moves when the note arrives. */}
+            <p
+              className="-mt-3 min-h-[1lh] text-right text-sm text-secondary"
+              data-testid="price-note"
+            >
+              {priceNote(price, true)}
+            </p>
             <p className="text-sm text-secondary">{p.tagline}</p>
             <ul className="flex flex-1 flex-col gap-2" aria-label={`${p.name} includes`}>
               {p.features.map((f) => (

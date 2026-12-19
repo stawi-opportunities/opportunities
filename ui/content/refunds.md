@@ -4,7 +4,7 @@ seoTitle: "Refund policy · {brand}"
 description: "{brand}'s 14-day money-back guarantee on plans, CV reports and job posts: how to get a full refund, and how card and mobile money refunds are paid."
 ---
 
-_Last updated: 3 December 2026._
+_Last updated: 19 December 2026._
 
 This policy covers paid purchases on {{< brand >}}, a service of
 Stawi Labs Limited ("Stawi", "we", "us"). It forms part of our
@@ -38,7 +38,8 @@ Stawi Labs Limited ("Stawi", "we", "us"). It forms part of our
 
 - Once 14 days have passed since a payment, that payment is not
   refunded, in full or pro rata.
-- A plan renews every month until you cancel. You can cancel any time
+- A plan paid by card renews every month until you cancel; one paid by
+  mobile money is paid one month at a time. You can cancel any time
   from your dashboard (Settings, Subscription, "Cancel renewal"). You
   keep access until the end of the month you paid for, and you are not
   charged again after cancelling.
@@ -70,7 +71,7 @@ Subscription). Within the 14 days that is all we need. We reply within
 - **Mobile money payments** are collected through our payment partner.
   Stawi refunds them to the mobile money number that made the payment.
 - Refunds go only to the original card or mobile money number, in the
-  currency you paid. We cannot send them to a different card, account,
+  currency and the amount you paid. We cannot send them to a different card, account,
   number or person, and we are not responsible for exchange-rate
   differences or charges applied by your bank or mobile money operator.
 

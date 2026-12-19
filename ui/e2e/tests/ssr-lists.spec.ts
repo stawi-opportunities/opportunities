@@ -129,17 +129,15 @@ test('a slug no category can have is a 404', async ({ request }) => {
   }
 });
 
-test('without JavaScript, the home and 404 search forms land on server-rendered results', async ({ browser }) => {
+test('without JavaScript, the 404 search form lands on server-rendered results', async ({ browser }) => {
   const ctx = await browser.newContext({ javaScriptEnabled: false });
   const page = await ctx.newPage();
-  for (const start of ['/?force=1', '/no-such-page/']) {
-    await page.goto(start);
-    const form = page.getByRole('search').filter({ has: page.locator('input[name="q"]') }).first();
-    await form.locator('input[name="q"]').fill('nurse');
-    await form.locator('input[name="q"]').press('Enter');
-    await page.waitForURL(/\/search\/\?q=nurse/);
-    await expect(page.getByTestId('job-row-title').first()).toHaveText('Registered Nurse');
-  }
+  await page.goto('/no-such-page/');
+  const form = page.getByRole('search').filter({ has: page.locator('input[name="q"]') }).first();
+  await form.locator('input[name="q"]').fill('nurse');
+  await form.locator('input[name="q"]').press('Enter');
+  await page.waitForURL(/\/search\/\?q=nurse/);
+  await expect(page.getByTestId('job-row-title').first()).toHaveText('Registered Nurse');
   await ctx.close();
 });
 

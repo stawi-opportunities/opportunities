@@ -1,9 +1,13 @@
 import { useEffect } from 'react';
 import { Button } from '@/components/ui/Button';
 import type { StringKey } from '@/i18n/strings';
+import type { PlanId } from '@/utils/plans';
+import { managedSteps } from '@/components/dashboard/ManagedNextSteps';
 
 interface Props {
   t: (k: StringKey, fallback?: string) => string;
+  /** The plan just bought: Managed has its own next steps. */
+  plan?: PlanId | null;
   onDismiss: () => void;
 }
 
@@ -14,7 +18,11 @@ const CONFETTI_COLORS = [
   'rgb(var(--sw-brand-deep))',
 ];
 
-export function CelebrationOverlay({ t, onDismiss }: Props) {
+export function CelebrationOverlay({ t, plan, onDismiss }: Props) {
+  const steps =
+    plan === 'managed'
+      ? managedSteps(t)
+      : [t('dash.celebrationStep1'), t('dash.celebrationStep2'), t('dash.celebrationStep3')];
   useEffect(() => {
     const timer = setTimeout(onDismiss, 5000);
     return () => clearTimeout(timer);
@@ -61,54 +69,24 @@ export function CelebrationOverlay({ t, onDismiss }: Props) {
           <h2 className="mt-4 text-xl font-bold text-main">{t('dash.celebrationTitle')}</h2>
           <p className="mt-2 text-sm text-secondary">{t('dash.celebrationBody')}</p>
           <ul className="mt-4 space-y-2 text-left text-sm text-main">
-            <li className="flex items-center gap-2">
-              <svg
-                className="h-4 w-4 shrink-0 text-success-ink"
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth="2"
-                  d="M5 13l4 4L19 7"
-                />
-              </svg>
-              {t('dash.celebrationStep1')}
-            </li>
-            <li className="flex items-center gap-2">
-              <svg
-                className="h-4 w-4 shrink-0 text-success-ink"
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth="2"
-                  d="M5 13l4 4L19 7"
-                />
-              </svg>
-              {t('dash.celebrationStep2')}
-            </li>
-            <li className="flex items-center gap-2">
-              <svg
-                className="h-4 w-4 shrink-0 text-success-ink"
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth="2"
-                  d="M5 13l4 4L19 7"
-                />
-              </svg>
-              {t('dash.celebrationStep3')}
-            </li>
+            {steps.map((step) => (
+              <li key={step} className="flex items-center gap-2">
+                <svg
+                  className="h-4 w-4 shrink-0 text-success-ink"
+                  fill="none"
+                  stroke="currentColor"
+                  viewBox="0 0 24 24"
+                >
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth="2"
+                    d="M5 13l4 4L19 7"
+                  />
+                </svg>
+                {step}
+              </li>
+            ))}
           </ul>
           <Button variant="primary" size="md" type="button" onClick={onDismiss} className="w-full">
             {t('dash.celebrationDismiss')}

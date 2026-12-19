@@ -9,6 +9,7 @@ import {
   lengthOptions,
   priceFor,
   priceText,
+  totalNote,
 } from '@/postjob/form';
 import { Choices } from './PostForm';
 
@@ -50,6 +51,8 @@ export function LengthPicker({
   const one = priceFor(config, days);
   const max = jobs && cost.kind === 'price' ? Math.max(1, config.maxPostsPerPurchase) : 1;
   const posts = Math.min(value.posts, max);
+  const total = cost.kind === 'price' && one ? cartPrice(one, posts, config.rate) : null;
+  const note = total ? totalNote(config, total) : '';
   const months = chosen.days.indexOf(days);
   // Several jobs are paid for with money only: a free or already paid
   // length is for this job alone.
@@ -101,7 +104,7 @@ export function LengthPicker({
           testId="jobs"
         />
       )}
-      {cost.kind === 'price' && one && (
+      {total && (
         <p
           className="flex items-baseline justify-between gap-3 border-t border-muted pt-3"
           aria-live="polite"
@@ -112,7 +115,14 @@ export function LengthPicker({
               ? c('cost.cart', { posts, length: lengthLabel(days) })
               : c('cost.cartOne', { length: lengthLabel(days) })}
           </span>
-          <span className="text-xl font-bold text-main">{priceText(cartPrice(one, posts))}</span>
+          <span className="text-right">
+            <span className="text-xl font-bold text-main">{priceText(total)}</span>
+            {note && (
+              <span className="block text-sm text-secondary" data-testid="total-note">
+                {note}
+              </span>
+            )}
+          </span>
         </p>
       )}
       <p className="text-sm text-secondary" data-testid="cost-note">
