@@ -110,8 +110,10 @@ func ParseLocalPrices(raw []byte) (LocalPrices, error) {
 				return LocalPrices{}, fmt.Errorf("local prices: %s: live method %q is not a payment method", l.Country, m)
 			}
 		}
-		if len(l.advertised(l.PaymentMethods)) == 0 {
-			return LocalPrices{}, fmt.Errorf("local prices: %s: every payment method is live-only", l.Country)
+		if len(l.advertised(l.PaymentMethods)) == 0 && !l.USDCard {
+			// Card in USD is what the pages name where the local method is
+			// live-only (offered only where the provider's capability says).
+			return LocalPrices{}, fmt.Errorf("local prices: %s: every payment method is live-only and no usdCard", l.Country)
 		}
 		// Every payer has a card path the pages can name: card in the local
 		// currency, or card in USD instead.
@@ -164,10 +166,22 @@ func usdPrice(plan Plan) Price {
 	return Price{AmountMinor: int64(plan.USDCents), Currency: CurrencyUSD, Methods: CheckoutMethods()}
 }
 
+// price is plan's price in the locality's currency: its listed price, or
+// for a job posting product the unit's price times posts × periods (the
+// same count the USD price is), so one purchase of several posts or
+// months is one charge.
 func (l Locality) price(plan Plan) (Price, bool) {
 	units, ok := l.Prices[string(plan.ID)]
 	if !ok {
-		return Price{}, false
+		p, posting := PostingProductByID(plan.ID)
+		if !posting {
+			return Price{}, false
+		}
+		unit, priced := l.Prices[string(p.UnitID())]
+		if !priced {
+			return Price{}, false
+		}
+		units = unit * int64(p.Units())
 	}
 	return Price{AmountMinor: units * minorPerMajor, Currency: l.Currency, Methods: slices.Clone(l.PaymentMethods)}, true
 }

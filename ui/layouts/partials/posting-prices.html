@@ -1,8 +1,9 @@
 {{/*
   Job posting prices (data/plans.json "posting", the prices pkg/billing
-  charges): the free first post, one post by length, and the packs of one
-  length at their discount. Pack price = posts × one-post price less the
-  discount, rounded to the cent (billing.PostingCatalog.PackPrice).
+  charges): the free first post, then a price per job for each length.
+  A length is sold in periods up to maxPeriods (1, 2, 3 months); the price
+  is per job per period with no volume discount, so N jobs × M periods is
+  N × M × the one-period price (billing.PostPrice), paid once.
   The paid part (data-post-paid-only) stays hidden until GetPostingConfig
   says paid posts can be bought (html[data-post-paid], postjob/probe.ts);
   the free first post is always shown.
@@ -13,34 +14,30 @@
 {{- end -}}
 <section class="mx-auto mt-12 max-w-3xl" aria-labelledby="posting-prices-h" data-testid="posting-prices">
   <h2 id="posting-prices-h" class="text-center text-2xl">Post a job</h2>
-  <p class="mx-auto mt-2 max-w-xl text-center text-secondary">For households and small businesses: house helps, cooks, watchmen, shop staff and more. Your <strong class="text-main">first post is free for {{ $p.freePostDays }} days</strong>.<span data-post-paid-only> After that you pay once per post, for as long as you want it up. Nothing renews on its own.</span> Seekers apply on {{ hugo.Data.brand.name }}, so your phone number is never shown.</p>
+  <p class="mx-auto mt-2 max-w-xl text-center text-secondary">For households and small businesses: house helps, cooks, watchmen, shop staff and more. Your <strong class="text-main">first post is free for {{ $p.freePostDays }} days</strong>.<span data-post-paid-only> After that you pay once for as many jobs as you need, for as long as you want them up. Nothing renews on its own.</span> Seekers apply on {{ hugo.Data.brand.name }}, so your phone number is never shown.</p>
   <div data-post-paid-only>
   <div class="mt-6 overflow-x-auto rounded-xl border border-muted bg-surface">
     <table class="w-full text-left text-sm">
       <thead class="bg-surface-muted text-secondary">
         <tr>
           <th scope="col" class="px-4 py-3 font-semibold">Post stays up</th>
-          <th scope="col" class="px-4 py-3 font-semibold">1 post</th>
-          {{- range $p.packs }}
-          <th scope="col" class="px-4 py-3 font-semibold">{{ .posts }} posts <span class="font-normal">({{ .discountPercent }}% off)</span></th>
-          {{- end }}
+          <th scope="col" class="px-4 py-3 font-semibold">Price per job</th>
         </tr>
       </thead>
       <tbody>
         {{- range $d := $p.durations }}
-        <tr class="border-t border-muted" data-days="{{ $d.days }}">
-          <th scope="row" class="px-4 py-3 font-semibold text-main">{{ $d.days }} days</th>
-          <td class="px-4 py-3">{{ partial "inline/usd-cents.html" (int $d.usdCents) }}</td>
-          {{- range $pack := $p.packs }}
-          {{- $cents := div (add (mul (int $d.usdCents) (int $pack.posts) (sub 100 (int $pack.discountPercent))) 50) 100 }}
-          <td class="px-4 py-3">{{ partial "inline/usd-cents.html" $cents }}</td>
-          {{- end }}
+        {{- range $n := seq (int $d.maxPeriods) }}
+        {{- $days := mul (int $d.days) $n }}
+        <tr class="border-t border-muted" data-days="{{ $days }}">
+          <th scope="row" class="px-4 py-3 font-semibold text-main">{{ if eq (int $d.days) 30 }}{{ $n }} month{{ if gt $n 1 }}s{{ end }}{{ else }}{{ $days }} days{{ end }}</th>
+          <td class="px-4 py-3">{{ partial "inline/usd-cents.html" (mul (int $d.usdCents) $n) }}</td>
         </tr>
+        {{- end }}
         {{- end }}
       </tbody>
     </table>
   </div>
-  <p class="mt-3 text-center text-sm text-secondary">Need it up longer? Add days to a live post at the same prices. You pay once on our secure checkout, and a pack's posts can be used any time.</p>
+  <p class="mt-3 text-center text-sm text-secondary">Need it up longer? Add days to a live post at the same prices. Posting several jobs? Pick how many and for how long, and pay once: the price is the same per job, and unused posts can be used any time. Up to {{ $p.maxPosts }} jobs in one payment.</p>
   {{- with hugo.Data.plans.localPrices }}
   <p class="mt-2 text-center text-sm text-secondary">In {{ partial "local-price-countries.html" . }} you pay in your local currency; checkout shows the amount before you pay.</p>
   {{- end }}

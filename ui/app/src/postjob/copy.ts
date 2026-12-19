@@ -77,6 +77,8 @@ const EN = {
   'start.error': 'Choose a start date from today to 90 days from now.',
   'run.title': 'Show the job for',
   'run.days': '{n} days',
+  'run.month': '1 month',
+  'run.months': '{n} months',
   'business.toggle': 'Posting for a business?',
   'business.name': 'Business name',
   'business.hint': 'For example: Mama Njeri Salon. Leave empty for a household.',
@@ -98,17 +100,20 @@ const EN = {
   'cost.free': 'Free',
   'cost.credit': 'Uses 1 of your paid posts',
   'cost.freeNote': 'Your first job post is free for {n} days.',
-  'cost.creditNote': 'You have paid for {n} posts of {days} days. This uses one.',
+  'cost.creditNote': 'You have paid for {n} posts of {length}. This uses one.',
   'cost.priceNote': 'You pay {price} once, after you post, on our secure checkout.',
 
-  // Packs
-  'packs.title': 'Buy several posts and save',
-  'packs.lead': 'Pay once and use them when you need them.',
-  'packs.item': '{posts} posts of {days} days',
-  'packs.save': 'Save {pct}%',
-  'packs.buy': 'Buy for {price}',
+  // Buying several posts at once
+  'packs.title': 'Posting more than one job?',
+  'packs.lead':
+    'Choose how many jobs and how long each stays up, and pay once. Use them whenever you post.',
+  'packs.count': 'How many jobs',
+  'packs.length': 'How long each stays up',
+  'packs.item': '{posts} jobs × {length}',
+  'packs.itemOne': '1 job × {length}',
+  'packs.buy': 'Pay {price}',
   'packs.have': 'Posts you have paid for:',
-  'packs.haveItem': '{n} of {days} days',
+  'packs.haveItem': '{n} of {length}',
 
   // Coming back from paying
   'paid.pending': 'Waiting for your payment…',
@@ -119,7 +124,8 @@ const EN = {
   'paid.post': 'Paid — your post is up',
   'paid.postLead': 'You can see it in My job posts below.',
   'paid.pack': 'Your {n} posts are ready to use',
-  'paid.packLead': 'Pick the same number of days when you post, and one is used.',
+  'paid.one': 'Your paid post is ready to use',
+  'paid.packLead': 'Pick the same length when you post, and one is used.',
   'paid.failed': 'The payment did not go through',
   'paid.failedLead': 'You can try again.',
   'paid.retry': 'Try paying again',

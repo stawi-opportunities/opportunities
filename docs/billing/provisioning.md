@@ -50,8 +50,15 @@ BILLING_WEBHOOK_SECRET: <vault>
 PUBLIC_SITE_URL: https://stawicv.com
 ```
 
-Provider credentials (Fincra for cards) live on the payment platform, not in
-matching.
+Provider credentials (Dodo Payments for cards, pawaPay/Fincra for mobile
+money) live on the payment platform, not in matching.
+
+Prices are static and ours: `ui/data/plans.json` is the one price list for the
+site, the API and checkout, on both rails. Card is charged in USD through Dodo
+at the amount we send (one pay-what-you-want product per mode, configured on
+the Dodo integration as `DODO_AMOUNT_PRODUCTS`; see service-payment
+docs/provider-subscriptions.md). Nothing here reads Dodo's product catalogue
+and no product id is sent from this service.
 
 ## Local prices
 
@@ -62,8 +69,10 @@ table is `ui/data/plans.json` → `localPrices`: per country its currency, the
 hosted checkout methods a local payment asks for (`liveMethods` among them
 are offered only where the provider's live capability says; see below),
 whether card in USD is
-offered beside it (`usdCard`: KE, GH, UG, where Fincra takes no local-currency
-card) and whole-unit prices per product. Any other country pays the USD price
+offered beside it (`usdCard`: every locality, since the card rail charges USD
+only) and whole-unit prices per product. Posting is priced per unit
+(`post_14d`, `post_30d`): N jobs × M months is N × M × the local unit price,
+the same rule as USD. Any other country pays the USD price
 by card. Ledger rows (`candidate_checkouts.amount_cents`, `currency`) record
 what was charged, in hundredths of the currency unit. Receipts and
 invoices are service-billing's; the product sends none of its own.
@@ -72,10 +81,10 @@ Checkout sessions are opened in the Stawi CV partition (`tenant_id` /
 `partition_id` on `POST /internal/v1/sessions`). The deployment's checkout
 must offer `mobile_money` for KES, GHS and UGX (pawaPay where its live
 capability says, Fincra's mobile money as the fallback; a `CHECKOUT_METHODS`
-entry each), and `card` for USD, NGN and ZAR. NGN sessions also ask for
-`mobile_money`, which is live-only there (`liveMethods`): checkout offers it
-only once pawaPay's capability lists Nigeria for our account (channels enabled
-and allowed), and the pages never name it; until then Nigerians see card.
+entry each), and `card` for USD. NGN sessions ask for `mobile_money` only, which is
+live-only there (`liveMethods`): checkout offers it only once pawaPay's
+capability lists Nigeria for our account (channels enabled and allowed), and
+the pages never name it; until then Nigerians pay by card in USD.
 Fincra's mobile money (`mobile_money_fincra`, KES/GHS/UGX) is a separate key
 that NGN sessions never ask for, so NGN mobile money is pawaPay only.
 
@@ -92,7 +101,7 @@ ends; nothing is migrated.
 ```
 setup Job   bootstrap step → billing.SyncCatalogs: one published catalog version
             per charge currency (catalog_id stawi-cv-seekers for USD,
-            stawi-cv-seekers-kes, -ngn, -ghs, -ugx, -zar; version currency =
+            stawi-cv-seekers-kes, -ngn, -ghs, -ugx; version currency =
             that currency) with a plan per seeker plan priced in it
             (external_id = plan code, FLAT "subscription_fee" component, tier
             flat_fee = monthly price in that currency); ids recorded in
@@ -104,8 +113,8 @@ checkout    POST /billing/checkout → CollectionService.StartSubscription on th
             subscription renews in that currency
             (profile_id = JWT sub, external_entity_id = candidate id,
             external_entity_type stawi_cv_seeker, methods = the currency's
-            (KES/GHS/UGX mobile_money; NGN mobile_money (live-only),
-            card; ZAR/USD card),
+            (KES/GHS/UGX mobile_money; NGN mobile_money (live-only);
+            USD card),
             return_url /dashboard/?billing=success) → redirect to page_url;
             candidate_checkouts row keyed by billing's session_ref (kind=subscription)
 confirm     status poll / reconciler: session completed → ConfirmPayment(session_ref)

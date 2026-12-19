@@ -60,7 +60,11 @@ describe('wire mapping', () => {
       durationDays: [14, 30],
       descriptionMin: 30,
     });
-    expect(CONFIG_DEFAULTS).toMatchObject({ durationDays: [7, 14, 30], defaultDurationDays: 7 });
+    expect(CONFIG_DEFAULTS).toMatchObject({
+      durationDays: [7, 14, 30, 60, 90],
+      defaultDurationDays: 7,
+      maxPostsPerPurchase: 10,
+    });
   });
   it('reads the free post, prices and paid posts left (ints as numbers or strings)', () => {
     const c = toConfig({
@@ -69,36 +73,36 @@ describe('wire mapping', () => {
       freePostAvailable: true,
       freePostDays: 7,
       prices: [
-        { productId: 'post_7d', days: 7, posts: 1, usdCents: 500 },
-        { productId: 'post_14d_x5', days: '14', posts: '5', usdCents: '3400', discountPercent: 15 },
+        { productId: 'post_14d', days: 14, posts: 1, usdCents: 800 },
+        { productId: 'post_90d', days: '90', posts: '1', usdCents: '3600' },
         { productId: '', days: 7, usdCents: 500 },
       ],
+      maxPostsPerPurchase: '5',
       credits: [{ days: 14, count: 2 }, { days: 30 }],
     });
     expect(c.freePostAvailable).toBe(true);
     expect(c.freePostDays).toBe(7);
     expect(c.prices).toEqual([
       {
-        productId: 'post_7d',
-        days: 7,
+        productId: 'post_14d',
+        days: 14,
         posts: 1,
-        usdCents: 500,
-        discountPercent: 0,
+        usdCents: 800,
         amountMinor: 0,
         currency: '',
         display: '',
       },
       {
-        productId: 'post_14d_x5',
-        days: 14,
-        posts: 5,
-        usdCents: 3400,
-        discountPercent: 15,
+        productId: 'post_90d',
+        days: 90,
+        posts: 1,
+        usdCents: 3600,
         amountMinor: 0,
         currency: '',
         display: '',
       },
     ]);
+    expect(c.maxPostsPerPurchase).toBe(5);
     expect(c.credits).toEqual([{ days: 14, count: 2 }]);
     expect(c.paidAvailable).toBe(true);
     expect(toConfig({ enabled: true })).toMatchObject({

@@ -377,9 +377,50 @@ export function creditsFor(cfg: Pick<PostingConfig, 'credits'>, days: number): n
   return cfg.credits.find((c) => c.days === days)?.count ?? 0;
 }
 
-/** Packs (more than one post) the server sells, shortest length first. */
-export function packPrices(cfg: Pick<PostingConfig, 'prices'>): PostPrice[] {
-  return cfg.prices.filter((p) => p.posts > 1);
+/** The lengths the server sells, one post each, shortest first. */
+export function lengthPrices(cfg: Pick<PostingConfig, 'prices'>): PostPrice[] {
+  return cfg.prices.filter((p) => p.posts === 1).sort((a, b) => a.days - b.days);
+}
+
+/** The product id of `posts` posts of `days` days (billing.PostingProductID). */
+export function postingProductId(days: number, posts: number): string {
+  return posts > 1 ? `post_${days}d_x${posts}` : `post_${days}d`;
+}
+
+/** The days and posts a posting product id names (billing.ParsePostingProductID); null if none. */
+export function parsePostingProductId(id: string): { days: number; posts: number } | null {
+  const m = /^post_([1-9][0-9]{0,2})d(?:_x([1-9][0-9]?))?$/.exec(id);
+  if (!m) return null;
+  return { days: Number(m[1]), posts: m[2] ? Number(m[2]) : 1 };
+}
+
+/**
+ * What `posts` posts of one length cost, paid once: posts × the one-post
+ * price, in the caller's currency (no volume discount, as the server
+ * charges: billing.PostPrice).
+ */
+export function cartPrice(one: PostPrice, posts: number): PostPrice {
+  const n = Math.max(1, Math.floor(posts));
+  const amountMinor = one.amountMinor * n;
+  const usdCents = one.usdCents * n;
+  return {
+    productId: postingProductId(one.days, n),
+    days: one.days,
+    posts: n,
+    usdCents,
+    amountMinor,
+    currency: one.currency,
+    display: amountMinor > 0 && one.currency ? formatMoney(amountMinor, one.currency) : '',
+  };
+}
+
+/** "14 days", "1 month", "3 months" (a month is a 30-day period). */
+export function lengthLabel(days: number): string {
+  if (days >= 30 && days % 30 === 0) {
+    const n = days / 30;
+    return n === 1 ? c('run.month') : c('run.months', { n });
+  }
+  return c('run.days', { n: days });
 }
 
 /**
@@ -431,7 +472,7 @@ export function costNote(cost: PostCost, days: number): string {
     case 'free':
       return c('cost.freeNote', { n: days });
     case 'credit':
-      return c('cost.creditNote', { n: cost.left, days });
+      return c('cost.creditNote', { n: cost.left, length: lengthLabel(days) });
     case 'price':
       return c('cost.priceNote', { price: cost.price });
     default:
@@ -448,13 +489,18 @@ type OfferConfig = Pick<
 >;
 
 /**
- * The lengths to offer: every length while paid posting is available, else
+ * The lengths to offer: every priced length while paid posting is available, else
  * only those that cost no money now (the free post, an unused paid post).
  * Empty when paid posting is off and nothing is left to use.
  */
 export function offeredDays(cfg: OfferConfig, opts: { newPost: boolean }): number[] {
-  if (cfg.paidAvailable) return cfg.durationDays;
-  return cfg.durationDays.filter((d) => !isPaid(costOf(cfg, d, opts)));
+  return cfg.durationDays.filter((d) => {
+    const cost = costOf(cfg, d, opts);
+    // A length with no price (the free length once the free post is used)
+    // is not offered: there is nothing to pay for it with.
+    if (cost.kind === 'unknown') return false;
+    return cfg.paidAvailable || !isPaid(cost);
+  });
 }
 
 /** days when it is offered, else the first length that is (days if none). */

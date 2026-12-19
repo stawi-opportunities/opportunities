@@ -110,24 +110,28 @@ func OfferedPlans() []Plan {
 	return out
 }
 
-// OneTimeProducts returns every one-time purchase (never renews).
+// OneTimeProducts returns the one-time purchases with a fixed price (the
+// CV ATS report). Job posts are one-time too, priced by length and number
+// of posts (PostingProductByID).
 func OneTimeProducts() []Plan {
 	out := make([]Plan, len(oneTimeProducts))
 	copy(out, oneTimeProducts)
 	return out
 }
 
-// IsOneTimeProduct reports whether id is a one-shot purchase (not a subscription).
+// IsOneTimeProduct reports whether id is a one-shot purchase (not a
+// subscription): the ATS report or a job posting product.
 func IsOneTimeProduct(id PlanID) bool {
 	for _, p := range oneTimeProducts {
 		if p.ID == id {
 			return true
 		}
 	}
-	return false
+	return IsPostingProduct(id)
 }
 
-// ProductByID returns a one-time product or subscription plan by id.
+// ProductByID returns a subscription plan, a one-time product or an
+// on-sale job posting product by id.
 func ProductByID(id PlanID) (Plan, bool) {
 	if p, ok := PlanByID(id); ok {
 		return p, true
@@ -136,6 +140,9 @@ func ProductByID(id PlanID) (Plan, bool) {
 		if p.ID == id {
 			return p, true
 		}
+	}
+	if p, ok := PostingProductByID(id); ok {
+		return p.Plan, true
 	}
 	return Plan{}, false
 }

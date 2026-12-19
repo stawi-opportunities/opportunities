@@ -115,7 +115,8 @@ func (s *PostSuite) TestPost_CreateApplyAndManageInHire() {
 	require.True(t, cfg.GetEnabled())
 	require.Empty(t, cfg.GetBlocker())
 	require.Empty(t, cfg.GetWorkspaceId(), "no workspace before the first post")
-	require.Equal(t, []int32{7, 14, 30}, cfg.GetDurationDays())
+	require.Equal(t, []int32{7, 14, 30, 60, 90}, cfg.GetDurationDays())
+	require.EqualValues(t, 7, cfg.GetDefaultDurationDays(), "the free post first")
 	require.True(t, cfg.GetFreePostAvailable())
 	require.EqualValues(t, 7, cfg.GetFreePostDays())
 
@@ -141,7 +142,7 @@ func (s *PostSuite) TestPost_CreateApplyAndManageInHire() {
 	require.Equal(t, "personal", ws.GetKind())
 	require.Equal(t, "owner", ws.GetRole())
 	require.Len(t, deps.Partitions.Created, 1)
-	s.buyCredits(ctx, deps, srv, poster, "post_7d_x5")
+	s.buyCredits(ctx, deps, srv, poster, "post_30d_x5")
 	second, err := srv.as(poster, "").CreatePost(ctx, &atsv1.CreatePostRequest{Post: houseHelp()})
 	require.NoError(t, err)
 	require.Equal(t, "open", second.GetPost().GetStatus(), "a credit of the pack pays for it")
@@ -281,7 +282,7 @@ func (s *PostSuite) TestPost_Rules() {
 		{"start long after", poster, with(func(p *atsv1.PostInput) {
 			p.StartDate = time.Now().AddDate(0, 6, 0).Format(time.DateOnly)
 		}), 0, connect.CodeInvalidArgument, "start date"},
-		{"odd duration", poster, houseHelp(), 10, connect.CodeInvalidArgument, "7, 14, 30"},
+		{"odd duration", poster, houseHelp(), 10, connect.CodeInvalidArgument, "7, 14, 30, 60, 90"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -352,7 +353,7 @@ func (s *PostSuite) TestGetPostingConfig_PaidAvailable() {
 			require.Equal(t, tc.wantPaid, cfg.GetPaidAvailable())
 
 			// The flag matches what a paid choice answers.
-			_, err = srv.as(poster, "").BuyPostPack(ctx, &atsv1.BuyPostPackRequest{ProductId: "post_7d_x5"})
+			_, err = srv.as(poster, "").BuyPostPack(ctx, &atsv1.BuyPostPackRequest{ProductId: "post_30d_x5"})
 			if tc.wantPaid {
 				require.NoError(t, err)
 			} else {
@@ -371,7 +372,7 @@ func (s *PostSuite) TestPost_DailyLimitHoldsUnderConcurrency() {
 	// The free post, then a pack: the parallel creates spend credits.
 	_, err := srv.as(poster, "").CreatePost(ctx, &atsv1.CreatePostRequest{Post: houseHelp()})
 	require.NoError(t, err)
-	s.buyCredits(ctx, deps, srv, poster, "post_7d_x10")
+	s.buyCredits(ctx, deps, srv, poster, "post_30d_x10")
 
 	var wg sync.WaitGroup
 	var mu sync.Mutex
@@ -393,7 +394,7 @@ func (s *PostSuite) TestPost_DailyLimitHoldsUnderConcurrency() {
 	require.Equal(t, 6, codes[connect.CodeResourceExhausted], "%v", codes)
 	cfg, err := srv.as(poster, "").GetPostingConfig(ctx, &atsv1.GetPostingConfigRequest{})
 	require.NoError(t, err)
-	require.Equal(t, []*atsv1.PostCredits{{Days: 7, Count: 8}}, protoCredits(cfg), "a refused create spends no credit")
+	require.Equal(t, []*atsv1.PostCredits{{Days: 30, Count: 8}}, protoCredits(cfg), "a refused create spends no credit")
 }
 
 func (s *PostSuite) TestPost_EditCloseRenewExpire() {
@@ -525,7 +526,7 @@ func (s *PostSuite) TestPost_RenewCapAndEditLimit() {
 
 	first, err := me.CreatePost(ctx, &atsv1.CreatePostRequest{Post: houseHelp()})
 	require.NoError(t, err)
-	s.buyCredits(ctx, deps, srv, poster, "post_7d_x5")
+	s.buyCredits(ctx, deps, srv, poster, "post_30d_x5")
 	s.setExpiry(ctx, deps, first.GetPost().GetId(), time.Now().Add(-time.Hour))
 	_, err = deps.Svc.ExpirePosts(ctx, 10)
 	require.NoError(t, err)
@@ -537,7 +538,7 @@ func (s *PostSuite) TestPost_RenewCapAndEditLimit() {
 	require.Equal(t, connect.CodeResourceExhausted, code(err), "two running already")
 	cfg, err := me.GetPostingConfig(ctx, &atsv1.GetPostingConfigRequest{})
 	require.NoError(t, err)
-	require.Equal(t, []*atsv1.PostCredits{{Days: 7, Count: 3}}, protoCredits(cfg), "the refused renewal spent no credit")
+	require.Equal(t, []*atsv1.PostCredits{{Days: 30, Count: 3}}, protoCredits(cfg), "the refused renewal spent no credit")
 
 	second, err := me.ListMyPosts(ctx, &atsv1.ListMyPostsRequest{})
 	require.NoError(t, err)

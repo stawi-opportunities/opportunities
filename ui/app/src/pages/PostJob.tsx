@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@/components/ui/Button';
-import { PostForm } from '@/components/postjob/PostForm';
+import { Choices, DaysLabel, PostForm } from '@/components/postjob/PostForm';
 import { MyPosts } from '@/components/postjob/MyPosts';
 import {
   fetchPostStatuses,
@@ -24,13 +24,15 @@ import {
   formFromPost,
   applicantsHref,
   costOf,
-  creditsFor,
+  cartPrice,
   isPaid,
   mapServerError,
   needsVerification,
   newIdempotencyKey,
   offeredDays,
-  packPrices,
+  lengthLabel,
+  lengthPrices,
+  parsePostingProductId,
   priceText,
   takeParam,
   toPostInput,
@@ -493,9 +495,11 @@ function PaymentReturn({
     return () => clearTimeout(t);
   }, [started, status]);
 
-  const product = config.prices.find((p) => p.productId === q.data?.productId);
+  // What the payment bought, read from its product id (any length or count).
+  const product = parsePostingProductId(q.data?.productId ?? '');
   const days = product?.days ?? config.defaultDurationDays;
-  const pack = !q.data?.postId && (product?.posts ?? 1) > 1;
+  // Bought on its own (no post waited on it): posts to use later.
+  const pack = !!product && !q.data?.postId;
 
   let tone = 'callout';
   let title = c('paid.pending');
@@ -507,7 +511,11 @@ function PaymentReturn({
     lead = '';
   } else if (status === 'paid') {
     tone = 'callout';
-    title = pack ? c('paid.pack', { n: product?.posts ?? 1 }) : c('paid.post');
+    title = pack
+      ? product.posts > 1
+        ? c('paid.pack', { n: product.posts })
+        : c('paid.one')
+      : c('paid.post');
     lead = pack ? c('paid.packLead') : c('paid.postLead');
   } else if (status === 'failed') {
     tone = 'callout-warn';
@@ -563,7 +571,11 @@ function PaymentReturn({
   );
 }
 
-/** The packs on sale (from the server's prices), and the paid posts the poster has. */
+/**
+ * Several posts in one payment: the poster picks how many jobs and how long
+ * each stays up (the lengths the server sells), and pays once for jobs × the
+ * one-post price. Also lists the paid posts the poster has.
+ */
 function Packs({
   config,
   busy,
@@ -573,12 +585,16 @@ function Packs({
   busy: boolean;
   onBuy: (productId: string) => void;
 }) {
-  const packs = packPrices(config);
-  const [buying, setBuying] = useState('');
-  const have = config.durationDays
-    .map((d) => ({ days: d, n: creditsFor(config, d) }))
-    .filter((x) => x.n > 0);
-  if (!packs.length && !have.length) return null;
+  const lengths = lengthPrices(config);
+  const max = Math.max(1, config.maxPostsPerPurchase);
+  const [posts, setPosts] = useState(Math.min(3, max));
+  const [days, setDays] = useState(
+    () => lengths.find((p) => p.days === 30)?.days ?? lengths[0]?.days ?? 0
+  );
+  const have = config.credits.filter((x) => x.count > 0).sort((a, b) => a.days - b.days);
+  if (!lengths.length && !have.length) return null;
+  const one = lengths.find((p) => p.days === days) ?? lengths[0];
+  const cart = one ? cartPrice(one, posts) : undefined;
   return (
     <section
       aria-labelledby="packs-heading"
@@ -588,49 +604,60 @@ function Packs({
       {have.length > 0 && (
         <p className="callout mb-6" data-testid="post-credits">
           {c('packs.have')}{' '}
-          {have.map((x) => c('packs.haveItem', { n: x.n, days: x.days })).join(', ')}
+          {have
+            .map((x) => c('packs.haveItem', { n: x.count, length: lengthLabel(x.days) }))
+            .join(', ')}
         </p>
       )}
-      {packs.length > 0 && (
+      {cart && one && (
         <>
           <h2 id="packs-heading" className="text-2xl">
             {c('packs.title')}
           </h2>
           <p className="mb-4 mt-1 text-secondary">{c('packs.lead')}</p>
-          <ul className="flex flex-col gap-3">
-            {packs.map((p) => (
-              <li
-                key={p.productId}
-                className="panel flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"
-                data-product={p.productId}
+          <div className="panel flex flex-col gap-4" data-product={cart.productId}>
+            <label className="flex flex-col gap-1">
+              <span className="font-semibold text-main">{c('packs.count')}</span>
+              <select
+                className="input-field"
+                value={posts}
+                onChange={(e) => setPosts(Number(e.target.value))}
+                data-testid="pack-count"
               >
-                <div>
-                  <p className="font-bold text-main">
-                    {c('packs.item', { posts: p.posts, days: p.days })}
-                  </p>
-                  {p.discountPercent > 0 && (
-                    <p className="text-sm text-secondary">
-                      {c('packs.save', { pct: p.discountPercent })}
-                    </p>
-                  )}
-                </div>
-                <div className="flex flex-col items-start gap-2 sm:items-end">
-                  <Button
-                    variant="secondary"
-                    size="lg"
-                    loading={busy && buying === p.productId}
-                    disabled={busy}
-                    onClick={() => {
-                      setBuying(p.productId);
-                      onBuy(p.productId);
-                    }}
-                  >
-                    {c('packs.buy', { price: priceText(p) })}
-                  </Button>
-                </div>
-              </li>
-            ))}
-          </ul>
+                {Array.from({ length: max }, (_, i) => i + 1).map((n) => (
+                  <option key={n} value={n}>
+                    {n}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <Choices
+              label={c('packs.length')}
+              value={String(one.days)}
+              options={lengths.map((p) => ({
+                value: String(p.days),
+                label: <DaysLabel days={p.days} tag={priceText(p)} />,
+              }))}
+              onChange={(v) => setDays(Number(v))}
+              name="pack-length"
+            />
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <p className="font-bold text-main" data-testid="pack-item">
+                {cart.posts > 1
+                  ? c('packs.item', { posts: cart.posts, length: lengthLabel(cart.days) })
+                  : c('packs.itemOne', { length: lengthLabel(cart.days) })}
+              </p>
+              <Button
+                variant="secondary"
+                size="lg"
+                loading={busy}
+                disabled={busy}
+                onClick={() => onBuy(cart.productId)}
+              >
+                {c('packs.buy', { price: priceText(cart) })}
+              </Button>
+            </div>
+          </div>
         </>
       )}
     </section>

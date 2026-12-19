@@ -30,7 +30,8 @@ type pricedPlan struct {
 // /billing/plans prices every plan and the CV report for the caller's edge
 // country, the default first; the USD fields stay for older clients. The
 // methods are those the pages may name: Nigeria's mobile money is live-only
-// (offered on the checkout page where pawaPay allows), so it reads card.
+// (offered on the checkout page where pawaPay allows), so NGN names none and
+// card is offered in USD beside it.
 func TestPlansHandler_PricesForTheCallersCountry(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -40,7 +41,7 @@ func TestPlansHandler_PricesForTheCallersCountry(t *testing.T) {
 	}{
 		{"KE", "KES", "KES 1,300", "KES 260", 2, []string{"mobile_money"}},
 		{"UG", "UGX", "UGX 37,000", "UGX 7,500", 2, []string{"mobile_money"}},
-		{"NG", "NGN", "NGN 15,000", "NGN 3,000", 1, []string{"card"}},
+		{"NG", "NGN", "NGN 15,000", "NGN 3,000", 2, []string{}},
 		{"FR", "USD", "US$10", "US$2", 1, []string{"card"}},
 		{"", "USD", "US$10", "US$2", 1, []string{"card"}},
 	}
@@ -86,8 +87,8 @@ func TestCheckoutHandler_Currency(t *testing.T) {
 	t.Parallel()
 	gw := &stubGateway{}
 	h := httpmw.NewCandidateAuth(nil)(v1.CheckoutHandler(v1.CheckoutDeps{Gateway: gw}))
-	req := candReq(t, http.MethodPost, "/billing/checkout", "cand_1", `{"plan_id":"starter","currency":"USD"}`)
-	req.Header.Set("CF-IPCountry", "ZA")
+	req := candReq(t, http.MethodPost, "/billing/checkout", "cand_1", `{"plan_id":"starter","currency":"KES"}`)
+	req.Header.Set("CF-IPCountry", "US")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	require.Equal(t, http.StatusBadRequest, rec.Code)

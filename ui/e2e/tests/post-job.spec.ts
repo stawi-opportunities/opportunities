@@ -134,13 +134,13 @@ test.describe('posting a job', () => {
     await form.getByLabel('Town or area').fill('Kisumu');
     await form.getByLabel('From', { exact: true }).fill('8000');
     await form.getByLabel('To', { exact: true }).fill('10,000');
-    await form.getByRole('radio', { name: 'Month' }).click();
+    await form.getByRole('radio', { name: 'Month', exact: true }).click();
     await form.getByLabel('Describe the job').fill('Cooking, cleaning and caring for two children. Monday to Saturday.');
     // No way to give a phone number or a contact method.
     await expect(form.getByLabel(/phone/i)).toHaveCount(0);
     await expect(form.getByRole('radio', { name: /WhatsApp|Call|Both/ })).toHaveCount(0);
     await expect(form).not.toContainText('How should people reach you');
-    await form.getByRole('radio', { name: '30 days' }).click();
+    await form.getByRole('radio', { name: '1 month' }).click();
     await form.getByRole('button', { name: 'Post the job' }).click();
 
     const done = page.getByTestId('post-done');
@@ -279,12 +279,12 @@ test.describe('paid posting', () => {
     const section = page.getByTestId('posting-prices');
     await expect(section).toContainText('first post is free');
     await expect(section.getByRole('table')).toBeHidden();
-    await expect(section.getByText(/you pay once per post/)).toBeHidden();
+    await expect(section.getByText(/you pay once for as many jobs/)).toBeHidden();
   });
 
   test('paid posts available: the pricing page shows the post prices', async ({ page }) => {
     await signedIn(page, { paid: true }, '/post-job/');
-    await expect(page.getByTestId('post-form').getByRole('radio', { name: /^30 days/ })).toBeVisible();
+    await expect(page.getByTestId('post-form').getByRole('radio', { name: /^1 month/ })).toBeVisible();
     await page.goto('/pricing/');
     const section = page.getByTestId('posting-prices');
     await expect(section.getByRole('table')).toBeVisible();
@@ -295,7 +295,7 @@ test.describe('paid posting', () => {
     const backend = await signedIn(page, { paid: false }, '/post-job/');
     const form = page.getByTestId('post-form');
     await expect(form.getByRole('radio', { name: /^7 days/ })).toBeVisible();
-    await expect(form.getByRole('radio', { name: /^(14|30) days/ })).toHaveCount(0);
+    await expect(form.getByRole('radio', { name: /^(14 days|\d+ months?)/ })).toHaveCount(0);
     await expect(page.getByTestId('post-packs')).toHaveCount(0);
     expect(backend.calls.some((c) => c.method === 'GetPostingConfig')).toBe(true);
     await page.goto('/pricing/');

@@ -32,11 +32,15 @@ func (s *ConnectServer) GetPostingConfig(ctx context.Context, _ *atsv1.GetPostin
 	catalog := billing.Posting()
 	country := edgeCountry(ctx)
 	var prices []*atsv1.PostPrice
+	payerPrices := s.svc.PostingPrices(ctx, country)
 	for _, p := range catalog.Products() {
-		local := billing.PriceFor(p.Plan, country)
+		local, ok := payerPrices[p.ID]
+		if !ok {
+			local = billing.PriceFor(p.Plan, country)
+		}
 		prices = append(prices, &atsv1.PostPrice{
 			ProductId: string(p.ID), Days: int32(p.Days), Posts: int32(p.Posts), //nolint:gosec // small catalog values
-			UsdCents: int32(p.USDCents), DiscountPercent: int32(p.DiscountPercent), //nolint:gosec // small catalog values
+			UsdCents:    int32(p.USDCents), //nolint:gosec // small catalog values
 			AmountMinor: local.AmountMinor, Currency: local.Currency,
 			Display: billing.FormatPrice(local.AmountMinor, local.Currency),
 		})
@@ -47,17 +51,22 @@ func (s *ConnectServer) GetPostingConfig(ctx context.Context, _ *atsv1.GetPostin
 			credits = append(credits, &atsv1.PostCredits{Days: int32(d), Count: int32(n)}) //nolint:gosec // small counts
 		}
 	}
+	defaultDays := business.DefaultPostDays()
+	if !cfg.FreePostAvailable && cfg.Credits[defaultDays] == 0 {
+		defaultDays = business.DefaultPaidPostDays()
+	}
 	return &atsv1.GetPostingConfigResponse{
 		Enabled:             true,
 		Blocker:             cfg.Blocker,
 		WorkspaceId:         cfg.WorkspaceID,
 		DurationDays:        durations,
-		DefaultDurationDays: int32(business.DefaultPostDays()), //nolint:gosec // a few days
+		DefaultDurationDays: int32(defaultDays),      //nolint:gosec // a few days to months
+		MaxPostsPerPurchase: int32(catalog.MaxPosts), //nolint:gosec // small catalog value
 		FreePostAvailable:   cfg.FreePostAvailable,
 		FreePostDays:        int32(catalog.FreePostDays), //nolint:gosec // a few days
 		Prices:              prices,
 		Credits:             credits,
-		Currency:            billing.CurrencyFor(country),
+		Currency:            chargeCurrency(prices, country),
 		UsdCard:             billing.USDCardOffered(country),
 		PaidAvailable:       cfg.PaidAvailable,
 		PostsPerDay:         int32(cfg.Limits.PerPosterPerDay), //nolint:gosec // small configured limit
@@ -221,4 +230,13 @@ func (s *ConnectServer) ClaimPostDraft(ctx context.Context, req *atsv1.ClaimPost
 		post.Pay = &atsv1.Pay{Min: in.PayMin, Max: in.PayMax, Period: in.PayPeriod}
 	}
 	return &atsv1.ClaimPostDraftResponse{Post: post, ExpiresAt: fmtTime(expires)}, nil
+}
+
+// chargeCurrency is the currency the caller's prices are in (the first
+// product's; every product is priced the same way), else the country's.
+func chargeCurrency(prices []*atsv1.PostPrice, country string) string {
+	if len(prices) > 0 && prices[0].GetCurrency() != "" {
+		return prices[0].GetCurrency()
+	}
+	return billing.CurrencyFor(country)
 }

@@ -66,15 +66,10 @@ export type PostingSeed = {
 
 /** The server's posting prices (ui/data/plans.json "posting"). */
 export const POSTING_PRICES = [
-  { product_id: 'post_7d', days: 7, posts: 1, usd_cents: 500 },
   { product_id: 'post_14d', days: 14, posts: 1, usd_cents: 800 },
   { product_id: 'post_30d', days: 30, posts: 1, usd_cents: 1200 },
-  { product_id: 'post_7d_x5', days: 7, posts: 5, usd_cents: 2125, discount_percent: 15 },
-  { product_id: 'post_14d_x5', days: 14, posts: 5, usd_cents: 3400, discount_percent: 15 },
-  { product_id: 'post_30d_x5', days: 30, posts: 5, usd_cents: 5100, discount_percent: 15 },
-  { product_id: 'post_7d_x10', days: 7, posts: 10, usd_cents: 3750, discount_percent: 25 },
-  { product_id: 'post_14d_x10', days: 14, posts: 10, usd_cents: 6000, discount_percent: 25 },
-  { product_id: 'post_30d_x10', days: 30, posts: 10, usd_cents: 9000, discount_percent: 25 },
+  { product_id: 'post_60d', days: 60, posts: 1, usd_cents: 2400 },
+  { product_id: 'post_90d', days: 90, posts: 1, usd_cents: 3600 },
 ];
 
 export const PHONE = '+254712345678';
@@ -137,8 +132,9 @@ export function postingBackend(seed: PostingSeed = {}) {
             enabled: true,
             blocker: seed.blocker ?? '',
             workspace_id: posts.length ? workspaceId : '',
-            duration_days: [7, 14, 30],
-            default_duration_days: 7,
+            duration_days: [7, 14, 30, 60, 90],
+            default_duration_days: (seed.freePost ?? true) ? 7 : 30,
+            max_posts_per_purchase: 10,
             free_post_available: seed.freePost ?? true,
             free_post_days: 7,
             paid_available: seed.paid ?? true,

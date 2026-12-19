@@ -91,8 +91,9 @@ func TestMePreferences_GetOffersTheRequestCountrysCurrencies(t *testing.T) {
 		wantMethods [][]string
 	}{
 		{"KE", []string{"KES", "USD"}, [][]string{{"mobile_money"}, {"card"}}},
-		// Nigeria's mobile money is live-only: the page names card alone.
-		{"NG", []string{"NGN"}, [][]string{{"card"}}},
+		// Nigeria's mobile money is live-only, so the page names no method
+		// for NGN; card is in USD (the card rail charges USD only).
+		{"NG", []string{"NGN", "USD"}, [][]string{{}, {"card"}}},
 		{"US", []string{"USD"}, [][]string{{"card"}}},
 	}
 	for _, tc := range cases {
@@ -123,7 +124,8 @@ func TestMePreferences_PutValidates(t *testing.T) {
 	}{
 		{"Kenyan picks USD", "KE", `{"preferred_currency":"usd","preferred_language":"sw"}`, preferences.Prefs{}, 200, "", preferences.Prefs{Currency: "USD", Language: "sw"}},
 		{"US visitor cannot pick KES", "US", `{"preferred_currency":"KES"}`, preferences.Prefs{}, 400, "currency_not_offered", preferences.Prefs{}},
-		{"Nigerian cannot pick USD", "NG", `{"preferred_currency":"USD"}`, preferences.Prefs{}, 400, "currency_not_offered", preferences.Prefs{}},
+		{"Nigerian picks USD for card", "NG", `{"preferred_currency":"USD"}`, preferences.Prefs{}, 200, "", preferences.Prefs{Currency: "USD"}},
+		{"Nigerian cannot pick KES", "NG", `{"preferred_currency":"KES"}`, preferences.Prefs{}, 400, "currency_not_offered", preferences.Prefs{}},
 		{"unsupported language", "KE", `{"preferred_language":"de"}`, preferences.Prefs{}, 400, "language_not_supported", preferences.Prefs{}},
 		{"empty clears", "US", `{"preferred_currency":"","preferred_language":""}`, preferences.Prefs{Currency: "KES", Language: "sw"}, 200, "", preferences.Prefs{}},
 		{"absent field keeps its value", "US", `{"preferred_language":"fr"}`, preferences.Prefs{Currency: "KES", Language: "sw"}, 200, "", preferences.Prefs{Currency: "KES", Language: "fr"}},

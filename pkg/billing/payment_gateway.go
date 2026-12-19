@@ -139,8 +139,10 @@ func (g *paymentGateway) createHostedCheckout(ctx context.Context, req CheckoutR
 		"prompt_id":    sessionID,
 	}
 	if IsOneTimeProduct(req.Plan.ID) {
+		// plan_id names the item. Never "product_id": checkout reads that
+		// key as the card processor's catalog product, and the processor
+		// charges the session amount when the session names none.
 		meta["product"] = "one_time"
-		meta["product_id"] = string(req.Plan.ID)
 	}
 	if req.Email != "" {
 		meta["email"] = req.Email

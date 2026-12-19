@@ -10,6 +10,7 @@ import {
   costNote,
   costOf,
   leakWarning,
+  lengthLabel,
   offeredDays,
   offeredOr,
   startBounds,
@@ -395,11 +396,11 @@ export function PostForm({
   );
 }
 
-/** "14 days" over what it costs (Free / Uses 1 of your paid posts / US$8). */
+/** "14 days" or "1 month" over what it costs (Free / Uses 1 of your paid posts / US$8). */
 export function DaysLabel({ days, tag }: { days: number; tag: string }) {
   return (
     <span className="flex flex-col items-center leading-tight">
-      <span>{c('run.days', { n: days })}</span>
+      <span>{lengthLabel(days)}</span>
       {tag && (
         <>
           {' '}

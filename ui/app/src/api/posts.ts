@@ -189,14 +189,16 @@ export interface PostingConfig {
   freePostAvailable: boolean;
   /** How long the free post stays up. */
   freePostDays: number;
-  /** The posting products, shortest length first. */
+  /** One post of each length sold, shortest first (a cart is N × one of these). */
   prices: PostPrice[];
+  /** The most posts one payment may buy (N in post_<days>d_x<N>). */
+  maxPostsPerPurchase: number;
   /** The caller's unused paid posts, by length. */
   credits: PostCredits[];
   /** The caller's charge currency (the prices' currency; "USD" from older APIs). */
   currency: string;
   /**
-   * Paid posting (longer lengths, packs, renewals) can be bought. False
+   * Paid posting (more posts, longer lengths, renewals) can be bought. False
    * (also when an older backend omits it): only the free post and the
    * caller's unused paid posts are offered, and prices is empty.
    */
@@ -207,10 +209,9 @@ export interface PostingConfig {
 export interface PostPrice {
   productId: string;
   days: number;
-  /** 1, or a pack (5, 10). */
+  /** 1 in the config's prices; a cart of N posts costs N × the one-post price. */
   posts: number;
   usdCents: number;
-  discountPercent: number;
   /** The price for the caller's country: hundredths of the unit, currency, "KES 650". */
   amountMinor: number;
   currency: string;
@@ -242,13 +243,14 @@ export type PaymentStatus = 'pending' | 'paid' | 'failed' | 'refunded';
 export interface PostPaymentState {
   status: PaymentStatus;
   productId: string;
-  /** The post the payment is for ("" for a pack bought on its own). */
+  /** The post the payment is for ("" for posts bought on their own). */
   postId: string;
 }
 
 /** The server's fallbacks for limits an older or partial answer leaves out. */
 export const CONFIG_DEFAULTS = {
-  durationDays: [7, 14, 30],
+  durationDays: [7, 14, 30, 60, 90],
+  maxPostsPerPurchase: 10,
   defaultDurationDays: 7,
   freePostDays: 7,
   descriptionMin: 20,
@@ -346,12 +348,12 @@ export function toConfig(w: Wire<PostingConfig> | undefined): PostingConfig {
         days: num(p.days),
         posts: num(p.posts) || 1,
         usdCents: num(p.usdCents),
-        discountPercent: num(p.discountPercent),
         amountMinor: num(p.amountMinor),
         currency: str(p.currency),
         display: str(p.display),
       }))
       .filter((p) => p.productId && p.days > 0 && p.usdCents > 0),
+    maxPostsPerPurchase: num(c.maxPostsPerPurchase) || CONFIG_DEFAULTS.maxPostsPerPurchase,
     credits: list(c.credits)
       .map((p) => ({ days: num(p.days), count: num(p.count) }))
       .filter((p) => p.days > 0 && p.count > 0),
@@ -432,7 +434,7 @@ export const postsApi = {
       })
     ),
 
-  /** A checkout for posts bought on their own (a pack; currency as createPost). */
+  /** A checkout for posts bought on their own (post_<days>d[_x<n>]; currency as createPost). */
   buyPostPack: async (productId: string): Promise<PostPayment | null> =>
     toPayment(
       (

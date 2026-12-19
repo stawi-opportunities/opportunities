@@ -49,7 +49,7 @@ type PostingConfig struct {
 	FreePostAvailable bool
 	// Credits are the caller's unused paid posts by length in days.
 	Credits map[int]int
-	// PaidAvailable: paid posting (longer lengths, packs, renewals) can be
+	// PaidAvailable: paid posting (more jobs, longer lengths, renewals) can be
 	// bought; false while payments are not wired.
 	PaidAvailable bool
 }
@@ -179,6 +179,13 @@ func (s *Service) CreatePost(ctx context.Context, in PostInput, durationDays int
 	if err != nil {
 		return nil, nil, err
 	}
+	if durationDays == 0 {
+		// No length picked: the free post while the poster has it, else
+		// the paid default (the free length is not sold).
+		if days, err = s.defaultNewPostDays(ctx, profileID); err != nil {
+			return nil, nil, err
+		}
+	}
 	limits := s.postLimits()
 	// Checked here too (cheaply, before a workspace is made for a first
 	// post); the create checks it again under its lock.
@@ -229,6 +236,34 @@ func (s *Service) CreatePost(ctx context.Context, in PostInput, durationDays int
 	return &pj, payment, nil
 }
 
+// defaultNewPostDays is the length of a new post the poster picked none
+// for: the free post's while they have it (or hold a credit of that
+// length), else DefaultPaidPostDays.
+func (s *Service) defaultNewPostDays(ctx context.Context, profileID string) (int, error) {
+	free := DefaultPostDays()
+	if slices.Contains(postingDays(), free) {
+		return free, nil
+	}
+	available, _, err := s.freePostAvailable(ctx, profileID)
+	if err != nil || available {
+		return free, err
+	}
+	_, part, err := s.personalPartition(ctx, profileID)
+	if err != nil {
+		return 0, err
+	}
+	if part.PartitionID != "" {
+		credits, err := s.Posts.UnusedCredits(ctx, part, profileID)
+		if err != nil {
+			return 0, err
+		}
+		if credits[free] > 0 {
+			return free, nil
+		}
+	}
+	return DefaultPaidPostDays(), nil
+}
+
 // newPostEntitlement decides what pays for a new post of days: the free
 // post (when days is the free length and the poster identity has not had
 // it), else an unused credit of days, else a checkout (opened here).
@@ -251,6 +286,10 @@ func (s *Service) newPostEntitlement(ctx context.Context, profileID string, part
 	}
 	product, ok := billing.PostingProductByID(billing.PostingProductID(days, 1))
 	if !ok {
+		if days == billing.Posting().FreePostDays {
+			return repository.PostEntitlement{}, nil, fmt.Errorf("%w: your free %d-day post is used; choose a longer post",
+				models.ErrInvalid, days)
+		}
 		return repository.PostEntitlement{}, nil, fmt.Errorf("%w: no price for a %d-day post", models.ErrInvalid, days)
 	}
 	// A post the limits would refuse opens no checkout: refused now, before
@@ -451,6 +490,19 @@ func (s *Service) RenewMyPost(ctx context.Context, id string, durationDays int32
 	credits, err := s.Posts.UnusedCredits(ctx, part, pj.Post.PosterProfileID)
 	if err != nil {
 		return nil, nil, err
+	}
+	if durationDays == 0 && !slices.Contains(postingDays(), days) && credits[days] == 0 {
+		// No length picked and the free length is not sold: the paid
+		// default, unless this unpaid post can still be the free post.
+		freeConversion := false
+		if pj.Post.ClosedReason == models.PostUnpaid {
+			if freeConversion, _, err = s.freePostAvailable(ctx, pj.Post.PosterProfileID); err != nil {
+				return nil, nil, err
+			}
+		}
+		if !freeConversion {
+			days = DefaultPaidPostDays()
+		}
 	}
 	// A post made at a paid length and not paid yet can still be the
 	// poster's free post, at the free length.

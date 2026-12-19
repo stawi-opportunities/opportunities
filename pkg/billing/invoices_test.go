@@ -450,7 +450,8 @@ func TestPaymentGateway_InvoiceCheckoutCarriesCardAlternative(t *testing.T) {
 	}{
 		{name: "KES CV report", plan: billing.ATSReportProduct(), country: "KE", want: true},
 		{name: "the same report in USD", plan: billing.ATSReportProduct(), country: "KE", currency: "USD"},
-		{name: "Nigeria is not offered USD", plan: billing.ATSReportProduct(), country: "NG"},
+		{name: "Nigeria is offered card in USD", plan: billing.ATSReportProduct(), country: "NG", want: true},
+		{name: "South Africa pays USD already", plan: billing.ATSReportProduct(), country: "ZA"},
 		{name: "job posts use the post page", plan: post.Plan, country: "KE"},
 	}
 	for _, tt := range tests {

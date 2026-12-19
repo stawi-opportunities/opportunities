@@ -1,8 +1,13 @@
 {{- /* Fill placeholders in content strings: {brand} with the product name,
        the free-plan limits from data/free_tier.json ({freeMatches},
        {alertDelayHours}, {alertDelayDays}, {savedJobsLimit}) and the job posting prices from
-       data/plans.json "posting" ({freePostDays}, and {post7}, {post14}, ...
-       for one post of that many days), so copy never drifts from them. */ -}}
+       data/plans.json ({freePostDays}, {maxPosts}, and {post14}, {post30},
+       {post60}, ... for one post of that many days, every length sold;
+       {atsReport} and {starter} for those prices), so copy never drifts
+       from them. */ -}}
+{{- define "partials/inline/brandify-usd.html" -}}
+{{- if eq (mod . 100) 0 }}US${{ div . 100 }}{{ else }}US${{ printf "%.2f" (div (float .) 100) }}{{ end -}}
+{{- end -}}
 {{- $free := hugo.Data.free_tier -}}
 {{- $posting := hugo.Data.plans.posting -}}
 {{- $s := replace (string .) "{brand}" hugo.Data.brand.name -}}
@@ -11,10 +16,15 @@
 {{- $s = replace $s "{alertDelayDays}" (string (div (int $free.alertDelayHours) 24)) -}}
 {{- $s = replace $s "{savedJobsLimit}" (string $free.savedJobsLimit) -}}
 {{- $s = replace $s "{freePostDays}" (string $posting.freePostDays) -}}
+{{- $s = replace $s "{maxPosts}" (string $posting.maxPosts) -}}
+{{- $s = replace $s "{atsReport}" (partial "inline/brandify-usd.html" (int hugo.Data.plans.atsReport.usdCents)) -}}
+{{- range hugo.Data.plans.plans -}}
+  {{- $s = replace $s (printf "{%s}" .id) (partial "inline/brandify-usd.html" (int .usdCents)) -}}
+{{- end -}}
 {{- range $posting.durations -}}
-  {{- $cents := int .usdCents -}}
-  {{- $price := printf "US$%d" (div $cents 100) -}}
-  {{- if ne (mod $cents 100) 0 }}{{ $price = printf "US$%.2f" (div (float $cents) 100) }}{{ end -}}
-  {{- $s = replace $s (printf "{post%d}" (int .days)) $price -}}
+  {{- $d := . -}}
+  {{- range $n := seq (int (default 1 $d.maxPeriods)) -}}
+    {{- $s = replace $s (printf "{post%d}" (mul (int $d.days) $n)) (partial "inline/brandify-usd.html" (mul (int $d.usdCents) $n)) -}}
+  {{- end -}}
 {{- end -}}
 {{- return $s -}}
