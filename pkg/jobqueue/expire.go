@@ -45,14 +45,15 @@ type ExpiryPolicy struct {
 	// source whose crawls never see the whole board). It is a rolling
 	// window, so it applies only to a healthy source: one that is active,
 	// not flagged for tuning and with no consecutive crawl failures. A
-	// paused, blocked or degraded source's listings are not aged out
-	// (their staleness is the source's fault, not the listings'), and it
-	// would otherwise bleed a slice per sweep without tripping the
-	// breaker; a source a seed retirement paused is the exception (it is
-	// not coming back, so its listings age out). Zero disables the rule.
+	// blocked or degraded source's listings are not aged out (their
+	// staleness is the source's fault, not the listings'), and it would
+	// otherwise bleed a slice per sweep without tripping the breaker. The
+	// exceptions are a source a seed retirement paused and one that stayed
+	// paused for MaxAge (no crawl run in it): nobody checks their listings
+	// any more, so they age out. Zero disables the rule.
 	MaxAge time.Duration
-	// drain: the source is retired (sourceRetiredBySeed); its expiry skips
-	// the fraction breaker and takes at most MaxRows per sweep.
+	// drain: the source is retired or long paused (sourceDrains); its expiry
+	// skips the fraction breaker and takes at most MaxRows per sweep.
 	drain bool
 	// ClosedGrace: a source the crawl opt-out list has closed to the
 	// crawler (sources.waiting_state opted_out) for this long, and whose latest crawl run in the last ClosedRecentRun
@@ -154,7 +155,7 @@ type SourceExpiry struct {
 	// Deferred: hiding this source's listings would have taken the sweep
 	// over MaxTotal; they wait for the next sweep.
 	Deferred bool `json:"deferred"`
-	// Drained: a retired source with more stale listings than one sweep
+	// Drained: a retired or long paused source with more stale listings than one sweep
 	// takes; this sweep hid the oldest MaxRows and the next ones go on.
 	Drained bool `json:"drained,omitempty"`
 	// Closed: the source is closed to the crawler past the grace period; it
@@ -214,10 +215,10 @@ func (s *Store) ExpireStale(ctx context.Context, p ExpiryPolicy, now time.Time) 
 			continue
 		}
 		sp := p
-		// A source a seed retirement paused is not coming back: all its
-		// listings reach MaxAge together, which the fraction breaker would
-		// park for ever. It drains instead, MaxRows per sweep.
-		if sp.drain, err = s.sourceRetiredBySeed(ctx, sourceID); err != nil {
+		// All listings of a retired or long paused source reach MaxAge
+		// together, which the fraction breaker would park for ever. It
+		// drains instead, MaxRows per sweep.
+		if sp.drain, err = s.sourceDrains(ctx, sourceID, p.MaxAge, now); err != nil {
 			errs = append(errs, err)
 			continue
 		}
@@ -250,10 +251,10 @@ func (s *Store) expiryThreshold(ctx context.Context, sourceID string, p ExpiryPo
 		ConsecutiveFailures int
 		WaitingSince        *time.Time
 		WaitingState        string
-		Retired             bool
+		Drains              bool
 	}
 	if err := s.db(ctx, true).WithContext(ctx).Raw(`SELECT frontier_enabled, status, needs_tuning, consecutive_failures,
-		waiting_since, waiting_state, `+retiredSQL+` AS retired FROM sources WHERE id = ?`, sourceID).Scan(&src).Error; err != nil {
+		waiting_since, waiting_state, `+drainsSQL+` AS drains FROM sources WHERE id = ?`, p.MaxAge > 0, now.Add(-p.MaxAge), sourceID).Scan(&src).Error; err != nil {
 		return time.Time{}, false, fmt.Errorf("read source %s: %w", sourceID, err)
 	}
 	// A source closed to the crawler (robots.txt, terms) past the grace
@@ -282,10 +283,11 @@ func (s *Store) expiryThreshold(ctx context.Context, sourceID string, p ExpiryPo
 	// its crawls observe nothing, so every listing would age out.
 	// A source a seed retirement paused (given up, or replaced by another
 	// seed) is not coming back: its listings stay up until they age out by
-	// MaxAge, rather than for ever.
+	// MaxAge, rather than for ever. Nor is anybody checking the listings of
+	// a source that stayed paused for MaxAge.
 	if p.MaxAge > 0 && len(src) == 1 && src[0].WaitingState == "" &&
 		(sourceHealthy(src[0].Status, src[0].NeedsTuning, src[0].ConsecutiveFailures) ||
-			src[0].Retired) {
+			src[0].Drains) {
 		incremental, err := s.recentRunFiltered(ctx, sourceID, now.Add(-p.MaxAge))
 		if err != nil {
 			return time.Time{}, false, err
@@ -506,15 +508,24 @@ const retiredSQL = `(sources.status = 'paused' AND EXISTS (SELECT 1 FROM seed_re
 	WHERE sr.source_type = sources.type AND sr.base_url = sources.base_url AND sr.paused
 	  AND sources.last_stopped_by = 'seed-retire:' || sr.retirement_id))`
 
-// sourceRetiredBySeed reports whether a seed retirement paused the source
-// and it has stayed paused since (retiredSQL).
-func (s *Store) sourceRetiredBySeed(ctx context.Context, sourceID string) (bool, error) {
-	var retired []bool
-	if err := s.db(ctx, true).WithContext(ctx).Raw(`SELECT `+retiredSQL+` FROM sources WHERE id = ?`, sourceID).
-		Scan(&retired).Error; err != nil {
+// drainsSQL is true for a source (the sources row in scope) that is retired,
+// or paused with no crawl run of any outcome since a cutoff: sources do not
+// record when they were paused, and a paused source is not crawled, so its
+// last run bounds the pause. Parameters: whether the second rule applies, and
+// the cutoff.
+const drainsSQL = `(` + retiredSQL + ` OR (? AND sources.status = 'paused' AND NOT EXISTS (
+	SELECT 1 FROM crawl_runs cr WHERE cr.source_id = sources.id AND cr.started_at >= ?)))`
+
+// sourceDrains reports whether nobody checks the source's listings any more:
+// a seed retirement paused it (retiredSQL), or it has been paused for maxAge
+// (0 disables that rule).
+func (s *Store) sourceDrains(ctx context.Context, sourceID string, maxAge time.Duration, now time.Time) (bool, error) {
+	var drains []bool
+	if err := s.db(ctx, true).WithContext(ctx).Raw(`SELECT `+drainsSQL+` FROM sources WHERE id = ?`,
+		maxAge > 0, now.Add(-maxAge), sourceID).Scan(&drains).Error; err != nil {
 		return false, fmt.Errorf("read source %s: %w", sourceID, err)
 	}
-	return len(retired) == 1 && retired[0], nil
+	return len(drains) == 1 && drains[0], nil
 }
 
 // sourceHealthy: a source whose crawls can be trusted to refresh its listings.
@@ -544,19 +555,10 @@ func (s *Store) expireSource(ctx context.Context, sourceID string, staleBefore t
 		}
 		var chunk []string
 		if p.drain && wouldHide > int64(p.MaxRows) {
-			// A retired source drains: this sweep takes the MaxRows oldest
-			// listings (by their last sighting, then id, so a run of equal
-			// timestamps still makes progress), the next sweeps the rest.
-			if err := tx.Raw(`SELECT os.canonical_id FROM opportunity_sources os
-				WHERE os.source_id = ? AND os.active AND os.last_seen_at < ?
-				  AND NOT EXISTS (SELECT 1 FROM opportunity_sources keep
-				    WHERE keep.canonical_id = os.canonical_id AND keep.active
-				      AND (keep.source_id <> ? OR keep.last_seen_at >= ?))
-				GROUP BY os.canonical_id
-				ORDER BY min(os.last_seen_at), os.canonical_id
-				LIMIT ?`,
-				sourceID, staleBefore, sourceID, staleBefore, p.MaxRows).Scan(&chunk).Error; err != nil {
-				return fmt.Errorf("drain chunk: %w", err)
+			// This sweep takes the MaxRows oldest listings, the next
+			// sweeps the rest.
+			if chunk, err = oldestStale(tx, sourceID, staleBefore, p.MaxRows); err != nil {
+				return err
 			}
 			res.Drained = true
 			wouldHide = int64(len(chunk))
@@ -586,7 +588,7 @@ func (s *Store) expireSource(ctx context.Context, sourceID string, staleBefore t
 	if p.drain && res.Expired > 0 {
 		util.Log(ctx).WithField("source_id", sourceID).WithField("expired", res.Expired).
 			WithField("more_to_drain", res.Drained).WithField("stale_before", staleBefore).
-			Info("catalog expiry: retired source draining; its listings age out")
+			Info("catalog expiry: retired or long paused source draining; its listings age out")
 	}
 	if res.Parked && p.Mode == ReconcileEnforce {
 		util.Log(ctx).WithField("source_id", sourceID).WithField("active_listings", res.Active).
@@ -613,6 +615,25 @@ func measureStaleLineage(tx *gorm.DB, sourceID string, staleBefore time.Time) (a
 		return 0, 0, fmt.Errorf("measure stale lineage: %w", err)
 	}
 	return row.Active, row.WouldHide, nil
+}
+
+// oldestStale lists the listings measureStaleLineage counts as would-hide,
+// at most limit of them: the oldest by their last sighting, then id, so a run
+// of equal timestamps still makes progress.
+func oldestStale(tx *gorm.DB, sourceID string, staleBefore time.Time, limit int) ([]string, error) {
+	var out []string
+	if err := tx.Raw(`SELECT os.canonical_id FROM opportunity_sources os
+		WHERE os.source_id = ? AND os.active AND os.last_seen_at < ?
+		  AND NOT EXISTS (SELECT 1 FROM opportunity_sources keep
+		    WHERE keep.canonical_id = os.canonical_id AND keep.active
+		      AND (keep.source_id <> ? OR keep.last_seen_at >= ?))
+		GROUP BY os.canonical_id
+		ORDER BY min(os.last_seen_at), os.canonical_id
+		LIMIT ?`,
+		sourceID, staleBefore, sourceID, staleBefore, limit).Scan(&out).Error; err != nil {
+		return nil, fmt.Errorf("list oldest stale listings: %w", err)
+	}
+	return out, nil
 }
 
 // ReleaseCeiling bounds an operator release of one source's expiry: even with
@@ -665,7 +686,7 @@ func (s *Store) ReleaseExpiry(ctx context.Context, sourceID string, p ExpiryPoli
 // MaxRows of a source's listings, or at least MinRows and over MaxFraction of
 // them, leaves the source alone.
 func breakerParks(p ExpiryPolicy, active, wouldHide int64) bool {
-	// A draining (retired) source is bounded by MaxRows only: its listings
+	// A draining (retired or long paused) source is bounded by MaxRows only: its listings
 	// all reach MaxAge together, so the fraction would always trip.
 	return wouldHide > int64(p.MaxRows) ||
 		(!p.drain && wouldHide >= int64(p.MinRows) && float64(wouldHide) > p.MaxFraction*float64(active))
@@ -705,10 +726,10 @@ func (s *Store) PreviewExpiry(ctx context.Context, p ExpiryPolicy, now time.Time
 			errs = append(errs, fmt.Errorf("preview source %s: %w", sourceID, err))
 			continue
 		}
-		// The same rules as the sweep: a retired source drains (MaxRows
-		// per sweep, never parked by the fraction breaker).
+		// The same rules as the sweep: a retired or long paused source
+		// drains (MaxRows per sweep, never parked by the fraction breaker).
 		sp := p
-		if sp.drain, err = s.sourceRetiredBySeed(ctx, sourceID); err != nil {
+		if sp.drain, err = s.sourceDrains(ctx, sourceID, p.MaxAge, now); err != nil {
 			errs = append(errs, err)
 			continue
 		}
