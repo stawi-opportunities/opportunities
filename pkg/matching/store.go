@@ -104,9 +104,10 @@ func (s *Store) UpsertMatch(ctx context.Context, m Match) (bool, error) {
 	return inserted, nil
 }
 
-const getByPairSQL = `
+var getByPairSQL = `
 SELECT match_id, candidate_id, opportunity_id,
-       COALESCE((SELECT o.apply_url FROM opportunities o WHERE o.canonical_id=candidate_matches.opportunity_id), ''), status,
+       COALESCE((SELECT o.apply_url FROM opportunities o WHERE o.canonical_id=candidate_matches.opportunity_id), ''),
+       ` + ListingClosedSQL("candidate_matches.opportunity_id") + `, status,
        score, rerank_score, reranker_used,
        viewed_at, applied_at, dismissed_at,
        COALESCE(last_event_id, ''), metadata, created_at, updated_at
@@ -157,7 +158,7 @@ func scanMatch(scan func(...any) error) (*Match, error) {
 		metaRaw   []byte
 	)
 	err := scan(
-		&m.MatchID, &m.CandidateID, &m.OpportunityID, &m.ApplyURL, &status,
+		&m.MatchID, &m.CandidateID, &m.OpportunityID, &m.ApplyURL, &m.Ended, &status,
 		&m.Score, &rerank, &m.RerankerUsed,
 		&viewedAt, &appliedAt, &dismAt,
 		&m.LastEventID, &metaRaw, &m.CreatedAt, &m.UpdatedAt,
@@ -329,7 +330,7 @@ func (s *Store) ListByCandidate(ctx context.Context, p ListByCandidateParams) (L
 	// A listing the candidate marked "not for me" is never listed (the
 	// filter needs the candidate bound: feedback RLS).
 	where := "candidate_id = $1 AND status = ANY($2)" + notForMeFilter("$1", "candidate_matches.opportunity_id") +
-		" AND NOT (status IN ('new', 'viewed', 'applying') AND " + listingClosedSQL("candidate_matches.opportunity_id") + ")"
+		" AND NOT (status IN ('new', 'viewed', 'applying') AND " + ListingClosedSQL("candidate_matches.opportunity_id") + ")"
 	if p.OnlyOpportunities != nil {
 		args = append(args, pq.StringArray(p.OnlyOpportunities))
 		where += fmt.Sprintf(" AND opportunity_id = ANY($%d)", len(args))
@@ -347,7 +348,8 @@ func (s *Store) ListByCandidate(ctx context.Context, p ListByCandidateParams) (L
 	args = append(args, limit+1)
 	q := `
 SELECT match_id, candidate_id, opportunity_id,
-       COALESCE((SELECT o.apply_url FROM opportunities o WHERE o.canonical_id=candidate_matches.opportunity_id), ''), status,
+       COALESCE((SELECT o.apply_url FROM opportunities o WHERE o.canonical_id=candidate_matches.opportunity_id), ''),
+       ` + ListingClosedSQL("candidate_matches.opportunity_id") + `, status,
        score, rerank_score, reranker_used,
        viewed_at, applied_at, dismissed_at,
        COALESCE(last_event_id, ''), metadata, created_at, updated_at
@@ -461,8 +463,8 @@ WHERE candidate_id = $1`, candidateID, dailyCap, weeklyCap)
 // candidate dashboard surfaces alongside subscription state:
 //
 //   - queued: rows still in `new` (matched but the candidate hasn't
-//     viewed yet) and still worth opening: the listing is open and not
-//     marked "not for me", as in the match list.
+//     viewed yet) that the match list shows: at or above minScore (0: the
+//     list's own floor), the listing open and not marked "not for me".
 //   - deliveredThisWeek: rows created in the last seven days that
 //     reached the candidate, i.e. anything that isn't still `new`
 //     (viewed/applying/applied/dismissed) and isn't suppressed by
@@ -470,11 +472,11 @@ WHERE candidate_id = $1`, candidateID, dailyCap, weeklyCap)
 //
 // One round-trip — the dashboard /me/subscription handler calls this
 // per request and the two scalars are tiny.
-func (s *Store) SubscriptionSummary(ctx context.Context, candidateID string) (queued, deliveredThisWeek int, err error) {
+func (s *Store) SubscriptionSummary(ctx context.Context, candidateID string, minScore float64) (queued, deliveredThisWeek int, err error) {
 	q := `
 SELECT
-  COUNT(*) FILTER (WHERE status = 'new'
-    AND NOT ` + listingClosedSQL("candidate_matches.opportunity_id") +
+  COUNT(*) FILTER (WHERE status = 'new' AND COALESCE(rerank_score, score) >= $2
+    AND NOT ` + ListingClosedSQL("candidate_matches.opportunity_id") +
 		notForMeFilter("$1", "candidate_matches.opportunity_id") + `) AS queued,
   COUNT(*) FILTER (
     WHERE status IN ('viewed','applying','applied','dismissed')
@@ -485,7 +487,7 @@ WHERE candidate_id = $1
 `
 	// The not-for-me filter reads candidate_match_feedback (candidate RLS).
 	if err := inCandidateTx(ctx, s.db, candidateID, true, func(tx *sql.Tx) error {
-		return tx.QueryRowContext(ctx, q, candidateID).Scan(&queued, &deliveredThisWeek)
+		return tx.QueryRowContext(ctx, q, candidateID, ShortlistFloor(minScore)).Scan(&queued, &deliveredThisWeek)
 	}); err != nil {
 		return 0, 0, fmt.Errorf("matching: subscription summary: %w", err)
 	}
@@ -676,7 +678,7 @@ func (s *Store) ListOpportunitiesForCandidate(ctx context.Context, p ListOpportu
 
 	minScore := p.MinScore
 	if p.Filter == FilterMatches && minScore <= 0 {
-		minScore = 0.70
+		minScore = DefaultFreeShortlistMinScore
 	}
 
 	var baseCTE string
@@ -758,9 +760,9 @@ WITH base AS (
 	switch p.Filter {
 	case FilterMatches:
 	case FilterStarred, FilterApplied:
-		listed = keepableSQL("o")
+		listed = KeepableSQL("o")
 	default: // FilterAll
-		listed = "(" + listed + " OR ((s.opportunity_id IS NOT NULL OR a.opportunity_id IS NOT NULL) AND " + keepableSQL("o") + "))"
+		listed = "(" + listed + " OR ((s.opportunity_id IS NOT NULL OR a.opportunity_id IS NOT NULL) AND " + KeepableSQL("o") + "))"
 	}
 
 	cursorWhere := ""

@@ -13,7 +13,7 @@ import (
 
 type countsFake struct{ queued, delivered int }
 
-func (c countsFake) SubscriptionSummary(context.Context, string) (int, int, error) {
+func (c countsFake) SubscriptionSummary(context.Context, string, float64) (int, int, error) {
 	return c.queued, c.delivered, nil
 }
 
@@ -36,12 +36,31 @@ func TestFreeTierSummaries_CapsUnpaidCounts(t *testing.T) {
 		Inner: countsFake{queued: most + 40, delivered: most + 7},
 		Gate:  &freetier.Gate{Limits: limits, Tier: paidSet{"paid": true}, Shortlist: noShortlist{}},
 	}
-	q, d, err := s.SubscriptionSummary(context.Background(), "free")
+	q, d, err := s.SubscriptionSummary(context.Background(), "free", 0)
 	require.NoError(t, err)
 	require.Equal(t, most, q)
 	require.Equal(t, most, d)
-	q, d, err = s.SubscriptionSummary(context.Background(), "paid")
+	q, d, err = s.SubscriptionSummary(context.Background(), "paid", 0)
 	require.NoError(t, err)
 	require.Equal(t, most+40, q)
 	require.Equal(t, most+7, d)
+}
+
+type floorFake struct{ got float64 }
+
+func (f *floorFake) SubscriptionSummary(_ context.Context, _ string, minScore float64) (int, int, error) {
+	f.got = minScore
+	return 0, 0, nil
+}
+
+// An unpaid candidate's count uses the floor their shortlist is built with.
+func TestFreeTierSummaries_CountsFromTheListFloor(t *testing.T) {
+	inner := &floorFake{}
+	s := v1.FreeTierSummaries{Inner: inner, Gate: &freetier.Gate{
+		Limits: freetier.Default(), Tier: paidSet{"paid": true}, Shortlist: noShortlist{}, MinScore: 0.8}}
+	for who, want := range map[string]float64{"free": 0.8, "paid": 0} {
+		_, _, err := s.SubscriptionSummary(context.Background(), who, 0)
+		require.NoError(t, err)
+		require.Equal(t, want, inner.got, who)
+	}
 }

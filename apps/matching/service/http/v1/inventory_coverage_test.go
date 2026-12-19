@@ -126,8 +126,8 @@ type invFakeApplyStore struct {
 	err                error
 }
 
-func (f *invFakeApplyStore) GetApplyDetails(_ context.Context, _ string) (string, string, string, string, error) {
-	return f.id, f.slug, f.url, f.how, f.err
+func (f *invFakeApplyStore) GetApplyDetails(_ context.Context, _ string) (v1.ApplyDetails, error) {
+	return v1.ApplyDetails{OpportunityID: f.id, Slug: f.slug, ApplyURL: f.url, HowToApply: f.how}, f.err
 }
 
 func TestApplyDetailsHandler_ActiveUnlocksHowToApply(t *testing.T) {
@@ -235,7 +235,7 @@ type invStubSummary struct {
 	err  error
 }
 
-func (s invStubSummary) SubscriptionSummary(_ context.Context, _ string) (int, int, error) {
+func (s invStubSummary) SubscriptionSummary(_ context.Context, _ string, _ float64) (int, int, error) {
 	return s.q, s.d, s.err
 }
 

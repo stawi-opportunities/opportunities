@@ -141,6 +141,50 @@ VALUES ($1, $2, $3, 'new', $4, '')
 	require.Equal(t, http.StatusNotFound, w3.Code)
 }
 
+// A match whose job has closed can still be read, marked ended and without
+// the apply link: by id, in the history lists, and in the dismiss answer.
+func TestMatch_EndedJobHasNoApplyLink(t *testing.T) {
+	mux, db, ctx := setupExtensionEnv(t)
+	for id, status := range map[string]string{"e_new": "new", "e_applied": "applied"} {
+		_, err := db.ExecContext(ctx, `
+INSERT INTO opportunities (canonical_id, slug, kind, title, apply_url, status, hidden, deadline)
+VALUES ($1::varchar(20), $1::text, 'job', $1::text, 'https://example.test/'||$1::text, 'active', false, now() - interval '1 second')`, id)
+		require.NoError(t, err)
+		_, err = db.ExecContext(ctx, `
+INSERT INTO candidate_matches (match_id, candidate_id, opportunity_id, status, score, last_event_id)
+VALUES ('m_'||$1::text, 'u_ended', $1::text, $2, 0.9, '')`, id, status)
+		require.NoError(t, err)
+	}
+	ended := func(raw []byte) {
+		t.Helper()
+		var m map[string]any
+		require.NoError(t, json.Unmarshal(raw, &m))
+		require.Equal(t, true, m["ended"])
+		require.Empty(t, m["apply_url"])
+		require.NotEmpty(t, m["opportunity_id"])
+	}
+	for _, id := range []string{"m_e_new", "m_e_applied"} {
+		w := doMe(t, mux, "GET", "/api/me/matches/"+id, nil, "u_ended", "")
+		require.Equal(t, http.StatusOK, w.Code)
+		ended(w.Body.Bytes())
+	}
+	for query, want := range map[string]int{"": 0, "?status=applied": 1} {
+		w := doMe(t, mux, "GET", "/api/me/matches"+query, nil, "u_ended", "")
+		require.Equal(t, http.StatusOK, w.Code)
+		var page struct {
+			Items []json.RawMessage `json:"items"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &page))
+		require.Len(t, page.Items, want, query)
+		for _, it := range page.Items {
+			ended(it)
+		}
+	}
+	w := doMe(t, mux, "POST", "/api/me/matches/m_e_new/dismiss", nil, "u_ended", "")
+	require.Equal(t, http.StatusOK, w.Code)
+	ended(w.Body.Bytes())
+}
+
 func TestDismissAndView(t *testing.T) {
 	mux, db, ctx := setupExtensionEnv(t)
 	_, err := db.ExecContext(ctx, `

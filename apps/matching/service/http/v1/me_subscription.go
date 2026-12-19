@@ -91,7 +91,8 @@ type CandidateProfileReader interface {
 // one candidate. Implemented by *matching.Store; the interface lets
 // tests substitute a deterministic stub.
 type MatchSummarizer interface {
-	SubscriptionSummary(ctx context.Context, candidateID string) (queued, deliveredThisWeek int, err error)
+	// minScore is the match list's floor; 0 means its default.
+	SubscriptionSummary(ctx context.Context, candidateID string, minScore float64) (queued, deliveredThisWeek int, err error)
 }
 
 // SubscriptionDeps bundles the inputs SubscriptionHandler needs. A
@@ -147,7 +148,7 @@ func SubscriptionHandler(deps SubscriptionDeps) http.HandlerFunc {
 			resp.PausedSince = resp.AccessUntil
 		}
 		if deps.Matches != nil {
-			queued, delivered, sumErr := deps.Matches.SubscriptionSummary(ctx, matchKeyOf(cand, profileID))
+			queued, delivered, sumErr := deps.Matches.SubscriptionSummary(ctx, matchKeyOf(cand, profileID), 0)
 			if sumErr != nil {
 				// Degrade to zeroes rather than 5xx. The dashboard
 				// already renders a graceful state when counts are 0
@@ -273,12 +274,15 @@ type FreeTierSummaries struct {
 }
 
 // SubscriptionSummary implements MatchSummarizer.
-func (f FreeTierSummaries) SubscriptionSummary(ctx context.Context, candidateID string) (queued, deliveredThisWeek int, err error) {
-	queued, deliveredThisWeek, err = f.Inner.SubscriptionSummary(ctx, candidateID)
+func (f FreeTierSummaries) SubscriptionSummary(ctx context.Context, candidateID string, minScore float64) (queued, deliveredThisWeek int, err error) {
+	paid, err := f.Gate.Paid(ctx, candidateID)
 	if err != nil {
 		return 0, 0, err
 	}
-	paid, err := f.Gate.Paid(ctx, candidateID)
+	if !paid {
+		minScore = f.Gate.MinScore // the free shortlist's floor
+	}
+	queued, deliveredThisWeek, err = f.Inner.SubscriptionSummary(ctx, candidateID, minScore)
 	if err != nil {
 		return 0, 0, err
 	}

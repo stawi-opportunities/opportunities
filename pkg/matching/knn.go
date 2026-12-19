@@ -244,6 +244,16 @@ ORDER BY embedding <=> $1::vector
 LIMIT $8
 `
 
+// reverseKNNCostSQL tells the planner what comparing two embeddings costs.
+// It prices an operator at 0.0025 and does not count the out-of-line pages
+// each 4 KB vector is read from, so it compared every open listing (over a
+// second at 85,000) rather than use the HNSW index. At this price a wide
+// search uses the index, and one that a rare kind, a country or a recent date
+// has already narrowed stays an exact comparison of those few rows; forcing
+// the index there would lose many of them (hnsw.max_scan_tuples). It holds
+// for this transaction only.
+const reverseKNNCostSQL = `SET LOCAL cpu_operator_cost = 0.2`
+
 // DefaultReverseKNNLimit is the default semantic recall size for MatchInvoke /
 // GapFill (larger than the old 100 so HNSW surfaces more true neighbours).
 const DefaultReverseKNNLimit = 250
@@ -268,6 +278,9 @@ func (k *KNN) ReverseKNN(ctx context.Context, p ReverseKNNParams) ([]OppHit, err
 		return nil, fmt.Errorf("matching: reverse knn: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, reverseKNNCostSQL); err != nil {
+		return nil, fmt.Errorf("matching: reverse knn cost: %w", err)
+	}
 	rows, err := tx.QueryContext(ctx, reverseKNNSQL,
 		vectorLiteral(p.CandidateEmbedding), p.Since,
 		hardKinds, pq.Array(textArray(p.Kinds)),

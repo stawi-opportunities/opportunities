@@ -34,7 +34,7 @@ type fakeMatchSummarizer struct {
 	calledID  string
 }
 
-func (f *fakeMatchSummarizer) SubscriptionSummary(_ context.Context, candidateID string) (int, int, error) {
+func (f *fakeMatchSummarizer) SubscriptionSummary(_ context.Context, candidateID string, _ float64) (int, int, error) {
 	f.calledID = candidateID
 	return f.queued, f.delivered, f.err
 }
