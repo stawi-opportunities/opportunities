@@ -10,6 +10,7 @@ import {
   type MeCVDocument,
 } from '@/api/profile';
 import { purchaseATSReport } from '@/api/tools';
+import { assertShownPrice } from '@/utils/priceChanged';
 import { useProductPrice } from '@/utils/localPrice';
 import { useCandidateProfile } from '@/hooks/useCandidateProfile';
 import { useToast } from '@/hooks/useToast';
@@ -224,8 +225,10 @@ export function CVDetailsTab() {
     }
     setBuyingReport(true);
     try {
-      const res = await purchaseATSReport();
+      // In the currency on the button: the caller's preferred one, where offered.
+      const res = await purchaseATSReport(reportPrice.currency || undefined);
       if (res.redirect_url) {
+        await assertShownPrice('ats_report', res);
         toast(`Redirecting to secure checkout (${res.display || reportPrice.display})…`, 'success');
         window.location.href = res.redirect_url;
         return;

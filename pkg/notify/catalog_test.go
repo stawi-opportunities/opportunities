@@ -76,7 +76,7 @@ func teaserVars(more float64) map[string]any {
 		"matches": []any{map[string]any{"canonical_id": "o1", "title": "Go Engineer", "company": "Acme",
 			"slug": "go-engineer", "job_url": "https://site.test/jobs/go-engineer/"}},
 		"count": float64(1), "more_count": more, "more_plural": more > 1, "delay_text": "2 days",
-		"plan_name": "Starter", "price": "KES 1,300", "subscribe_url": "https://site.test/dashboard/?renew=starter#billing",
+		"plan_name": "Starter", "price": "KES 1,429", "subscribe_url": "https://site.test/dashboard/?renew=starter#billing",
 	}
 }
 
@@ -93,7 +93,7 @@ func TestCatalog_FreeTeaserRenders(t *testing.T) {
 		require.Contains(t, out, "Go Engineer", part)
 		require.Contains(t, out, "2 days ago", part)
 		require.Contains(t, out, "4 more strong matches", part)
-		require.Contains(t, out, "KES 1,300", part)
+		require.Contains(t, out, "KES 1,429", part)
 		require.Contains(t, out, "https://site.test/dashboard/?renew=starter#billing", part)
 		require.Contains(t, out, "https://site.test/jobs/go-engineer/", part)
 		require.NotContains(t, strings.ToLower(out), "hurry", part)

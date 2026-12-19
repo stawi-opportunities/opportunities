@@ -23,6 +23,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/stawi-opportunities/opportunities/pkg/attribution"
+	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/geocode"
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
 	"github.com/stawi-opportunities/opportunities/pkg/roles"
@@ -252,7 +253,7 @@ func defaultSince() time.Time {
 func activePred() string {
 	return `hidden = false
 	  AND status = 'active'
-	  AND (deadline IS NULL OR deadline > now())`
+	  AND ` + domain.DeadlineOpenSQL("deadline")
 }
 
 // scanJob reads a row from the standard column-select used by every
@@ -355,7 +356,7 @@ const (
 // (as the sitemap does), so every live listing has the datePosted its
 // JobPosting needs. The output is not named posted_at: ORDER BY posted_at
 // must keep meaning the column (keyset paging and its indexes).
-const selectColumns = `canonical_id, slug, kind,
+var selectColumns = `canonical_id, slug, kind,
 	title, description,
 	(how_to_apply IS NOT NULL AND btrim(how_to_apply) <> '') AS has_how_to_apply,
 	issuing_entity,
@@ -365,7 +366,7 @@ const selectColumns = `canonical_id, slug, kind,
 	currency, amount_min, amount_max,
 	quality_score, attributes, NULL::text AS categories_placeholder,
 	CASE WHEN hidden THEN 'hidden'
-	     WHEN status <> 'active' OR (deadline IS NOT NULL AND deadline <= now()) THEN 'closed'
+	     WHEN status <> 'active' OR NOT ` + domain.DeadlineOpenSQL("deadline") + ` THEN 'closed'
 	     ELSE 'live' END AS visibility`
 
 // SourceCredit returns the credit a listing's page owes its source

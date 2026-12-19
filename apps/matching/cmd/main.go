@@ -980,7 +980,7 @@ func main() {
 		Index:    matchIndexStore,
 	}
 	mux.Handle("POST /me/tools/job-fit", authMW(httpv1.JobFitHandler(toolsDeps)))
-	// Paid $2 ATS report is registered after billingActivator is built (below).
+	// The paid CV ATS report is registered after billingActivator is built (below).
 
 	// /me/onboarding ΓÇö resumable wizard. Same handler serves GET +
 	// PUT; the underlying repo type implements both interfaces.

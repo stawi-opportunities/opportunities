@@ -33,7 +33,6 @@ import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { tierAccess } from '@/utils/freeTier';
 import { Spinner } from '@/components/ui/Spinner';
 import { ErrorState } from '@/components/ui/States';
-import { PlanChangeModal } from '@/components/dashboard/PlanChangeModal';
 import { CancelSubscriptionModal } from '@/components/dashboard/CancelSubscriptionModal';
 import { SettingsPage, type SettingsTab } from '@/components/settings/SettingsPage';
 import { ErrorBoundary } from '@/components/common/ErrorBoundary';
@@ -92,7 +91,6 @@ export default function Dashboard() {
     typeof window !== 'undefined' ? resolveRoute() : { section: 'matches' as SectionId };
   const [activeSection, setActiveSection] = useState<SectionId>(initial.section);
   const [settingsTab, setSettingsTab] = useState<SettingsTab | undefined>(initial.settingsTab);
-  const [showPlanChange, setShowPlanChange] = useState(false);
   const [showCancel, setShowCancel] = useState(false);
   const wide = useMediaQuery('(min-width: 1024px)');
 
@@ -169,11 +167,6 @@ export default function Dashboard() {
     setActiveSection(next);
   };
 
-  const handlePlanChangeSuccess = useCallback(() => {
-    setShowPlanChange(false);
-    subQ.refetch();
-  }, [subQ]);
-
   // The modal stays open on its success step (what happens next); it closes itself.
   const handleCancelSuccess = useCallback(() => {
     subQ.refetch();
@@ -233,7 +226,6 @@ export default function Dashboard() {
       renewState={renewal.state}
       onRenew={(p) => void renewal.renew(p)}
       onRestored={() => void subQ.refetch()}
-      onOpenPlanChange={() => setShowPlanChange(true)}
       onOpenCancel={() => setShowCancel(true)}
       t={t}
     />
@@ -385,14 +377,6 @@ export default function Dashboard() {
             )}
           </section>
         </div>
-        {showPlanChange && plan && (
-          <PlanChangeModal
-            currentPlan={plan}
-            onClose={() => setShowPlanChange(false)}
-            t={t}
-            onSuccess={handlePlanChangeSuccess}
-          />
-        )}
         {showCancel && (
           <CancelSubscriptionModal
             onClose={() => setShowCancel(false)}

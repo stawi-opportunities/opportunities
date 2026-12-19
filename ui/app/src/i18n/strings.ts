@@ -1,4 +1,3 @@
-import { BRAND } from '@design/brand';
 // UI string catalog. English is the canonical and only shipped language.
 // Keep this flat so missing-key fallbacks are a single lookup.
 
@@ -257,7 +256,6 @@ export interface Strings {
   'dash.setupIncomplete': string;
   'dash.finishPayment': string;
   'dash.browseJobs': string;
-  'dash.changePlan': string;
   'dash.viewPlans': string;
   'dash.actionNeeded': string;
   'dash.choosePlan': string;
@@ -298,7 +296,6 @@ export interface Strings {
   'pausedCancel.error': string;
   'dash.perMonthRenewing': string;
   'dash.buyNextMonth': string;
-  'dash.changePlanOrCancel': string;
   'dash.signInTitle': string;
   'dash.signInHint': string;
   'dash.yourAgent': string;
@@ -314,10 +311,6 @@ export interface Strings {
   'dash.openingPayment': string;
   'dash.payPerMonth': string;
   'dash.perMonth': string;
-  'dash.welcomeTitle': string;
-  'dash.welcomeBody': string;
-  'dash.welcomeDismiss': string;
-  'dash.welcomeTour': string;
   'dash.statusActive': string;
   'dash.statusPastDue': string;
   'dash.statusCancelled': string;
@@ -364,17 +357,9 @@ export interface Strings {
   'dash.gsStep3b': string;
 
   // ---- Plan change modal ----
-  'plan.changeTitle': string;
-  'plan.currentPlan': string;
-  'plan.newPlan': string;
-  'plan.proratedAmount': string;
-  'plan.nextBilling': string;
-  'plan.confirmChange': string;
-  'plan.changeSuccess': string;
-  'plan.changeError': string;
-  'plan.managedChangeHint': string;
 
   // ---- Cancel subscription modal ----
+  'plan.changeError': string;
   'cancel.title': string;
   'cancel.reason': string;
   'cancel.foundJob': string;
@@ -448,7 +433,6 @@ export interface Strings {
 
   'onboard.regions': string;
   'onboard.anywhere': string;
-  'onboard.africa': string;
   'onboard.europe': string;
   'onboard.northAmerica': string;
   'onboard.southAmerica': string;
@@ -463,7 +447,6 @@ export interface Strings {
   'onboard.freelance': string;
   'onboard.internship': string;
   'onboard.country': string;
-  'onboard.countryPlaceholder': string;
   'onboard.planUpgradeHint': string;
   'onboard.matchesPerWeek': string;
   'onboard.agreeTermsLabel': string;
@@ -984,7 +967,6 @@ const en: Strings = {
     "Your CV is used to match you with relevant jobs. It's never shared with employers without your action.",
   'onboard.regions': "Regions you're able to work in",
   'onboard.anywhere': 'Anywhere',
-  'onboard.africa': 'Africa',
   'onboard.europe': 'Europe',
   'onboard.northAmerica': 'North America',
   'onboard.southAmerica': 'South America',
@@ -999,7 +981,6 @@ const en: Strings = {
   'onboard.freelance': 'Freelance',
   'onboard.internship': 'Internship',
   'onboard.country': 'Country',
-  'onboard.countryPlaceholder': 'e.g. Kenya',
   'onboard.planUpgradeHint':
     'Renews every month until you cancel. Every plan unlocks all your matches above 70% fit, instant alerts and how to apply.',
   'onboard.matchesPerWeek': 'Up to {count} matches per week',
@@ -1035,7 +1016,6 @@ const en: Strings = {
   'dash.setupIncomplete': 'Setup incomplete',
   'dash.finishPayment': 'Finish payment to unlock matching.',
   'dash.browseJobs': 'Browse jobs',
-  'dash.changePlan': 'Change plan',
   'dash.viewPlans': 'View plans',
   'dash.actionNeeded': 'Action needed',
   'dash.choosePlan': 'Choose a plan',
@@ -1081,7 +1061,6 @@ const en: Strings = {
   'pausedCancel.error': "We couldn't confirm the cancellation. Please try again in a moment.",
   'dash.perMonthRenewing': 'a month',
   'dash.buyNextMonth': 'Buy next month',
-  'dash.changePlanOrCancel': 'Change plan or cancel →',
   'dash.signInTitle': 'Sign in to continue',
   'dash.signInHint': 'Your dashboard shows your plan, matches, and saved jobs.',
   'dash.yourAgent': 'Your agent',
@@ -1099,11 +1078,6 @@ const en: Strings = {
   'dash.openingPayment': 'Opening payment…',
   'dash.payPerMonth': 'Pay',
   'dash.perMonth': 'for one month',
-  'dash.welcomeTitle': `Welcome to ${BRAND.name}`,
-  'dash.welcomeBody':
-    'We match you with the best opportunities across Africa. Start by completing your profile and setting your preferences.',
-  'dash.welcomeDismiss': 'Dismiss',
-  'dash.welcomeTour': 'Take a quick tour →',
   'dash.statusActive': 'Active',
   'dash.statusPastDue': 'Past due',
   'dash.statusCancelled': 'Cancelled',
@@ -1145,16 +1119,7 @@ const en: Strings = {
   'dash.gsBrowse': 'Browse',
   'dash.gsStep3b': 'your feed and save or apply to opportunities.',
 
-  'plan.changeTitle': 'Change your plan',
-  'plan.currentPlan': 'Current plan',
-  'plan.newPlan': 'New plan',
-  'plan.proratedAmount': 'Prorated amount',
-  'plan.nextBilling': 'Your current month runs until',
-  'plan.confirmChange': 'Confirm change',
-  'plan.changeSuccess': 'Plan changed to {plan}!',
   'plan.changeError': "Couldn't change plan. Try again.",
-  'plan.managedChangeHint': 'Contact your agent to change plans.',
-
   'cancel.title': 'Stop reminders',
   'cancel.reason': "What's the main reason? (optional)",
   'cancel.foundJob': 'I found a job already',

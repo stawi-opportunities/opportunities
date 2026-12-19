@@ -399,49 +399,55 @@ func TestStore_ListByCandidateMatchesEveryKey(t *testing.T) {
 	}
 }
 
-func TestStore_LatestPendingSubscription(t *testing.T) {
+func TestStore_OpenSubscriptionCheckouts(t *testing.T) {
 	s, db, ctx := setupStoreDB(t)
-	sub := func(prompt, cand, plan string) billing.Checkout {
-		return billing.Checkout{PromptID: prompt, CandidateID: cand, PlanID: plan, Status: billing.StatusPending,
+	create := func(prompt, cand, plan string, age time.Duration) {
+		t.Helper()
+		require.NoError(t, s.Create(ctx, billing.Checkout{PromptID: prompt, CandidateID: cand, PlanID: plan, Status: billing.StatusPending,
 			Kind: billing.KindSubscription, RedirectURL: "https://pay/" + prompt, BillingSubscriptionID: "sub_" + prompt,
-			BillingInvoiceID: "inv_" + prompt}
-	}
-	require.NoError(t, s.Create(ctx, sub("old", "c", "starter")))
-	require.NoError(t, s.Create(ctx, sub("new", "c", "starter")))
-	require.NoError(t, s.Create(ctx, sub("managed", "c", "managed")))
-	require.NoError(t, s.Create(ctx, sub("other", "c2", "starter")))
-	require.NoError(t, s.Create(ctx, billing.Checkout{PromptID: "pass", CandidateID: "c3", PlanID: "starter",
-		Status: billing.StatusPending, RedirectURL: "https://pay/pass"}))
-	_, err := db.ExecContext(ctx, `UPDATE candidate_checkouts SET created_at = now() - interval '1 minute' WHERE prompt_id = 'old'`)
-	require.NoError(t, err)
-
-	since := time.Now().Add(-billing.PendingReuseWindow)
-	got, ok, err := s.LatestPendingSubscription(ctx, "c", "starter", since)
-	require.NoError(t, err)
-	require.True(t, ok)
-	require.Equal(t, "new", got.PromptID, "newest open checkout of the plan")
-	require.Equal(t, "https://pay/new", got.RedirectURL)
-	require.Equal(t, "sub_new", got.BillingSubscriptionID)
-	require.Equal(t, "inv_new", got.BillingInvoiceID)
-
-	_, ok, err = s.LatestPendingSubscription(ctx, "c3", "starter", since)
-	require.NoError(t, err)
-	require.False(t, ok, "a pass checkout is not a subscription checkout")
-
-	// Paid or failed checkouts and ones older than the window are not reused.
-	for _, p := range []string{"new", "old"} {
-		_, _, err = s.ResolveStatus(ctx, p, billing.StatusFailed, "", "expired")
+			BillingInvoiceID: "inv_" + prompt}))
+		_, err := db.ExecContext(ctx, `UPDATE candidate_checkouts SET created_at = now() - make_interval(secs => $2) WHERE prompt_id = $1`,
+			prompt, age.Seconds())
 		require.NoError(t, err)
 	}
-	_, ok, err = s.LatestPendingSubscription(ctx, "c", "starter", since)
+	resolve := func(prompt string, st billing.Status, msg string) {
+		t.Helper()
+		_, _, err := s.ResolveStatus(ctx, prompt, st, "", msg)
+		require.NoError(t, err)
+	}
+	create("managed", "c", "managed", time.Minute)
+	create("starter", "c", "starter", 2*time.Minute)
+	create("expired", "c", "starter", 20*time.Hour)
+	resolve("expired", billing.StatusFailed, "expired")
+	create("replaced", "c", "starter", time.Hour)
+	resolve("replaced", billing.StatusFailed, "replaced by a newer checkout")
+	create("too_old", "c", "starter", 26*time.Hour)
+	create("other", "c2", "starter", time.Minute)
+	create("applying", "c3", "starter", time.Minute)
+	resolve("applying", billing.StatusPaid, "")
+	create("done", "c4", "starter", time.Minute)
+	resolve("done", billing.StatusPaid, "")
+	_, err := db.ExecContext(ctx, `UPDATE candidate_checkouts SET activated_at = now() WHERE prompt_id = 'done'`)
 	require.NoError(t, err)
-	require.False(t, ok)
+	require.NoError(t, s.Create(ctx, billing.Checkout{PromptID: "pass", CandidateID: "c5", PlanID: "starter",
+		Status: billing.StatusPending, RedirectURL: "https://pay/pass"}))
 
-	_, err = db.ExecContext(ctx, `UPDATE candidate_checkouts SET created_at = now() - interval '1 hour' WHERE prompt_id = 'other'`)
-	require.NoError(t, err)
-	_, ok, err = s.LatestPendingSubscription(ctx, "c2", "starter", since)
-	require.NoError(t, err)
-	require.False(t, ok, "past the session lifetime")
+	for cand, want := range map[string][]string{
+		"c":  {"managed", "starter", "expired"},
+		"c3": {"applying"},
+		"c4": nil,
+		"c5": nil, // a pass checkout is not a subscription checkout
+	} {
+		rows, err := s.OpenSubscriptionCheckouts(ctx, cand, time.Now().Add(-billing.SubscriptionPayableWindow))
+		require.NoError(t, err)
+		var got []string
+		for _, r := range rows {
+			got = append(got, r.PromptID)
+			require.Equal(t, "sub_"+r.PromptID, r.BillingSubscriptionID)
+			require.Equal(t, "https://pay/"+r.PromptID, r.RedirectURL)
+		}
+		require.Equal(t, want, got, cand)
+	}
 }
 
 func TestStore_CountDuplicateSubscriptionsUnrefunded(t *testing.T) {

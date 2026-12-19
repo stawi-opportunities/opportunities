@@ -137,7 +137,7 @@ test('a backend without the onboarding verdict never forces onboarding', async (
   await expect(page.getByRole('heading', { name: 'Find jobs' })).toBeVisible();
 });
 
-test('without a CV: simple questions → free or paid side by side → subscribe', async ({ page }) => {
+test('without a CV: simple questions → the two plans side by side → subscribe', async ({ page }) => {
   const state = newSeeker();
   state.checkout = { redirect_url: `${PAY_HOST}/checkout/abc` };
   await signIn(page, state, '/dashboard/', '/onboarding/');
@@ -159,15 +159,16 @@ test('without a CV: simple questions → free or paid side by side → subscribe
   expect(state.posts['/me/cv']).toBeUndefined();
   expect(state.posts['/me/matches/refresh']?.length).toBeGreaterThanOrEqual(1);
 
-  // The end of onboarding: free and Starter side by side, one tap to pay.
+  // The end of onboarding: Starter and Managed side by side, one tap to pay.
   const plans = page.getByTestId('plan-comparison');
   await expect(plans).toBeVisible();
-  await expect(plans.getByRole('heading', { name: 'Free' })).toBeVisible();
+  await expect(plans.getByTestId('plan-free')).toBeVisible();
   await expect(plans.getByRole('heading', { name: 'Starter' })).toBeVisible();
+  await expect(plans.getByRole('heading', { name: 'Managed' })).toBeVisible();
   await page.route(`${PAY_HOST}/**`, (r) =>
     r.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Pay</title><h1>Checkout</h1>' })
   );
-  await page.getByTestId('confirm-payment').click();
+  await page.getByTestId('subscribe-starter').click();
   await page.waitForURL(`${PAY_HOST}/checkout/abc`);
   expect(state.posts['/billing/checkout']).toEqual([expect.objectContaining({ plan_id: 'starter' })]);
 });

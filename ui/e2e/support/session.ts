@@ -39,7 +39,7 @@ export interface CandidateState {
   /** POST bodies by path, for assertions. */
   posts: Record<string, unknown[]>;
   /** Next checkout response: a redirect URL, or an HTTP error. */
-  checkout: { redirect_url?: string; status?: number; error?: string };
+  checkout: { redirect_url?: string; status?: number; error?: string; amount_minor?: number; currency?: string };
   /** Days left on the current one-month pass (paid users). */
   passDaysLeft?: number;
   /** Serve the pre-PR 259 shape (renews_at) instead of access_until. */
@@ -385,7 +385,13 @@ async function candidateApi(route: Route, s: CandidateState) {
     if (s.checkout.status && s.checkout.status >= 400) {
       return json(s.checkout.status, { error: s.checkout.error ?? 'checkout unavailable' });
     }
-    return json(200, { prompt_id: 'pr-1', status: 'pending', redirect_url: s.checkout.redirect_url });
+    return json(200, {
+      prompt_id: 'pr-1',
+      status: 'pending',
+      redirect_url: s.checkout.redirect_url,
+      amount_minor: s.checkout.amount_minor,
+      currency: s.checkout.currency,
+    });
   }
   if (path === '/me/saved-jobs' && method === 'POST') {
     if (!paid(s) && s.saved.length >= FREE.savedJobsLimit) {

@@ -6,7 +6,7 @@ const fetchMock = vi.fn();
 vi.mock('@/auth/runtime', () => ({ authRuntime: () => ({ fetch: fetchMock }) }));
 
 import { fetchMeSubscription } from '@/api/profile';
-import { cancelSubscription, changePlan } from '@/api/billing';
+import { cancelSubscription } from '@/api/billing';
 import { passEnd } from '@/api/candidates';
 
 beforeEach(() => fetchMock.mockReset());
@@ -75,13 +75,5 @@ describe('pass end during rollout', () => {
       success: true,
       access_until: '2026-12-29T00:00:00Z',
     });
-  });
-
-  it.each([
-    [{ success: true, new_plan: 'managed', access_until: 'X' }],
-    [{ success: true, new_plan: 'managed', next_billing: 'X' }],
-  ])('change plan %j', async (body) => {
-    fetchMock.mockResolvedValue(body);
-    expect((await changePlan({ plan_id: 'managed' })).access_until).toBe('X');
   });
 });

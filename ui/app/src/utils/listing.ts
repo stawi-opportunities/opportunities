@@ -1,5 +1,5 @@
 // Display helpers shared by every listing row and the detail header.
-import { daysUntil, isClosed } from './deadline';
+import { daysUntil, isClosed, resolveDeadlineIso } from './deadline';
 
 const regionNames = (() => {
   try {
@@ -123,14 +123,15 @@ export function rowDate(
   postedAt: string | null | undefined,
   now = Date.now()
 ): { label: string; tone: RowDateTone } | null {
-  if (deadline) {
-    const d = daysUntil(deadline, now);
+  const end = resolveDeadlineIso({ deadline });
+  if (end) {
+    const d = daysUntil(end, now);
     if (d !== null) {
-      if (isClosed(deadline, now)) return { label: 'Closed', tone: 'closed' };
+      if (isClosed(end, now)) return { label: 'Closed', tone: 'closed' };
       if (d === 0) return { label: 'Closes today', tone: 'urgent' };
       if (d === 1) return { label: '1 day left', tone: 'urgent' };
       if (d <= 60) return { label: `${d} days left`, tone: d <= 3 ? 'urgent' : 'normal' };
-      return { label: `Closes ${shortDate(deadline)}`, tone: 'normal' };
+      return { label: `Closes ${shortDate(end, now)}`, tone: 'normal' };
     }
   }
   if (postedAt) {
@@ -140,7 +141,7 @@ export function rowDate(
       if (ago <= 0) return { label: 'Posted today', tone: 'posted' };
       if (ago === 1) return { label: 'Posted yesterday', tone: 'posted' };
       if (ago < 30) return { label: `Posted ${ago} days ago`, tone: 'posted' };
-      return { label: `Posted ${shortDate(postedAt)}`, tone: 'posted' };
+      return { label: `Posted ${shortDate(postedAt, now)}`, tone: 'posted' };
     }
   }
   return null;

@@ -28,14 +28,14 @@
 | 10 | Review match card | Score (0–100), Apply, Save, **Dismiss** | Feed `match_id` + dismiss gateway route | **v8.0.191** |
 | 11 | Apply (signed in) | Opens employer site, then tracks application | `openApplyAndTrack` — never fakes success | Shipped |
 | 12 | Free **Tools** | CV ATS score + vector+keyword job-fit | `POST /me/tools/*`, ToolsPanel | **v8.0.190–191** |
-| 13 | Subscribe Starter $10 | Higher invoke ceiling, digests (incl. twice_daily), quality feed | `pkg/billing` catalog + invoke limits | Invoke-only |
-| 14 | Subscribe Managed $200 | Highest invoke ceiling, priority alerts, same quality floor | Honest Managed features (no agent theater) | Shipped |
+| 13 | Subscribe Starter $11 | Higher invoke ceiling, digests (incl. twice_daily), quality feed | `pkg/billing` catalog + invoke limits | Invoke-only |
+| 14 | Subscribe Managed $97 | Highest invoke ceiling, priority alerts, same quality floor | Honest Managed features (no agent theater) | Shipped |
 
 ---
 
 ## 3. Value equation (why pay)
 
-| Free | Paid Starter ($10) | Paid Managed ($200) |
+| Free | Paid Starter ($11) | Paid Managed ($97) |
 |------|--------------------|---------------------|
 | Browse + search all jobs | Everything free | Everything Starter |
 | Login to apply + track | Higher daily **invoke** ceiling (default **30**/day) | Highest invoke ceiling (default **100**/day) |
@@ -56,7 +56,7 @@
 | No fake apply success | `openApplyAndTrack` requires URL; tracks after open |
 | No blank Managed feed | Managed uses same `MatchesPanel` + feed as Starter |
 | No white-glove 1:1 theater | `AgentCard` only if assigned; support email only |
-| Pricing honest | Starter $10 / Managed $200 from `usd_cents` (not broken cents) |
+| Pricing honest | Starter $11 / Managed $97 from `usd_cents` (not broken cents) |
 | Empty match honesty | `rate_limited` / `no_inventory` / `below_threshold` / `no_embedding` |
 | Quality over volume | `MATCHING_MIN_SCORE` default **0.70**; no plan match-row caps |
 | Digests not spam | Top-**3 unseen** + notification receipts |
@@ -140,7 +140,7 @@ Use a clean browser profile.
 7. [ ] Free: second Find matches same day → `rate_limited` (invoke limit, not row cap).
 8. [ ] Match card shows score; **Dismiss** removes card; refresh does not bring dismissed back.
 9. [ ] Apply on match → employer opens + tracked as applied.
-10. [ ] Pricing shows Starter **$10** and Managed **$200** (invoke/digest value, not “5 matches/week”).
+10. [ ] Pricing shows Starter **$11** and Managed **$97** (invoke/digest value, not “5 matches/week”).
 11. [ ] Settings: save **twice_daily** digest; prefs round-trip.
 12. [ ] FAQ: free browse; login to apply; no auto-apply.
 

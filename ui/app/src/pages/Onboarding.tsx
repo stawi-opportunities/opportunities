@@ -6,8 +6,9 @@ import {
   submitOnboarding,
   type OnboardingPayload,
 } from '@/api/profile';
-import { OFFERED_PLANS, type PlanId } from '@/utils/plans';
+import { OFFERED_PLANS, normalizePlan, offeredPlan, type PlanId } from '@/utils/plans';
 import { startCheckoutAndNavigate } from '@/utils/checkout';
+import { PriceChangedError } from '@/utils/priceChanged';
 import { useI18n } from '@/i18n/I18nProvider';
 import {
   fetchOnboardingDraft,
@@ -45,7 +46,6 @@ import { FIRST_MATCHES_PATH, markOnboardingCompleted } from '@/utils/onboardingG
 import { Button } from '@/components/ui/Button';
 import { Spinner } from '@/components/ui/Spinner';
 import { WhatsAppInvite } from '@/components/whatsapp/WhatsAppJoin';
-import { productPriceFrom, useBillingPlans } from '@/utils/localPrice';
 
 type Phase = 'profile' | 'chat' | 'plan';
 /** Onboarding's first screen: "Do you have a CV?", then one of two paths. */
@@ -55,10 +55,10 @@ function errorText(e: unknown, fallback: string): string {
   return e instanceof Error && e.message ? e.message : fallback;
 }
 
-// Only Starter is offered (owner decision 2026-11-29), so any ?plan= link, including an old
-// ?plan=managed or ?plan=pro, lands on Starter.
+/** The plan of a ?plan= link ("Choose Managed" on the pricing page); Starter for none or an unknown one. */
 function readPlanFromQuery(): PlanId {
-  return 'starter';
+  if (typeof window === 'undefined') return 'starter';
+  return offeredPlan(normalizePlan(new URLSearchParams(window.location.search).get('plan')));
 }
 
 /** ?plan= on the URL: the seeker came from a pricing "Choose plan" button. */
@@ -80,8 +80,8 @@ function doneDestination(): string {
  * confirm what was read and add only what is missing) or the simple path
  * (one plain question per screen, only what fits the work) → the onboarding
  * minimum (a job, and a country or Remote) is saved → a seeker without a
- * plan sees free and the paid plan side by side at the local price, with
- * "Continue free" always there → their dashboard (or the job they were
+ * plan sees the two subscriptions side by side at the local price, and what
+ * stays free below → their dashboard (or the job they were
  * applying for).
  */
 export default function Onboarding() {
@@ -130,8 +130,8 @@ export default function Onboarding() {
   const [fields, setFields] = useState<OnboardingChatFields>({});
   const [messages, setMessages] = useState<OnboardingChatMessage[]>([]);
   const [plan, setPlan] = useState<PlanId>(readPlanFromQuery);
-  const billingPlans = useBillingPlans();
   const [submitting, setSubmitting] = useState(false);
+  const [payingPlan, setPayingPlan] = useState<PlanId | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [draftLoaded, setDraftLoaded] = useState(false);
@@ -251,7 +251,7 @@ export default function Onboarding() {
 
       setFields(f);
       setMessages(msgs);
-      // Restore only a plan that is still offered; an old draft with Managed lands on Starter.
+      // Restore only a plan that is still offered; a retired one keeps the link's plan.
       const draftPlan = draft.fields.plan;
       if (OFFERED_PLANS.some((p) => p.id === draftPlan)) {
         setPlan(draftPlan as PlanId);
@@ -299,7 +299,7 @@ export default function Onboarding() {
       // The dashboard runs it again; the answers are saved.
       console.warn('[onboarding] first match pass failed', e);
     }
-    // Without a plan: free and the paid plan side by side next.
+    // Without a plan: the plans next.
     if (!userCtx.entitled) {
       advancedToPlanRef.current = true;
       setPhase('plan');
@@ -397,17 +397,22 @@ export default function Onboarding() {
 
   /**
    * Explicit confirm: save the profile, then open hosted checkout for the
-   * selected plan.
+   * plan whose button was tapped.
    */
-  async function confirmPayment() {
+  async function confirmPayment(chosen: PlanId, currency?: 'USD') {
     if (submitting) return;
+    setPlan(chosen);
+    setPayingPlan(chosen);
     setSubmitting(true);
     setSubmitError(null);
     try {
-      await persistProfile(bumpWizardStep(3), plan);
+      await persistProfile(bumpWizardStep(3), chosen);
       try {
-        await startCheckoutAndNavigate({ plan_id: plan });
+        await startCheckoutAndNavigate(
+          currency ? { plan_id: chosen, currency } : { plan_id: chosen }
+        );
       } catch (e) {
+        if (e instanceof PriceChangedError) throw e;
         throw new Error(
           `We couldn't start checkout (${errorText(e, 'network error')}). You have not been charged.`
         );
@@ -415,6 +420,7 @@ export default function Onboarding() {
     } catch (e) {
       setSubmitError(errorText(e, t('error.somethingWrong')));
       setSubmitting(false);
+      setPayingPlan(null);
     }
   }
 
@@ -620,7 +626,6 @@ export default function Onboarding() {
   }
 
   // ── The end of onboarding: free or the paid plan, side by side ────────
-  const selectedPrice = productPriceFrom(billingPlans, plan);
   return (
     <div className="container-narrow py-8 sm:py-14" data-user-stage={userCtx.stage}>
       <div className="mx-auto flex max-w-3xl flex-col gap-6">
@@ -661,10 +666,8 @@ export default function Onboarding() {
         )}
 
         <PlanComparison
-          plan={plan}
-          price={selectedPrice}
-          submitting={submitting}
-          onSubscribe={() => void confirmPayment()}
+          busyPlan={payingPlan}
+          onSubscribe={(chosen, currency) => void confirmPayment(chosen, currency)}
           error={
             submitError && (
               <p className="callout-danger" role="alert">

@@ -13,7 +13,7 @@ export function CompletePaymentPanel({
   plan: PlanId | null;
   status: string;
 }) {
-  // A pending signup for a plan that is no longer offered (e.g. an abandoned Managed checkout) is
+  // A pending signup for a plan that is no longer offered is
   // finished on Starter; a paused subscriber keeps their plan.
   const paused = isPausedSubscriptionStatus(status);
   const plan: PlanId | null =
@@ -34,7 +34,7 @@ export function CompletePaymentPanel({
     : status === 'cancelled'
       ? 'Re-activate any time to start receiving matches again.'
       : plan
-        ? 'Complete checkout to unlock matches, digests, and your plan caps.'
+        ? 'Complete checkout to unlock matches, digests, and everything in your plan.'
         : 'Choose a plan to get AI matches and digests. Matching requires an active subscription.';
   return (
     <div className="rounded-lg border border-warning/30 bg-warning-soft p-6">
@@ -69,6 +69,7 @@ function RetryCheckoutButton({ plan }: { plan: PlanId }) {
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const price = useProductPrice(plan);
+  const note = planById(plan).purchaseNote;
 
   const go = async () => {
     setBusy(true);
@@ -86,6 +87,7 @@ function RetryCheckoutButton({ plan }: { plan: PlanId }) {
       <Button variant="primary" size="sm" type="button" onClick={() => void go()} disabled={busy}>
         {busy ? 'Opening payment…' : `Pay ${price.display}/mo`}
       </Button>
+      {note && <p className="mt-2 text-sm text-main">{note}</p>}
       {err && <p className="mt-2 text-xs text-danger-ink">{err}</p>}
     </div>
   );

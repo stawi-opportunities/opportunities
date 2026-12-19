@@ -10,7 +10,15 @@
 // Gateway (NewPaymentGateway) wraps the real PaymentServiceClient.
 package billing
 
-import "strings"
+import (
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+
+	"github.com/stawi-opportunities/opportunities/ui"
+)
 
 // PlanID is the candidate-facing subscription tier. Mirrors
 // ui/app/src/utils/plans.ts PlanId — there is no "free" tier; "free" on a
@@ -23,7 +31,7 @@ const (
 	// still normalize; entitlements map to Managed (auto-apply + unlimited).
 	PlanPro     PlanID = "pro"
 	PlanManaged PlanID = "managed"
-	// ProductATSReport is a one-time $2 CV ATS report (not a subscription).
+	// ProductATSReport is a one-time CV ATS report (not a subscription).
 	// Scored against the candidate's matched preference jobs; emailed as HTML.
 	ProductATSReport PlanID = "ats_report"
 )
@@ -41,22 +49,20 @@ const (
 	RecurrenceOneTime Recurrence = "one_time"
 )
 
-// Plan is one catalog entry. The amounts are the source of truth the
-// checkout handler charges against — the UI's plans.ts prices are display
-// copy and must agree with these, but the server never trusts a
-// client-supplied amount.
+// Plan is one catalog entry. The amounts are what checkout charges; the
+// server never trusts a client-supplied amount.
 type Plan struct {
 	ID          PlanID `json:"id"`
 	Name        string `json:"name"`
 	Description string `json:"description"`
 	Interval    string `json:"interval"`
-	// Amount is the major-unit price for display (10 = US$10, 200 = US$200).
+	// Amount is the major-unit price for display (11 = US$11).
 	// Callers must not treat this as cents — use USDCents for charge/display math.
 	Amount int `json:"amount"`
 	// Currency is the display/charge currency code.
 	Currency string `json:"currency"`
 	// USDCents is the authoritative charge amount in USD cents
-	// (1000 = US$10, 20000 = US$200). Prefer this for any /100 formatting.
+	// (1100 = US$11). Prefer this for any /100 formatting.
 	USDCents int `json:"usd_cents"`
 	// Recurrence is how the item is billed. Empty means one-time: only the
 	// seeker plans renew.
@@ -66,18 +72,64 @@ type Plan struct {
 // Recurring reports whether the item is a monthly subscription.
 func (p Plan) Recurring() bool { return p.Recurrence == RecurrenceMonthly }
 
+// priceList is the price part of ui/data/plans.json: the one place a price
+// on sale is set. The pages, the checkout and this catalog all read it.
+type priceList struct {
+	Offers struct {
+		Subscriptions []PlanID `json:"subscriptions"`
+		Employers     []PlanID `json:"employers"`
+	} `json:"offers"`
+	Plans     []listedPrice `json:"plans"`
+	ATSReport listedPrice   `json:"atsReport"`
+}
+
+type listedPrice struct {
+	ID       PlanID `json:"id"`
+	USDCents int    `json:"usdCents"`
+}
+
+var plansJSON = sync.OnceValue(func() priceList {
+	var doc priceList
+	if err := json.Unmarshal(ui.PlansJSON, &doc); err != nil {
+		panic(fmt.Sprintf("billing: plans.json: %v", err)) // embedded: checked by the tests
+	}
+	return doc
+})
+
+// usdCentsOf is product id's price in ui/data/plans.json.
+func usdCentsOf(id PlanID) int {
+	doc := plansJSON()
+	for _, p := range append([]listedPrice{doc.ATSReport}, doc.Plans...) {
+		if p.ID == id && p.USDCents > 0 {
+			return p.USDCents
+		}
+	}
+	panic(fmt.Sprintf("billing: plans.json has no price for %q", id))
+}
+
+// MaxChoices is the most products a buyer is shown at a time (owner,
+// 2026-12-19).
+const MaxChoices = 2
+
+// Offers are what a buyer chooses from, in display order: the
+// subscriptions, and the posting units for employers.
+func Offers() (subscriptions, employers []PlanID) {
+	o := plansJSON().Offers
+	return slices.Clone(o.Subscriptions), slices.Clone(o.Employers)
+}
+
 // catalog is the sellable subscription catalog (two tiers). Mirrors ui/app/src/utils/plans.ts.
 var catalog = []Plan{
 	{
 		ID: PlanStarter, Name: "Starter",
 		Description: "AI-matched jobs and digests — review and apply yourself from the dashboard.",
-		Interval:    "month", Amount: 10, Currency: "USD", USDCents: 1000,
+		Interval:    "month", Amount: usdCentsOf(PlanStarter) / 100, Currency: "USD", USDCents: usdCentsOf(PlanStarter),
 		Recurrence: RecurrenceMonthly,
 	},
 	{
 		ID: PlanManaged, Name: "Managed",
-		Description: "Priority AI-matched jobs and digests — higher invoke allowance and agent-priority alerts.",
-		Interval:    "month", Amount: 200, Currency: "USD", USDCents: 20000,
+		Description: "Everything in Starter, and our team applies for you.",
+		Interval:    "month", Amount: usdCentsOf(PlanManaged) / 100, Currency: "USD", USDCents: usdCentsOf(PlanManaged),
 		Recurrence: RecurrenceMonthly,
 	},
 }
@@ -87,16 +139,16 @@ var oneTimeProducts = []Plan{
 	{
 		ID: ProductATSReport, Name: "CV ATS Report",
 		Description: "Comprehensive ATS score against your matched jobs — emailed as an attachment.",
-		Interval:    "once", Amount: 2, Currency: "USD", USDCents: 200,
+		Interval:    "once", Amount: usdCentsOf(ProductATSReport) / 100, Currency: "USD", USDCents: usdCentsOf(ProductATSReport),
 		Recurrence: RecurrenceOneTime,
 	},
 }
 
-// offered lists the plans the public pages sell today, in display order.
-// Owner decision (2026-11-29): Starter only until auto-apply is real.
-// Managed stays in catalog so existing holders still resolve and renew.
-// Mirrors OFFERED_PLANS in ui/app/src/utils/plans.ts.
-var offered = []PlanID{PlanStarter}
+// offered lists the plans the public pages sell today, in display order:
+// Starter and Managed, both monthly (owner, 2026-12-19). A seeker is never
+// asked to choose between more than MaxChoices. Mirrors offers.subscriptions
+// in ui/data/plans.json.
+var offered = []PlanID{PlanStarter, PlanManaged}
 
 // OfferedPlans returns the plans on sale today, in display order (the
 // public pages and ui/data/plans.json list exactly these).
@@ -110,24 +162,28 @@ func OfferedPlans() []Plan {
 	return out
 }
 
-// OneTimeProducts returns every one-time purchase (never renews).
+// OneTimeProducts returns the one-time purchases with a fixed price (the
+// CV ATS report). Job posts are one-time too, priced by length and number
+// of posts (PostingProductByID).
 func OneTimeProducts() []Plan {
 	out := make([]Plan, len(oneTimeProducts))
 	copy(out, oneTimeProducts)
 	return out
 }
 
-// IsOneTimeProduct reports whether id is a one-shot purchase (not a subscription).
+// IsOneTimeProduct reports whether id is a one-shot purchase (not a
+// subscription): the ATS report or a job posting product.
 func IsOneTimeProduct(id PlanID) bool {
 	for _, p := range oneTimeProducts {
 		if p.ID == id {
 			return true
 		}
 	}
-	return false
+	return IsPostingProduct(id)
 }
 
-// ProductByID returns a one-time product or subscription plan by id.
+// ProductByID returns a subscription plan, a one-time product or an
+// on-sale job posting product by id.
 func ProductByID(id PlanID) (Plan, bool) {
 	if p, ok := PlanByID(id); ok {
 		return p, true
@@ -137,10 +193,13 @@ func ProductByID(id PlanID) (Plan, bool) {
 			return p, true
 		}
 	}
+	if p, ok := PostingProductByID(id); ok {
+		return p.Plan, true
+	}
 	return Plan{}, false
 }
 
-// ATSReportProduct returns the fixed $2 ATS report product.
+// ATSReportProduct returns the CV ATS report, priced by ui/data/plans.json.
 func ATSReportProduct() Plan {
 	return oneTimeProducts[0]
 }

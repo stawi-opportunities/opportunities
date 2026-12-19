@@ -75,7 +75,7 @@ func TestConnectBilling_EveryCallRunsInTheProductPartition(t *testing.T) {
 	_, err = cb.StartSubscription(ctx, billing.StartSubscriptionRequest{
 		ProfileID: "prof", PlanID: "bp", CatalogVersionID: "cv", Currency: "usd",
 		ExternalEntityID: "cand", ExternalEntityType: billing.ExternalEntityTypeSeeker,
-		Alternatives: []billing.HostedAlternative{{MethodType: "card", Label: "Pay by card in USD (US$10)",
+		Alternatives: []billing.HostedAlternative{{MethodType: "card", Label: "Pay by card in USD (US$11)",
 			URL: "https://stawicv.com/dashboard/?checkout_alternative=card&checkout_plan=starter"}},
 	})
 	require.NoError(t, err)
@@ -243,8 +243,8 @@ func TestConnectBilling_CollectPaymentPassesAlternatives(t *testing.T) {
 		{name: "none"},
 		{
 			name: "card in USD",
-			alts: []billing.HostedAlternative{{MethodType: "card", Label: "Pay by card in USD (US$2)", URL: "https://stawicv.com/dashboard/?checkout_alternative=card&checkout_ref=chk_1"}},
-			want: []*collectionv1.CheckoutAlternative{{MethodType: "card", Label: "Pay by card in USD (US$2)", Url: "https://stawicv.com/dashboard/?checkout_alternative=card&checkout_ref=chk_1"}},
+			alts: []billing.HostedAlternative{{MethodType: "card", Label: "Pay by card in USD (US$7)", URL: "https://stawicv.com/dashboard/?checkout_alternative=card&checkout_ref=chk_1"}},
+			want: []*collectionv1.CheckoutAlternative{{MethodType: "card", Label: "Pay by card in USD (US$7)", Url: "https://stawicv.com/dashboard/?checkout_alternative=card&checkout_ref=chk_1"}},
 		},
 	}
 	for _, tt := range tests {

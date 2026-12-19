@@ -339,8 +339,9 @@ service AtsService {
   // job. A poster's first post is free for 7 days (once per person: their
   // profile and every verified email, phone and contact); every other
   // post, a longer one or more days on one is bought once at the posting
-  // prices (GetPostingConfig.prices) through the hosted checkout, alone or
-  // in a pack of posts of one length. A post bought and not yet paid waits
+  // prices (GetPostingConfig.prices) through the hosted checkout: one or
+  // several posts of one length (14 days, or 1 to 3 months), paid once,
+  // at the one-post price times the number of posts. A post bought and not yet paid waits
   // (status awaiting_payment) and goes up when the payment lands; a
   // refunded payment takes its posts down. The first post creates the poster's personal Hire
   // workspace (its own tenancy partition, owner role), and every post is a
@@ -383,9 +384,11 @@ service AtsService {
   // unused credit of that length is used at once; otherwise payment
   // carries the checkout and the days are added when it is paid.
   rpc RenewMyPost(RenewMyPostRequest) returns (RenewMyPostResponse) {}
-  // BuyPostPack starts the checkout for a posting product (a pack of posts
-  // of one length, GetPostingConfig.prices): its credits are used by the
-  // next posts and renewals of that length.
+  // BuyPostPack starts the checkout for a posting product: product_id
+  // "post_<days>d_x<posts>" (or "post_<days>d" for one) is posts posts of
+  // one length on sale (GetPostingConfig.prices), at most
+  // max_posts_per_purchase, paid once at posts × the one-post price. Its
+  // credits are used by the next posts and renewals of that length.
   rpc BuyPostPack(BuyPostPackRequest) returns (BuyPostPackResponse) {}
   // GetPostPayment is the state of one of the caller's posting checkouts
   // (the page the checkout returns to polls it): a paid checkout is
@@ -962,15 +965,17 @@ message PostPayment {
   string display = 9;
 }
 
-// PostPrice is one posting product.
+// PostPrice is the price of one post of a length on sale; n posts of it
+// cost n times as much (product_id "post_<days>d_x<n>").
 message PostPrice {
   string product_id = 1;
-  // How long each post stays up.
+  // How long the post stays up.
   int32 days = 2;
-  // Posts in the product (1, or a pack).
+  // Posts in the product (always 1 in GetPostingConfig.prices).
   int32 posts = 3;
   int32 usd_cents = 4;
-  int32 discount_percent = 5;
+  // Always 0: posts are priced per post, with no volume discount.
+  int32 discount_percent = 5 [deprecated = true];
   // The price for the caller's country (local currency where it has one,
   // else USD): hundredths of the currency unit, currency and display text.
   int64 amount_minor = 6;
@@ -1031,22 +1036,28 @@ message GetPostingConfigResponse {
   // True where the caller may pay by card in USD instead (usd_cents) of the
   // local price: send currency "USD" with the checkout.
   bool usd_card = 16;
-  // True when paid posting (longer lengths, packs, renewals) can be bought
-  // here. False while payments are not wired (paid choices answer
+  // True when paid posting (longer lengths, several posts, renewals) can
+  // be bought here. False while payments are not wired (paid choices answer
   // UNAVAILABLE) and whenever enabled is false: clients then offer only
   // the free post.
   bool paid_available = 17;
+  // The most posts one purchase (BuyPostPack) holds.
+  int32 max_posts_per_purchase = 18;
 }
 
 message CreatePostRequest {
   PostInput post = 1;
-  // 7, 14 or 30 (0: the default, 7).
+  // One of duration_days (0: default_duration_days).
   int32 duration_days = 2;
   // The WhatsApp/SMS draft link token the post came from (ClaimPostDraft),
   // if any: a post that needs paying is also sent its checkout link there.
   string draft_token = 3;
   // "USD" pays by card in USD where usd_card is offered; "" the local price.
   string currency = 4;
+  // How many jobs to pay for at once (0 or 1: this one only; at most
+  // max_posts_per_purchase). More than one always opens a checkout for all
+  // of them: this post uses one and the rest are kept as credits.
+  int32 posts = 5;
 }
 message CreatePostResponse {
   Post post = 1;
@@ -1091,6 +1102,8 @@ message RenewMyPostRequest {
   int32 duration_days = 2;
   // "USD" pays by card in USD where usd_card is offered; "" the local price.
   string currency = 3;
+  // How many jobs to pay for at once, as in CreatePostRequest.
+  int32 posts = 4;
 }
 message RenewMyPostResponse {
   Post post = 1;

@@ -30,25 +30,25 @@ func TestHTTPCheckoutClient_CreateSessionSendsTenancyAndPrice(t *testing.T) {
 	c := billing.NewHTTPCheckoutClient(srv.URL, "tok", "")
 
 	res, err := c.CreateSession(context.Background(), billing.CreateHostedSessionRequest{
-		Name: "Stawi CV Starter", Amount: "1300.00", Currency: "KES", OrderRef: "chk_1",
+		Name: "Stawi CV Starter", Amount: "1429.00", Currency: "KES", OrderRef: "chk_1",
 		Methods: []string{"mobile_money"}, TenantID: "ten_cv", PartitionID: "part_cv",
-		Alternatives: []billing.HostedAlternative{{MethodType: "card", Label: "Pay by card in USD (US$10)",
+		Alternatives: []billing.HostedAlternative{{MethodType: "card", Label: "Pay by card in USD (US$11)",
 			URL: "https://stawicv.com/dashboard/?checkout_alternative=card&checkout_ref=chk_1"}},
 	})
 	require.NoError(t, err)
 	require.Equal(t, "sess_1", res.Ref)
 	_, err = c.CreateSession(context.Background(), billing.CreateHostedSessionRequest{
-		Name: "Stawi CV Starter", Amount: "10.00", Currency: "USD", OrderRef: "chk_2", Methods: []string{"card"},
+		Name: "Stawi CV Starter", Amount: "11.00", Currency: "USD", OrderRef: "chk_2", Methods: []string{"card"},
 	})
 	require.NoError(t, err)
 
 	require.Len(t, bodies, 2)
-	require.Equal(t, "1300.00", bodies[0]["amount"])
+	require.Equal(t, "1429.00", bodies[0]["amount"])
 	require.Equal(t, "KES", bodies[0]["currency"])
 	require.Equal(t, []any{"mobile_money"}, bodies[0]["methods"])
 	require.Equal(t, "ten_cv", bodies[0]["tenant_id"])
 	require.Equal(t, "part_cv", bodies[0]["partition_id"])
-	require.Equal(t, []any{map[string]any{"method_type": "card", "label": "Pay by card in USD (US$10)",
+	require.Equal(t, []any{map[string]any{"method_type": "card", "label": "Pay by card in USD (US$11)",
 		"url": "https://stawicv.com/dashboard/?checkout_alternative=card&checkout_ref=chk_1"}}, bodies[0]["alternatives"])
 	require.NotContains(t, bodies[1], "alternatives")
 	require.NotContains(t, bodies[1], "tenant_id", "no tenancy: checkout uses its own")

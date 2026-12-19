@@ -26,7 +26,7 @@ const methodCard = "card"
 const CurrencyUSD = "USD"
 
 // minorPerMajor is the ledger unit: hundredths of the currency unit for
-// every currency (amount_cents; KES 1,300 is 130000, UGX 37,000 is 3700000).
+// every currency (amount_cents; KES 1,429 is 142900, UGX 40,699 is 4069900).
 const minorPerMajor = 100
 
 // ErrCurrencyNotOffered means the payer asked to pay in a currency their
@@ -110,8 +110,10 @@ func ParseLocalPrices(raw []byte) (LocalPrices, error) {
 				return LocalPrices{}, fmt.Errorf("local prices: %s: live method %q is not a payment method", l.Country, m)
 			}
 		}
-		if len(l.advertised(l.PaymentMethods)) == 0 {
-			return LocalPrices{}, fmt.Errorf("local prices: %s: every payment method is live-only", l.Country)
+		if len(l.advertised(l.PaymentMethods)) == 0 && !l.USDCard {
+			// Card in USD is what the pages name where the local method is
+			// live-only (offered only where the provider's capability says).
+			return LocalPrices{}, fmt.Errorf("local prices: %s: every payment method is live-only and no usdCard", l.Country)
 		}
 		// Every payer has a card path the pages can name: card in the local
 		// currency, or card in USD instead.
@@ -164,10 +166,22 @@ func usdPrice(plan Plan) Price {
 	return Price{AmountMinor: int64(plan.USDCents), Currency: CurrencyUSD, Methods: CheckoutMethods()}
 }
 
+// price is plan's price in the locality's currency: its listed price, or
+// for a job posting product the unit's price times posts × periods (the
+// same count the USD price is), so one purchase of several posts or
+// months is one charge.
 func (l Locality) price(plan Plan) (Price, bool) {
 	units, ok := l.Prices[string(plan.ID)]
 	if !ok {
-		return Price{}, false
+		p, posting := PostingProductByID(plan.ID)
+		if !posting {
+			return Price{}, false
+		}
+		unit, priced := l.Prices[string(p.UnitID())]
+		if !priced {
+			return Price{}, false
+		}
+		units = unit * int64(p.Units())
 	}
 	return Price{AmountMinor: units * minorPerMajor, Currency: l.Currency, Methods: slices.Clone(l.PaymentMethods)}, true
 }
@@ -299,7 +313,7 @@ func FormatAmount(minor int64) string {
 	return out
 }
 
-// FormatPrice renders a price for people: "US$10", "KES 1,300".
+// FormatPrice renders a price for people: "US$11", "KES 1,429".
 func FormatPrice(minor int64, currency string) string {
 	currency = strings.ToUpper(strings.TrimSpace(currency))
 	if currency == CurrencyUSD {
