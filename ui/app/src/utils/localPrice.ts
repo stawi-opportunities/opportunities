@@ -58,6 +58,20 @@ export function productPriceFrom(
   };
 }
 
+/**
+ * The card-in-USD price ("US$10") offered beside a local default (KES by
+ * mobile money) from a /billing/plans answer; null when the default is
+ * already USD, or no USD price is offered.
+ */
+export function cardInUsdFrom(res: BillingPlansResponse | null, id: PricedProduct): string | null {
+  const plan: BillingPlan | undefined =
+    id === 'ats_report' ? res?.ats_report : res?.plans?.find((p) => p.id === id);
+  const def = productPriceFrom(res, id);
+  if (!plan || !def.currency || def.currency === 'USD') return null;
+  const usd = (plan.prices ?? []).find((p) => p.currency === 'USD' && p.amount_minor > 0);
+  return usd ? priceText(usd) : null;
+}
+
 const plansPromises = new Map<boolean, Promise<BillingPlansResponse | null>>();
 
 function signedIn(): boolean {

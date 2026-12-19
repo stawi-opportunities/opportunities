@@ -442,6 +442,14 @@ type CandidatesConfig struct {
 	CheckoutInternalToken string `env:"CHECKOUT_INTERNAL_TOKEN" envDefault:""`
 	// CheckoutPublicBaseURL is the public pay page origin (page URL fallback).
 	CheckoutPublicBaseURL string `env:"CHECKOUT_PUBLIC_BASE_URL" envDefault:"https://pay.stawi.org"`
+	// MobileMoneyCapabilityURL is the mobile money rail's live collection
+	// capability, the in-cluster GET /capability the hosted checkout reads
+	// (e.g. http://service-payment-pawapay.prod-payments.svc/capability).
+	// A seeker's checkout is priced in the local currency only when their
+	// profile has a phone mobile money collects from there; otherwise in
+	// USD, paid by card. Empty: mobile money counts as unavailable, so
+	// every locality priced for mobile money only is charged in USD.
+	MobileMoneyCapabilityURL string `env:"MOBILE_MONEY_CAPABILITY_URL" envDefault:""`
 
 	// ChatAgentServiceURI is the platform chat-agent Connect base
 	// (e.g. https://api.stawi.org/chat-agent). Required for /me/chat.

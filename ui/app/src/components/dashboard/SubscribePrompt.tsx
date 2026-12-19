@@ -3,7 +3,7 @@ import { Button } from '@/components/ui/Button';
 import { startCheckoutAndNavigate } from '@/utils/checkout';
 import { OFFERED_PLANS } from '@/utils/plans';
 import { paymentMethodsSentence } from '@/utils/paymentMethods';
-import { useProductPrice } from '@/utils/localPrice';
+import { cardInUsdFrom, productPriceFrom, useBillingPlans } from '@/utils/localPrice';
 import type { TierAccess } from '@/utils/freeTier';
 import { PausedRenewAction } from '@/components/dashboard/PausedRenewAction';
 import { useI18n } from '@/i18n/I18nProvider';
@@ -30,18 +30,23 @@ export function SubscribePrompt({
   onComparePlans?: () => void;
 }) {
   const plan = OFFERED_PLANS[0];
-  const price = useProductPrice(plan?.id ?? 'starter');
+  const plans = useBillingPlans();
+  const price = productPriceFrom(plans, plan?.id ?? 'starter');
+  // Secondary only: card in USD beside a local (mobile money) default.
+  const cardUsd = cardInUsdFrom(plans, plan?.id ?? 'starter');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   if (tier.paid || !plan) return null;
   if (tier.paused) return <PausedPrompt />;
 
-  async function subscribe() {
+  async function subscribe(currency?: 'USD') {
     if (!plan || busy) return;
     setBusy(true);
     setError(null);
     try {
-      await startCheckoutAndNavigate({ plan_id: plan.id });
+      await startCheckoutAndNavigate(
+        currency ? { plan_id: plan.id, currency } : { plan_id: plan.id }
+      );
     } catch (e) {
       setError(
         `We couldn't open checkout (${e instanceof Error && e.message ? e.message : 'network error'}). You have not been charged.`
@@ -91,6 +96,20 @@ export function SubscribePrompt({
           </button>
         )}
       </div>
+      {cardUsd && (
+        <p className="mt-2 text-sm text-secondary">
+          <button
+            type="button"
+            className="link"
+            onClick={() => void subscribe('USD')}
+            disabled={busy}
+            data-testid="subscribe-card-usd"
+          >
+            Pay by card (USD)
+          </button>{' '}
+          {cardUsd}/month
+        </p>
+      )}
       <p className="mt-3 text-xs text-secondary">
         {plan.name} plan: renews every month until you cancel.{' '}
         {paymentMethodsSentence(price.methods)} You are only charged after you confirm on the

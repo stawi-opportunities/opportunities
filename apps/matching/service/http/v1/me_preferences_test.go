@@ -197,7 +197,8 @@ func TestCheckoutHandler_PreferredCurrencyDefault(t *testing.T) {
 			t.Parallel()
 			gw := &stubGateway{}
 			prefs := &memPrefs{prefs: map[string]preferences.Prefs{"cand_1": tc.pref}, getErr: tc.prefErr}
-			h := httpmw.NewCandidateAuth(nil)(v1.CheckoutHandler(v1.CheckoutDeps{Gateway: gw, Preferences: prefs}))
+			h := httpmw.NewCandidateAuth(nil)(v1.CheckoutHandler(v1.CheckoutDeps{Gateway: gw, Preferences: prefs,
+				Phones: phonesOf{"+254700000001"}, MobileMoney: everywhereMobileMoney}))
 			req := candReq(t, http.MethodPost, "/billing/checkout", "cand_1", tc.body)
 			req.Header.Set("CF-IPCountry", tc.country)
 			rec := httptest.NewRecorder()
@@ -226,7 +227,8 @@ func TestCheckoutHandler_PreferredCurrencyDefault(t *testing.T) {
 func TestPlansHandler_MarksThePreferredCurrency(t *testing.T) {
 	t.Parallel()
 	prefs := &memPrefs{prefs: map[string]preferences.Prefs{"prof_usd": {Currency: "USD"}, "prof_kes": {Currency: "KES"}}}
-	h := httpmw.OptionalCandidateAuth(nil)(v1.PlansHandler(v1.PlansDeps{Preferences: prefs}))
+	h := httpmw.OptionalCandidateAuth(nil)(v1.PlansHandler(v1.PlansDeps{Preferences: prefs,
+		Phones: phonesOf{"+254700000001"}, MobileMoney: everywhereMobileMoney}))
 	type price struct {
 		Currency  string `json:"currency"`
 		Preferred bool   `json:"preferred"`

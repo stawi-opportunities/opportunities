@@ -60,22 +60,28 @@ func priceOf(p billing.Price) billingPrice {
 }
 
 // planOf prices p for a caller in country. Price is what a checkout that
-// names no currency charges: the caller's preferred currency when their
-// country is offered it, else the country's default. Prices keep the
-// default first.
-func planOf(p billing.Plan, country, preferred string) billingPlan {
+// names no currency charges (billing.ChoosePayerPrice): the caller's
+// preferred currency when their country is offered it and a method can
+// collect it from them, else the country's default when one can, else USD
+// by card. Prices keep the country default first.
+func planOf(p billing.Plan, country, preferred string, reach billing.PayerReach) billingPlan {
 	options := billing.PriceOptions(p, country)
 	prices := make([]billingPrice, len(options))
 	for i, o := range options {
 		prices[i] = priceOf(o)
 	}
 	def := prices[0]
-	if choice, err := billing.ChoosePrice(p, country, "", preferred); err == nil && choice.Preferred {
+	if choice, err := billing.ChoosePayerPrice(p, country, "", preferred, reach); err == nil {
+		found := false
 		for i := range prices {
 			if prices[i].Currency == choice.Currency {
-				prices[i].Preferred = true
-				def = prices[i]
+				prices[i].Preferred = choice.Preferred
+				def, found = prices[i], true
 			}
+		}
+		if !found {
+			def = priceOf(choice.Price)
+			prices = append(prices, def)
 		}
 	}
 	return billingPlan{
@@ -120,6 +126,34 @@ type PlansDeps struct {
 	// route is public: wrap it in httpmw.OptionalCandidateAuth so a caller
 	// with a token is known. nil: country prices only.
 	Preferences CurrencyPreference
+	// Phones and MobileMoney decide whether the local price is one a
+	// method can collect from the caller (see payerReach).
+	Phones      PayerPhones
+	MobileMoney billing.MobileMoneyCapability
+}
+
+// PayerPhones reads the phone numbers on the signed-in caller's own
+// profile (nil when none or unreadable). *preferences.Store implements it.
+type PayerPhones interface {
+	PayerPhones(ctx context.Context, profileID string) []string
+}
+
+// payerReach is what decides which methods can charge the caller in
+// country: the phones on their profile (anonymous when profileID is empty)
+// and where mobile money collects now. Nothing is read for a country
+// charged in USD anyway.
+func payerReach(ctx context.Context, country, profileID string, phones PayerPhones, mm billing.MobileMoneyCapability) billing.PayerReach {
+	reach := billing.PayerReach{Anonymous: profileID == ""}
+	if billing.CurrencyFor(country) == billing.CurrencyUSD {
+		return reach
+	}
+	if mm != nil {
+		reach.MobileMoney = mm.Localities(ctx)
+	}
+	if profileID != "" && phones != nil && len(reach.MobileMoney) > 0 {
+		reach.Phones = phones.PayerPhones(ctx, profileID)
+	}
+	return reach
 }
 
 // preferredCurrency is the signed-in caller's preferred currency ("" for
@@ -152,8 +186,10 @@ func PlansHandler(deps PlansDeps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		country := EdgeCountry(r)
 		preferred := preferredCurrency(r.Context(), deps.Preferences)
+		profileID, _ := httpmw.ProfileIDFromContextOptional(r.Context())
+		reach := payerReach(r.Context(), country, profileID, deps.Phones, deps.MobileMoney)
 		plans := billing.Catalog()
-		ats := planOf(billing.ATSReportProduct(), country, preferred)
+		ats := planOf(billing.ATSReportProduct(), country, preferred, reach)
 		out := billingPlansResponse{
 			Country:   country,
 			Route:     string(billing.RouteCheckout),
@@ -161,7 +197,7 @@ func PlansHandler(deps PlansDeps) http.HandlerFunc {
 			ATSReport: ats,
 		}
 		for _, p := range plans {
-			out.Plans = append(out.Plans, planOf(p, country, preferred))
+			out.Plans = append(out.Plans, planOf(p, country, preferred, reach))
 		}
 		out.Currency = ats.Price.Currency
 		if len(out.Plans) > 0 {
@@ -202,6 +238,11 @@ type CheckoutDeps struct {
 	// checkout that names none (when their country is offered it). nil:
 	// the country default.
 	Preferences CurrencyPreference
+	// Phones and MobileMoney pick the currency a method can collect from
+	// the caller (billing.ChoosePayerPrice). nil MobileMoney: mobile money
+	// counts as unavailable, so a price only it collects becomes USD (card).
+	Phones      PayerPhones
+	MobileMoney billing.MobileMoneyCapability
 }
 
 // CandidateEnsurer returns the job-seeker row for a profile, creating it
@@ -320,7 +361,8 @@ func CheckoutHandler(deps CheckoutDeps) http.HandlerFunc {
 		if strings.TrimSpace(in.Currency) == "" {
 			preferred = preferredCurrency(ctx, deps.Preferences)
 		}
-		choice, perr := billing.ChoosePrice(plan, country, in.Currency, preferred)
+		reach := payerReach(ctx, country, profileID, deps.Phones, deps.MobileMoney)
+		choice, perr := billing.ChoosePayerPrice(plan, country, in.Currency, preferred, reach)
 		price := choice.Price
 		if perr != nil {
 			httpmw.ProblemJSON(w, http.StatusBadRequest, "currency_not_offered",

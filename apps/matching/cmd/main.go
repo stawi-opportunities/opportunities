@@ -1232,6 +1232,35 @@ func main() {
 		}
 	}
 
+	// Payment currency + message language on the caller's own profile,
+	// read and written with matching's own service-account credentials (a
+	// seeker token lacks the profile audience) on a short-timeout client:
+	// the read sits on the checkout path. Without PROFILE_SERVICE_URI prices
+	// follow the country only and /me/preferences answers 503.
+	var prefs httpv1.CurrencyPreference
+	prefStore, prefErr := preferences.NewServiceStore(ctx, &cfg, cfg.ProfileServiceURI)
+	switch {
+	case prefErr != nil:
+		log.WithError(prefErr).Warn("preferences: profile client unavailable — prices follow the country only")
+	case prefStore == nil:
+		log.Info("preferences: PROFILE_SERVICE_URI unset — prices follow the country only")
+	}
+	// The phones on the caller's profile: whether mobile money can charge
+	// them (the checkout currency).
+	var payerPhones httpv1.PayerPhones
+	if prefStore != nil {
+		prefs = prefStore
+		payerPhones = prefStore
+	}
+	// Where mobile money collects now: a checkout is priced locally only
+	// for a payer it can charge, else in USD by card.
+	var mobileMoney billing.MobileMoneyCapability
+	if mmc := billing.NewHTTPMobileMoneyCapability(cfg.MobileMoneyCapabilityURL); mmc != nil {
+		mobileMoney = mmc
+	} else {
+		log.Warn("billing: MOBILE_MONEY_CAPABILITY_URL unset — mobile-money-only localities are charged in USD by card")
+	}
+
 	var subscriptionCheckout *billing.SubscriptionCheckout
 	var billingCollection billing.CollectionClient
 	if billingSubs != nil {
@@ -1261,6 +1290,8 @@ func main() {
 			}
 			// $2 one-time CV ATS report vs matched jobs → email HTML attachment.
 			atsReportDeps := httpv1.ATSReportDeps{
+				MobileMoney:   mobileMoney,
+				Phones:        payerPhones,
 				DB:            sqlDB,
 				Scorer:        cvScorer,
 				Gateway:       billingGateway,
@@ -1286,22 +1317,6 @@ func main() {
 		log.Fatal("billing: payment gateway enabled but BILLING_WEBHOOK_SECRET is empty ΓÇö refusing to start (the activation webhook would be unauthenticated)")
 	}
 
-	// Payment currency + message language on the caller's own profile,
-	// read and written with matching's own service-account credentials (a
-	// seeker token lacks the profile audience) on a short-timeout client:
-	// the read sits on the checkout path. Without PROFILE_SERVICE_URI prices
-	// follow the country only and /me/preferences answers 503.
-	var prefs httpv1.CurrencyPreference
-	prefStore, prefErr := preferences.NewServiceStore(ctx, &cfg, cfg.ProfileServiceURI)
-	switch {
-	case prefErr != nil:
-		log.WithError(prefErr).Warn("preferences: profile client unavailable — prices follow the country only")
-	case prefStore == nil:
-		log.Info("preferences: PROFILE_SERVICE_URI unset — prices follow the country only")
-	}
-	if prefStore != nil {
-		prefs = prefStore
-	}
 	var prefHandlerStore httpv1.PreferenceStore
 	if prefStore != nil {
 		prefHandlerStore = prefStore
@@ -1314,7 +1329,7 @@ func main() {
 	// Public: the catalog answers anyone; a signed-in caller's preferred
 	// currency is the default where their country is offered it.
 	mux.Handle("GET /billing/plans", httpmw.OptionalCandidateAuth(authenticator)(
-		httpv1.PlansHandler(httpv1.PlansDeps{Preferences: prefs})))
+		httpv1.PlansHandler(httpv1.PlansDeps{Preferences: prefs, Phones: payerPhones, MobileMoney: mobileMoney})))
 	mux.Handle("POST /billing/checkout", authMW(
 		httpv1.CheckoutHandler(httpv1.CheckoutDeps{
 			Gateway:       billingGateway,
@@ -1322,6 +1337,8 @@ func main() {
 			Candidates:    candidateRepo,
 			Subscriptions: subscriptionCheckout,
 			Preferences:   prefs,
+			Phones:        payerPhones,
+			MobileMoney:   mobileMoney,
 		}),
 	))
 	// Status enforces ownership via the stored checkout, so it requires the
