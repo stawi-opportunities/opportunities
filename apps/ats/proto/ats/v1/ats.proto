@@ -1058,6 +1058,10 @@ message CreatePostRequest {
   // max_posts_per_purchase). More than one always opens a checkout for all
   // of them: this post uses one and the rest are kept as credits.
   int32 posts = 5;
+  // Refuse with ALREADY_EXISTS ("similar_post: <id>") when the poster has a
+  // running or unpaid post that looks like the same job: nothing is posted,
+  // spent or opened. False posts it as a separate job.
+  bool check_similar = 6;
 }
 message CreatePostResponse {
   Post post = 1;

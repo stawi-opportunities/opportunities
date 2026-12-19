@@ -11,6 +11,7 @@ import {
 import type { AuthRuntime, AuthState } from '@stawi/auth-runtime';
 import { authRuntime } from '@/auth/runtime';
 import { isSessionPresent } from '@/auth/session';
+import { clearPendingPosts } from '@/postjob/pending';
 import { setAnalyticsUser, trackLoginFailed } from '@/analytics/posthog';
 
 // Thin context around the module-level runtime singleton. Every React
@@ -90,6 +91,7 @@ export function AuthProvider({
       } else if (next === 'unauthenticated') {
         setHasSession(false);
         writeAuthedHint(false);
+        clearPendingPosts();
       }
       // initializing / error: keep sticky hasSession (no flicker)
 
@@ -155,7 +157,10 @@ export function AuthProvider({
       // end-session endpoint. The site and oauth2 are different sites, so a
       // background request would go without Hydra's cookie wherever
       // third-party cookies are blocked, and the session would survive.
-      logout: () => runtime.logout({ redirectToIdP: true }),
+      logout: () => {
+        clearPendingPosts();
+        return runtime.logout({ redirectToIdP: true });
+      },
     }),
     [state, hasSession, ready, runtime]
   );

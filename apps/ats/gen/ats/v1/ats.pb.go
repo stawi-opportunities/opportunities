@@ -6106,7 +6106,11 @@ type CreatePostRequest struct {
 	// How many jobs to pay for at once (0 or 1: this one only; at most
 	// max_posts_per_purchase). More than one always opens a checkout for all
 	// of them: this post uses one and the rest are kept as credits.
-	Posts         int32 `protobuf:"varint,5,opt,name=posts,proto3" json:"posts,omitempty"`
+	Posts int32 `protobuf:"varint,5,opt,name=posts,proto3" json:"posts,omitempty"`
+	// Refuse with ALREADY_EXISTS ("similar_post: <id>") when the poster has a
+	// running or unpaid post that looks like the same job: nothing is posted,
+	// spent or opened. False posts it as a separate job.
+	CheckSimilar  bool `protobuf:"varint,6,opt,name=check_similar,json=checkSimilar,proto3" json:"check_similar,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6174,6 +6178,13 @@ func (x *CreatePostRequest) GetPosts() int32 {
 		return x.Posts
 	}
 	return 0
+}
+
+func (x *CreatePostRequest) GetCheckSimilar() bool {
+	if x != nil {
+		return x.CheckSimilar
+	}
+	return false
 }
 
 type CreatePostResponse struct {
@@ -7490,14 +7501,15 @@ const file_ats_v1_ats_proto_rawDesc = "" +
 	"\bcurrency\x18\x0f \x01(\tR\bcurrency\x12\x19\n" +
 	"\busd_card\x18\x10 \x01(\bR\ausdCard\x12%\n" +
 	"\x0epaid_available\x18\x11 \x01(\bR\rpaidAvailable\x123\n" +
-	"\x16max_posts_per_purchase\x18\x12 \x01(\x05R\x13maxPostsPerPurchaseJ\x04\b\x03\x10\x04R\x0fverified_phones\"\xb2\x01\n" +
+	"\x16max_posts_per_purchase\x18\x12 \x01(\x05R\x13maxPostsPerPurchaseJ\x04\b\x03\x10\x04R\x0fverified_phones\"\xd7\x01\n" +
 	"\x11CreatePostRequest\x12%\n" +
 	"\x04post\x18\x01 \x01(\v2\x11.ats.v1.PostInputR\x04post\x12#\n" +
 	"\rduration_days\x18\x02 \x01(\x05R\fdurationDays\x12\x1f\n" +
 	"\vdraft_token\x18\x03 \x01(\tR\n" +
 	"draftToken\x12\x1a\n" +
 	"\bcurrency\x18\x04 \x01(\tR\bcurrency\x12\x14\n" +
-	"\x05posts\x18\x05 \x01(\x05R\x05posts\"e\n" +
+	"\x05posts\x18\x05 \x01(\x05R\x05posts\x12#\n" +
+	"\rcheck_similar\x18\x06 \x01(\bR\fcheckSimilar\"e\n" +
 	"\x12CreatePostResponse\x12 \n" +
 	"\x04post\x18\x01 \x01(\v2\f.ats.v1.PostR\x04post\x12-\n" +
 	"\apayment\x18\x02 \x01(\v2\x13.ats.v1.PostPaymentR\apayment\"P\n" +

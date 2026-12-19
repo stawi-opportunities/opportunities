@@ -169,7 +169,10 @@ func (s *Service) personalPartition(ctx context.Context, profileID string) (*mod
 // posts (0 or 1: just this one) is how many jobs the poster pays for at
 // once: more than one always opens a checkout for all of them, this post
 // uses one of the credits it grants and the rest wait for later posts.
-func (s *Service) CreatePost(ctx context.Context, in PostInput, durationDays, posts int32, draftToken string) (*repository.PostedJob, *PostPayment, error) {
+//
+// checkSimilar refuses a job the poster already has up or awaiting payment
+// (repository.SimilarPostError), so they can go on with that one.
+func (s *Service) CreatePost(ctx context.Context, in PostInput, durationDays, posts int32, draftToken string, checkSimilar bool) (*repository.PostedJob, *PostPayment, error) {
 	profileID, err := s.posting(ctx)
 	if err != nil {
 		return nil, nil, err
@@ -218,6 +221,16 @@ func (s *Service) CreatePost(ctx context.Context, in PostInput, durationDays, po
 	applyContent(j, p, c)
 	pj := repository.PostedJob{Job: j, Post: p, WorkspaceID: ws.ID}
 
+	if checkSimilar {
+		// Here before a checkout is opened; the create checks it again
+		// under its lock.
+		limits.RefuseSimilar = true
+		if have, err := s.Posts.FindSimilar(ctx, part, pj, now); err != nil {
+			return nil, nil, err
+		} else if have != nil {
+			return nil, nil, &repository.SimilarPostError{JobID: have.Job.ID}
+		}
+	}
 	ent, payment, err := s.newPostEntitlement(ctx, profileID, part, days, jobs)
 	if err != nil {
 		return nil, nil, err
