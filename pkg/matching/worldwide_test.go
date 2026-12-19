@@ -81,9 +81,9 @@ func TestLanguageFit_HomeLanguageNeedNotBeListed(t *testing.T) {
 		home, lang string
 		want       bool
 	}{
-		{"BR", "pt", true}, {"DE", "de", true}, {"MX", "es", true}, {"KE", "sw", true},
+		{"KE", "sw", true}, {"BR", "pt", false}, {"DE", "de", false},
 		{"US", "de", false}, {"IN", "hi", false}, {"CM", "fr", false}, {"AE", "ar", false}, {"SA", "ar", false}, {"QA", "ar", false},
-		{"KW", "ar", false}, {"EG", "ar", true}, {"KE", "de", false}, {"DE", "fr", false},
+		{"KW", "ar", false}, {"EG", "ar", false}, {"KE", "de", false}, {"DE", "fr", false},
 	} {
 		p := &matching.SeekerProfile{Titles: []string{"Cook"}, HomeCountry: tc.home, Languages: []string{"en"}}
 		require.Equal(t, tc.want, matching.LanguageFit(p, matching.JobFacts{Title: "Cook", Language: tc.lang}), "%s %s", tc.home, tc.lang)

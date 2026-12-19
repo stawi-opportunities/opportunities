@@ -8,8 +8,6 @@ import (
 	"unicode"
 
 	lru "github.com/hashicorp/golang-lru/v2"
-
-	"github.com/stawi-opportunities/opportunities/pkg/locale"
 )
 
 // Seeker-side fit rules applied after semantic retrieval. Retrieval finds
@@ -231,10 +229,9 @@ func LanguageFit(p *SeekerProfile, j JobFacts) bool {
 	// The CV is read in English, so English is always workable.
 	stated := func(lang string) bool { return lang == "en" || slices.Contains(p.Languages, lang) }
 	// A posting written in the common language of the seeker's home country
-	// (Portuguese in Brazil, Swahili in Kenya) is open to them too: they
-	// rarely think to list it.
+	// (Swahili in Kenya) is open to them too: they rarely think to list it.
 	if lang := strings.ToLower(strings.TrimSpace(j.Language)); lang != "" && !stated(lang) &&
-		!slices.Contains(locale.HomeLanguages(p.HomeCountry), lang) {
+		!slices.Contains(homeLanguages[p.HomeCountry], lang) {
 		return false
 	}
 	// A title that asks for a language ("German-Speaking Support Agent",
@@ -246,6 +243,16 @@ func LanguageFit(p *SeekerProfile, j JobFacts) bool {
 		}
 	}
 	return true
+}
+
+// homeLanguages are the languages nearly everyone in a country works in
+// beside English (ISO 3166-1 alpha-2 → ISO 639-1). Only countries where many
+// CVs are in English and leave the other language out: elsewhere onboarding
+// and the CV name the seeker's languages, and the home country, which may be
+// only where they want to work, does not stand in for them.
+var homeLanguages = map[string][]string{
+	"KE": {"sw"}, "TZ": {"sw"}, "UG": {"sw"}, "RW": {"rw", "fr", "sw"}, "BI": {"rn", "fr", "sw"},
+	"CD": {"fr", "sw"}, "ET": {"am"}, "SO": {"so"}, "DJ": {"fr", "so"},
 }
 
 var titleLanguages = map[string]string{

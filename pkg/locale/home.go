@@ -1,7 +1,6 @@
 package locale
 
 import (
-	"slices"
 	"strings"
 
 	"golang.org/x/text/language"
@@ -51,52 +50,4 @@ func Names() map[string]string {
 		out[strings.ToLower(display.English.Regions().Name(language.MustParseRegion(code)))] = code
 	}
 	return out
-}
-
-// workLanguages are the languages people commonly work in beside English,
-// for the countries with more than the one CLDR calls most likely, or where
-// that one is not the language of work. A language only part of the country
-// works in (French in Canada and Cameroon, Hindi in India, Mandarin in
-// Malaysia) is left out: a seeker who has it lists it.
-var workLanguages = map[string][]string{
-	"KE": {"sw"}, "TZ": {"sw"}, "UG": {"sw"}, "RW": {"rw", "fr", "sw"}, "BI": {"rn", "fr", "sw"},
-	"CD": {"fr", "sw"}, "SO": {"so"}, "DJ": {"fr", "so"},
-	"MA": {"ar", "fr"}, "DZ": {"ar", "fr"}, "TN": {"ar", "fr"}, "LB": {"ar", "fr"}, "MR": {"ar", "fr"}, "TD": {"fr", "ar"},
-	"CM": {}, "SN": {"fr"}, "CI": {"fr"}, "ML": {"fr"}, "BF": {"fr"}, "NE": {"fr"}, "BJ": {"fr"}, "TG": {"fr"},
-	"GA": {"fr"}, "CG": {"fr"}, "CF": {"fr"}, "GN": {"fr"}, "MG": {"mg", "fr"}, "KM": {"fr", "ar"}, "HT": {"fr", "ht"},
-	"MZ": {"pt"}, "AO": {"pt"}, "CV": {"pt"}, "GW": {"pt"}, "ST": {"pt"}, "TL": {"pt"}, "GQ": {"es", "fr"},
-	"CH": {"de", "fr", "it"}, "BE": {"nl", "fr"}, "LU": {"fr", "de", "lb"}, "CA": {},
-	"CY": {"el"}, "MT": {"mt"}, "BY": {"ru", "be"}, "KZ": {"ru", "kk"}, "KG": {"ru", "ky"},
-	"MD": {"ro", "ru"}, "PY": {"es", "gn"}, "BO": {"es"}, "PE": {"es"},
-	"GT": {"es"}, "PR": {"es"}, "AW": {"nl"}, "CW": {"nl"}, "SR": {"nl"}, "IN": {}, "LK": {"si", "ta"},
-	"PK": {"ur"}, "SG": {}, "PH": {"tl", "fil"},
-	"AF": {"fa", "ps"}, "BA": {"bs", "hr", "sr"},
-	"ME": {"sr"}, "XK": {"sq", "sr"}, "MK": {"mk", "sq"}, "NO": {"no", "nb", "nn"}, "ZA": {},
-	// Most people at work in the Gulf states came from elsewhere.
-	"AE": {}, "SA": {}, "QA": {}, "KW": {}, "BH": {}, "OM": {},
-	"IE": {}, "NG": {}, "GH": {}, "ZM": {}, "ZW": {}, "MW": {}, "BW": {}, "NA": {}, "LS": {}, "SZ": {}, "SL": {},
-	"LR": {}, "GM": {}, "SS": {}, "SC": {"fr"}, "MU": {"fr"}, "JM": {}, "TT": {}, "BB": {}, "GY": {}, "BZ": {"es"},
-	"PG": {}, "FJ": {}, "SB": {}, "VU": {"fr"}, "WS": {}, "TO": {}, "KI": {},
-}
-
-// HomeLanguages are the languages nearly everyone in a country can work in
-// beside English (base BCP-47 tags): "BR" → [pt], "CH" → [de fr it]. A
-// listing in one of them is open to a seeker there who never listed it.
-func HomeLanguages(country string) []string {
-	country = strings.ToUpper(strings.TrimSpace(country))
-	if langs, ok := workLanguages[country]; ok {
-		return slices.Clone(langs)
-	}
-	if !IsCountry(country) {
-		return nil
-	}
-	tag, err := language.Compose(language.Und, language.MustParseRegion(country))
-	if err != nil {
-		return nil
-	}
-	base, confidence := tag.Base()
-	if confidence == language.No || base.String() == "en" || base.String() == "und" {
-		return nil
-	}
-	return []string{base.String()}
 }
