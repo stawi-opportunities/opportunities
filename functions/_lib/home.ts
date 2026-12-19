@@ -100,7 +100,9 @@ export async function serveHome(ctx: Ctx): Promise<Response> {
 async function freshJobs(env: Env, request: Request, country: string) {
   try {
     const params = new URLSearchParams();
-    for (const [k, v] of Object.entries(freshParams(country))) if (v !== undefined) params.set(k, String(v));
+    // XX says unknown: left out, the API would answer for this request's
+    // connection, and the edge would keep that country's jobs for everyone.
+    for (const [k, v] of Object.entries(freshParams(country || 'XX'))) if (v !== undefined) params.set(k, String(v));
     // Keyed by its URL at the edge (apiGet), so one pool serves a country.
     const res = await apiGet(env, `/api/feed?${params}`, POOL_TIMEOUT_MS);
     if (!res.ok) throw new Error(`/api/feed: HTTP ${res.status}`);

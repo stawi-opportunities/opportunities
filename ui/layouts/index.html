@@ -4,7 +4,7 @@
 <div id="mount-home-redirect"></div>
 
 <section id="home-hero" class="block-inset block-brand mt-1.5 lg:grid lg:grid-cols-2" aria-labelledby="hero-h">
-  <div class="px-gutter pb-9 pt-10 sm:pb-12 sm:pt-14 lg:py-20 lg:pl-[max(var(--sw-gutter),calc((100vw-var(--sw-container))/2))] lg:pr-14">
+  <div class="px-gutter pb-9 pt-10 sm:pb-12 sm:pt-14 lg:py-20 lg:pl-[max(var(--sw-gutter),calc((100vw-var(--sw-container))/2+0.5rem))] lg:pr-14">
     <h1 id="hero-h" class="text-5xl text-white sm:text-6xl"><span class="tone-light tone-mint">Find your next job,</span> anywhere in the world.</h1>
     <p class="mt-5 max-w-xl text-lg text-white sm:text-xl">{{ $brand.name }} brings together jobs from employers and job boards around the world, without the duplicates and closed adverts. Tell us the work you want, with or without a CV.</p>
     <div class="mt-8 flex flex-wrap items-center gap-x-5 gap-y-3" data-auth="out">
@@ -15,7 +15,7 @@
   {{/* Source and licence: ui/design/PHOTOS.md. The page's largest paint:
        fetched first, with its box reserved. */}}
   {{- $photo := "/images/home/cafe-counter" }}
-  {{- $sizes := "(min-width: 1024px) 50vw, 100vw" }}
+  {{- $sizes := "(min-width: 1024px) 65vw, 100vw" }}
   <picture class="block lg:relative">
     <source type="image/avif" sizes="{{ $sizes }}" srcset="{{ $photo }}-480.avif 480w, {{ $photo }}-800.avif 800w, {{ $photo }}-1200.avif 1200w, {{ $photo }}-1600.avif 1600w">
     <source type="image/webp" sizes="{{ $sizes }}" srcset="{{ $photo }}-480.webp 480w, {{ $photo }}-800.webp 800w, {{ $photo }}-1200.webp 1200w, {{ $photo }}-1600.webp 1600w">

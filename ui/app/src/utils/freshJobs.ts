@@ -84,7 +84,8 @@ export function drawFresh(
   opts: DrawOptions
 ): FreshDraw {
   const { random, now, seen = new Set<string>() } = opts;
-  const country = (feed.context?.country ?? '').toUpperCase();
+  // Cloudflare's XX and T1 (Tor) name no country.
+  const country = (feed.context?.country ?? '').toUpperCase().replace(/^(XX|T1)$/, '');
   const used = new Set<string>();
   const employers = new Map<string, number>();
   const work = new Map<string, number>();
