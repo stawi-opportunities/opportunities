@@ -70,7 +70,7 @@ export default defineConfig({
           // as static assets and the Functions behind it), run from the repo root.
           // Fresh state every run: the Functions' edge cache (Cache API) persists
           // in wrangler's state dir, and a stale cached page would hide a change.
-          command: `node -e "require('fs').rmSync('ui/e2e/.wrangler-state',{recursive:true,force:true})" && ui/e2e/node_modules/.bin/wrangler dev --config wrangler.jsonc --persist-to ui/e2e/.wrangler-state --port ${PORT} --inspector-port ${INSPECTOR_PORT} --ip 127.0.0.1 --var JOBS_API_URL:http://127.0.0.1:${API_PORT}/opportunities --var SITE_URL:https://stawicv.com --var SITEMAP_FEED_LIMIT:2 --var E2E_CACHE_NS_HEADER:x-e2e-cache-ns --var E2E_NOW:${FIXTURE_NOW}`,
+          command: `node -e "require('fs').rmSync('ui/e2e/.wrangler-state',{recursive:true,force:true})" && ui/e2e/node_modules/.bin/wrangler dev --config wrangler.jsonc --persist-to ui/e2e/.wrangler-state --port ${PORT} --inspector-port ${INSPECTOR_PORT} --ip 127.0.0.1 --var JOBS_API_URL:http://127.0.0.1:${API_PORT}/opportunities --var SITE_URL:https://stawicv.com --var SITEMAP_FEED_LIMIT:2 --var E2E_CACHE_NS_HEADER:x-e2e-cache-ns --var E2E_NOW:${FIXTURE_NOW} --var E2E_SEED:7`,
           url: `${BASE_URL}/`,
           cwd: '../..',
           env: { WRANGLER_SEND_METRICS: 'false' },

@@ -142,7 +142,7 @@ the world", any wording that makes the product about one region (checked by
 
 | Page | Primary CTA | Secondary |
 |---|---|---|
-| Home | Create my free account | Search jobs (hero form) |
+| Home | Get Started | Post a job (employers) |
 | /jobs/, country, category, kind lists | Create my free account (CTA band, signed out) | Filters |
 | Job page | Apply on {host} (sign in) | How to apply (members) |
 | Pricing | Choose Starter | Get my ATS report; Create my free account |
@@ -178,7 +178,7 @@ descriptions ≤ 155. Job pages build theirs in `functions/_lib/job-page.ts`
 
 | Page | Title |
 |---|---|
-| Home | Find jobs near you, matched to your CV · Stawi CV |
+| Home | Find your next job, anywhere in the world · Stawi CV |
 | /jobs/ | Latest jobs, checked daily · Stawi CV |
 | /l/<country>/ | e.g. Jobs in Germany · Stawi CV (the older pages add "matched to your CV") |
 | /categories/<slug>/ | e.g. Data and analytics jobs, local and remote · Stawi CV |
