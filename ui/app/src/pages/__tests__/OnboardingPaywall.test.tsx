@@ -147,6 +147,15 @@ describe('onboarding paywall', () => {
     await waitFor(() => expect(startCheckout).toHaveBeenCalledTimes(2));
   });
 
+  it('a payment already under way is never called not charged', async () => {
+    startCheckout.mockRejectedValueOnce(new Error('409 payment_in_progress'));
+    await paywall();
+    fireEvent.click(confirm());
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(/approve or decline it there/);
+    expect(alert).not.toHaveTextContent(/not been charged/);
+  });
+
   it('a failed draft autosave does not block payment', async () => {
     saveDraft.mockRejectedValue(new Error('draft down'));
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);

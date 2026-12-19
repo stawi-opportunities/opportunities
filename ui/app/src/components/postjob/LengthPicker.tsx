@@ -123,7 +123,10 @@ export function LengthPicker({
   );
 }
 
-/** A number picked with big − and + buttons. */
+/**
+ * A number picked with big − and + buttons. A button at its end is
+ * aria-disabled, not disabled, so it keeps the keyboard focus.
+ */
 function Stepper({
   label,
   value,
@@ -138,7 +141,7 @@ function Stepper({
   testId: string;
 }) {
   const button =
-    'grid h-12 w-12 place-items-center rounded-full border-[1.5px] border-muted-strong text-2xl leading-none text-main disabled:opacity-40';
+    'grid h-12 w-12 place-items-center rounded-full border-[1.5px] border-muted-strong text-2xl leading-none text-main aria-disabled:opacity-40';
   return (
     <div
       role="group"
@@ -152,8 +155,8 @@ function Stepper({
           type="button"
           className={button}
           aria-label={c('step.less', { label })}
-          disabled={value <= 1}
-          onClick={() => onChange(value - 1)}
+          aria-disabled={value <= 1}
+          onClick={() => value > 1 && onChange(value - 1)}
         >
           −
         </button>
@@ -162,8 +165,8 @@ function Stepper({
           type="button"
           className={button}
           aria-label={c('step.more', { label })}
-          disabled={value >= max}
-          onClick={() => onChange(value + 1)}
+          aria-disabled={value >= max}
+          onClick={() => value < max && onChange(value + 1)}
         >
           +
         </button>

@@ -114,6 +114,18 @@ describe('SubscribePrompt', () => {
     await waitFor(() => expect(startCheckout).toHaveBeenCalledTimes(2));
   });
 
+  it.each([
+    ['payment_in_progress', /approve or decline it there.*If you have paid, your plan starts/],
+    ['plan_paused', /cancel it first in Settings/],
+  ])('%s is explained, with no claim that nothing was charged', async (code, want) => {
+    startCheckout.mockRejectedValueOnce(new Error(`API 409: {"code":"${code}"}`));
+    render(<SubscribePrompt tier={tierAccess('none')} />);
+    fireEvent.click(screen.getByTestId('subscribe-starter'));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(want);
+    expect(alert).not.toHaveTextContent(/not been charged/);
+  });
+
   it('local default: card in USD is a quiet second option that asks for USD', async () => {
     fetchBillingPlans.mockResolvedValue(pricedStarter(KES1300));
     render(<SubscribePrompt tier={tierAccess('none')} />);

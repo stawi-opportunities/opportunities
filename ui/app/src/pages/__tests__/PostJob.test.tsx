@@ -517,6 +517,91 @@ describe('PostJob: local prices', () => {
     expect(card()).toBeNull();
   });
 
+  it('offers the card again, beside the local price, when a payment failed', async () => {
+    handlers.GetPostingConfig = () => kenya({ freePostAvailable: false });
+    handlers.GetPostPayment = () => ({ status: 'failed', productId: 'post_30d_x2', postId: 'p2' });
+    handlers.RenewMyPost = () => ({ post: { id: 'p2' }, payment: checkout('pay_c') });
+    renderAt('/post-job/?payment=pay_1');
+    const box = await screen.findByTestId('payment-return');
+    const card = await within(box).findByRole('button', {
+      name: 'Pay by card in US dollars (US$26)',
+    });
+    expect(within(box).getAllByRole('button', { name: /pay/i })).toHaveLength(2);
+    fireEvent.click(card);
+    await waitFor(() => expect(go).toHaveBeenCalledWith('https://pay.test/pay_c'));
+    expect(calls.find((c) => c.method === 'RenewMyPost')!.body).toEqual({
+      id: 'p2',
+      duration_days: 30,
+      posts: 2,
+      currency: 'USD',
+    });
+  });
+
+  it('the other pay button works after a lost answer, on the same post', async () => {
+    handlers.GetPostingConfig = () => kenya({ freePostAvailable: false });
+    let n = 0;
+    handlers.CreatePost = () => {
+      if (++n === 1) throw new TypeError('Failed to fetch');
+      return { post: { id: 'p7', status: 'awaiting_payment' }, payment: checkout('pay_lost') };
+    };
+    handlers.RenewMyPost = () => ({ post: { id: 'p7' }, payment: checkout('pay_card') });
+    renderAt('/post-job/');
+    const form = await fillForm();
+    fireEvent.click(within(form).getByRole('radio', { name: '14 days KES 919' }));
+    fireEvent.click(within(form).getByRole('button', { name: 'Post the job and pay KES 919' }));
+    await waitFor(() => expect(n).toBe(1));
+    const card = within(form).getByTestId('pay-card-usd');
+    await waitFor(() => expect(card).toBeEnabled());
+    fireEvent.click(card);
+    await waitFor(() => expect(go).toHaveBeenCalledExactlyOnceWith('https://pay.test/pay_card'));
+    const creates = calls.filter((c) => c.method === 'CreatePost');
+    expect(creates[1]!.body).toEqual(creates[0]!.body);
+    expect(calls.find((c) => c.method === 'RenewMyPost')!.body).toMatchObject({
+      id: 'p7',
+      currency: 'USD',
+    });
+  });
+
+  it('asks before opening a checkout for another price than the one shown', async () => {
+    handlers.GetPostingConfig = () => kenya({ freePostAvailable: false });
+    handlers.CreatePost = () => ({
+      post: { id: 'p8', status: 'awaiting_payment' },
+      payment: { ...checkout('pay_8'), amountMinor: '105000', currency: 'KES' },
+    });
+    renderAt('/post-job/');
+    const form = await fillForm();
+    fireEvent.click(within(form).getByRole('radio', { name: '14 days KES 919' }));
+    fireEvent.click(within(form).getByRole('button', { name: 'Post the job and pay KES 919' }));
+    const box = await screen.findByTestId('repriced');
+    expect(box).toHaveTextContent('The price is KES 1,050');
+    expect(box).toHaveTextContent('This page showed KES 919');
+    expect(go).not.toHaveBeenCalled();
+    fireEvent.click(within(box).getByRole('button', { name: 'Pay KES 1,050' }));
+    expect(go).toHaveBeenCalledWith('https://pay.test/pay_8');
+  });
+
+  it('opens the checkout when the amount is the one shown', async () => {
+    handlers.GetPostingConfig = () => kenya({ freePostAvailable: false });
+    handlers.CreatePost = (body) => ({
+      post: { id: 'p9', status: 'awaiting_payment' },
+      payment: {
+        ...checkout('pay_9'),
+        ...(body.currency
+          ? { amountMinor: '700', currency: 'USD' }
+          : { amountMinor: '91900', currency: 'KES' }),
+      },
+    });
+    for (const name of ['Post the job and pay KES 919', 'Pay by card in US dollars (US$7)']) {
+      const view = renderAt('/post-job/');
+      const form = await fillForm();
+      fireEvent.click(within(form).getByRole('radio', { name: '14 days KES 919' }));
+      fireEvent.click(within(form).getByRole('button', { name }));
+      await waitFor(() => expect(go).toHaveBeenCalledWith('https://pay.test/pay_9'));
+      go.mockClear();
+      view.unmount();
+    }
+  });
+
   it('renews a post at the local price from the renew panel', async () => {
     handlers.GetPostingConfig = () => kenya({ freePostAvailable: false, defaultDurationDays: 30 });
     handlers.ListMyPosts = () => ({

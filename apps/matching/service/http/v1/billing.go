@@ -395,7 +395,7 @@ func CheckoutHandler(deps CheckoutDeps) http.HandlerFunc {
 		}
 		if errors.Is(err, billing.ErrPaymentInProgress) {
 			httpmw.ProblemJSON(w, http.StatusConflict, "payment_in_progress",
-				"your payment is being confirmed; your plan starts in a moment")
+				"a payment is already in progress: approve or decline the request on your phone, then try again; if you have paid, your plan starts in a moment")
 			return
 		}
 		if errors.Is(err, billing.ErrGatewayUnavailable) {

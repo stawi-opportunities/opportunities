@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth } from '@/providers/AuthProvider';
 import { startLoginReturningTo } from '@/auth/startLogin';
 import { startCheckoutAndNavigate } from '@/utils/checkout';
+import { checkoutRefusal } from '@/utils/checkoutRefusal';
 import { normalizePlan, type PlanId } from '@/utils/plans';
 
 const PLAN_PARAM = 'plan';
@@ -33,6 +34,8 @@ export default function PricingLoginCta() {
     try {
       await startCheckoutAndNavigate({ plan_id: plan });
     } catch (e) {
+      const refusal = checkoutRefusal(e);
+      if (refusal) return setError(refusal);
       const msg = e instanceof Error ? e.message : String(e);
       if (/profile|contact|not found|404/i.test(msg)) {
         window.location.assign(`/onboarding/?plan=${encodeURIComponent(plan)}`);

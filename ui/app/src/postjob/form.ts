@@ -6,6 +6,7 @@ import {
   type Post,
   type PostInput,
   type PostPrice,
+  type PostPayment,
   type PostingConfig,
 } from '@/api/posts';
 import { postCopy as c, type PostCopyKey } from './copy';
@@ -404,6 +405,28 @@ export function cartPrice(one: PostPrice, posts: number): PostPrice {
     amountMinor,
     currency: one.currency,
     display: amountMinor > 0 && one.currency ? formatMoney(amountMinor, one.currency) : '',
+  };
+}
+
+/**
+ * The real price and the one shown, when a started checkout charges
+ * something else than the page says (a price change, or a site and API on
+ * different releases); null when they agree or either is unknown.
+ */
+export function changedPrice(
+  config: Pick<PostingConfig, 'prices'>,
+  payment: PostPayment,
+  currency?: 'USD'
+): { price: string; shown: string } | null {
+  const one = priceFor(config, payment.days);
+  if (!one || payment.amountMinor <= 0 || !payment.currency) return null;
+  const cart = cartPrice(one, payment.posts);
+  const local = currency !== 'USD' && cart.amountMinor > 0 && cart.currency;
+  const [amount, cur] = local ? [cart.amountMinor, cart.currency] : [cart.usdCents, 'USD'];
+  if (amount === payment.amountMinor && cur === payment.currency) return null;
+  return {
+    price: formatMoney(payment.amountMinor, payment.currency),
+    shown: formatMoney(amount, cur),
   };
 }
 

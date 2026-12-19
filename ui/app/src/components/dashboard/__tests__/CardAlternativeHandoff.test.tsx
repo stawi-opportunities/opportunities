@@ -136,7 +136,7 @@ describe('CardAlternativeHandoff', () => {
     render(<CardAlternativeHandoff />);
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      /waiting for approval on your phone/i
+      /waiting for approval on your phone, approve or decline it there/i
     );
     await new Promise((r) => setTimeout(r, 50));
     expect(startCheckoutAndNavigate).toHaveBeenCalledTimes(1);

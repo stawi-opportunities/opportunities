@@ -299,6 +299,18 @@ func (a *Activator) grantSubscription(ctx context.Context, row Checkout) (string
 	if err != nil {
 		return "", err
 	}
+	if !res.Paid && res.InvoiceVoided() {
+		// Paid after the checkout was closed (the payer switched plan or
+		// currency, then approved the old request): billing receipts it and
+		// holds it for a refund. Final: no retry can grant it, and the payer
+		// may buy again.
+		log.WithField("subscription_id", firstNonEmpty(res.SubscriptionID, row.BillingSubscriptionID)).
+			WithField("invoice_id", firstNonEmpty(res.InvoiceID, row.BillingInvoiceID)).
+			WithField("amount_minor", row.AmountCents).WithField("currency", row.Currency).
+			Error("billing: a closed subscription checkout was paid; nothing granted, refund due " +
+				"(candidate_checkouts.activation_outcome='refund_due')")
+		return OutcomeRefundDue, nil
+	}
 	if !res.Paid {
 		return "", fmt.Errorf("%w (invoice %s %s)", ErrPaymentNotSettled, res.InvoiceID, res.InvoiceState)
 	}

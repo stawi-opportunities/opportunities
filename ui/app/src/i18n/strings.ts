@@ -1048,7 +1048,7 @@ const en: Strings = {
   'dash.renewalCancelledUntil': 'Renewal cancelled. Access until',
   'dash.planPaused': 'Your plan is paused — renew to continue',
   'dash.planPausedHint':
-    'Your month ended without a renewal, so you are on the free plan for now. Renew and your plan is back at once, for a full month from the day you pay.',
+    'Your month ended without a renewal, so you are on the free plan for now. Renew and your plan is back at once, for a full month from the day you pay. To choose another plan, cancel this one first in Settings → Subscription.',
   'dash.pausedSince': 'Paused since',
   'dash.renewNow': 'Renew',
   'dash.renewOpening': 'Opening payment…',

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { startCheckoutAndNavigate } from '@/utils/checkout';
+import { checkoutRefusal } from '@/utils/checkoutRefusal';
 import { OFFERED_PLANS, planById, type PlanId } from '@/utils/plans';
 import { useProductPrice } from '@/utils/localPrice';
 import { isPausedSubscriptionStatus } from '@/utils/userStage';
@@ -77,7 +78,10 @@ function RetryCheckoutButton({ plan }: { plan: PlanId }) {
     try {
       await startCheckoutAndNavigate({ plan_id: plan });
     } catch (e) {
-      setErr(e instanceof Error ? e.message : 'Checkout failed. Please try again.');
+      setErr(
+        checkoutRefusal(e) ??
+          (e instanceof Error ? e.message : 'Checkout failed. Please try again.')
+      );
       setBusy(false);
     }
   };

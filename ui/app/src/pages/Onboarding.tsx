@@ -8,7 +8,7 @@ import {
 } from '@/api/profile';
 import { OFFERED_PLANS, normalizePlan, offeredPlan, type PlanId } from '@/utils/plans';
 import { startCheckoutAndNavigate } from '@/utils/checkout';
-import { PriceChangedError } from '@/utils/priceChanged';
+import { checkoutRefusal } from '@/utils/checkoutRefusal';
 import { useI18n } from '@/i18n/I18nProvider';
 import {
   fetchOnboardingDraft,
@@ -412,9 +412,9 @@ export default function Onboarding() {
           currency ? { plan_id: chosen, currency } : { plan_id: chosen }
         );
       } catch (e) {
-        if (e instanceof PriceChangedError) throw e;
         throw new Error(
-          `We couldn't start checkout (${errorText(e, 'network error')}). You have not been charged.`
+          checkoutRefusal(e) ??
+            `We couldn't start checkout (${errorText(e, 'network error')}). You have not been charged.`
         );
       }
     } catch (e) {

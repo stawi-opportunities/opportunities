@@ -61,6 +61,33 @@ func TestActivator_DuplicateSubscriptionCheckoutIsCancelledAndFlagged(t *testing
 	require.NotNil(t, store.rows["sess_2"].ActivatedAt, "handled: not retried")
 }
 
+// The payer switched plan, then approved the old phone request: billing has
+// voided that invoice and holds the money for a refund. Nothing is granted
+// and nothing is retried.
+func TestActivator_PaymentOfClosedCheckoutIsRefundDue(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		invoiceState, outcome string
+		err                   error
+	}{
+		{"VOIDED", billing.OutcomeRefundDue, nil},
+		{"INVOICE_STATE_VOIDED", billing.OutcomeRefundDue, nil},
+		{"ISSUED", "", billing.ErrPaymentNotSettled},
+		{"", "", billing.ErrPaymentNotSettled},
+	} {
+		store := newFakeStore()
+		store.rows["sess_1"] = billing.Checkout{PromptID: "sess_1", CandidateID: "cand_1", PlanID: "starter",
+			Status: billing.StatusFailed, Error: "replaced by a newer checkout", Kind: billing.KindSubscription, BillingSubscriptionID: "sub_1"}
+		coll := &fakeCollection{confirm: billing.ConfirmPaymentResult{SubscriptionID: "sub_1", InvoiceState: tc.invoiceState}}
+		act := billing.NewActivator(store, &fakeActivator{}).WithSubscriptions(coll, nil, newFakeMirror())
+
+		require.ErrorIs(t, act.Activate(context.Background(), "sess_1", billing.StatusPaid, "", ""), tc.err, tc.invoiceState)
+		require.Equal(t, tc.outcome, store.outcomes["sess_1"], tc.invoiceState)
+		require.Equal(t, tc.err == nil, store.rows["sess_1"].ActivatedAt != nil, tc.invoiceState)
+		require.Empty(t, coll.cancels)
+	}
+}
+
 func TestActivator_DuplicateCancelFailureIsRetried(t *testing.T) {
 	t.Parallel()
 	store := newFakeStore()

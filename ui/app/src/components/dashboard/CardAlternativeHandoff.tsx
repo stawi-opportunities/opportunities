@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { fetchCardAlternative } from '@/api/billing';
 import { purchaseATSReport } from '@/api/tools';
 import { openPayPage, startCheckoutAndNavigate } from '@/utils/checkout';
+import { PAYMENT_IN_PROGRESS } from '@/utils/checkoutRefusal';
 
 export const CARD_ALTERNATIVE_PARAM = 'checkout_alternative';
 export const CARD_ALTERNATIVE_PLAN_PARAM = 'checkout_plan';
@@ -48,7 +49,7 @@ export function cardAlternativeErrorMessage(err: unknown): string {
     err && typeof err === 'object' && 'code' in err ? String((err as { code: unknown }).code) : '';
   const msg = `${code} ${err instanceof Error ? err.message : String(err)}`;
   if (/payment_in_progress/i.test(msg)) {
-    return 'A payment request is already waiting for approval on your phone. Approve or decline it there, then try paying by card again.';
+    return PAYMENT_IN_PROGRESS;
   }
   if (/already_paid/i.test(msg)) {
     return 'This checkout is already paid. Nothing more to pay.';
