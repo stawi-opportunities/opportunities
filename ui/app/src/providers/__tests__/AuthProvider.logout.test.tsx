@@ -15,6 +15,7 @@ vi.mock('@/auth/runtime', () => ({
 }));
 vi.mock('@/analytics/posthog', () => ({ setAnalyticsUser: vi.fn() }));
 
+import { PENDING_KEY } from '@/postjob/pending';
 import { AuthProvider, useAuth } from '../AuthProvider';
 
 function SignOut({ onReady }: { onReady: (fn: () => Promise<void>) => void }) {
@@ -33,9 +34,12 @@ describe('AuthProvider sign-out', () => {
         <SignOut onReady={(fn) => (signOut = fn)} />
       </AuthProvider>
     );
+    // What the poster typed is not left for whoever signs in next.
+    sessionStorage.setItem(PENDING_KEY, '{}');
     await act(async () => {
       await signOut!();
     });
+    expect(sessionStorage.getItem(PENDING_KEY)).toBeNull();
     expect(logout).toHaveBeenCalledTimes(1);
     expect(logout).toHaveBeenCalledWith({ redirectToIdP: true });
   });

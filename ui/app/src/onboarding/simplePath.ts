@@ -12,7 +12,7 @@
 import type { OnboardingChatFields } from '@/api/candidates';
 import type { OnboardingPayload } from '@/api/profile';
 import { REMOTE_ONLY, isPickableCountry } from '@/constants/countries';
-import { MAX_OCCUPATIONS, OCCUPATIONS, defaultLanguages, isEmploymentType } from './basics';
+import { MAX_OCCUPATIONS, OCCUPATIONS, isEmploymentType, languageCodes } from './basics';
 
 export type SimpleStep =
   | 'job'
@@ -22,6 +22,7 @@ export type SimpleStep =
   | 'motorbike'
   | 'country'
   | 'town'
+  | 'languages'
   | 'phone';
 
 export type YearsAnswer = '' | 'lt1' | '1to2' | '3to5' | 'gt5';
@@ -39,7 +40,11 @@ export interface SimpleAnswers {
   /** ISO-2, or REMOTE_ONLY. */
   country: string;
   town: string;
+  /** Languages the seeker chose (languageCodes); none when they skipped the question. */
+  languages: string[];
   phone: string;
+  /** The country the phone number is from (ISO-2), '' when not chosen. */
+  phoneCountry: string;
   whatsapp: boolean;
 }
 
@@ -52,7 +57,9 @@ export const EMPTY_SIMPLE_ANSWERS: SimpleAnswers = {
   motorbike: '',
   country: '',
   town: '',
+  languages: [],
   phone: '',
+  phoneCountry: '',
   whatsapp: false,
 };
 
@@ -75,7 +82,7 @@ export function simpleSteps(a: Pick<SimpleAnswers, 'occupations' | 'otherJob'>):
   if (picks.some((p) => LIVE_IN_JOBS.has(p))) steps.push('live_in');
   if (picks.some((p) => LICENCE_JOBS.has(p))) steps.push('licence');
   if (picks.some((p) => MOTORBIKE_JOBS.has(p))) steps.push('motorbike');
-  steps.push('country', 'town', 'phone');
+  steps.push('country', 'town', 'languages', 'phone');
   return steps;
 }
 
@@ -109,10 +116,11 @@ export function simpleAnswersToPayload(a: SimpleAnswers): OnboardingPayload {
     wants_ats_report: false,
     preferred_regions: remote ? ['remote'] : [],
     preferred_timezones: [],
-    preferred_languages: defaultLanguages(country),
+    preferred_languages: a.languages,
     country,
     town: a.town.trim() || undefined,
     phone: phone || undefined,
+    phone_country: (phone && a.phoneCountry) || undefined,
     whatsapp_alerts: a.whatsapp || undefined,
     work_details: workDetails(a),
     plan: 'starter',
@@ -150,16 +158,32 @@ export const SIMPLE_COPY = {
   no: 'No',
   countryTitle: 'Which country do you want to work in?',
   countryOther: 'Another country',
+  countryLabel: 'Country',
+  countryChoose: 'Choose a country',
   countryRemote: 'From home (remote)',
-  countryError: 'Tap the country you want to work in.',
+  countryError: 'Choose the country you want to work in.',
   townTitle: 'Which town or area?',
   townLead: 'Jobs near you show first.',
   townLabel: 'Town or area',
   townHint: 'Your town or neighbourhood',
+  languagesTitle: 'Which languages can you work in?',
+  languagesLead: 'Tap every one you speak. Some jobs ask for one.',
   phoneTitle: 'Can we reach you on your phone?',
   phoneLead: 'Employers and we use it to call you. It is not shown to the public.',
   phoneLabel: 'Phone number',
+  phoneCountryLabel: 'Country of this number',
+  phoneCountryError: 'Choose the country this number is from.',
   phoneError: 'That does not look like a phone number. Check it or leave it empty.',
+  phoneErrorIn: (country: string) =>
+    `That does not look like a phone number from ${country}. Check it, or the country above.`,
+  phoneNotChecked:
+    'We could not check this number. Type it with + and its country code, for example +44 7400 123456, or try again.',
+  phoneCheck: 'Check the full number above. If it is right, tap Finish again.',
+  phoneConfirm: (country: string) => `Is this number from ${country}?`,
+  phoneConfirmYes: 'Yes, it is',
+  phoneConfirmNo: 'No, choose its country',
+  phoneFull: (phone: string, country: string) =>
+    `We will use ${phone}${country ? ` (${country})` : ''}`,
   whatsapp: 'Send me new jobs on WhatsApp',
   next: 'Next',
   back: 'Back',
@@ -188,6 +212,7 @@ export function simpleAnswersFromFields(f: OnboardingChatFields): SimpleAnswers 
     otherJob: title && !titleKnown && !isEmploymentType(title) ? title : '',
     country,
     town: f.town?.trim() ?? '',
+    languages: languageCodes(f.preferred_languages),
   };
 }
 

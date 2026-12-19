@@ -441,7 +441,7 @@ export function CVDetailsTab() {
                 },
               })
             }
-            placeholder="+254… then Enter"
+            placeholder="With the country code, then Enter"
           />
           <ChipEditor
             label="Emails (from CV)"

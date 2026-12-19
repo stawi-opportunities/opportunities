@@ -9,6 +9,8 @@ import { resetBillingPlansCache } from '@/utils/localPrice';
 
 // A new signed-in seeker the server reports as not onboarded.
 let entitled = false;
+// The visitor is in Kenya in these tests.
+vi.mock('@/utils/visitorCountry', () => ({ useVisitorCountry: () => 'KE' }));
 vi.mock('@/providers/AuthProvider', () => ({
   useAuth: () => ({
     state: 'authenticated',
@@ -125,6 +127,14 @@ const tap = (name: RegExp | string) => fireEvent.click(screen.getByRole('button'
 const next = () => fireEvent.click(screen.getByTestId('simple-next'));
 const question = (text: string) => screen.findByRole('heading', { name: text });
 
+/** Skip the town and the languages. */
+async function skipPlace() {
+  await question('Which town or area?');
+  fireEvent.click(screen.getByTestId('simple-skip'));
+  await question('Which languages can you work in?');
+  fireEvent.click(screen.getByTestId('simple-skip'));
+}
+
 async function startSimple() {
   render(<Onboarding />);
   await question('Do you have a CV?');
@@ -160,10 +170,22 @@ describe('onboarding without a CV: one simple question per screen', () => {
     await question('Which town or area?');
     fireEvent.change(screen.getByLabelText('Town or area'), { target: { value: 'Kisumu' } });
     next();
+    await question('Which languages can you work in?');
+    // The country's language is offered, not assumed.
+    const sw = screen.getByRole('button', { name: 'Kiswahili' });
+    expect(sw).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(sw);
+    tap('English');
+    next();
     await question('Can we reach you on your phone?');
+    expect(screen.getByLabelText('Country of this number')).toHaveValue('KE');
     fireEvent.change(screen.getByLabelText('Phone number'), {
-      target: { value: '+254 700 111222' },
+      target: { value: '0700 111222' },
     });
+    // The number is shown in full, with its country, before it is saved.
+    await waitFor(() =>
+      expect(screen.getByTestId('full-phone')).toHaveTextContent('+254 700 111222 (Kenya)')
+    );
     fireEvent.click(screen.getByLabelText('Send me new jobs on WhatsApp'));
     fireEvent.click(screen.getByTestId('simple-finish'));
 
@@ -174,9 +196,10 @@ describe('onboarding without a CV: one simple question per screen', () => {
       job_types: ['House help'],
       country: 'KE',
       town: 'Kisumu',
-      preferred_languages: ['en', 'sw'],
+      preferred_languages: ['sw', 'en'],
       job_search_status: 'actively_looking',
-      phone: '+254 700 111222',
+      phone: '+254700111222',
+      phone_country: 'KE',
       whatsapp_alerts: true,
       work_details: { years: '3to5', live_in: 'yes' },
       experience_level: '',
@@ -195,8 +218,12 @@ describe('onboarding without a CV: one simple question per screen', () => {
     tap(/^Cook/);
     next();
     tap(/Less than 1 year/);
-    tap(/Uganda/);
-    fireEvent.click(await screen.findByTestId('simple-skip'));
+    // Any other country is found by typing its name.
+    tap(/Another country/);
+    fireEvent.change(screen.getByLabelText('Search countries'), { target: { value: 'ugan' } });
+    tap('Uganda');
+    next();
+    await skipPlace();
     await question('Can we reach you on your phone?');
     fireEvent.click(screen.getByTestId('simple-finish'));
     const pay = await screen.findByTestId('subscribe-starter');
@@ -252,13 +279,41 @@ describe('onboarding without a CV: one simple question per screen', () => {
     expect(screen.getByRole('button', { name: /^Nanny/ })).toHaveAttribute('aria-pressed', 'false');
   });
 
+  it('a phone from another country keeps its own', async () => {
+    await startSimple();
+    tap(/^Cook/);
+    next();
+    tap(/Less than 1 year/);
+    tap(/Another country/);
+    fireEvent.change(screen.getByLabelText('Search countries'), { target: { value: 'german' } });
+    tap('Germany');
+    next();
+    await skipPlace();
+    await question('Can we reach you on your phone?');
+    fireEvent.change(screen.getByLabelText('Phone number'), { target: { value: '0772 123456' } });
+    fireEvent.change(screen.getByLabelText('Country of this number'), { target: { value: '' } });
+    fireEvent.change(screen.getByLabelText('Country of this number'), { target: { value: 'UG' } });
+    await waitFor(() =>
+      expect(screen.getByTestId('full-phone')).toHaveTextContent('+256 772 123456 (Uganda)')
+    );
+    fireEvent.click(screen.getByTestId('simple-finish'));
+    await screen.findByTestId('plan-comparison');
+    expect(submit.mock.calls[0]![0]).toMatchObject({
+      country: 'DE',
+      phone: '+256772123456',
+      phone_country: 'UG',
+      // Skipped: nothing is said, not "only English".
+      preferred_languages: [],
+    });
+  });
+
   it('rejects a phone that is not a number, but the phone stays optional', async () => {
     await startSimple();
     tap(/^Cook/);
     next();
     tap(/1 to 2 years/);
     tap(/Kenya/);
-    fireEvent.click(await screen.findByTestId('simple-skip'));
+    await skipPlace();
     await question('Can we reach you on your phone?');
     fireEvent.change(screen.getByLabelText('Phone number'), { target: { value: 'call me' } });
     fireEvent.click(screen.getByTestId('simple-finish'));
@@ -288,7 +343,7 @@ describe('onboarding without a CV: one simple question per screen', () => {
     next();
     tap(/1 to 2 years/);
     tap(/Kenya/);
-    fireEvent.click(await screen.findByTestId('simple-skip'));
+    await skipPlace();
     fireEvent.click(await screen.findByTestId('simple-finish'));
     expect(await screen.findByRole('alert')).toHaveTextContent("We couldn't save your answers");
     expect(assign).not.toHaveBeenCalled();
@@ -303,7 +358,7 @@ describe('onboarding without a CV: one simple question per screen', () => {
     next();
     tap(/1 to 2 years/);
     tap(/Kenya/);
-    fireEvent.click(await screen.findByTestId('simple-skip'));
+    await skipPlace();
     fireEvent.click(await screen.findByTestId('simple-finish'));
     await waitFor(() => expect(assign).toHaveBeenCalledWith('/dashboard/?welcome=1#matches'));
     expect(screen.queryByTestId('plan-comparison')).toBeNull();

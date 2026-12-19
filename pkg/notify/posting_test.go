@@ -16,7 +16,7 @@ func TestPostingCatalog_Renders(t *testing.T) {
 	t.Parallel()
 	vars := map[string]any{
 		"job": "Cook", "link": "https://pay.stawi.org/c/sess_1",
-		"job_title": "House help", "expires_at": "5 December 2026",
+		"job_title": "House help", "expires_at": "5 December 2026, 10:00 UTC",
 		"extend_url": "https://stawicv.test/post-job/?extend=j1",
 	}
 	langs := map[string][]string{}
@@ -35,7 +35,7 @@ func TestPostingCatalog_Renders(t *testing.T) {
 				if body != "subject" {
 					require.Contains(t, out.String(), "https://stawicv.test/post-job/?extend=j1", body)
 				}
-				require.Contains(t, out.String(), "5 December 2026", body)
+				require.Contains(t, out.String(), "5 December 2026, 10:00 UTC", body)
 			}
 			if body == "sms" {
 				require.LessOrEqual(t, len(out.String()), 480, "%s fits in three SMS parts", d.Name)

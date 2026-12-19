@@ -73,6 +73,29 @@ export const JOBS = [
   }),
 ];
 
+/**
+ * A fresh job in each of a few countries. The default listing shows one only
+ * to a visitor from its country (near=), first, as the API's local-first
+ * order does (apps/api/cmd/local_first.go).
+ */
+export const HOME_JOBS = [
+  ['US', 'Chicago, United States'],
+  ['IN', 'Pune, India'],
+  ['BR', 'Recife, Brazil'],
+  ['DE', 'Leipzig, Germany'],
+].map(([country, location_text]) =>
+  job({
+    slug: `cook-in-${country.toLowerCase()}-0c00c${country.toLowerCase()}0`,
+    title: `Cook, ${location_text.split(',')[0]}`,
+    company: 'Corner Kitchen',
+    category: 'hospitality',
+    country,
+    location_text,
+    posted_at: iso(NOW - 3 * DAY),
+    apply_url: `https://jobs.example.com/${country.toLowerCase()}/cook`,
+  })
+);
+
 /** One listing of each non-job type (list pages and detail pages). */
 export const OTHER_KINDS = [
   job({ slug: 'daad-masters-scholarship-2027-abcdef01', title: 'DAAD Masters Scholarship 2027', company: 'DAAD', kind: 'scholarship', category: 'education', country: 'DE', location_text: 'Bonn, Germany' }),
@@ -124,7 +147,7 @@ export function opportunity(slug) {
   // Like the API, a canonical id resolves too (GetBySlug matches either).
   const byId = JOBS.find((j) => `canon-${j.slug.slice(-8)}` === slug);
   if (byId) return opportunity(byId.slug);
-  const j = JOBS.find((x) => x.slug === slug);
+  const j = [...JOBS, ...HOME_JOBS].find((x) => x.slug === slug);
   if (j) {
     return {
       schema_version: 1,
@@ -444,7 +467,9 @@ export function search(params) {
   const limit = Math.min(Number(params.get('limit') ?? 20), FIXTURE_PAGE);
   const start = decodeCursor(params.get('cursor') ?? '');
   const kind = params.get('kind');
-  const all = [...JOBS, ...OTHER_KINDS].filter(
+  // A visitor whose country has a job of its own here sees it first.
+  const home = HOME_JOBS.filter((j) => j.country === params.get('near'));
+  const all = [...home, ...JOBS, ...OTHER_KINDS].filter(
     (j) =>
       matches(j, params.get('q') ?? '') &&
       (!kind || (j.kind ?? 'job') === kind) &&

@@ -193,7 +193,7 @@ func TestStore_JobsThatCloseAfterMatching(t *testing.T) {
 	check(matching.FilterAll, append(append([]string{}, open...), ended...), ended)
 	require.ElementsMatch(t, open, matches())
 
-	queued, _, err := s.SubscriptionSummary(ctx, cand)
+	queued, _, err := s.SubscriptionSummary(ctx, cand, matching.ReadyFilter{})
 	require.NoError(t, err)
 	require.Equal(t, len(open), queued, "the dashboard count agrees with the list")
 	sum, err := s.MatchSummary(ctx, cand, 0.7, 0.85)
@@ -212,7 +212,7 @@ func TestStore_JobsThatCloseAfterMatching(t *testing.T) {
 	// The last open listings close: nothing is listed, counted or "shown".
 	exec(`UPDATE opportunities SET deadline = now() - interval '1 second' WHERE canonical_id LIKE 'open%'`)
 	check(matching.FilterMatches, nil, nil)
-	queued, _, err = s.SubscriptionSummary(ctx, cand)
+	queued, _, err = s.SubscriptionSummary(ctx, cand, matching.ReadyFilter{})
 	require.NoError(t, err)
 	require.Zero(t, queued)
 	shown, err := s.HasShownMatch(ctx, cand, 0, 0.7)

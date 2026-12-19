@@ -4,6 +4,7 @@ package v1_test
 
 import (
 	"context"
+	"database/sql"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -46,15 +47,49 @@ func TestApplyDetails_UnpeeledListingGivesSubscribersTheOriginalContacts(t *test
 	store := &v1.SQLApplyDetails{DB: app}
 	for _, r := range rows {
 		t.Run(r.id, func(t *testing.T) {
-			_, _, _, how, err := store.GetApplyDetails(ctx, r.id)
+			got, err := store.GetApplyDetails(ctx, r.id)
 			require.NoError(t, err)
 			if r.wantEmpty {
-				require.Empty(t, how)
+				require.Empty(t, got.HowToApply)
 				return
 			}
 			for _, w := range r.want {
-				require.Contains(t, how, w)
+				require.Contains(t, got.HowToApply, w)
 			}
 		})
 	}
+}
+
+// Once a job has closed, neither the link nor the instructions are given out:
+// it answers as ended, and one a moderator removed as not found.
+func TestApplyDetails_EndedJobGivesNoWayToApply(t *testing.T) {
+	ctx := context.Background()
+	owner, app := testhelpers.PostgresWithAppRole(t, ctx)
+	for id, set := range map[string]string{
+		"open":     "deadline = date_trunc('day', now(), 'UTC')",
+		"past":     "deadline = now() - interval '1 second'",
+		"expired":  "status = 'expired'",
+		"employer": "hidden = true, hidden_reason = 'employer closed the job'",
+		"removed":  "hidden = true, hidden_reason = 'operator_removed'",
+	} {
+		_, err := owner.ExecContext(ctx, `INSERT INTO opportunities
+			(canonical_id, slug, kind, title, description, how_to_apply, apply_url, status, hidden)
+			VALUES ($1::varchar(20), 'slug-'||$1::text, 'job', 'Cook', 'Call 0722 123 456', 'Email jobs@acme.test', 'https://apply.test/', 'active', false)`, id)
+		require.NoError(t, err)
+		_, err = owner.ExecContext(ctx, `UPDATE opportunities SET `+set+` WHERE canonical_id = $1`, id)
+		require.NoError(t, err)
+	}
+	store := &v1.SQLApplyDetails{DB: app}
+	got, err := store.GetApplyDetails(ctx, "open")
+	require.NoError(t, err)
+	require.False(t, got.Ended)
+	require.NotEmpty(t, got.ApplyURL)
+	require.NotEmpty(t, got.HowToApply)
+	for _, id := range []string{"past", "expired", "employer"} {
+		got, err := store.GetApplyDetails(ctx, "slug-"+id)
+		require.NoError(t, err, id)
+		require.Equal(t, v1.ApplyDetails{OpportunityID: id, Slug: "slug-" + id, Ended: true}, got)
+	}
+	_, err = store.GetApplyDetails(ctx, "removed")
+	require.ErrorIs(t, err, sql.ErrNoRows)
 }

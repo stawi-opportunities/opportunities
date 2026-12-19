@@ -65,6 +65,8 @@ export async function mockBackends(
       return r.abort();
     }
   );
+  // The fixtures' visitor is in Kenya; worldwide.spec.ts asks the Worker itself.
+  await page.route('**/visitor.json', (r) => r.fulfill({ json: { country: 'KE' } }));
   return apiCalls;
 }
 
@@ -87,4 +89,15 @@ function cors() {
 /** Wait until the island in `#mountId` has mounted (main.tsx sets the flag). */
 export async function islandReady(page: Page, mountId: string): Promise<void> {
   await page.locator(`#${mountId}[data-island-ready]`).waitFor({ state: 'attached' });
+}
+
+/** Page loads and /visitor.json carry the visitor's country, as Cloudflare adds it. */
+export async function visitFrom(page: Page, cc: string) {
+  await page.route(
+    (u) => /^(127\.0\.0\.1|localhost)$/.test(u.hostname),
+    (r) =>
+      r.request().isNavigationRequest() || r.request().url().endsWith('/visitor.json')
+        ? r.continue({ headers: { ...r.request().headers(), 'cf-ipcountry': cc } })
+        : r.fallback()
+  );
 }

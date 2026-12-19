@@ -110,7 +110,7 @@ describe('CVPreferencesTab', () => {
       </QueryClientProvider>
     );
     await screen.findByTestId('work-preferences');
-    const countries = screen.getByLabelText('Countries (codes, like KE)');
+    const countries = screen.getByLabelText('Countries (two-letter codes)');
     fireEvent.change(countries, { target: { value: 'KE,' } });
     expect(countries).toHaveValue('KE,');
     fireEvent.change(countries, { target: { value: 'KE, ug' } });

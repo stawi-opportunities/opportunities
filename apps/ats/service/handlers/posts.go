@@ -83,7 +83,7 @@ func (s *ConnectServer) CreatePost(ctx context.Context, req *atsv1.CreatePostReq
 		return &atsv1.CreatePostResponse{Post: postProto(*pj, time.Now().UTC()), Payment: paymentProto(payment)}
 	}
 	ctx = business.WithPostReply(ctx, storedReply(reply))
-	pj, payment, err := s.svc.CreatePost(ctx, postInput(req.GetPost()), req.GetDurationDays(), req.GetPosts(), req.GetDraftToken())
+	pj, payment, err := s.svc.CreatePost(ctx, postInput(req.GetPost()), req.GetDurationDays(), req.GetPosts(), req.GetDraftToken(), req.GetCheckSimilar())
 	if err != nil {
 		return nil, mapConnectErr(ctx, err)
 	}

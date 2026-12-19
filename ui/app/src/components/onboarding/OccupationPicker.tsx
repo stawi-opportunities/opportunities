@@ -1,8 +1,10 @@
-import { OCCUPATIONS, type Occupation } from '@/onboarding/basics';
+import { OCCUPATIONS, spokenLanguages, type Occupation } from '@/onboarding/basics';
+import { baseTag } from '@/utils/locale';
+import { useVisitorCountry } from '@/utils/visitorCountry';
 
 /**
- * The one-tap occupation grid (English name, Kiswahili name under it),
- * shared by onboarding (several picks: the work a seeker wants) and the
+ * The one-tap occupation grid (the Kiswahili name under the English one for a
+ * visitor who speaks it), shared by onboarding (several picks: the work a seeker wants) and the
  * post-a-job form (one pick: the job being offered). The parent owns the
  * selection and any limit; a tap only reports which occupation it was.
  */
@@ -29,6 +31,9 @@ export function OccupationPicker({
   showIcons?: boolean;
 }) {
   const single = mode === 'single';
+  const visitor = useVisitorCountry();
+  const swahili =
+    spokenLanguages(visitor).includes('sw') || navigator.languages.some((l) => baseTag(l) === 'sw');
   return (
     <ul
       className="grid grid-cols-2 gap-2 sm:grid-cols-3"
@@ -66,9 +71,11 @@ export function OccupationPicker({
                     </span>
                   )}
                 </span>
-                <span className="text-xs leading-tight text-secondary" lang="sw">
-                  {o.sw}
-                </span>
+                {swahili && (
+                  <span className="text-xs leading-tight text-secondary" lang="sw">
+                    {o.sw}
+                  </span>
+                )}
               </span>
             </button>
           </li>

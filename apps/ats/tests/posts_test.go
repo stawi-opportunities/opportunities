@@ -311,7 +311,7 @@ func (s *PostSuite) TestPost_OnlyStawiCVAccounts() {
 	cfg, err := deps.Svc.GetPostingConfig(other)
 	require.NoError(t, err)
 	require.False(t, cfg.Enabled)
-	_, _, err = deps.Svc.CreatePost(other, business.PostInput{Occupation: "Cook"}, 0, 0, "")
+	_, _, err = deps.Svc.CreatePost(other, business.PostInput{Occupation: "Cook"}, 0, 0, "", false)
 	require.ErrorIs(t, err, models.ErrPrecondition)
 }
 

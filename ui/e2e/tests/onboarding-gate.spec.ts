@@ -42,6 +42,8 @@ async function answerMinimum(page: Page) {
   await page.getByRole('button', { name: /Kenya/ }).click();
   await page.getByLabel('Town or area').fill('Kisumu');
   await page.getByTestId('simple-next').click();
+  await page.getByRole('button', { name: 'Kiswahili' }).click();
+  await page.getByTestId('simple-next').click();
   await expect(heading(page, 'Can we reach you on your phone?')).toBeVisible();
   await page.getByLabel('Phone number').fill('+254 700 111222');
   await page.getByLabel('Send me new jobs on WhatsApp').check();
@@ -77,8 +79,16 @@ test('320 px: every onboarding screen fits a small phone', async ({ page }) => {
   }
   await expect(heading(page, 'Which country do you want to work in?')).toBeVisible();
   await fits();
-  await page.getByRole('button', { name: /Tanzania/ }).click();
+  // Another country: found by name, then Next.
+  await page.getByRole('button', { name: /Another country/ }).click();
+  await fits();
+  await page.getByLabel('Search countries').fill('tanz');
+  await page.getByRole('button', { name: 'Tanzania' }).click();
+  await page.getByTestId('simple-next').click();
   await expect(heading(page, 'Which town or area?')).toBeVisible();
+  await fits();
+  await page.getByTestId('simple-skip').click();
+  await expect(heading(page, 'Which languages can you work in?')).toBeVisible();
   await fits();
   await page.getByTestId('simple-skip').click();
   await expect(heading(page, 'Can we reach you on your phone?')).toBeVisible();
@@ -150,8 +160,9 @@ test('without a CV: simple questions → the two plans side by side → subscrib
     job_types: ['Security guard', 'Cook'],
     country: 'KE',
     town: 'Kisumu',
-    preferred_languages: ['en', 'sw'],
-    phone: '+254 700 111222',
+    preferred_languages: ['sw'],
+    phone: '+254700111222',
+    phone_country: 'KE',
     whatsapp_alerts: true,
     work_details: { years: '3to5' },
     experience_level: '',
@@ -246,6 +257,8 @@ test.describe('screenshots', () => {
       await page.getByRole('button', { name: /Yes, I can live in/ }).click();
       await shot('05-simple-country');
       await page.getByRole('button', { name: /Kenya/ }).click();
+      await page.getByTestId('simple-skip').click();
+      await shot('06-simple-languages');
       await page.getByTestId('simple-skip').click();
       await shot('06-simple-phone');
       await page.getByTestId('simple-finish').click();

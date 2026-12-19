@@ -484,6 +484,8 @@ export interface ApplyDetails {
   slug: string;
   apply_url: string;
   how_to_apply?: string;
+  /** The job has closed: no link and no instructions are sent. */
+  ended?: boolean;
   /** True when authenticated but not on an active/trial plan. */
   locked?: boolean;
 }

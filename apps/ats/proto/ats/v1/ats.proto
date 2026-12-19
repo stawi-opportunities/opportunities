@@ -1077,6 +1077,10 @@ message CreatePostRequest {
   // honoured (a day after it was replaced); otherwise the payment comes back
   // with another amount, to be shown before the poster is sent to pay.
   string rate_id = 6;
+  // Refuse with ALREADY_EXISTS ("similar_post: <id>") when the poster has a
+  // running or unpaid post that looks like the same job: nothing is posted,
+  // spent or opened. False posts it as a separate job.
+  bool check_similar = 7;
 }
 message CreatePostResponse {
   Post post = 1;

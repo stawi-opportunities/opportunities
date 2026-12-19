@@ -7,11 +7,11 @@ describe('countryJobsHref', () => {
     ['ke', '/l/ke/'],
     ['ZA', '/l/za/'],
     ['BR', '/l/br/'],
+    ['FR', '/l/fr/'],
+    ['ca', '/l/ca/'],
     // No shard, so /l/<cc>/ is a 404: the filtered job list instead.
-    ['SA', '/jobs/?country=SA'],
-    ['ae', '/jobs/?country=AE'],
-    ['FR', '/jobs/?country=FR'],
-    ['CA', '/jobs/?country=CA'],
+    ['se', '/jobs/?country=SE'],
+    ['JP', '/jobs/?country=JP'],
     ['QA', '/jobs/?country=QA'],
     ['SO', '/jobs/?country=SO'],
     ['SS', '/jobs/?country=SS'],
@@ -28,6 +28,6 @@ describe('countryJobsHref', () => {
   it('hasCountryPage ignores case', () => {
     expect(hasCountryPage('ng')).toBe(true);
     expect(hasCountryPage('NG')).toBe(true);
-    expect(hasCountryPage('sa')).toBe(false);
+    expect(hasCountryPage('se')).toBe(false);
   });
 });

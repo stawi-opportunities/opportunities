@@ -58,7 +58,7 @@ export function emptyForm(config: Pick<PostingConfig, 'defaultDurationDays'>): P
     occupation: '',
     otherJob: '',
     town: '',
-    country: 'KE',
+    country: '',
     payMin: '',
     payMax: '',
     payPeriod: 'month',
@@ -82,7 +82,7 @@ export function formFromPost(
     occupation: known ?? '',
     otherJob: known ? '' : p.occupation,
     town: p.town,
-    country: p.country || 'KE',
+    country: p.country,
     payMin: p.pay.min ? String(p.pay.min) : '',
     payMax: p.pay.max ? String(p.pay.max) : '',
     payPeriod: period || 'month',
@@ -103,7 +103,7 @@ export function formFromDraft(
   p: Post,
   config: Pick<PostingConfig, 'defaultDurationDays'>
 ): PostForm {
-  return { ...formFromPost(p, config), country: p.country || 'KE' };
+  return formFromPost(p, config);
 }
 
 /** What to tell the poster when a draft link cannot be opened. */
@@ -215,6 +215,26 @@ export function validate(
   }
   if (f.businessName.trim().length > BUSINESS_MAX) e.businessName = c('business.tooLong');
   return e;
+}
+
+/** The form a request body was made from (toPostInput gives it back). */
+export function formFromInput(p: PostInput, choice: { days: number; posts: number }): PostForm {
+  const known = KNOWN.get(p.occupation.trim().toLowerCase());
+  return {
+    ...emptyForm({ defaultDurationDays: choice.days }),
+    occupation: known ?? '',
+    otherJob: known ? '' : p.occupation,
+    town: p.town,
+    country: p.country,
+    payMin: p.pay?.min ? String(p.pay.min) : '',
+    payMax: p.pay?.max ? String(p.pay.max) : '',
+    payPeriod: (p.pay?.period as PayPeriod) || 'month',
+    description: p.description,
+    startDate: p.start_date ?? '',
+    startMode: p.start_date ? 'date' : 'asap',
+    posts: choice.posts,
+    businessName: p.business_name ?? '',
+  };
 }
 
 /** The request body for CreatePost / UpdateMyPost. */
