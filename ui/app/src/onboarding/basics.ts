@@ -13,10 +13,12 @@
  *    a pick to the listing category (definitions/opportunity-kinds/job.yaml)
  *    for later filtering; it is never sent as a role.
  *  - country (ISO-2) is required; town, phone and WhatsApp are optional.
- *  - languages default from the country (English plus the language most people
- *    there speak: Portuguese in Brazil, Kiswahili in Kenya), so postings in
- *    that language are not filtered out.
+ *  - languages are asked, never assumed: those of the person's country are
+ *    one tap each. None chosen is sent as none, and then postings in the main
+ *    languages of their country are not filtered out.
  */
+import { fold } from '@/utils/fold';
+import list from '../../../../pkg/locale/languages.json';
 
 export interface Occupation {
   /** Stored value and English label. */
@@ -111,59 +113,60 @@ export const OCCUPATIONS: Occupation[] = [
 /** At most this many picks: enough for "cook or house help", not a wish list. */
 export const MAX_OCCUPATIONS = 3;
 
-/** Languages offered, most spoken first. */
-export const LANGUAGES: { code: string; label: string }[] = [
-  { code: 'en', label: 'English' },
-  { code: 'es', label: 'Spanish' },
-  { code: 'fr', label: 'French' },
-  { code: 'ar', label: 'Arabic' },
-  { code: 'pt', label: 'Portuguese' },
-  { code: 'de', label: 'German' },
-  { code: 'hi', label: 'Hindi' },
-  { code: 'zh', label: 'Chinese' },
-  { code: 'bn', label: 'Bengali' },
-  { code: 'ru', label: 'Russian' },
-  { code: 'ur', label: 'Urdu' },
-  { code: 'id', label: 'Indonesian' },
-  { code: 'ja', label: 'Japanese' },
-  { code: 'sw', label: 'Kiswahili' },
-  { code: 'tr', label: 'Turkish' },
-  { code: 'vi', label: 'Vietnamese' },
-  { code: 'ko', label: 'Korean' },
-  { code: 'it', label: 'Italian' },
-  { code: 'pl', label: 'Polish' },
-  { code: 'uk', label: 'Ukrainian' },
-  { code: 'nl', label: 'Dutch' },
-  { code: 'ro', label: 'Romanian' },
-  { code: 'th', label: 'Thai' },
-  { code: 'ms', label: 'Malay' },
-  { code: 'am', label: 'Amharic' },
-  { code: 'ne', label: 'Nepali' },
-  { code: 'el', label: 'Greek' },
-  { code: 'cs', label: 'Czech' },
-  { code: 'hu', label: 'Hungarian' },
-  { code: 'sv', label: 'Swedish' },
-  { code: 'no', label: 'Norwegian' },
-  { code: 'da', label: 'Danish' },
-  { code: 'fi', label: 'Finnish' },
-];
+interface Language {
+  code: string;
+  label: string;
+}
 
-const LANGUAGE_CODES = new Set(LANGUAGES.map((l) => l.code));
-const LANGUAGE_WORDS: [string, string][] = [
-  ...LANGUAGES.map((l): [string, string] => [l.label.toLowerCase(), l.code]),
-  ['swahili', 'sw'],
-  ['mandarin', 'zh'],
-];
+/** Languages offered, most spoken first: one list with the API (pkg/locale). */
+export const LANGUAGES: Language[] = list.languages.map((l) => ({ code: l.code, label: l.name }));
 
-/** Offered language codes for names or tags ("Swahili (native)", "pt"). */
-export function languageCodes(raw: readonly string[] | undefined): string[] {
+const CODES = new Map<string, string>();
+const WORDS = new Map<string, string>();
+for (const l of list.languages as { code: string; name: string; also?: string[] }[]) {
+  CODES.set(l.code, l.code);
+  for (const name of [l.name, ...(l.also ?? [])]) {
+    (name.length === 2 ? CODES : WORDS).set(fold(name), l.code);
+  }
+}
+
+/** The codes one entry names ("pt-BR", "Kiswahili (native)"), as pkg/locale LanguagesIn. */
+function codesIn(entry: string): string[] {
+  const tag = /^([a-z]{2,3})(?:[-_].*)?$/i.exec(entry.trim())?.[1]?.toLowerCase() ?? '';
+  const code = CODES.get(tag);
+  if (code) return [code];
+  const words = fold(entry).split(' ');
   const out: string[] = [];
-  for (const l of raw ?? []) {
-    const low = l.trim().toLowerCase();
-    const code = low.length === 2 ? low : LANGUAGE_WORDS.find(([word]) => low.includes(word))?.[1];
-    if (code && LANGUAGE_CODES.has(code) && !out.includes(code)) out.push(code);
+  for (let i = 0; i < words.length; i++) {
+    // The longest name first: "Haitian Creole", "Southern Sotho".
+    for (let n = Math.min(3, words.length - i); n > 0; n--) {
+      const found = WORDS.get(words.slice(i, i + n).join(' '));
+      if (found) {
+        out.push(found);
+        i += n - 1;
+        break;
+      }
+    }
   }
   return out;
+}
+
+/**
+ * Language codes for names or tags ("Swahili (native)", "pt"). One we do not
+ * know stays as it was written: it is the seeker's, not ours to drop.
+ */
+export function languageCodes(raw: readonly string[] | undefined): string[] {
+  const entries = (raw ?? []).flatMap((l) => l.split(/[,;/]/)).map((l) => l.trim());
+  const codes = entries.filter(Boolean).flatMap((l) => {
+    const found = codesIn(l);
+    return found.length ? found : [l];
+  });
+  return [...new Set(codes)];
+}
+
+/** The name of a chosen language: its own words when it is not on the list. */
+export function languageLabel(code: string): string {
+  return LANGUAGES.find((l) => l.code === code)?.label ?? code;
 }
 
 /** Employment types: how someone wants to work, not the job (pkg/domain IsEmploymentType). */
@@ -189,48 +192,9 @@ export function isEmploymentType(s: string): boolean {
   return EMPLOYMENT_TYPES.has(s.trim().toLowerCase());
 }
 
-/** Where the language of work is not the one the browser's data gives. */
-// prettier-ignore
-const WORK_LANGUAGE: Record<string, string> = {
-  UG: 'sw', NO: 'no',
-  SN: 'fr', ML: 'fr', BF: 'fr', NE: 'fr', TG: 'fr', BJ: 'fr', CF: 'fr', TD: 'fr', GN: 'fr', MG: 'fr',
-  CG: 'fr', GA: 'fr', CD: 'fr', BI: 'fr', RW: 'fr', HT: 'fr',
-  MZ: 'pt', AO: 'pt', GW: 'pt', ST: 'pt', CV: 'pt', TL: 'pt', PY: 'es',
-};
-
-/**
- * The language most people in a country work in beside English, mostly from the browser's own data
- * ("DE" → "de"); '' when it is English, not one we offer, or unknown.
- */
-export function homeLanguage(country: string): string {
-  if (!/^[A-Za-z]{2}$/.test(country)) return '';
-  const known = WORK_LANGUAGE[country.toUpperCase()];
-  if (known) return known;
-  try {
-    const { language } = new Intl.Locale(`und-${country}`).maximize();
-    return language !== 'en' && LANGUAGE_CODES.has(language) ? language : '';
-  } catch {
-    return '';
-  }
-}
-
-/** Countries where many work in more languages than homeLanguage gives. */
-// prettier-ignore
-const ALSO_SPOKEN: Record<string, string[]> = {
-  UG: ['sw'], RW: ['fr', 'sw'], BI: ['fr', 'sw'], CD: ['fr', 'sw'], CM: ['fr'], DJ: ['fr', 'ar'], MU: ['fr'],
-  MA: ['ar', 'fr'], DZ: ['ar', 'fr'], TN: ['ar', 'fr'], LB: ['ar', 'fr'],
-  AE: ['ar', 'hi', 'ur'], SA: ['ar', 'ur', 'hi'], QA: ['ar', 'hi', 'ur'], KW: ['ar', 'hi', 'ur'],
-  BH: ['ar', 'hi', 'ur'], OM: ['ar', 'hi', 'ur'],
-  IN: ['hi', 'bn', 'ur'], SG: ['zh', 'ms'], MY: ['ms', 'zh'], HK: ['zh'],
-  CH: ['de', 'fr', 'it'], BE: ['nl', 'fr', 'de'], LU: ['fr', 'de'], CA: ['fr'], US: ['es'], KZ: ['ru'],
-};
-
 /** Languages to offer someone in `country` as one tap, beside English. */
 export function spokenLanguages(country: string): string[] {
-  const also = ALSO_SPOKEN[country.toUpperCase()];
-  if (also) return also;
-  const home = homeLanguage(country);
-  return home ? [home] : [];
+  return (list.countries as Record<string, string[]>)[country.toUpperCase()] ?? [];
 }
 
 export type Availability = 'actively_looking' | 'open_to_offers' | 'casually_browsing';

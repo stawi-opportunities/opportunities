@@ -14,12 +14,15 @@ const base: SimpleAnswers = EMPTY_SIMPLE_ANSWERS;
 
 describe('simpleSteps', () => {
   it.each([
-    ['House help', ['job', 'years', 'live_in', 'country', 'town', 'phone']],
-    ['Nanny', ['job', 'years', 'live_in', 'country', 'town', 'phone']],
-    ['Driver', ['job', 'years', 'licence', 'country', 'town', 'phone']],
-    ['Motorbike rider', ['job', 'years', 'licence', 'motorbike', 'country', 'town', 'phone']],
-    ['Cook', ['job', 'years', 'country', 'town', 'phone']],
-    ['Nurse', ['job', 'years', 'country', 'town', 'phone']],
+    ['House help', ['job', 'years', 'live_in', 'country', 'town', 'languages', 'phone']],
+    ['Nanny', ['job', 'years', 'live_in', 'country', 'town', 'languages', 'phone']],
+    ['Driver', ['job', 'years', 'licence', 'country', 'town', 'languages', 'phone']],
+    [
+      'Motorbike rider',
+      ['job', 'years', 'licence', 'motorbike', 'country', 'town', 'languages', 'phone'],
+    ],
+    ['Cook', ['job', 'years', 'country', 'town', 'languages', 'phone']],
+    ['Nurse', ['job', 'years', 'country', 'town', 'languages', 'phone']],
   ])('%s gets only the questions that fit the work', (job, steps) => {
     expect(simpleSteps({ ...base, occupations: [job] })).toEqual(steps);
   });
@@ -33,6 +36,7 @@ describe('simpleSteps', () => {
       'motorbike',
       'country',
       'town',
+      'languages',
       'phone',
     ]);
   });
@@ -43,6 +47,7 @@ describe('simpleSteps', () => {
       'years',
       'country',
       'town',
+      'languages',
       'phone',
     ]);
   });
@@ -117,8 +122,8 @@ describe('simpleAnswersToPayload', () => {
     expect(p.target_job_title).toBe('Welder');
     expect(p.job_types).toEqual([]);
     expect(p.work_details).toEqual({ years: 'gt5' });
-    // Nothing is assumed from the country they want to work in.
-    expect(p.preferred_languages).toEqual(['en']);
+    // Nothing is assumed: not the country's language, nor English alone.
+    expect(p.preferred_languages).toEqual([]);
     expect(p.phone_country).toBeUndefined();
   });
 

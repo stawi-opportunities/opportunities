@@ -100,3 +100,27 @@ func TestLanguageFit_TitleAsksForALanguage(t *testing.T) {
 	p = &matching.SeekerProfile{HomeCountry: "AE", Languages: []string{"en"}}
 	require.False(t, matching.LanguageFit(p, matching.JobFacts{Title: "Arabic Customer Service"}))
 }
+
+// Skipping the language question says nothing: postings in the main
+// languages of the seeker's country stay open to them, others do not.
+func TestLanguageFit_LanguagesNeverStated(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		home, lang string
+		unstated   bool
+		want       bool
+	}{
+		{"BR", "pt", true, true},
+		{"PH", "tl", true, true},
+		{"NO", "nb", true, true},
+		{"BR", "de", true, false},
+		{"", "pt", true, false},
+		{"BR", "pt", false, false},
+	} {
+		p := &matching.SeekerProfile{HomeCountry: tc.home, Languages: []string{"en"}, LanguagesUnstated: tc.unstated}
+		require.Equal(t, tc.want, matching.LanguageFit(p, matching.JobFacts{Title: "Cook", Language: tc.lang}), "%+v", tc)
+	}
+	p := &matching.SeekerProfile{HomeCountry: "DE", LanguagesUnstated: true}
+	require.False(t, matching.LanguageFit(p, matching.JobFacts{Title: "German-Speaking Support Agent"}), "a title that asks for one needs it stated")
+	require.True(t, matching.LanguageFit(&matching.SeekerProfile{Languages: []string{"no"}}, matching.JobFacts{Title: "Kokk", Language: "nb"}))
+}

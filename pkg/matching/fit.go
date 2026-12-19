@@ -8,6 +8,8 @@ import (
 	"unicode"
 
 	lru "github.com/hashicorp/golang-lru/v2"
+
+	"github.com/stawi-opportunities/opportunities/pkg/locale"
 )
 
 // Seeker-side fit rules applied after semantic retrieval. Retrieval finds
@@ -65,6 +67,9 @@ type SeekerProfile struct {
 	AcceptBelow, AcceptAbove int
 	// Languages they work in, ISO 639-1 (empty = English).
 	Languages []string
+	// LanguagesUnstated is true when they never said which languages they
+	// work in: the ones of their country are then not held against them.
+	LanguagesUnstated bool
 	// Relocate: they say they would move abroad; on-site elsewhere is then
 	// not a hard mismatch.
 	Relocate bool
@@ -229,9 +234,14 @@ func LanguageFit(p *SeekerProfile, j JobFacts) bool {
 	// The CV is read in English, so English is always workable.
 	stated := func(lang string) bool { return lang == "en" || slices.Contains(p.Languages, lang) }
 	// A posting written in the common language of the seeker's home country
-	// (Swahili in Kenya) is open to them too: they rarely think to list it.
-	if lang := strings.ToLower(strings.TrimSpace(j.Language)); lang != "" && !stated(lang) &&
-		!slices.Contains(homeLanguages[p.HomeCountry], lang) {
+	// (Swahili in Kenya) is open to them too: they rarely think to list it. Nor
+	// is one in any main language there when they were never asked or skipped
+	// the question: they have not said they lack it.
+	home := homeLanguages[p.HomeCountry]
+	if p.LanguagesUnstated {
+		home = slices.Concat(home, locale.WorkLanguages(p.HomeCountry))
+	}
+	if lang := locale.LanguageCode(j.Language); lang != "" && !stated(lang) && !slices.Contains(home, lang) {
 		return false
 	}
 	// A title that asks for a language ("German-Speaking Support Agent",

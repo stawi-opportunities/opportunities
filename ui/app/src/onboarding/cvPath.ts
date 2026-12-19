@@ -68,7 +68,6 @@ export function cvReviewFrom(pf: ProfileFieldsPayload | null | undefined): CvRev
     : f.preferred_regions?.includes('remote')
       ? REMOTE_ONLY
       : '';
-  const langs = languageCodes(f.languages);
   const status = f.job_search_status as Availability | undefined;
   return {
     job,
@@ -79,7 +78,7 @@ export function cvReviewFrom(pf: ProfileFieldsPayload | null | undefined): CvRev
     years: f.years_experience ?? 0,
     country,
     town: f.preferred_locations?.[0]?.trim() ?? '',
-    languages: langs.length ? langs : ['en'],
+    languages: languageCodes(f.languages),
     availability: status && AVAILABILITY.includes(status) ? status : 'actively_looking',
     skills: uniq([...(f.strong_skills ?? []), ...(f.skills ?? [])]).slice(0, MAX_SKILLS),
     education: educationLine(f),

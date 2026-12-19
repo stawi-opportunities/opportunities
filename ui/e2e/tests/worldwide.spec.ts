@@ -71,7 +71,8 @@ for (const { cc, name, town, phone, full, language } of PLACES) {
       await expect(choices.first()).toContainText(name);
       await choices.first().click();
       await page.getByLabel('Town or area').fill(town);
-      // English is taken as given; the country's language is offered, not assumed.
+      await page.getByTestId('simple-next').click();
+      // The country's language is offered, not assumed.
       const tap = page.getByRole('button', { name: language || 'Spanish', exact: true });
       await expect(tap).toHaveAttribute('aria-pressed', 'false');
       if (language) await tap.click();
@@ -83,10 +84,38 @@ for (const { cc, name, town, phone, full, language } of PLACES) {
       await expect(page.getByTestId('plan-comparison')).toBeVisible();
       const key = Object.keys(state.posts).find((p) => p.endsWith('/candidates/onboard'))!;
       expect(state.posts[key]![0]).toMatchObject({ country: cc, town, phone: full, phone_country: cc });
-      expect((state.posts[key]![0] as { preferred_languages: string[] }).preferred_languages).toHaveLength(language ? 2 : 1);
+      expect((state.posts[key]![0] as { preferred_languages: string[] }).preferred_languages).toHaveLength(language ? 1 : 0);
     });
   });
 }
+
+test('a number is never sent unread: without the number plans it must be typed in full', async ({ page }) => {
+  const state = newSeeker();
+  let blocked = true;
+  await page.route(/\/assets\/phone-[^/]+\.js/, (r) => (blocked ? r.abort() : r.fallback()));
+  await signIn(page, state, '/dashboard/', '/onboarding/');
+  await visitFrom(page, 'DE');
+  await page.reload();
+  await toCountry(page);
+  await page.getByTestId('country-choices').getByRole('button').first().click();
+  await page.getByTestId('simple-skip').click();
+  await page.getByTestId('simple-skip').click();
+  await page.getByLabel('Phone number').fill('0712345678');
+  await page.getByTestId('simple-finish').click();
+  await expect(page.getByTestId('simple-error')).toContainText('could not check this number');
+  expect(Object.keys(state.posts).some((p) => p.endsWith('/candidates/onboard'))).toBe(false);
+  // The connection is back: the number is read, and its country questioned.
+  blocked = false;
+  await page.getByTestId('simple-finish').click();
+  await expect(page.getByTestId('full-phone')).toContainText('(Germany)');
+  await expect(page.getByTestId('confirm-phone-country')).toBeVisible();
+  await page.getByLabel('Country of this number').selectOption('KE');
+  await expect(page.getByTestId('full-phone')).toContainText('+254 712 345678 (Kenya)');
+  await page.getByTestId('simple-finish').click();
+  await expect(page.getByTestId('plan-comparison')).toBeVisible();
+  const key = Object.keys(state.posts).find((p) => p.endsWith('/candidates/onboard'))!;
+  expect(state.posts[key]![0]).toMatchObject({ phone: '+254712345678', phone_country: 'KE' });
+});
 
 test('a visitor whose country is unknown searches for it by name', async ({ page }) => {
   await signIn(page, newSeeker(), '/dashboard/', '/onboarding/');

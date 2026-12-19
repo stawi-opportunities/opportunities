@@ -1,4 +1,4 @@
-import { OCCUPATIONS, homeLanguage, type Occupation } from '@/onboarding/basics';
+import { OCCUPATIONS, spokenLanguages, type Occupation } from '@/onboarding/basics';
 import { baseTag } from '@/utils/locale';
 import { useVisitorCountry } from '@/utils/visitorCountry';
 
@@ -33,7 +33,7 @@ export function OccupationPicker({
   const single = mode === 'single';
   const visitor = useVisitorCountry();
   const swahili =
-    homeLanguage(visitor) === 'sw' || navigator.languages.some((l) => baseTag(l) === 'sw');
+    spokenLanguages(visitor).includes('sw') || navigator.languages.some((l) => baseTag(l) === 'sw');
   return (
     <ul
       className="grid grid-cols-2 gap-2 sm:grid-cols-3"

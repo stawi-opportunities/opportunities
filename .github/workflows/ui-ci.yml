@@ -11,6 +11,7 @@ on:
       - 'ui/**'
       - 'functions/**'
       - 'worker/**'
+      - 'pkg/locale/*.json'
       - 'wrangler.jsonc'
       - '.github/workflows/ui-ci.yml'
   # Every PR runs this workflow so the required checks (lint-and-typecheck,
@@ -41,7 +42,7 @@ jobs:
           fi
           set -o pipefail
           changed=$(git diff --name-only --no-renames "${BASE_SHA}...HEAD")
-          if printf '%s\n' "$changed" | grep -qE '^(ui/|functions/|worker/|wrangler\.jsonc$|\.github/workflows/ui-ci\.yml$)'; then
+          if printf '%s\n' "$changed" | grep -qE '^(ui/|functions/|worker/|pkg/locale/[^/]+\.json$|wrangler\.jsonc$|\.github/workflows/ui-ci\.yml$)'; then
             echo "ui=true" >> "$GITHUB_OUTPUT"
           else
             echo "ui=false" >> "$GITHUB_OUTPUT"

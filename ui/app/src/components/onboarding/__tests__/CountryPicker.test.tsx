@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
-import { allCountries } from '@/constants/countries';
+import { allCountries, searchCountries } from '@/constants/countries';
 import { __resetVisitorCountryForTests } from '@/utils/visitorCountry';
 import { CountryPicker } from '../CountryPicker';
 
@@ -80,5 +80,49 @@ describe('CountryPicker', () => {
     expect(onPick).toHaveBeenCalledWith('DE');
     expect(screen.queryByLabelText('Search countries')).toBeNull();
     expect(screen.getByRole('combobox')).toHaveValue('DE');
+    expect(screen.getByRole('combobox')).toHaveFocus();
   });
+
+  it('returns to the country field after a tap on a result, or Escape', () => {
+    visitFrom({ country: '' });
+    render(<Picker />);
+    const field = screen.getByRole('combobox');
+    fireEvent.change(field, { target: { value: '__search__' } });
+    fireEvent.change(screen.getByLabelText('Search countries'), { target: { value: 'peru' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Peru' }));
+    expect(field).toHaveFocus();
+    fireEvent.change(field, { target: { value: '__search__' } });
+    fireEvent.keyDown(screen.getByLabelText('Search countries'), { key: 'Escape' });
+    expect(field).toHaveFocus();
+    expect(field).toHaveValue('PE');
+  });
+});
+
+describe('searchCountries', () => {
+  it.each([
+    ['uk', 'GB'],
+    ['UK', 'GB'],
+    ['u.k.', 'GB'],
+    ['england', 'GB'],
+    ['america', 'US'],
+    ['usa', 'US'],
+    ['U.S.A.', 'US'],
+    ['us', 'US'],
+    ['uae', 'AE'],
+    ['holland', 'NL'],
+    ['holl', 'NL'],
+    ['burma', 'MM'],
+    ['ivory', 'CI'],
+    ['drc', 'CD'],
+    ['brasil', 'BR'],
+    ['deutschland', 'DE'],
+    ['türkiye', 'TR'],
+    ['turkiye', 'TR'],
+    ['ukr', 'UA'],
+    ['ger', 'DE'],
+    ['guinea', 'GN'],
+    ['india', 'IN'],
+  ])('%s finds %s first', (typed, code) => expect(searchCountries(typed)[0]?.code).toBe(code));
+  it('finds nothing for a word that is no country', () =>
+    expect(searchCountries('qqq')).toEqual([]));
 });

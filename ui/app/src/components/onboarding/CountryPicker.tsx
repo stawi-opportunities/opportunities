@@ -1,16 +1,14 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { REMOTE_ONLY, allCountries, onboardingCountryName } from '@/constants/countries';
+import {
+  REMOTE_ONLY,
+  allCountries,
+  onboardingCountryName,
+  searchCountries,
+} from '@/constants/countries';
 import { useVisitorCountry } from '@/utils/visitorCountry';
 
 const SEARCH = '__search__';
 const MAX_RESULTS = 8;
-
-function norm(s: string): string {
-  return s
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase();
-}
 
 /**
  * Country choice built for a cheap phone: a native select (the phone's own
@@ -51,24 +49,25 @@ export function CountryPicker({
     return () => notify.current?.(false);
   }, [searching]);
   const [q, setQ] = useState('');
+  const selectRef = useRef<HTMLSelectElement | null>(null);
   const countries = allCountries();
   const results = useMemo(() => {
-    const n = norm(q.trim());
-    if (!n) {
-      const here = countries.filter((c) => c.code === visitor);
-      return [...here, ...countries.filter((c) => c.code !== visitor)].slice(0, MAX_RESULTS);
-    }
-    const code = n.toUpperCase();
-    const at = (c: { name: string }) => norm(c.name).indexOf(n);
-    return countries
-      .filter((c) => at(c) >= 0 || c.code === code)
-      .sort((a, b) => Number(at(a) !== 0) - Number(at(b) !== 0))
-      .slice(0, MAX_RESULTS);
+    if (q.trim()) return searchCountries(q).slice(0, MAX_RESULTS);
+    const here = countries.filter((c) => c.code === visitor);
+    return [...here, ...countries.filter((c) => c.code !== visitor)].slice(0, MAX_RESULTS);
   }, [q, countries, visitor]);
+
+  /** Close the search; the country field says what was chosen. */
+  function close(code?: string) {
+    if (code) onChange(code);
+    setSearching(false);
+    selectRef.current?.focus();
+  }
 
   return (
     <div className="flex flex-col gap-2">
       <select
+        ref={selectRef}
         id={id}
         className="input-field"
         value={searching ? SEARCH : value}
@@ -112,13 +111,10 @@ export function CountryPicker({
             enterKeyHint="search"
             autoFocus
             onKeyDown={(e) => {
-              if (e.key === 'Escape') setSearching(false);
+              if (e.key === 'Escape') close();
               if (e.key === 'Enter') {
                 e.preventDefault();
-                if (results[0]) {
-                  onChange(results[0].code);
-                  setSearching(false);
-                }
+                if (results[0]) close(results[0].code);
               }
             }}
           />
@@ -131,10 +127,7 @@ export function CountryPicker({
                   className={`flex min-h-[2.75rem] w-full items-center rounded-lg px-3 text-left ${
                     c.code === value ? 'bg-brand-soft font-semibold' : 'active:bg-surface-muted'
                   }`}
-                  onClick={() => {
-                    onChange(c.code);
-                    setSearching(false);
-                  }}
+                  onClick={() => close(c.code)}
                 >
                   {c.name}
                 </button>

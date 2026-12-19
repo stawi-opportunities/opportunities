@@ -1,5 +1,7 @@
 // Relative imports only: the Pages Functions import this file (listingState).
+import aliases from '../../../../pkg/locale/country_aliases.json';
 import { countryName } from '../utils/countryName';
+import { fold } from '../utils/fold';
 
 /** Onboarding's "Remote (anywhere)" choice: no country, preferred_regions ["remote"]. */
 export const REMOTE_ONLY = 'REMOTE';
@@ -55,6 +57,34 @@ export function onboardingCountryName(code: string): string {
   if (!code) return '';
   if (code === REMOTE_ONLY) return 'Remote (anywhere)';
   return NAMES[code] ?? countryName(code);
+}
+
+/** Other names people use ("uk", "holland", "deutschland"), one list with the API. */
+const ALIASES: [string, string][] = Object.entries(aliases);
+
+/**
+ * Countries for what was typed, likeliest first: the one called exactly that
+ * ("uk", "america"), names that start so, its ISO code, other names that
+ * start so ("holl"), then names with it inside.
+ */
+export function searchCountries(typed: string): Country[] {
+  const q = fold(typed.replaceAll('.', '')); // "U.K."
+  if (!q) return allCountries();
+  const rank = (c: Country): number => {
+    const name = fold(c.name);
+    const also = ALIASES.filter(([, code]) => code === c.code).map(([alias]) => alias);
+    if (name === q || also.includes(q)) return 0;
+    if (name.startsWith(q)) return 1;
+    if (c.code.toLowerCase() === q) return 2;
+    if (also.some((a) => a.startsWith(q))) return 3;
+    if (` ${name}`.includes(` ${q}`)) return 4;
+    return name.includes(q) ? 5 : 9;
+  };
+  return allCountries()
+    .map((c) => ({ c, r: rank(c) }))
+    .filter((x) => x.r < 9)
+    .sort((a, b) => a.r - b.r)
+    .map((x) => x.c);
 }
 
 /** True for an ISO-2 code the picker offers. */

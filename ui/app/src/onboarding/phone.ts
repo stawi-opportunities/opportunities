@@ -7,6 +7,8 @@ export interface ReadPhone {
   display: string;
   /** Country the number is from (ISO-2), '' for one that belongs to none. */
   country: string;
+  /** A mobile, or a number that may be one (North America does not tell). */
+  mobile: boolean;
 }
 
 const MOBILE = new Set(['MOBILE', 'FIXED_LINE_OR_MOBILE']);
@@ -22,7 +24,14 @@ export function readPhone(raw: string, phoneCountry: string): ReadPhone | null {
   const digits = text.replace(/\D/g, '');
   const abroad = (d: string) => parse(`+${d}`);
   const found = (n: ReturnType<typeof parse>): ReadPhone | null =>
-    n ? { e164: n.number, display: n.formatInternational(), country: n.country ?? '' } : null;
+    n
+      ? {
+          e164: n.number,
+          display: n.formatInternational(),
+          country: n.country ?? '',
+          mobile: MOBILE.has(n.getType() ?? ''),
+        }
+      : null;
 
   if (text.startsWith('+') || digits.startsWith('00')) {
     const n = abroad(text.startsWith('+') ? digits : digits.slice(2));
