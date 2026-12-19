@@ -51,6 +51,8 @@ func TestListCompanyJobs_OnlyThatCompanysOpenHireJobs(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, g.Exec(`UPDATE opportunities SET hidden = true, hidden_reason = 'moderator removed' WHERE canonical_id = ?`, hidden.JobID).Error)
 	require.NoError(t, g.Exec(`UPDATE opportunities SET deadline = ? WHERE canonical_id = ?`, time.Now().UTC().Add(-time.Hour), expired.JobID).Error)
+	// A date-only deadline (midnight UTC) is open through that day.
+	require.NoError(t, g.Exec(`UPDATE opportunities SET deadline = date_trunc('day', now(), 'UTC') WHERE canonical_id = ?`, older.JobID).Error)
 	require.NoError(t, g.Exec(`UPDATE opportunities SET how_to_apply = ?, employment_type = 'full_time' WHERE canonical_id = ?`, secret, newer.JobID).Error)
 
 	crawledID := xid.New().String()

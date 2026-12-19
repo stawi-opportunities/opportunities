@@ -8,6 +8,7 @@ import (
 
 	"github.com/pitabwire/util"
 
+	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
 )
 
@@ -43,6 +44,6 @@ func listingLive(ctx context.Context, db *sql.DB, id string) (bool, error) {
 SELECT EXISTS (
   SELECT 1 FROM opportunities
    WHERE canonical_id = $1 AND hidden = false AND status = 'active'
-     AND (deadline IS NULL OR deadline > now()))`, id).Scan(&live)
+     AND `+domain.DeadlineOpenSQL("deadline")+`)`, id).Scan(&live)
 	return live, err
 }

@@ -11,6 +11,7 @@ import (
 	"github.com/rs/xid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
 	"github.com/stawi-opportunities/opportunities/pkg/postreview"
@@ -442,4 +443,30 @@ func TestPosterPostStatuses(t *testing.T) {
 	got, err = d.store.PosterPostStatuses(d.ctx, poster, many)
 	require.NoError(t, err)
 	require.Len(t, got, jobqueue.MaxPostStatusIDs)
+}
+
+// A post's end is an instant. One that falls exactly on midnight UTC is
+// stored just before it, so it is not read as a source's date-only deadline
+// and given that whole day.
+func TestEmployerPost_EndingAtMidnightGetsNoFreeDay(t *testing.T) {
+	midnight := time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, 21)
+	for name, end := range map[string]time.Time{
+		"midnight UTC":            midnight,
+		"midnight UTC, +03:00":    midnight.In(time.FixedZone("EAT", 3*60*60)),
+		"one second past":         midnight.Add(time.Second),
+		"midnight in Nairobi":     midnight.Add(-3 * time.Hour),
+		"an ordinary time of day": midnight.Add(15 * time.Hour),
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := newPostDB(t, intp(0))
+			l := newPost(xid.New().String())
+			l.Post.ExpiresAt = end.Format(time.RFC3339)
+			d.apply(t, l)
+			got := d.row(t, l.JobID).Deadline
+			require.NotNil(t, got)
+			require.True(t, domain.DeadlineOpen(got, end.Add(-time.Second)), "open until it ends")
+			require.False(t, domain.DeadlineOpen(got, end), "closed the moment it ends, stored %s", got)
+			require.WithinDuration(t, end, *got, time.Microsecond)
+		})
+	}
 }
