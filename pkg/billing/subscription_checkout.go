@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"connectrpc.com/connect/v2"
 	"github.com/pitabwire/util"
 )
 
@@ -197,7 +198,13 @@ func (s *SubscriptionCheckout) reusePending(ctx context.Context, req CheckoutReq
 // done) and its ledger row is failed.
 func (s *SubscriptionCheckout) retire(ctx context.Context, c Checkout) error {
 	confirmed, err := s.collection.ConfirmPayment(ctx, c.PromptID)
-	if err != nil {
+	switch {
+	case connect.CodeOf(err) == connect.CodeFailedPrecondition:
+		// Billing answers FailedPrecondition ("checkout session is not
+		// completed") for a session nobody has paid, the usual case when a
+		// payer switches currency: it is closed like a PENDING one.
+		confirmed = ConfirmPaymentResult{}
+	case err != nil:
 		return fmt.Errorf("billing: check open subscription checkout %s: %w", c.PromptID, err)
 	}
 	state := subscriptionState(confirmed.SubscriptionState)
@@ -207,6 +214,14 @@ func (s *SubscriptionCheckout) retire(ctx context.Context, c Checkout) error {
 	if subID := firstNonEmpty(c.BillingSubscriptionID, confirmed.SubscriptionID); subID != "" &&
 		(state == "" || state == BillingStatePending) {
 		cancelled, err := s.collection.CancelSubscription(ctx, subID)
+		if connect.CodeOf(err) == connect.CodeFailedPrecondition {
+			// Billing could not close the open checkout: a payment is in
+			// flight (the mobile money prompt is on the payer's phone).
+			// Billing answers an already cancelled subscription with
+			// success, so this is never "done" here: the payer retries
+			// once that payment resolves.
+			return ErrPaymentInProgress
+		}
 		if !CancelDone(err) {
 			return fmt.Errorf("billing: cancel replaced subscription %s: %w", subID, err)
 		}
