@@ -16,6 +16,11 @@ export interface PostAttempt extends PostChoice {
 
 type Api = Pick<typeof postsApi, 'createPost' | 'renewMyPost'>;
 
+/** An answer, and the choice it is for: an earlier one when that took effect. */
+export interface RenewResult extends PostResult {
+  applied: PostChoice;
+}
+
 /** Refusals: the server looked at this request and did nothing. */
 const REFUSED = [
   'invalid_argument',
@@ -70,21 +75,23 @@ export function createPostSubmitter(
   newKey: () => string = newIdempotencyKey
 ): {
   post: (attempt: PostAttempt) => Promise<PostResult>;
-  renew: (postId: string, choice: PostChoice) => Promise<PostResult>;
+  renew: (postId: string, choice: PostChoice) => Promise<RenewResult>;
 } {
   /** Unanswered requests, by the job (or the post) they are for. */
   const open = new Map<string, Request>();
+  /** The post a job already has while it is not paid for: never made again. */
+  const made = new Map<string, string>();
 
   const run = async (
     job: string,
     postId: string | null,
     choice: PostChoice,
     create: ((r: Request) => Promise<PostResult>) | null
-  ): Promise<PostResult> => {
+  ): Promise<RenewResult> => {
     for (;;) {
       let req = open.get(job);
       if (!req) {
-        req = { key: newKey(), choice, postId, lost: false };
+        req = { key: newKey(), choice, postId: postId ?? made.get(job) ?? null, lost: false };
         open.set(job, req);
       }
       let res: PostResult;
@@ -102,25 +109,31 @@ export function createPostSubmitter(
         // The post was closed or removed meanwhile: this is a new one.
         const gone =
           create && req.postId && ['not_found', 'failed_precondition'].includes(toRpcError(e).code);
+        if (gone) made.delete(job);
         // An earlier choice was refused: try the one just made.
         if (gone || !same(req.choice, choice)) continue;
         throw e;
       }
       open.delete(job);
       // Already up (the free post, or one paid for earlier): nothing to pay.
-      if (same(req.choice, choice) || !res.payment) return res;
-      open.set(job, { key: newKey(), choice, postId: res.post.id, lost: false });
+      if (same(req.choice, choice) || !res.payment) {
+        made.delete(job);
+        return { ...res, applied: req.choice };
+      }
+      made.set(job, res.post.id);
     }
   };
 
   return {
-    post: ({ input, draftToken, days, posts, currency }) =>
-      run(
+    post: async ({ input, draftToken, days, posts, currency }) => {
+      const { post, payment } = await run(
         JSON.stringify([input, draftToken]),
         null,
         { days, posts, currency },
         ({ key, choice: c }) => api.createPost(input, c.days, c.posts, key, draftToken, c.currency)
-      ),
+      );
+      return { post, payment };
+    },
     renew: (postId, { days, posts, currency }) =>
       run(`post:${postId}`, postId, { days, posts, currency }, null),
   };
