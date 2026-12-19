@@ -90,7 +90,7 @@ func (s *Service) freeClaimKeys(ctx context.Context, profileID string) ([]string
 			}
 		}
 		for _, p := range v.Phones {
-			if n, ok := NormalizePhone(p, "KE"); ok {
+			if n, ok := claimPhone(p); ok {
 				raw = append(raw, "phone:"+n)
 			}
 		}
@@ -111,6 +111,36 @@ func (s *Service) freeClaimKeys(ctx context.Context, profileID string) ([]string
 		}
 	}
 	return out, nil
+}
+
+// claimPhone is a verified number as a free-post key holds it. The keys of
+// the posts already made were hashed from this form, so it never changes,
+// whatever NormalizePhone learns: a number that read differently would get
+// its poster a second free post.
+func claimPhone(raw string) (string, bool) {
+	s := strings.TrimSpace(raw)
+	if strings.Trim(s, "+0123456789 -().") != "" {
+		return "", false
+	}
+	d := strings.Map(func(r rune) rune {
+		if r < '0' || r > '9' {
+			return -1
+		}
+		return r
+	}, s)
+	switch {
+	case strings.HasPrefix(s, "+"):
+	case strings.HasPrefix(d, "00"):
+		d = d[2:]
+	case strings.HasPrefix(d, "0"):
+		d = "254" + d[1:]
+	case len(d) == 9 && !strings.HasPrefix(d, "254"):
+		d = "254" + d
+	}
+	if len(d) < 8 || len(d) > 15 || d[0] == '0' {
+		return "", false
+	}
+	return "+" + d, true
 }
 
 // freePostAvailable reports whether the caller may still post for free.

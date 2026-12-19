@@ -30,8 +30,9 @@ type Widening struct {
 }
 
 // neighbours are the countries a seeker in the key country commonly works in
-// on-site without a move abroad (East African Community, West African
-// neighbours, SACU / SADC).
+// on-site without a move abroad: next door, with free movement or a common
+// labour market (East African Community, ECOWAS, SACU, the EU and EEA, the
+// UK and Ireland, Australia and New Zealand, Mercosur).
 var neighbours = map[string][]string{
 	"KE": {"UG", "TZ", "RW"},
 	"UG": {"KE", "RW", "TZ"},
@@ -42,6 +43,15 @@ var neighbours = map[string][]string{
 	"ZA": {"BW", "NA", "LS", "SZ"},
 	"ZM": {"ZW", "MW"},
 	"ZW": {"ZA", "ZM", "BW"},
+	"GB": {"IE"}, "IE": {"GB"},
+	"DE": {"AT", "NL", "LU"}, "AT": {"DE"}, "CH": {"DE", "AT", "FR"},
+	"FR": {"BE", "LU"}, "BE": {"NL", "LU", "FR"}, "NL": {"BE", "DE"}, "LU": {"BE", "FR", "DE"},
+	"ES": {"PT"}, "PT": {"ES"}, "IT": {"SI", "AT"}, "SI": {"AT", "IT", "HR"}, "HR": {"SI"},
+	"DK": {"SE"}, "SE": {"DK", "NO", "FI"}, "NO": {"SE"}, "FI": {"SE", "EE"}, "EE": {"FI", "LV"},
+	"LV": {"EE", "LT"}, "LT": {"LV", "PL"}, "PL": {"DE", "CZ"}, "CZ": {"SK", "DE"}, "SK": {"CZ", "AT"},
+	"HU": {"AT", "SK"}, "RO": {"HU"}, "BG": {"RO"},
+	"AU": {"NZ"}, "NZ": {"AU"},
+	"AR": {"UY"}, "UY": {"AR"}, "PY": {"AR"},
 }
 
 // WidenInput is what SuggestWidenings ranks with.

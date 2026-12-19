@@ -13,6 +13,7 @@ import (
 	"github.com/pitabwire/util"
 
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
+	"github.com/stawi-opportunities/opportunities/pkg/locale"
 	"github.com/stawi-opportunities/opportunities/pkg/placement"
 )
 
@@ -844,9 +845,32 @@ func applySafeDefaults(f onboardingChatFields) onboardingChatFields {
 		out.JobTypes = []string{"Full-time"}
 	}
 	if out.Currency == "" && (out.SalaryMin != nil || out.SalaryMax != nil) {
-		out.Currency = "USD"
+		out.Currency = salaryCurrency(out)
+	}
+	// Only figures given: the sentence is written from them once the currency
+	// is settled, so the two never disagree.
+	if strings.TrimSpace(out.SalaryExpectation) == "" && hasSalaryExpectation(out) {
+		out.SalaryExpectation = formatSalary(out)
 	}
 	return out
+}
+
+// salaryCurrency is the currency of a pay figure given without one: the one
+// the seeker's own words name, else that of the country the jobs are in when
+// there is one, else of the home country.
+func salaryCurrency(f onboardingChatFields) string {
+	country := f.Country
+	if len(f.PreferredCountries) == 1 {
+		country = f.PreferredCountries[0]
+	}
+	local := locale.Currency(country)
+	if c := namedCurrency(f.SalaryExpectation, local, locale.Currency(f.Country)); c != "" {
+		return c
+	}
+	if local != "" {
+		return local
+	}
+	return "USD"
 }
 
 func assessFieldStatus(f onboardingChatFields) map[string]fieldStatus {
@@ -1030,6 +1054,8 @@ func formatSalary(f onboardingChatFields) string {
 		cur = "USD"
 	}
 	switch {
+	case f.SalaryMin != nil && f.SalaryMax != nil && *f.SalaryMin == *f.SalaryMax:
+		return fmt.Sprintf("%s %.0f", cur, *f.SalaryMin)
 	case f.SalaryMin != nil && f.SalaryMax != nil:
 		return fmt.Sprintf("%s %.0f–%.0f", cur, *f.SalaryMin, *f.SalaryMax)
 	case f.SalaryMin != nil:
@@ -1368,10 +1394,6 @@ func normalizeCountryList(in []string) []string {
 	seen := map[string]bool{}
 	for _, c := range in {
 		code := normalizeCountry(c)
-		if code == "" {
-			// Try full name via heuristic table
-			code = countryCodeFromName(c)
-		}
 		if code == "" || !looksLikeCountry(code) || seen[code] {
 			continue
 		}
@@ -1379,21 +1401,6 @@ func normalizeCountryList(in []string) []string {
 		out = append(out, code)
 	}
 	return out
-}
-
-func countryCodeFromName(s string) string {
-	low := strings.ToLower(strings.TrimSpace(s))
-	hints := map[string]string{
-		"kenya": "KE", "uganda": "UG", "nigeria": "NG", "ghana": "GH",
-		"south africa": "ZA", "united states": "US", "usa": "US", "us": "US",
-		"united kingdom": "GB", "uk": "GB", "germany": "DE", "france": "FR",
-		"india": "IN", "philippines": "PH", "rwanda": "RW", "tanzania": "TZ",
-		"ethiopia": "ET", "egypt": "EG", "morocco": "MA",
-	}
-	if c, ok := hints[low]; ok {
-		return c
-	}
-	return normalizeCountry(s)
 }
 
 func extractSalary(msg string) (min, max *float64, currency string) {
@@ -1684,16 +1691,8 @@ func normalizeCountry(s string) string {
 	if len(s) == 2 {
 		return strings.ToUpper(s)
 	}
-	aliases := map[string]string{
-		"kenya": "KE", "uganda": "UG", "nigeria": "NG", "ghana": "GH",
-		"south africa": "ZA", "united states": "US", "usa": "US", "u.s.": "US", "u.s.a.": "US",
-		"united kingdom": "GB", "uk": "GB", "great britain": "GB",
-		"germany": "DE", "france": "FR", "india": "IN", "philippines": "PH",
-		"brazil": "BR", "rwanda": "RW", "tanzania": "TZ", "ethiopia": "ET",
-		"egypt": "EG", "morocco": "MA",
-	}
-	if c, ok := aliases[strings.ToLower(s)]; ok {
-		return c
+	if code := locale.CountryCode(s); code != "" {
+		return code
 	}
 	return s
 }
@@ -1737,10 +1736,11 @@ func normalizeRegions(in []string) []string {
 
 func normalizeLanguages(in []string) []string {
 	known := map[string]string{
-		"english": "English", "french": "French", "arabic": "Arabic",
-		"swahili": "Swahili", "kiswahili": "Swahili",
-		"portuguese": "Portuguese", "spanish": "Spanish",
-		"german": "German", "mandarin": "Mandarin", "chinese": "Mandarin",
+		"kiswahili": "Swahili", "chinese": "Mandarin", "deutsch": "German", "español": "Spanish",
+		"português": "Portuguese", "français": "French", "farsi": "Persian", "filipino": "Tagalog",
+	}
+	for _, l := range chatLanguages {
+		known[strings.ToLower(l)] = l
 	}
 	var out []string
 	for _, s := range in {
@@ -1758,29 +1758,39 @@ func normalizeLanguages(in []string) []string {
 	return uniqueNonEmpty(out)
 }
 
+// regionForCountry is the part of the world a country is in, as the
+// preferences name it (allowedRegions).
 func regionForCountry(cc string) []string {
-	c := strings.ToUpper(strings.TrimSpace(cc))
-	africa := map[string]struct{}{
-		"KE": {}, "UG": {}, "NG": {}, "GH": {}, "ZA": {}, "RW": {}, "TZ": {}, "ET": {}, "EG": {}, "MA": {},
-		"SN": {}, "CI": {}, "CM": {}, "ZM": {}, "ZW": {}, "BW": {}, "MW": {},
-	}
-	if _, ok := africa[c]; ok {
-		return []string{"Africa"}
-	}
-	switch c {
-	case "US", "CA", "MX":
+	if strings.EqualFold(strings.TrimSpace(cc), "MX") {
 		return []string{"North America"}
-	case "GB", "DE", "FR", "NL", "IE", "ES", "IT", "SE", "NO", "CH", "BE", "AT", "PT", "PL":
-		return []string{"Europe"}
-	case "IN", "PH", "SG", "JP", "CN", "AE", "SA", "KR", "ID", "MY":
-		return []string{"Asia"}
-	case "BR", "AR", "CL", "CO", "PE":
+	}
+	switch locale.RegionOf(cc) {
+	case locale.RegionEastAfrica, locale.RegionWestAfrica, locale.RegionSouthernAfrica, locale.RegionNorthAfrica, locale.RegionCentralAfrica:
+		return []string{"Africa"}
+	case locale.RegionNorthAmerica:
+		return []string{"North America"}
+	case locale.RegionLatinAmerica:
 		return []string{"South America"}
-	case "AU", "NZ":
+	case locale.RegionWesternEurope, locale.RegionNorthernEurope, locale.RegionSouthernEurope, locale.RegionEasternEurope:
+		return []string{"Europe"}
+	case locale.RegionMiddleEast:
+		return []string{"Middle East"}
+	case locale.RegionSouthAsia, locale.RegionSoutheastAsia, locale.RegionEastAsia, locale.RegionCentralAsia:
+		return []string{"Asia"}
+	case locale.RegionOceania:
 		return []string{"Oceania"}
 	default:
 		return []string{"Anywhere"}
 	}
+}
+
+// chatLanguages are the languages kept as a preference, by their English names.
+var chatLanguages = []string{
+	"English", "French", "Arabic", "Swahili", "Portuguese", "Spanish", "German", "Mandarin", "Hindi", "Bengali",
+	"Urdu", "Punjabi", "Tamil", "Telugu", "Indonesian", "Malay", "Tagalog", "Vietnamese", "Thai", "Japanese",
+	"Korean", "Cantonese", "Russian", "Ukrainian", "Polish", "Romanian", "Dutch", "Italian", "Greek", "Turkish",
+	"Persian", "Hebrew", "Amharic", "Somali", "Hausa", "Yoruba", "Igbo", "Zulu", "Afrikaans", "Nepali", "Sinhala",
+	"Czech", "Hungarian", "Swedish", "Norwegian", "Danish", "Finnish",
 }
 
 func uniqueNonEmpty(in []string) []string {

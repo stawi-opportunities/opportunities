@@ -56,8 +56,8 @@ func searchHandler(jm JobsBackend, reg *opportunity.Registry, ct *counters.Count
 			Q: q, TitleQ: qs.Get("q"), Filter: filter, Sort: sort, Limit: limit, After: after, Offset: offset,
 			Count: true, Facets: true,
 		}
-		// The unfiltered listing puts the visitor's country, then Africa,
-		// first (local_first.go). near is a URL parameter, not CF-IPCountry,
+		// The unfiltered listing puts the visitor's country first
+		// (local_first.go). near is a URL parameter, not CF-IPCountry,
 		// so the shared cache stays keyed by the URL. Offset paging keeps
 		// plain recency: an offset cannot carry the order it was cut from.
 		if isDefaultBrowse(q, filter, sort) && !offsetPaged(qs) {
@@ -550,18 +550,24 @@ func feedSort(q, sort string) string {
 	return sort
 }
 
-// loadFeedTier runs one tier's query: the shared filters, the query text
-// (q, with titleQ its "what" for the title rank) and the sort, one page from
-// offset. The cursor is the next offset when more
-// rows match.
+// loadFeedTier runs one tier's page: the query text (q, with titleQ its
+// "what" for the title rank), the shared filters and the sort are in r. The
+// cursor is set when more rows match. The worldwide tier of a plain newest
+// first feed is dealt in the varied order (varied.go), so it shows many
+// countries and employers and not only the boards crawled last. A request
+// that pages by number keeps plain recency: an offset cannot carry the window.
 //
 // The feed serves every live listing: unlike /api/search it has no
 // last_seen_at window (live listings stay live until reconcile hides them).
-func loadFeedTier(ctx context.Context, jm JobsBackend, id, label, q, titleQ string, filter []map[string]any, sort string, limit int, after string, offset int) (feedTier, error) {
-	filter = append(append([]map[string]any{}, filter...), allTimeFilter())
+func loadFeedTier(ctx context.Context, jm JobsBackend, id, label string, r searchRequest) (feedTier, error) {
+	r.Filter = append(append([]map[string]any{}, r.Filter...), allTimeFilter())
+	if id == feedTierGlobal && r.Q == "" && r.Sort == "recent" && r.Offset == 0 {
+		v := newVariedOrder(time.Now())
+		r.Varied = &v
+	}
 	// No total: has_more comes from the page itself (one row past the
 	// limit), so a tier costs one query.
-	page, err := jm.SearchPage(ctx, searchRequest{Q: q, TitleQ: titleQ, Filter: filter, Sort: sort, Limit: limit, After: after, Offset: offset})
+	page, err := jm.SearchPage(ctx, r)
 	if err != nil {
 		return feedTier{}, err
 	}
@@ -573,6 +579,9 @@ func loadFeedTier(ctx context.Context, jm JobsBackend, id, label, q, titleQ stri
 	}
 	return tier, nil
 }
+
+// feedTierGlobal is the worldwide tier; every other tier is one country.
+const feedTierGlobal = "global"
 
 // feedHandler returns the home-page tiered feed in the shape the
 // front-end SPA expects (see ui/app/src/types/search.ts FeedResponse):
@@ -610,7 +619,8 @@ func feedHandler(jm JobsBackend) http.HandlerFunc {
 		if country != "" {
 			localFilter := append(append([]map[string]any{}, filter...),
 				map[string]any{"equals": map[string]any{"country": country}})
-			local, err := loadFeedTier(ctx, jm, "local", "Near you", q, qs.Get("q"), localFilter, sort, perTier, "", 0)
+			local, err := loadFeedTier(ctx, jm, "local", "Near you",
+				searchRequest{Q: q, TitleQ: qs.Get("q"), Filter: localFilter, Sort: sort, Limit: perTier})
 			if err != nil {
 				writeUpstreamError(req.Context(), w, "query", err)
 				return
@@ -621,7 +631,8 @@ func feedHandler(jm JobsBackend) http.HandlerFunc {
 			}
 		}
 
-		global, err := loadFeedTier(ctx, jm, "global", "Global", q, qs.Get("q"), filter, sort, perTier, "", 0)
+		global, err := loadFeedTier(ctx, jm, feedTierGlobal, "Global",
+			searchRequest{Q: q, TitleQ: qs.Get("q"), Filter: filter, Sort: sort, Limit: perTier})
 		if err != nil {
 			writeUpstreamError(req.Context(), w, "query", err)
 			return
@@ -656,7 +667,7 @@ func feedTierHandler(jm JobsBackend) http.HandlerFunc {
 		// The SPA's loadTierPage sends no tier name, only the scope the feed
 		// echoed: a country means the local tier.
 		if tierName == "" {
-			tierName = "global"
+			tierName = feedTierGlobal
 			if strings.TrimSpace(qs.Get("country")) != "" {
 				tierName = "local"
 			}
@@ -681,7 +692,8 @@ func feedTierHandler(jm JobsBackend) http.HandlerFunc {
 			respCountry = country
 		}
 
-		tier, err := loadFeedTier(ctx, jm, tierName, tierName, q, qs.Get("q"), filter, sort, limit, after, offset)
+		tier, err := loadFeedTier(ctx, jm, tierName, tierName,
+			searchRequest{Q: q, TitleQ: qs.Get("q"), Filter: filter, Sort: sort, Limit: limit, After: after, Offset: offset})
 		if errors.Is(err, errBadCursor) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid cursor"})
 			return
