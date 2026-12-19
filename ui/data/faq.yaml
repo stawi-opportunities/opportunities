@@ -9,7 +9,7 @@ categories:
   - category: "Getting started"
     questions:
       - q: "What is {brand}?"
-        a: "{brand} is a job board for Africa that does the searching for you. It collects jobs from job boards and employer sites in Kenya, Nigeria, Ghana, Uganda, South Africa and more, removes duplicates and closed adverts, and matches the jobs to the work you want. It also lists scholarships, tenders, funding calls and deals."
+        a: "{brand} is a job board that does the searching for you, wherever you live. It collects jobs from job boards and employer sites around the world, removes duplicates and closed adverts, and matches the jobs to the work you want. It also lists scholarships, tenders, funding calls and deals."
       - q: "Is {brand} free?"
         a: "Browsing, searching and applying are free, always. On the free plan you search every job yourself, and at most once every {alertDelayDays} days we send you one very strong match, {alertDelayDays} days after members get it. Starter sends you your best 2 matches the moment they appear, each with its fit score and how-to-apply details."
       - q: "Do I need an account to search?"

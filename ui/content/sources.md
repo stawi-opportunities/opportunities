@@ -20,7 +20,7 @@ Humanitarian and development jobs, consultancies and internships posted on
 Office for the Coordination of Humanitarian Affairs (OCHA), come to
 {{< brand >}} through the [ReliefWeb API](https://apidoc.reliefweb.int/).
 They cover health, logistics, security, engineering, education, finance,
-programme and field roles around the world, Africa first.
+programme and field roles around the world.
 
 Every one of these listings:
 

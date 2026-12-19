@@ -77,7 +77,8 @@ test.describe('public pages', () => {
       const d = meta(html, 'description');
       expect(d.length, d).toBeGreaterThan(50);
       expect(d.length, d).toBeLessThanOrEqual(155);
-      expect(d).not.toContain('{brand}');
+      // Every {placeholder} in the copy is filled, in the body too.
+      expect(html).not.toMatch(/\{(?:brand|starter|managed|atsReport)\}/);
 
       expect(robots(html)).toBe('');
       expect(canonical(html)).toBe(`${SITE}${path}`);
