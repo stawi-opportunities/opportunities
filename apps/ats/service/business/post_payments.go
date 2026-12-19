@@ -759,7 +759,8 @@ func postExpiringMessage(siteBaseURL string, pj repository.PostedJob) (*models.O
 	raw, err := json.Marshal(map[string]any{
 		"profile_id": pj.Post.PosterProfileID,
 		"job_title":  title,
-		"expires_at": pj.Post.ExpiresAt.UTC().Format("2 January 2006"),
+		// With its time and zone: the day alone is wrong for part of the world.
+		"expires_at": pj.Post.ExpiresAt.UTC().Format("2 January 2006, 15:04 MST"),
 		"extend_url": ExtendPostURL(siteBaseURL, pj.Job.ID),
 	})
 	if err != nil {

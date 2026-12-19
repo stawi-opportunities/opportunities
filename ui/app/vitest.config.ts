@@ -11,6 +11,8 @@ export default defineConfig({
     },
   },
   test: {
+    // Dates read as a reader in UTC sees them; day.test.ts covers other zones.
+    env: { TZ: 'UTC' },
     environment: 'jsdom',
     setupFiles: ['./vitest.setup.ts'],
     globals: true,
