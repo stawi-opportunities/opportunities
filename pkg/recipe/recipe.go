@@ -175,14 +175,14 @@ type ListRule struct {
 	// never reconciled. Known window feeds are treated so whatever a
 	// stored recipe says (Executor.windowFeed).
 	Window bool `json:"window,omitempty"`
-	// LocationFilter keeps only the listings a market can apply to.
-	// "africa": listings located in an African country (by their location
+	// LocationFilter bounds how many listings a global board brings in.
+	// "africa": every listing located in an African country (by their location
 	// or anchor country), or remote roles open to Africa ("Remote",
 	// "Anywhere", "Worldwide", "Remote - EMEA", "Remote, Africa"); a role
 	// tied to another country or region ("Remote, US", "Remote - Europe")
-	// or with no usable location is dropped. For global ATS boards whose
-	// employers hire mostly elsewhere (a US-only tenant would otherwise
-	// flood the catalogue). Empty: keep everything.
+	// or with no usable location is kept only within the share of other
+	// countries' jobs the catalogue is open to (crawl.worldwide_share,
+	// pkg/opening; 100 keeps them all). Empty: keep everything.
 	LocationFilter string `json:"location_filter,omitempty"`
 	// SitemapPattern (sitemap mode, optional) is a substring a nested
 	// sitemap's URL must contain to be read: a WordPress index lists page,
@@ -193,7 +193,8 @@ type ListRule struct {
 	SitemapPattern string `json:"sitemap_pattern,omitempty"`
 	// LinkFilter pre-filters a sitemap's job URLs before their pages are
 	// fetched. "africa": only URLs whose path names an African country or
-	// town (locale.NamesAfricanPlace) are read; for global boards that put
+	// town (locale.NamesAfricanPlace), and the open share of the others,
+	// are read; for global boards that put
 	// the place in the URL slug (Accor, Standard Chartered), where reading
 	// every page to keep a few dozen would cost thousands of requests. The
 	// pages read still go through LocationFilter. A pass reads every URL

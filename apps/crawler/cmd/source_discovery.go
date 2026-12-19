@@ -70,10 +70,10 @@ func newSourceDiscovery(ctx context.Context, svc *frame.Service, cfg config.Craw
 				Fetcher: fetcher, Limiter: limiter, HostInterval: cfg.SourceDiscoveryHostInterval,
 				MaxSites: cfg.SourceDiscoveryMaxSites, OptOuts: optOuts,
 			},
-			PlatformsPerRun:      cfg.SourceDiscoveryPlatformsPerRun,
-			EastAfricaTLDsPerRun: cfg.SourceDiscoveryEATLDsPerRun,
-			OtherTLDsPerRun:      cfg.SourceDiscoveryOtherTLDsPerRun,
-			Employers:            employers,
+			PlatformsPerRun: cfg.SourceDiscoveryPlatformsPerRun,
+			TLDsPerRun:      cfg.SourceDiscoveryTLDsPerRun,
+			MaxProposals:    cfg.SourceDiscoveryMaxProposals,
+			Employers:       employers,
 		})
 	}
 	return service.NewSourceDiscovery(cfg.SourceDiscoveryEnabled, run)

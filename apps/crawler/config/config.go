@@ -52,13 +52,13 @@ type CrawlerConfig struct {
 	// bounded run that proposes ATS boards and employer career sites as
 	// paused sources pending review. Disabled: the endpoint answers skipped.
 	SourceDiscoveryEnabled bool `env:"SOURCE_DISCOVERY_ENABLED" envDefault:"true"`
-	// Per run: ATS platforms scanned, boards sampled per platform, African
-	// country domains searched (East Africa, then the rest) and employer
-	// sites checked.
+	// Per run: ATS platforms scanned, boards sampled per platform, country
+	// domains searched, employer sites checked, and sources proposed at
+	// most (the review queue grows by no more than that a day).
 	SourceDiscoveryPlatformsPerRun int `env:"SOURCE_DISCOVERY_PLATFORMS_PER_RUN" envDefault:"3"`
 	SourceDiscoveryMaxTenants      int `env:"SOURCE_DISCOVERY_MAX_TENANTS" envDefault:"100"`
-	SourceDiscoveryEATLDsPerRun    int `env:"SOURCE_DISCOVERY_EA_TLDS_PER_RUN" envDefault:"2"`
-	SourceDiscoveryOtherTLDsPerRun int `env:"SOURCE_DISCOVERY_OTHER_TLDS_PER_RUN" envDefault:"1"`
+	SourceDiscoveryTLDsPerRun      int `env:"SOURCE_DISCOVERY_TLDS_PER_RUN" envDefault:"3"`
+	SourceDiscoveryMaxProposals    int `env:"SOURCE_DISCOVERY_MAX_PROPOSALS" envDefault:"25"`
 	SourceDiscoveryMaxSites        int `env:"SOURCE_DISCOVERY_MAX_SITES" envDefault:"150"`
 	// Politeness: Common Crawl index requests are spaced CCInterval apart
 	// (one at a time); requests to any other host HostInterval apart.

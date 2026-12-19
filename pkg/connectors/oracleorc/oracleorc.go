@@ -33,7 +33,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/content"
 	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
-	"github.com/stawi-opportunities/opportunities/pkg/market"
+	"github.com/stawi-opportunities/opportunities/pkg/opening"
 )
 
 const (
@@ -454,12 +454,13 @@ func (it *iter) listStep(ctx context.Context) bool {
 	return true
 }
 
-// classify queues a market requisition for its detail; on a worldwide site
-// every requisition is queued.
+// classify queues a market requisition for its detail, and of the others the
+// share the catalogue is open to (pkg/opening); on a worldwide site every
+// requisition is queued.
 func (it *iter) classify(ctx context.Context, r summary) {
-	if it.board.Worldwide() {
-		// Every requisition is wanted whatever its locations, so a row
-		// without its secondaryLocations loses nothing.
+	if it.board.Worldwide() || opening.Opened(ctx, r.ID) {
+		// Wanted whatever its locations, so a row without its
+		// secondaryLocations loses nothing.
 		it.cur.Pending = append(it.cur.Pending, r.ID)
 		return
 	}
@@ -556,17 +557,15 @@ func (it *iter) mapDetail(d detail) domain.ExternalOpportunity {
 	names := d.locationNames()
 	anchorName := d.PrimaryLocation
 	country := countryOf(d.PrimaryLocationCountry, d.PrimaryLocation)
-	located := country != ""
-	if !market.Contains(country) {
+	if country == "" {
 		for _, l := range d.SecondaryLocations {
-			cc := countryOf(l.CountryCode, l.Name)
-			located = located || cc != ""
-			if market.Contains(cc) {
+			if cc := countryOf(l.CountryCode, l.Name); cc != "" {
 				anchorName, country = l.Name, cc
 				break
 			}
 		}
 	}
+	located := country != ""
 	city := ""
 	if parts := strings.Split(anchorName, ","); len(parts) > 1 {
 		city = strings.TrimSpace(parts[0])

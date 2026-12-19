@@ -46,6 +46,238 @@ function ringier(origin: string) {
   return (q: string, town: string) => withParams(`${origin}/jobs`, { q, where: town });
 }
 
+/** A keyword as boards write it in a path: "Truck Driver" -> "truck-driver". */
+function slug(s: string): string {
+  return encodeURIComponent(s.toLowerCase().replace(/[\s/]+/g, '-'));
+}
+
+// Indeed's country sites use /jobs?q=&l=. They block automated visits, so
+// the pattern is Indeed's long-standing public one rather than re-checked.
+function indeed(cc: string, host = `${cc.toLowerCase()}.indeed.com`): ExternalBoard {
+  return {
+    id: `indeed-${cc.toLowerCase()}`,
+    name: 'Indeed',
+    countries: [cc],
+    search: (q, town) => withParams(`https://${host}/jobs`, { q, l: town }),
+    landing: `https://${host}/`,
+  };
+}
+
+// Computrabajo: one site per country, /trabajo-de-<what>.
+function computrabajo(cc: string): ExternalBoard {
+  const origin = `https://${cc.toLowerCase()}.computrabajo.com`;
+  return {
+    id: `computrabajo-${cc.toLowerCase()}`,
+    name: 'Computrabajo',
+    countries: [cc],
+    search: (q) => `${origin}/trabajo-de-${slug(q)}`,
+    landing: `${origin}/`,
+  };
+}
+
+/**
+ * Main boards of the larger countries, the public employment service where
+ * it serves everyone. Links only: several refuse automated visits (Naukri,
+ * Catho, InfoJobs Spain, Computrabajo), so they are opened by the seeker,
+ * never read by us. Checked on 2026-12-19; a board whose search could not be
+ * confirmed (SEEK, Jobstreet, Jobsdb, StepStone, HelloWork, Pracuj, Bayt,
+ * Rozee, Find a job, Job Bank) is linked by its front page.
+ */
+const WORLD_BOARDS: readonly ExternalBoard[] = [
+  {
+    id: 'usajobs',
+    name: 'USAJOBS',
+    countries: ['US'],
+    search: (q, town) => withParams('https://www.usajobs.gov/Search/Results', { k: q, l: town }),
+    landing: 'https://www.usajobs.gov/',
+  },
+  indeed('US', 'www.indeed.com'),
+  {
+    id: 'reed',
+    name: 'Reed',
+    countries: ['GB'],
+    search: (q, town) =>
+      `https://www.reed.co.uk/jobs/${slug(q)}-jobs${town ? `-in-${slug(town)}` : ''}`,
+    landing: 'https://www.reed.co.uk/',
+  },
+  {
+    id: 'findajob',
+    name: 'Find a job (GOV.UK)',
+    countries: ['GB'],
+    landing: 'https://findajob.dwp.gov.uk/',
+  },
+  indeed('GB', 'uk.indeed.com'),
+  {
+    id: 'jobbank-ca',
+    name: 'Job Bank',
+    countries: ['CA'],
+    landing: 'https://www.jobbank.gc.ca/',
+  },
+  indeed('CA'),
+  { id: 'seek-au', name: 'SEEK', countries: ['AU'], landing: 'https://www.seek.com.au/' },
+  indeed('AU'),
+  { id: 'seek-nz', name: 'SEEK', countries: ['NZ'], landing: 'https://www.seek.co.nz/' },
+  {
+    id: 'naukri',
+    name: 'Naukri',
+    countries: ['IN'],
+    search: (q, town) => `https://www.naukri.com/${slug(q)}-jobs${town ? `-in-${slug(town)}` : ''}`,
+    landing: 'https://www.naukri.com/',
+  },
+  {
+    id: 'ncs-in',
+    name: 'National Career Service',
+    countries: ['IN'],
+    landing: 'https://www.ncs.gov.in/',
+  },
+  { id: 'apna', name: 'apna', countries: ['IN'], landing: 'https://www.apna.co/jobs' },
+  indeed('IN'),
+  {
+    id: 'jobstreet-ph',
+    name: 'Jobstreet',
+    countries: ['PH'],
+    landing: 'https://ph.jobstreet.com/',
+  },
+  {
+    id: 'kalibrr',
+    name: 'Kalibrr',
+    countries: ['PH', 'ID'],
+    search: (q) => `https://www.kalibrr.com/home/te/${slug(q)}`,
+    landing: 'https://www.kalibrr.com/',
+  },
+  indeed('PH'),
+  {
+    id: 'jobstreet-id',
+    name: 'Jobstreet',
+    countries: ['ID'],
+    landing: 'https://id.jobstreet.com/',
+  },
+  {
+    id: 'jobstreet-my',
+    name: 'Jobstreet',
+    countries: ['MY'],
+    landing: 'https://my.jobstreet.com/',
+  },
+  {
+    id: 'jobstreet-sg',
+    name: 'Jobstreet',
+    countries: ['SG'],
+    landing: 'https://sg.jobstreet.com/',
+  },
+  { id: 'jobsdb-th', name: 'Jobsdb', countries: ['TH'], landing: 'https://th.jobsdb.com/' },
+  { id: 'jobsdb-hk', name: 'Jobsdb', countries: ['HK'], landing: 'https://hk.jobsdb.com/' },
+  {
+    id: 'vietnamworks',
+    name: 'VietnamWorks',
+    countries: ['VN'],
+    search: (q) => withParams('https://www.vietnamworks.com/jobs', { q }),
+    landing: 'https://www.vietnamworks.com/',
+  },
+  { id: 'bdjobs', name: 'Bdjobs', countries: ['BD'], landing: 'https://bdjobs.com/h/' },
+  {
+    id: 'merojob',
+    name: 'Merojob',
+    countries: ['NP'],
+    search: (q) => withParams('https://merojob.com/search', { q }),
+    landing: 'https://merojob.com/',
+  },
+  { id: 'topjobs-lk', name: 'topjobs', countries: ['LK'], landing: 'https://www.topjobs.lk/' },
+  { id: 'rozee', name: 'ROZEE.PK', countries: ['PK'], landing: 'https://www.rozee.pk/' },
+  indeed('JP'),
+  {
+    id: 'saramin',
+    name: 'Saramin',
+    countries: ['KR'],
+    search: (q) => withParams('https://www.saramin.co.kr/zf_user/search', { searchword: q }),
+    landing: 'https://www.saramin.co.kr/',
+  },
+  {
+    id: 'bayt',
+    name: 'Bayt',
+    countries: ['AE', 'SA', 'QA', 'KW', 'BH', 'OM', 'JO', 'LB', 'EG'],
+    landing: 'https://www.bayt.com/',
+  },
+  {
+    id: 'arbeitsagentur',
+    name: 'Bundesagentur für Arbeit',
+    countries: ['DE'],
+    search: (q, town) =>
+      withParams('https://www.arbeitsagentur.de/jobsuche/suche', { was: q, wo: town }),
+    landing: 'https://www.arbeitsagentur.de/jobsuche/',
+  },
+  {
+    id: 'stepstone-de',
+    name: 'StepStone',
+    countries: ['DE'],
+    landing: 'https://www.stepstone.de/',
+  },
+  indeed('DE'),
+  {
+    id: 'france-travail',
+    name: 'France Travail',
+    countries: ['FR'],
+    search: (q) =>
+      withParams('https://candidat.francetravail.fr/offres/recherche', { motsCles: q }),
+    landing: 'https://candidat.francetravail.fr/offres/recherche',
+  },
+  { id: 'hellowork', name: 'HelloWork', countries: ['FR'], landing: 'https://www.hellowork.com/' },
+  indeed('FR'),
+  {
+    id: 'infojobs-es',
+    name: 'InfoJobs',
+    countries: ['ES'],
+    search: (q) =>
+      withParams('https://www.infojobs.net/jobsearch/search-results/list.xhtml', { keyword: q }),
+    landing: 'https://www.infojobs.net/',
+  },
+  indeed('ES'),
+  {
+    id: 'infojobs-it',
+    name: 'InfoJobs',
+    countries: ['IT'],
+    search: (q) => `https://www.infojobs.it/offerte-lavoro/${slug(q)}`,
+    landing: 'https://www.infojobs.it/',
+  },
+  indeed('IT'),
+  indeed('NL'),
+  { id: 'pracuj', name: 'Pracuj.pl', countries: ['PL'], landing: 'https://www.pracuj.pl/' },
+  {
+    id: 'platsbanken',
+    name: 'Platsbanken',
+    countries: ['SE'],
+    search: (q) => withParams('https://arbetsformedlingen.se/platsbanken/annonser', { q }),
+    landing: 'https://arbetsformedlingen.se/platsbanken/',
+  },
+  {
+    id: 'arbeidsplassen',
+    name: 'Arbeidsplassen',
+    countries: ['NO'],
+    search: (q) => withParams('https://arbeidsplassen.nav.no/stillinger', { q }),
+    landing: 'https://arbeidsplassen.nav.no/stillinger',
+  },
+  {
+    id: 'catho',
+    name: 'Catho',
+    countries: ['BR'],
+    search: (q) => `https://www.catho.com.br/vagas/${slug(q)}/`,
+    landing: 'https://www.catho.com.br/vagas/',
+  },
+  {
+    id: 'vagas',
+    name: 'Vagas.com',
+    countries: ['BR'],
+    search: (q) => `https://www.vagas.com.br/vagas-de-${slug(q)}`,
+    landing: 'https://www.vagas.com.br/',
+  },
+  indeed('BR'),
+  computrabajo('MX'),
+  indeed('MX'),
+  computrabajo('CO'),
+  computrabajo('AR'),
+  computrabajo('PE'),
+  computrabajo('CL'),
+];
+
 // Sector keywords: what a seeker types when looking for that sector's work,
 // in English and Swahili. Narrow on purpose: an everyday search (a school
 // driver, a county government job, cooking oil sales, a security guard)
@@ -284,22 +516,9 @@ export const EXTERNAL_BOARDS: readonly ExternalBoard[] = [
     countries: ['KE', 'RW', 'UG', 'TZ', 'BI', 'MW', 'ZM', 'NG', 'ET'],
     landing: 'https://oneacrefund.org/careers',
   },
-  // Indeed's country sites use /jobs?q=&l=. They block automated visits, so
-  // the pattern is Indeed's long-standing public one rather than re-checked.
-  {
-    id: 'indeed-za',
-    name: 'Indeed',
-    countries: ['ZA'],
-    search: (q, town) => withParams('https://za.indeed.com/jobs', { q, l: town }),
-    landing: 'https://za.indeed.com/',
-  },
-  {
-    id: 'indeed-ng',
-    name: 'Indeed',
-    countries: ['NG'],
-    search: (q, town) => withParams('https://ng.indeed.com/jobs', { q, l: town }),
-    landing: 'https://ng.indeed.com/',
-  },
+  indeed('ZA'),
+  indeed('NG'),
+  ...WORLD_BOARDS,
   {
     id: 'linkedin',
     name: 'LinkedIn',
@@ -422,12 +641,33 @@ const TOWNS: Record<string, string> = {
   lagos: 'NG', abuja: 'NG', ibadan: 'NG', kano: 'NG', 'port harcourt': 'NG', 'benin city': 'NG',
   accra: 'GH', kumasi: 'GH', tamale: 'GH', takoradi: 'GH',
   johannesburg: 'ZA', 'cape town': 'ZA', durban: 'ZA', pretoria: 'ZA',
+  'new york': 'US', 'los angeles': 'US', chicago: 'US', houston: 'US', 'new mexico': 'US',
+  london: 'GB', manchester: 'GB', birmingham: 'GB', leeds: 'GB', glasgow: 'GB',
+  toronto: 'CA', vancouver: 'CA', montreal: 'CA', calgary: 'CA', ontario: 'CA', 'british columbia': 'CA',
+  sydney: 'AU', melbourne: 'AU', brisbane: 'AU', perth: 'AU', auckland: 'NZ',
+  mumbai: 'IN', delhi: 'IN', bengaluru: 'IN', bangalore: 'IN', hyderabad: 'IN', chennai: 'IN', kolkata: 'IN', pune: 'IN',
+  manila: 'PH', cebu: 'PH', davao: 'PH', 'quezon city': 'PH', jakarta: 'ID', surabaya: 'ID',
+  'kuala lumpur': 'MY', bangkok: 'TH', hanoi: 'VN', 'ho chi minh city': 'VN', dhaka: 'BD',
+  kathmandu: 'NP', colombo: 'LK', karachi: 'PK', lahore: 'PK', islamabad: 'PK', tokyo: 'JP', osaka: 'JP', seoul: 'KR',
+  dubai: 'AE', 'abu dhabi': 'AE', riyadh: 'SA', jeddah: 'SA', doha: 'QA', cairo: 'EG',
+  berlin: 'DE', hamburg: 'DE', munich: 'DE', munchen: 'DE', frankfurt: 'DE', paris: 'FR', lyon: 'FR', marseille: 'FR',
+  madrid: 'ES', barcelona: 'ES', rome: 'IT', milan: 'IT', amsterdam: 'NL', rotterdam: 'NL', warsaw: 'PL',
+  stockholm: 'SE', oslo: 'NO', 'sao paulo': 'BR', 'rio de janeiro': 'BR',
+  'mexico city': 'MX', guadalajara: 'MX', bogota: 'CO', medellin: 'CO', 'buenos aires': 'AR', lima: 'PE', santiago: 'CL',
 };
 
+// The names of the countries with boards of their own, and other ways
+// seekers write them.
 // prettier-ignore
 const COUNTRY_WORDS: Record<string, string> = {
-  kenya: 'KE', uganda: 'UG', tanzania: 'TZ', rwanda: 'RW', ethiopia: 'ET', uhabeshi: 'ET',
-  nigeria: 'NG', ghana: 'GH', 'south africa': 'ZA', 'afrika kusini': 'ZA',
+  ...Object.fromEntries(
+    EXTERNAL_BOARDS.filter((b) => !b.sector)
+      .flatMap((b) => b.countries)
+      .map((cc) => [norm(countryName(cc)), cc])
+  ),
+  uhabeshi: 'ET', 'afrika kusini': 'ZA',
+  usa: 'US', america: 'US', uk: 'GB', england: 'GB', scotland: 'GB', wales: 'GB', uingereza: 'GB',
+  uae: 'AE', deutschland: 'DE', espana: 'ES', italia: 'IT', brasil: 'BR', vietnam: 'VN',
 };
 
 const PLACE_KEYS = [...Object.keys(TOWNS), ...Object.keys(COUNTRY_WORDS)].sort(

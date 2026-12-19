@@ -266,13 +266,12 @@ func TestGlobalBoardsAlreadyLiveAreKept(t *testing.T) {
 	}
 }
 
-// Africa first, not only: the Workday boards crawled before the Africa
-// filter keep every posting; every board seeded since (global employers
-// added for their African postings) is Africa-filtered, so its postings
-// elsewhere, never crawled, stay out. The one exception is a board on
+// The Workday boards crawled in full from the start keep every posting;
+// every global board seeded since opens gradually (crawl.worldwide_share),
+// so a new one cannot flood the catalogue. The exception is a board on
 // workday.worldwideSectorBoards (sectors the owner asked for worldwide,
 // 2026-12-04), which keeps every posting.
-func TestWorkdayAfricaFilterOnlyOnBoardsAddedForAfrica(t *testing.T) {
+func TestWorkdayBoardsOpenGradually(t *testing.T) {
 	before := map[string]bool{
 		"https://absa.wd3.myworkdayjobs.com/ABSAcareersite":                  true,
 		"https://oldmutual.wd3.myworkdayjobs.com/Old_Mutual_Careers":         true,
@@ -295,12 +294,12 @@ func TestWorkdayAfricaFilterOnlyOnBoardsAddedForAfrica(t *testing.T) {
 		require.NoError(t, err)
 		if b.WorldwideSector() {
 			// Added worldwide for a sector the owner asked for (aviation,
-			// shipping, logistics; 2026-12-04): never Africa-filtered.
-			require.Falsef(t, b.AfricaFiltered(), "%s: a worldwide sector board is not Africa-filtered", s.BaseURL)
+			// shipping, logistics; 2026-12-04): read in full.
+			require.Falsef(t, b.Gradual(), "%s: a worldwide sector board is read in full", s.BaseURL)
 			require.Falsef(t, before[s.BaseURL], "%s: a worldwide sector board is a new board", s.BaseURL)
 			continue
 		}
-		require.Equalf(t, !before[s.BaseURL], b.AfricaFiltered(), "%s: Africa filter", s.BaseURL)
+		require.Equalf(t, !before[s.BaseURL], b.Gradual(), "%s: opens gradually", s.BaseURL)
 	}
 }
 

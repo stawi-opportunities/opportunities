@@ -108,6 +108,7 @@ const (
 	KeyExpiryClosedGrace = "expiry.closed_grace"
 
 	KeyCrawlSliceMaxPages      = "crawl.slice_max_pages"
+	KeyCrawlWorldwideShare     = "crawl.worldwide_share"
 	KeyCrawlOverdueBatch       = "crawl.overdue_batch"
 	KeyCrawlRunWatchdogBatch   = "crawl.run_watchdog_batch"
 	KeyCrawlHostInterval       = "crawl.host_interval"
@@ -234,6 +235,10 @@ var defs = []Def{
 		Description: "Pages one crawl slice fetches before it hands the run to a continuation.",
 		Type:        TypeInt, Default: "50", Min: "1", Max: "500", Env: "CRAWL_SLICE_MAX_PAGES",
 		Consumers: []string{consumerCrawler}, Apply: ApplyLive},
+	{Key: KeyCrawlWorldwideShare, Group: "crawl", Label: "Worldwide share (%)",
+		Description: "Share of the jobs outside Africa kept from the global boards that used to keep African jobs only. African jobs always stay, and so do sources already crawled in full. Raising it adds jobs (more pages, rows and AI calls) over the next pass of each source; lowering it takes the extra ones down.",
+		Type:        TypeInt, Default: "10", Min: "0", Max: "100", Env: "CRAWL_WORLDWIDE_SHARE",
+		Consumers: []string{consumerCrawler}, Apply: ApplyLive, ConfirmWhen: ConfirmAboveDefault},
 	{Key: KeyCrawlOverdueBatch, Group: "crawl", Label: "Overdue sweep batch",
 		Description: "Overdue sources one catch-up sweep dispatches.",
 		Type:        TypeInt, Default: "25", Min: "1", Max: "500", Env: "CRAWL_OVERDUE_BATCH",

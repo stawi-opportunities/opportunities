@@ -9,7 +9,7 @@ import { Sheet } from '@/components/ui/Sheet';
 import { EmptyState, ErrorState, SkeletonRows } from '@/components/ui/States';
 import { employmentTypeLabel, enumKey, remoteTypeLabel, seniorityLabel } from '@/utils/labels';
 import { categoryLabel } from '@/utils/format';
-import { countryName } from '@/utils/listing';
+import { countryInSentence, countryName } from '@/utils/listing';
 import { KINDS, kindMeta, type KindMeta } from '@design/kinds';
 import { useIsland, type IslandEnv } from '@/ssr/island';
 import { ExternalBoardLinks } from '@/components/external/ExternalBoardLinks';
@@ -411,7 +411,7 @@ export function ListingBrowser({
 
 function summary(total: number, meta: KindMeta, state: ListingState): string {
   const noun = total === 1 ? meta.singular : meta.label.toLowerCase();
-  const where = state.filters.country ? ` in ${countryName(state.filters.country)}` : '';
+  const where = state.filters.country ? ` in ${countryInSentence(state.filters.country)}` : '';
   if (total === 0)
     return state.q
       ? `No ${meta.label.toLowerCase()} match “${state.q}”${where}.`

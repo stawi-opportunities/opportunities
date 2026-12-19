@@ -20,8 +20,6 @@ func TestContains(t *testing.T) {
 	for _, cc := range []string{"", "TD", "CG", "GB", "U2", "KEN"} {
 		assert.False(t, Contains(cc), cc)
 	}
-	assert.True(t, IsEastAfrica("cd"))
-	assert.False(t, IsEastAfrica("NG"))
 }
 
 func TestNamedInText(t *testing.T) {

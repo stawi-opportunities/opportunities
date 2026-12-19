@@ -18,9 +18,13 @@
 # market (base BCP-47 tags). Ordering matters — first entry drives
 # the "preferred language" hint on the feed endpoint.
 
+# name is how a list shows the country; sentence, where it differs, how it
+# reads after "Jobs in" ("the United States").
+
 shards:
   - country: US
-    name: the United States
+    name: United States
+    sentence: the United States
     languages: [en, es]
     region: north_america
   - country: NG
@@ -40,7 +44,8 @@ shards:
     languages: [en, sw]
     region: east_africa
   - country: GB
-    name: the United Kingdom
+    name: United Kingdom
+    sentence: the United Kingdom
     languages: [en]
     region: western_europe
   - country: BR
@@ -60,11 +65,13 @@ shards:
     languages: [fr, en]
     region: western_europe
   - country: PH
-    name: the Philippines
+    name: Philippines
+    sentence: the Philippines
     languages: [en, tl]
     region: southeast_asia
   - country: NL
-    name: the Netherlands
+    name: Netherlands
+    sentence: the Netherlands
     languages: [nl, en]
     region: western_europe
   - country: TN
@@ -76,7 +83,8 @@ shards:
     languages: [de, fr, it, en]
     region: western_europe
   - country: AE
-    name: the United Arab Emirates
+    name: United Arab Emirates
+    sentence: the United Arab Emirates
     languages: [en, ar]
     region: middle_east
   - country: ES

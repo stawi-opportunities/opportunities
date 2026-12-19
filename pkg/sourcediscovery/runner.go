@@ -13,7 +13,6 @@ import (
 
 	"github.com/pitabwire/util"
 
-	"github.com/stawi-opportunities/opportunities/pkg/market"
 	"github.com/stawi-opportunities/opportunities/pkg/telemetry"
 )
 
@@ -41,13 +40,16 @@ type RunConfig struct {
 
 	Platforms       []Platform
 	PlatformsPerRun int // default 3
-	// TLDs are searched EastAfricaTLDsPerRun from East Africa and
-	// OtherTLDsPerRun from the rest per run (defaults 2 and 1), reading
-	// PagesPerTLD random index pages each (default 2).
-	TLDs                 []string
-	EastAfricaTLDsPerRun int
-	OtherTLDsPerRun      int
-	PagesPerTLD          int
+	// TLDs (default CountryTLDs) are searched TLDsPerRun at a time (default
+	// 3), picked at random, reading PagesPerTLD random index pages each
+	// (default 2).
+	TLDs        []string
+	TLDsPerRun  int
+	PagesPerTLD int
+	// MaxProposals caps the sources one run proposes (default 25), spread
+	// over the countries found; the rest are found again by a later run. It
+	// keeps the review queue at a size a person can work through.
+	MaxProposals int
 	// Employers are curated employer hosts checked on every run.
 	Employers []SiteSeed
 }
@@ -60,7 +62,7 @@ type RunReport struct {
 	TLDs      []string         `json:"tlds"`
 	Sites     SiteReport       `json:"sites"`
 	// Candidates found and Proposed (new rows), by country (the country
-	// with most African jobs) and by discovered_by.
+	// with most jobs) and by discovered_by.
 	Candidates int            `json:"candidates"`
 	Proposed   int            `json:"proposed"`
 	ByCountry  map[string]int `json:"by_country"`
@@ -76,11 +78,11 @@ func Run(ctx context.Context, cfg RunConfig) (RunReport, error) {
 	if cfg.PlatformsPerRun <= 0 {
 		cfg.PlatformsPerRun = 3
 	}
-	if cfg.EastAfricaTLDsPerRun <= 0 {
-		cfg.EastAfricaTLDsPerRun = 2
+	if cfg.TLDsPerRun <= 0 {
+		cfg.TLDsPerRun = 3
 	}
-	if cfg.OtherTLDsPerRun <= 0 {
-		cfg.OtherTLDsPerRun = 1
+	if cfg.MaxProposals <= 0 {
+		cfg.MaxProposals = 25
 	}
 	if cfg.PagesPerTLD <= 0 {
 		cfg.PagesPerTLD = 2
@@ -89,7 +91,7 @@ func Run(ctx context.Context, cfg RunConfig) (RunReport, error) {
 		cfg.Platforms = Platforms()
 	}
 	if len(cfg.TLDs) == 0 {
-		cfg.TLDs = AfricanTLDs
+		cfg.TLDs = CountryTLDs
 	}
 
 	known, err := cfg.Known(ctx)
@@ -112,15 +114,7 @@ func Run(ctx context.Context, cfg RunConfig) (RunReport, error) {
 		cands = append(cands, cs...)
 	}
 
-	var ea, rest []string
-	for _, t := range cfg.TLDs {
-		if tldEastAfrican(t) {
-			ea = append(ea, t)
-		} else {
-			rest = append(rest, t)
-		}
-	}
-	rep.TLDs = append(pick(ea, cfg.EastAfricaTLDsPerRun), pick(rest, cfg.OtherTLDsPerRun)...)
+	rep.TLDs = pick(cfg.TLDs, cfg.TLDsPerRun)
 	seeds := slices.Clone(cfg.Employers)
 	indexID, err := cfg.Index.IndexID(ctx)
 	if err == nil {
@@ -141,21 +135,18 @@ func Run(ctx context.Context, cfg RunConfig) (RunReport, error) {
 		rep.Errors = append(rep.Errors, err.Error())
 	}
 	cands = append(cands, sc...)
-	eastAfricaFirst(cands)
+	spreadCountries(cands)
 
 	for _, c := range cands {
 		if ctx.Err() != nil {
 			break
 		}
 		rep.Candidates++
-		country := c.Sample.MainCountry()
-		if country == "" {
-			if cs := c.Sample.SortedCountries(); len(cs) > 0 {
-				country = cs[0]
-			}
-		}
-		rep.ByCountry[country]++
+		rep.ByCountry[c.country()]++
 		rep.ByMethod[c.DiscoveredBy()]++
+		if rep.Proposed >= cfg.MaxProposals {
+			continue // over the cap: a later run finds it again
+		}
 		ok, err := cfg.Sink.Propose(ctx, c)
 		if err != nil {
 			rep.Errors = append(rep.Errors, err.Error())
@@ -190,11 +181,6 @@ func pick[T any](items []T, n int) []T {
 	out := slices.Clone(items)
 	rand.Shuffle(len(out), func(i, j int) { out[i], out[j] = out[j], out[i] })
 	return out[:n]
-}
-
-// tldEastAfrican reports whether a country domain is in East Africa.
-func tldEastAfrican(tld string) bool {
-	return market.IsEastAfrica(strings.ToUpper(tld))
 }
 
 // LoadEmployers reads curated employer hosts: a JSON array of

@@ -67,7 +67,7 @@ func (s RepoSink) Propose(ctx context.Context, c Candidate) (bool, error) {
 	}
 	telemetry.RecordDiscoveryProposed(src.DiscoveredBy)
 	util.Log(ctx).WithField("source_id", src.ID).WithField("base_url", src.BaseURL).
-		WithField("discovered_by", src.DiscoveredBy).WithField("african_jobs", c.Sample.African).
+		WithField("discovered_by", src.DiscoveredBy).WithField("located_jobs", c.Sample.Located).
 		Info("source discovery: proposed a source for review")
 	return true, nil
 }

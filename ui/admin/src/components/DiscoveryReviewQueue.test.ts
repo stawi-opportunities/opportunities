@@ -1,14 +1,22 @@
 import { describe, expect, it } from "vitest";
-import { countrySummary, discoveryLabel } from "./DiscoveryReviewQueue";
+import { countrySummary, discoveryLabel, locatedSummary } from "./DiscoveryReviewQueue";
 import type { DiscoveryEvidence } from "@/api/admin-client";
 
 const evidence = (countries: Record<string, number>, extra: Partial<DiscoveryEvidence> = {}): DiscoveryEvidence => ({
   method: "ats",
   sampled_jobs: 10,
-  african_jobs: 6,
+  located_jobs: 6,
   discovered_at: "2026-12-02T00:00:00Z",
   countries,
   ...extra,
+});
+
+describe("locatedSummary", () => {
+  it("counts the jobs that name a country, on old evidence too", () => {
+    const ev = evidence({ DE: 6 });
+    expect(locatedSummary(ev)).toBe(`6 of ${ev.sampled_jobs}`);
+    expect(locatedSummary({ ...ev, located_jobs: undefined, african_jobs: 3 })).toBe(`3 of ${ev.sampled_jobs}`);
+  });
 });
 
 describe("countrySummary", () => {

@@ -109,7 +109,7 @@ describe('boardLinks', () => {
 
   it('with no country known offers only the global boards', () => {
     expect(boardLinks({ q: 'driver' }).map((l) => l.id)).toEqual(['linkedin']);
-    expect(boardLinks({ q: 'driver', countries: ['US'] }).map((l) => l.id)).toEqual(['linkedin']);
+    expect(boardLinks({ q: 'driver', countries: ['IS'] }).map((l) => l.id)).toEqual(['linkedin']);
   });
 
   it('ignores junk country values and trims long or spaced input', () => {
@@ -136,6 +136,57 @@ describe('boardLinks', () => {
   });
 });
 
+describe('boards of the larger countries', () => {
+  it('writes a path keyword in lower case with hyphens', () => {
+    expect(byId(boardLinks({ q: 'Truck Driver', countries: ['IN'] }), 'naukri')).toBe(
+      'https://www.naukri.com/truck-driver-jobs'
+    );
+  });
+
+  it.each([
+    'US',
+    'GB',
+    'CA',
+    'AU',
+    'IN',
+    'PH',
+    'ID',
+    'DE',
+    'FR',
+    'ES',
+    'IT',
+    'BR',
+    'MX',
+    'JP',
+    'AE',
+    'SA',
+    'PK',
+    'BD',
+  ])('%s has a board of its own before the global ones', (cc) => {
+    const links = boardLinks({ q: 'driver', countries: [cc] });
+    expect(links.length).toBeGreaterThan(1);
+    expect(links[0]!.id).not.toBe('linkedin');
+    expect(links.at(-1)!.id).toBe('linkedin');
+  });
+
+  it.each([
+    ['usajobs', 'US', 'Chicago', 'https://www.usajobs.gov/Search/Results?k=truck+driver&l=Chicago'],
+    ['reed', 'GB', 'Leeds', 'https://www.reed.co.uk/jobs/truck-driver-jobs-in-leeds'],
+    ['naukri', 'IN', '', 'https://www.naukri.com/truck-driver-jobs'],
+    ['indeed-gb', 'GB', '', 'https://uk.indeed.com/jobs?q=truck+driver'],
+    ['computrabajo-mx', 'MX', '', 'https://mx.computrabajo.com/trabajo-de-truck-driver'],
+    ['seek-au', 'AU', 'Sydney', 'https://www.seek.com.au/'],
+  ])('%s search link', (id, cc, town, href) => {
+    expect(byId(boardLinks({ q: 'truck driver', town, countries: [cc] }), id)).toBe(href);
+  });
+
+  it('a keyword cannot add path segments', () => {
+    const href = byId(boardLinks({ q: '../../x?y=1#z', countries: ['IN'] }), 'naukri')!;
+    expect(new URL(href).pathname.split('/')).toHaveLength(2);
+    expect(new URL(href).search).toBe('');
+  });
+});
+
 describe('countryFromPlace', () => {
   it.each([
     ['Nairobi', 'KE'],
@@ -150,6 +201,15 @@ describe('countryFromPlace', () => {
     ['near Dar es Salaam port', 'TZ'],
     ['Dar', 'TZ'],
     ['Tanzania', 'TZ'],
+    ['Berlin', 'DE'],
+    ['São Paulo', 'BR'],
+    ['London, UK', 'GB'],
+    ['London, Ontario', 'CA'],
+    ['New Mexico', 'US'],
+    ['Mexico City', 'MX'],
+    ['Philippines', 'PH'],
+    ['USA', 'US'],
+    ['Indiana', undefined],
     ['', undefined],
     ['Atlantis', undefined],
   ])('%s -> %s', (place, cc) => {

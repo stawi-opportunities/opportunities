@@ -1,12 +1,11 @@
 // ats-tenants discovers boards ("tenants") of multi-tenant ATS platforms
-// whose jobs are in Africa and proposes them as sources for review.
+// whose jobs name their country and proposes them as sources for review.
 //
 // No platform publishes a list of its boards, so candidate tokens come from
 // the Common Crawl URL index (read politely: one request at a time, paced,
 // with backoff on the 5xx the index serves under load). Each new board's
-// public job feed is sampled (robots.txt for our user agent is read first;
-// a disallowed board is never read) and kept when its jobs are located in
-// Africa. Candidates are printed as JSON, East Africa first; with -insert
+// public job feed is sampled (a board on the opt-out list is never read) and
+// kept when a job names its country. Candidates are printed as JSON; with -insert
 // they are inserted PAUSED, discovery_review=pending, for an operator to
 // approve in the admin "Discovered · pending review" queue.
 //

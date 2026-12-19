@@ -138,3 +138,47 @@ func AfricanCountryIn(text string) string {
 	}
 	return ""
 }
+
+// ambiguousSlugNames are country names that are more often something else in
+// a URL slug: the US state, New Jersey.
+var ambiguousSlugNames = map[string]bool{"georgia": true, "jersey": true}
+
+// CountryIn is the country text (a URL path or slug, read as words) names,
+// whatever the country: the first African place, as AfricanCountryIn reads
+// it, else the one country its country names or, with none, its known towns
+// agree on. Empty when it names none or several.
+func CountryIn(text string) string {
+	if code := AfricanCountryIn(text); code != "" {
+		return code
+	}
+	words := strings.Fields(foldCountry(text))
+	found := ""
+	for i := 0; i < len(words); {
+		step := 1
+		for n := min(countryNameMaxWords, len(words)-i); n >= 1; n-- {
+			name := strings.Join(words[i:i+n], " ")
+			code := countryByName[name]
+			if code == "" || len(name) < 4 || ambiguousSlugNames[name] {
+				continue
+			}
+			if found != "" && found != code {
+				return ""
+			}
+			found, step = code, n
+			break
+		}
+		i += step
+	}
+	if found != "" {
+		return found
+	}
+	return cityCountry(strings.Join(words, " "))
+}
+
+var countryNameMaxWords = func() int {
+	most := 1
+	for name := range countryByName {
+		most = max(most, len(strings.Fields(name)))
+	}
+	return most
+}()

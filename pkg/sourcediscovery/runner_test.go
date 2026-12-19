@@ -39,7 +39,7 @@ func (s *recordingSink) Propose(_ context.Context, c Candidate) (bool, error) {
 	return true, nil
 }
 
-func TestRunProposesBoardsAndSitesEastAfricaFirst(t *testing.T) {
+func TestRunProposesBoardsAndSites(t *testing.T) {
 	bs := &boardServer{robots: "User-agent: *\nDisallow:\n", boards: map[string]string{"nigeria": nigeriaBoard}}
 	boardRewrite := bs.start(t)
 	siteRewrite, _ := siteServer(t, "User-agent: *\nDisallow:\n", map[string]site{
@@ -58,11 +58,10 @@ func TestRunProposesBoardsAndSitesEastAfricaFirst(t *testing.T) {
 		Known: func(context.Context) (func(string, string, string) bool, error) {
 			return func(string, string, string) bool { return false }, nil
 		},
-		ATS:                  ATSConfig{Fetcher: testFetcher(), Rewrite: boardRewrite},
-		Sites:                SiteConfig{Fetcher: testFetcher(), Rewrite: siteRewrite},
-		Platforms:            []Platform{platform(t, "breezy")},
-		TLDs:                 []string{"ke"},
-		EastAfricaTLDsPerRun: 1,
+		ATS:       ATSConfig{Fetcher: testFetcher(), Rewrite: boardRewrite},
+		Sites:     SiteConfig{Fetcher: testFetcher(), Rewrite: siteRewrite},
+		Platforms: []Platform{platform(t, "breezy")},
+		TLDs:      []string{"ke"},
 	})
 	require.NoError(t, err)
 	require.Equal(t, 2, rep.Candidates)
@@ -71,8 +70,49 @@ func TestRunProposesBoardsAndSitesEastAfricaFirst(t *testing.T) {
 	require.Equal(t, map[string]int{"ats:breezy": 1, "sitemap_jsonld": 1}, rep.ByMethod)
 	require.Equal(t, []string{"ke"}, rep.TLDs)
 	require.Len(t, sink.got, 2)
-	require.Equal(t, "acme.co.ke", sink.got[0].Tenant, "East Africa first")
+	require.Equal(t, "nigeria", sink.got[0].Tenant, "most jobs first")
 	require.False(t, rep.Finished.Before(rep.Started))
+}
+
+// A capped run takes a board of every country before a second one of any.
+func TestCandidatesAreSpreadOverCountries(t *testing.T) {
+	cand := func(tenant, country string, jobs int) Candidate {
+		return Candidate{Tenant: tenant, Proposal: Proposal{BaseURL: "https://" + tenant},
+			Sample: Sample{Jobs: jobs, Located: jobs, Countries: map[string]int{country: jobs}}}
+	}
+	cs := []Candidate{cand("us1", "US", 90), cand("us2", "US", 80), cand("us3", "US", 70), cand("ke1", "KE", 3), cand("in1", "IN", 5)}
+	spreadCountries(cs)
+	var got []string
+	for _, c := range cs {
+		got = append(got, c.Tenant)
+	}
+	require.Equal(t, []string{"us1", "in1", "ke1", "us2", "us3"}, got)
+}
+
+func TestRunStopsProposingAtTheCap(t *testing.T) {
+	boards, urls := map[string]string{}, []string{}
+	for _, tn := range []string{"a1", "a2", "a3", "a4"} {
+		boards[tn] = kenyaBoard
+		urls = append(urls, "https://"+tn+".breezy.hr/")
+	}
+	bs := &boardServer{robots: "User-agent: *\nDisallow:\n", boards: boards}
+	sink := &recordingSink{}
+	rep, err := Run(context.Background(), RunConfig{
+		Index: &runIndex{fakeIndex: fakeIndex{urls: map[string][]string{"*.breezy.hr": urls}}},
+		Sink:  sink,
+		Known: func(context.Context) (func(string, string, string) bool, error) {
+			return func(string, string, string) bool { return false }, nil
+		},
+		ATS:          ATSConfig{Fetcher: testFetcher(), Rewrite: bs.start(t)},
+		Sites:        SiteConfig{Fetcher: testFetcher()},
+		Platforms:    []Platform{platform(t, "breezy")},
+		TLDs:         []string{"de"},
+		MaxProposals: 2,
+	})
+	require.NoError(t, err)
+	require.Equal(t, 4, rep.Candidates)
+	require.Equal(t, 2, rep.Proposed)
+	require.Len(t, sink.got, 2)
 }
 
 func TestRunFailsWithoutTheKnownSources(t *testing.T) {
@@ -88,8 +128,6 @@ func TestPickIsBounded(t *testing.T) {
 	items := []int{1, 2, 3, 4, 5}
 	require.Len(t, pick(items, 2), 2)
 	require.ElementsMatch(t, items, pick(items, 9))
-	require.True(t, tldEastAfrican("ke"))
-	require.False(t, tldEastAfrican("ng"))
 }
 
 func TestLoadEmployers(t *testing.T) {

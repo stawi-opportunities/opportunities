@@ -41,21 +41,25 @@ const (
 	MethodSitemap = "sitemap_jsonld"
 )
 
+// country is the country most of the candidate's located jobs are in.
+func (c Candidate) country() string {
+	if cs := c.Sample.SortedCountries(); len(cs) > 0 {
+		return cs[0]
+	}
+	return ""
+}
+
 // Source is the paused source row the candidate becomes, pending review.
 func (c Candidate) Source(now time.Time) *domain.Source {
-	prio := domain.PriorityNormal
-	if c.Sample.EastAfrican() > 0 {
-		prio = domain.PriorityHigh // East Africa first
-	}
 	return &domain.Source{
 		Type:                     c.Proposal.Type,
 		Name:                     c.Proposal.Name,
 		BaseURL:                  c.Proposal.BaseURL,
 		ListingPath:              c.Proposal.ListingPath,
-		Country:                  c.Sample.MainCountry(),
+		Country:                  c.Sample.OnlyCountry(),
 		Language:                 "en",
 		Status:                   domain.SourcePaused,
-		Priority:                 prio,
+		Priority:                 domain.PriorityNormal,
 		CrawlIntervalSec:         12 * 3600,
 		HealthScore:              1.0,
 		Config:                   "{}",
@@ -70,7 +74,7 @@ func (c Candidate) Source(now time.Time) *domain.Source {
 			Tenant:       c.Tenant,
 			FoundVia:     c.FoundVia,
 			SampledJobs:  c.Sample.Jobs,
-			AfricanJobs:  c.Sample.African,
+			LocatedJobs:  c.Sample.Located,
 			Countries:    c.Sample.Countries,
 			SampleTitles: c.Sample.Titles,
 			SampleURLs:   c.Sample.URLs,
@@ -101,10 +105,10 @@ type ATSConfig struct {
 	// platform and tenant, or the base URL of the source it would become),
 	// which is not sampled again.
 	Known func(platform, tenant, baseURL string) bool
-	// MinAfricanJobs and MinShare qualify a board (defaults 1 and 0.5).
-	// MinShare applies only to platforms whose engine is not
-	// location-filtered.
-	MinAfricanJobs int
+	// MinLocatedJobs and MinShare qualify a board by the jobs that name a
+	// country (defaults 1 and 0.5). MinShare applies only to platforms whose
+	// engine is not location-filtered.
+	MinLocatedJobs int
 	MinShare       float64
 	// Rewrite maps every sample URL before it is read (tests); identity
 	// when nil.
@@ -138,8 +142,8 @@ func (c *ATSConfig) defaults() {
 	if c.MaxTenants <= 0 {
 		c.MaxTenants = 200
 	}
-	if c.MinAfricanJobs <= 0 {
-		c.MinAfricanJobs = 1
+	if c.MinLocatedJobs <= 0 {
+		c.MinLocatedJobs = 1
 	}
 	if c.MinShare <= 0 {
 		c.MinShare = 0.5
@@ -153,7 +157,7 @@ func (c *ATSConfig) defaults() {
 }
 
 // DiscoverATS finds the boards of one platform in the index, samples each
-// new one and returns those whose jobs are in Africa, East Africa first.
+// new one and returns those whose jobs name their country, spread over the countries.
 func DiscoverATS(ctx context.Context, cfg ATSConfig, p Platform) ([]Candidate, PlatformReport, error) {
 	cfg.defaults()
 	rep := PlatformReport{Platform: p.Name}
@@ -237,20 +241,20 @@ func DiscoverATS(ctx context.Context, cfg ATSConfig, p Platform) ([]Candidate, P
 				out = append(out, c)
 				rep.Qualified++
 			}
-			if outcome == outcomeQualified || outcome == outcomeElsewhere {
+			if outcome == outcomeQualified || outcome == outcomeNoCountry {
 				rep.Sampled++ // the board's feed was read
 			}
 		}(t)
 	}
 	wg.Wait()
-	eastAfricaFirst(out)
+	spreadCountries(out)
 	return out, rep, ctx.Err()
 }
 
 // Sampling outcomes, also the metric label.
 const (
 	outcomeQualified = "qualified"
-	outcomeElsewhere = "not_africa"
+	outcomeNoCountry = "no_country"
 	outcomeNoBoard   = "no_board"
 	outcomeBlocked   = "blocked"
 	outcomeFailed    = "failed"
@@ -281,8 +285,8 @@ func sampleTenant(ctx context.Context, cfg ATSConfig, p Platform, tenant, foundV
 		return Candidate{}, outcomeFailed
 	}
 	s := Summarize(jobs)
-	if s.African < cfg.MinAfricanJobs || (!p.Filtered && s.Share() < cfg.MinShare) {
-		return Candidate{}, outcomeElsewhere
+	if s.Located < cfg.MinLocatedJobs || (!p.Filtered && s.Share() < cfg.MinShare) {
+		return Candidate{}, outcomeNoCountry
 	}
 	prop, err := p.Propose(tenant)
 	if err != nil {

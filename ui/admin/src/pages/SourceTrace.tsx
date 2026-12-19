@@ -33,7 +33,7 @@ import { ReasonDialog } from "@/components/ReasonDialog";
 import { DryRunProgress, DryRunReport } from "@/components/DryRunReport";
 import { HealthCell } from "@/components/SourceHealth";
 import { PRIORITIES } from "@/pages/SourceCreate";
-import { countrySummary, discoveryLabel } from "@/components/DiscoveryReviewQueue";
+import { countrySummary, discoveryLabel, locatedSummary } from "@/components/DiscoveryReviewQueue";
 
 const fieldStyle: React.CSSProperties = {
   width: "100%",
@@ -491,8 +491,8 @@ export function SourceTrace() {
               <>
                 <h3 style={{ fontSize: "0.9rem" }}>Discovery</h3>
                 <p className="text-xs text-secondary" style={{ margin: "0 0 0.25rem" }}>
-                  {discoveryLabel(s)} · {s.discovery_evidence.african_jobs} of {s.discovery_evidence.sampled_jobs} sampled jobs in
-                  Africa ({countrySummary(s.discovery_evidence, 8)})
+                  {discoveryLabel(s)} · {locatedSummary(s.discovery_evidence)} sampled jobs name
+                  their country ({countrySummary(s.discovery_evidence, 8)})
                   {s.discovery_review ? ` · review ${s.discovery_review}` : ""}
                 </p>
                 <pre

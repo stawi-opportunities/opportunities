@@ -1,11 +1,14 @@
 package recipe
 
 import (
+	"context"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
+	"github.com/stawi-opportunities/opportunities/pkg/opening"
 )
 
 // The "africa" location filter keeps roles located in Africa and remote
@@ -34,13 +37,13 @@ func TestAfricaLocationFilter(t *testing.T) {
 	}
 	r := &Recipe{List: ListRule{LocationFilter: LocationFilterAfrica}}
 	for loc, want := range cases {
-		assert.Equal(t, want, r.keepForMarket(domain.ExternalOpportunity{LocationText: loc}, ""), loc)
+		assert.Equal(t, want, r.keepForMarket(context.Background(), domain.ExternalOpportunity{LocationText: loc}, ""), loc)
 	}
 	// An anchor country decides when present.
-	assert.True(t, r.keepForMarket(domain.ExternalOpportunity{LocationText: "HQ", AnchorLocation: &domain.Location{Country: "GH"}}, ""))
-	assert.False(t, r.keepForMarket(domain.ExternalOpportunity{LocationText: "Remote", AnchorLocation: &domain.Location{Country: "US"}}, ""))
+	assert.True(t, r.keepForMarket(context.Background(), domain.ExternalOpportunity{LocationText: "HQ", AnchorLocation: &domain.Location{Country: "GH"}}, ""))
+	assert.False(t, r.keepForMarket(context.Background(), domain.ExternalOpportunity{LocationText: "Remote", AnchorLocation: &domain.Location{Country: "US"}}, ""))
 	// No filter keeps everything.
-	assert.True(t, (&Recipe{}).keepForMarket(domain.ExternalOpportunity{LocationText: "Remote, US"}, ""))
+	assert.True(t, (&Recipe{}).keepForMarket(context.Background(), domain.ExternalOpportunity{LocationText: "Remote, US"}, ""))
 }
 
 // East African secondary towns and camps, DR Congo spellings, Seychelles
@@ -55,14 +58,14 @@ func TestAfricaLocationFilterEastAfricanPlaces(t *testing.T) {
 		"Congo, Democratic Republic of the", "LUKULA AU KONGO CENTRAL", "Victoria, Seychelles",
 		"Remote (EAT)", "Remote, UTC+3", "Remote - GMT+3", "Remote (UTC+03:00)", "Africa (UTC+3)",
 	} {
-		assert.True(t, r.keepForMarket(domain.ExternalOpportunity{LocationText: loc}, ""), loc)
+		assert.True(t, r.keepForMarket(context.Background(), domain.ExternalOpportunity{LocationText: loc}, ""), loc)
 	}
 	// UTC+3 is also Moscow, Istanbul and Riyadh: it counts only beside a
 	// remote arrangement with nothing else named.
 	for _, loc := range []string{
 		"Moscow (UTC+3)", "Remote, Eastern Europe (UTC+3)", "Istanbul, UTC+3", "Remote - Saudi Arabia (GMT+3)", "UTC+3",
 	} {
-		assert.False(t, r.keepForMarket(domain.ExternalOpportunity{LocationText: loc}, ""), loc)
+		assert.False(t, r.keepForMarket(context.Background(), domain.ExternalOpportunity{LocationText: loc}, ""), loc)
 	}
 }
 
@@ -73,13 +76,13 @@ func TestAfricaLocationFilterEastAfricanPlaces(t *testing.T) {
 func TestAfricaLocationFilterKeepUnknown(t *testing.T) {
 	r := &Recipe{List: ListRule{LocationFilter: LocationFilterAfrica, LocationKeepUnknown: []string{"givedirectly"}}}
 	for _, loc := range []string{"Rukanga", "Countries of Operations", ""} {
-		assert.True(t, r.keepForMarket(domain.ExternalOpportunity{LocationText: loc}, "givedirectly"), loc)
-		assert.False(t, r.keepForMarket(domain.ExternalOpportunity{LocationText: loc}, "branch"), loc)
+		assert.True(t, r.keepForMarket(context.Background(), domain.ExternalOpportunity{LocationText: loc}, "givedirectly"), loc)
+		assert.False(t, r.keepForMarket(context.Background(), domain.ExternalOpportunity{LocationText: loc}, "branch"), loc)
 	}
-	assert.False(t, r.keepForMarket(domain.ExternalOpportunity{LocationText: "Remote, US"}, "givedirectly"))
-	assert.False(t, r.keepForMarket(domain.ExternalOpportunity{LocationText: "London"}, "givedirectly"))
+	assert.False(t, r.keepForMarket(context.Background(), domain.ExternalOpportunity{LocationText: "Remote, US"}, "givedirectly"))
+	assert.False(t, r.keepForMarket(context.Background(), domain.ExternalOpportunity{LocationText: "London"}, "givedirectly"))
 	all := &Recipe{List: ListRule{LocationFilter: LocationFilterAfrica, LocationKeepUnknown: []string{"*"}}}
-	assert.True(t, all.keepForMarket(domain.ExternalOpportunity{LocationText: "Ondo State"}, "m-kopa"))
+	assert.True(t, all.keepForMarket(context.Background(), domain.ExternalOpportunity{LocationText: "Ondo State"}, "m-kopa"))
 }
 
 // A tenant on location_filter_skip (a board crawled before the filter was
@@ -102,6 +105,38 @@ func TestAfricaLocationFilterSkipsTenantsCrawledBefore(t *testing.T) {
 		{"", "San Francisco, CA", false}, // a single-board recipe has no tenant to skip
 	}
 	for _, tc := range cases {
-		assert.Equal(t, tc.want, r.keepForMarket(domain.ExternalOpportunity{LocationText: tc.loc}, tc.tenant), tc.tenant+" "+tc.loc)
+		assert.Equal(t, tc.want, r.keepForMarket(context.Background(), domain.ExternalOpportunity{LocationText: tc.loc}, tc.tenant), tc.tenant+" "+tc.loc)
 	}
+}
+
+// The filter opens to other countries by the worldwide share: 100 keeps every
+// listing, a share in between the same listings on every pass, and African
+// ones stay at any share. A sitemap URL the link filter opens is not dropped
+// once its page is read.
+func TestLocationFilterOpensByShare(t *testing.T) {
+	r := &Recipe{List: ListRule{LocationFilter: LocationFilterAfrica, LinkFilter: LocationFilterAfrica}}
+	berlin := func(i int) domain.ExternalOpportunity {
+		u := fmt.Sprintf("https://careers.example.com/job/berlin-cook-%d", i)
+		return domain.ExternalOpportunity{LocationText: "Berlin, Germany", SourceURL: u, ApplyURL: "https://apply.example.com"}
+	}
+	half := opening.WithShare(context.Background(), 50)
+	full := opening.WithShare(context.Background(), 100)
+	kept := 0
+	for i := range 400 {
+		opp := berlin(i)
+		assert.False(t, r.keepForMarket(context.Background(), opp, ""))
+		assert.False(t, r.linkKept(context.Background(), opp.SourceURL))
+		assert.True(t, r.keepForMarket(full, opp, ""))
+		assert.True(t, r.linkKept(full, opp.SourceURL))
+		in := r.keepForMarket(half, opp, "")
+		assert.Equal(t, in, r.linkKept(half, opp.SourceURL), "the link and its page are judged alike")
+		if in {
+			kept++
+		}
+	}
+	assert.InDelta(t, 200, kept, 40)
+	// An API listing has no page of its own: its apply link identifies it.
+	api := domain.ExternalOpportunity{LocationText: "Berlin, Germany", ApplyURL: "https://jobs.example.com/1"}
+	assert.True(t, r.keepForMarket(full, api, ""))
+	assert.True(t, r.keepForMarket(context.Background(), domain.ExternalOpportunity{LocationText: "Nairobi, Kenya"}, ""))
 }

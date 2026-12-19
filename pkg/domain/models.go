@@ -319,11 +319,13 @@ type DiscoveryEvidence struct {
 	Tenant   string `json:"tenant,omitempty"`
 	// FoundVia is where the candidate came from ("commoncrawl:CC-MAIN-2026-47").
 	FoundVia string `json:"found_via,omitempty"`
-	// SampledJobs is how many listings were read; AfricanJobs how many of
-	// them are located in an African country; Countries counts those by
-	// ISO country code.
+	// SampledJobs is how many listings were read; LocatedJobs how many of
+	// them name the country they are in; Countries counts those by ISO
+	// country code. AfricanJobs is what evidence recorded before discovery
+	// went worldwide holds instead of LocatedJobs.
 	SampledJobs  int            `json:"sampled_jobs"`
-	AfricanJobs  int            `json:"african_jobs"`
+	LocatedJobs  int            `json:"located_jobs,omitempty"`
+	AfricanJobs  int            `json:"african_jobs,omitempty"`
 	Countries    map[string]int `json:"countries,omitempty"`
 	SampleTitles []string       `json:"sample_titles,omitempty"`
 	SampleURLs   []string       `json:"sample_urls,omitempty"`

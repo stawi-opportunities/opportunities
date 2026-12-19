@@ -25,6 +25,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/frontier"
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
 	"github.com/stawi-opportunities/opportunities/pkg/normalize"
+	"github.com/stawi-opportunities/opportunities/pkg/opening"
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
 	"github.com/stawi-opportunities/opportunities/pkg/recipe"
 	"github.com/stawi-opportunities/opportunities/pkg/recipe/stock"
@@ -141,6 +142,10 @@ type CrawlRequestDeps struct {
 	// SliceMaxPagesFn, when set, is read per slice instead of SliceMaxPages
 	// (runtime settings: crawl.slice_max_pages).
 	SliceMaxPagesFn IntFn
+	// WorldwideShareFn, when set, is the percentage of other countries' jobs
+	// the gradually opened sources keep (crawl.worldwide_share, pkg/opening),
+	// read per slice.
+	WorldwideShareFn IntFn
 
 	// RunLeaseTTLSec is the per-source run lease, renewed every page. Zero
 	// falls back to 5 minutes.
@@ -508,6 +513,7 @@ func (h *CrawlRequestHandler) Execute(ctx context.Context, payload any) error {
 		sliceMaxDur = 120 * time.Second
 	}
 	sliceDeadline := time.Now().Add(sliceMaxDur)
+	ctx = opening.WithShare(ctx, h.deps.WorldwideShareFn.resolve(0))
 	var iter connectors.CrawlIterator
 	if usedRecipe {
 		exec := recipe.NewExecutor(rec, recipe.NewHTTPFetcher(h.deps.PageFetcher),

@@ -20,6 +20,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/frametest"
+	"github.com/stawi-opportunities/opportunities/pkg/opening"
 	"github.com/stawi-opportunities/opportunities/pkg/repository"
 )
 
@@ -27,9 +28,11 @@ import (
 // the last one; exhaustibleIterator can (connectors.ExhaustibleIterator).
 type pagedIterator struct {
 	pages, served int
+	share         int // the worldwide share the last page was read with
 }
 
-func (it *pagedIterator) Next(context.Context) bool {
+func (it *pagedIterator) Next(ctx context.Context) bool {
+	it.share = opening.Share(ctx)
 	if it.served >= it.pages {
 		return false
 	}
@@ -251,11 +254,12 @@ func TestCrawlRequest_LostLeaseAbandonsTheSlice(t *testing.T) {
 	reg.Register(fakeConnector{typ: domain.SourceSchemaOrg, iter: func() connectors.CrawlIterator { return served }})
 	runs := &recordingRuns{progressErr: repository.ErrRunLeaseLost}
 	h := NewCrawlRequestHandler(CrawlRequestDeps{
-		Svc:           svc,
-		Sources:       &fakeSourceGetter{rows: map[string]*domain.Source{src.ID: src}},
-		Registry:      reg,
-		RunRepo:       runs,
-		SliceMaxPages: 50,
+		Svc:              svc,
+		Sources:          &fakeSourceGetter{rows: map[string]*domain.Source{src.ID: src}},
+		Registry:         reg,
+		RunRepo:          runs,
+		SliceMaxPages:    50,
+		WorldwideShareFn: StaticInt(25),
 	})
 	body, err := json.Marshal(eventsv1.NewEnvelope(eventsv1.TopicCrawlRequests, eventsv1.CrawlRequestV1{
 		RequestID: "req-1", SourceID: src.ID, ScheduledAt: time.Now().UTC(),
@@ -270,6 +274,7 @@ func TestCrawlRequest_LostLeaseAbandonsTheSlice(t *testing.T) {
 	require.Zero(t, runs.fails)
 	time.Sleep(100 * time.Millisecond)
 	require.Zero(t, continuations.Len())
+	require.Equal(t, 25, served.share, "the crawl reads the worldwide share setting")
 }
 
 // erroringIterator serves `pages` pages, then fails.

@@ -136,49 +136,50 @@ The crawler takes no shortcuts round a site's signals:
   chunks and the API's sitemap feed) and carry no JobPosting JSON-LD (by
   apply-URL host: `NO_REDISTRIBUTION_HOSTS` in `functions/_lib/job-page.ts`,
   `noRedistributionHosts` in `apps/api/cmd/sitemap.go`).
-- **Africa first, not only** (owner, 2026-11-30: "keep the others for now
-  but heavily focus on getting African opportunities"). The market filter
-  bounds what boards added for Africa bring in; it never applies to a board
-  crawled before it, whose listings elsewhere are live and would stop being
-  sighted (and age out). Global boards already live (RemoteOK, Jobicy,
-  Himalayas) carry no filter; the Greenhouse tenants crawled
-  before it (`jumia`, `moniepoint`, `branch`) are on
-  `list.location_filter_skip`; the Workday boards crawled before it (Absa,
-  Old Mutual, FirstRand, AB InBev, WFP, PATH, World Vision, UNHCR,
-  Microsoft) keep every posting. Africa focus comes from what is added
-  (African boards and Africa-filtered multinational boards), their seed
-  priority, and matching: `matching.LocationFit` blocks a listing the
-  seeker cannot take where they live (an on-site role in another country,
-  a remote role for residents elsewhere) and ranks an unknown location
-  lower. Source `priority` is a label (the scheduler runs each source on
-  its own `crawl_interval_sec`), and public search orders by date, not by
-  the viewer's country.
-- **Market filter.** The Workday boards added for their African postings
-  (`workday.africaFilteredBoards`: IRC, FHI 360, Maersk, MSD; a test fails
-  for a new Workday seed not listed there), and recipes with
-  `list.location_filter: "africa"` (Greenhouse tenants not on
-  `location_filter_skip`, Ashby, the new SuccessFactors and iCIMS
-  recipes), keep
-  only postings located in an African country or remote roles open to
-  Africa (`locale.AfricaEligible`, with the African countries from
-  `market.AfricaCountries`: East African secondary towns and camps and
-  Seychelles included; "EAT"/"UTC+3" count only beside a remote
-  arrangement with nothing else named, since UTC+3 is also Moscow); "Remote, US" and
-  "Remote - Europe" are dropped. Workday checks a posting's additional
+- **Every country, opened gradually** (owner, 2026-12-19: people all over
+  the world are looking for jobs). No source is limited to one part of the
+  world any more. The sources that used to keep African jobs only (global
+  employer boards, multi-tenant ATS recipes) keep all of those and a share
+  of their jobs in other countries, set by the crawl setting
+  `crawl.worldwide_share` (`CRAWL_WORLDWIDE_SHARE`, percent, default 10,
+  applied live; a value above the default asks for a confirmation). 0 is
+  what they kept before 2026-12-19, 100 is every job. A job is in or out by
+  a hash of its own id (`pkg/opening`), so each pass makes the same choice,
+  raising the share only adds jobs, and lowering it takes the extra ones
+  down through the usual reconcile and expiry breakers. The choice is made
+  before the job's page is fetched, so the share also bounds requests and AI
+  calls. Raise it in steps (10, 25, 50, 100), one pass of the sources apart,
+  watching the ingest queue age and the inference queue.
+  It covers the Workday boards in `workday.gradualBoards`, the Oracle sites
+  outside `oracleorc.worldwideSites`, recipes with
+  `list.location_filter: "africa"` (the value is stored in live recipes, so
+  it keeps its first name) and sitemaps with `list.link_filter: "africa"`.
+  Every other source (RemoteOK, Jobicy, Himalayas, the Workday boards read in
+  full, the Greenhouse tenants on `list.location_filter_skip`) already keeps
+  every job. `amazon-jobs-africa` asks Amazon for its African countries only,
+  so the share adds nothing there.
+  Where a job is shown comes from matching: `matching.LocationFit` blocks a
+  listing the seeker cannot take where they live and ranks an unknown
+  location lower. Source `priority` is a label, and no country is put first.
+- **What always stays** on those sources: postings located in an African
+  country or remote roles open to Africa (`locale.AfricaEligible`;
+  "EAT"/"UTC+3" count only beside a remote arrangement with nothing else
+  named, since UTC+3 is also Moscow). Workday checks a posting's additional
   locations too; a list of countries (Himalayas' restrictions, read with the
-  extractor's explicit `join`) is kept when one is African. `list.location_keep_unknown` names the tenants of African
-  employers (or "*") whose listings are kept when their location is not
-  recognised at all (a small town, "Countries of Operations").
+  extractor's explicit `join`) is kept when one is African.
+  `list.location_keep_unknown` names the tenants (or "*") whose listings are
+  kept when their location is not recognised at all (a small town,
+  "Countries of Operations").
   Two pre-filters keep global boards cheap. A sitemap recipe with
   `list.link_filter: "africa"` reads only the job URLs whose path names an
   African country or town (`locale.NamesAfricanPlace`: Accor and Standard
-  Chartered put the place in the slug), so a 7,000-URL board costs a few
-  dozen page reads; its pass still reads every URL the filter keeps, so it
+  Chartered put the place in the slug) and the open share of the others, so a
+  7,000-URL board costs hundreds of page reads, not thousands; its pass still reads every URL the filter keeps, so it
   stays complete for what the source holds. A sitemap read in full whose
   jobs the filter all leaves out is an empty pass, not a failure; it
   observes nothing, so it never reconciles (`ErrNothingObserved`), and a
   sitemap that cannot be read or lists no job is still an error. Workday
-  (on an Africa-filtered board only) skips the detail request of a list row whose single location names a
+  (on a gradually opened board, outside the share) skips the detail request of a list row whose single location names a
   non-African country outright ("London, United Kingdom", "USA - Kansas -
   Lenexa", "BEL - Brussels"; a two-letter part never counts, since "MA"
   is also Massachusetts); a row with several places ("2 Locations"), a
@@ -190,9 +191,9 @@ The crawler takes no shortcuts round a site's signals:
   Town names that other countries share (Alexandria, Monrovia, Tripoli)
   are not in the global place rules, so a worldwide board's "Alexandria,
   VA" or bare "Tripoli" is never African; they count only in African
-  context (URL link filters, ILO duty stations). Launch priority is East Africa (Kenya, Uganda, Tanzania, Rwanda,
-  Ethiopia), then the rest of Africa: EA-heavy seeds are `hot` and the
-  Greenhouse tenants are ordered East Africa first. A multi-tenant pass
+  context (URL link filters, ILO duty stations). A recipe that reads the
+  country from a URL slug uses the `slug_country` transform
+  (`locale.CountryIn`), which knows every country. A multi-tenant pass
   whose tenant list changes between slices is truncated
   (`tenants_changed`).
 
@@ -1082,13 +1083,13 @@ Because an unchanged listing is never re-fanned, a change to the matching rules 
 
 ## Automatic source discovery
 
-`pkg/sourcediscovery` proposes new sources; it never activates them. Every proposal is inserted **paused** with `discovered_by` set and `discovery_review=pending`, together with its evidence: the jobs it sampled, how many of them are in Africa and in which countries, and the robots.txt and terms checks. It is reviewed in the admin **Sources → Discovered · pending review** tab. Approve makes the source active (`POST /admin/sources/{id}/approve`), and reject or stop keeps it out for good, because discovery never re-proposes a base URL that is already in `sources`.
+`pkg/sourcediscovery` proposes new sources; it never activates them. Every proposal is inserted **paused** with `discovered_by` set and `discovery_review=pending`, together with its evidence: the jobs it sampled, how many of them name their country and in which countries they are, and the robots.txt and terms checks. It is reviewed in the admin **Sources → Discovered · pending review** tab. Approve makes the source active (`POST /admin/sources/{id}/approve`), and reject or stop keeps it out for good, because discovery never re-proposes a base URL that is already in `sources`.
 
-**ATS boards** (`discovered_by=ats:<platform>`). Board tokens come from the Common Crawl URL index (`CCIndex`). The index is read one request at a time, at least 3s apart, with backoff (10s, doubling, 5 attempts) on the 5xx and 429 it serves under load. Each new board's public job feed is then sampled through the crawler's HTTP client, so the opt-out list applies and a board on it is never read (robots.txt is read for Crawl-delay only). The client also applies a per-host limiter. A board qualifies when its sampled jobs are located in an African country; remote-only roles do not count. When the source it would become crawls every listing (sitemap, workday, generic_html), a majority of the sampled jobs must be in Africa. Boards that already exist as sources, or that an aggregate recipe already lists (`greenhouse-africa`, `ashby-africa`), are skipped. Each run samples at most `max-tenants` boards per platform, chosen at random. Candidates are ordered East Africa first, and boards with East African jobs get priority high.
+**ATS boards** (`discovered_by=ats:<platform>`). Board tokens come from the Common Crawl URL index (`CCIndex`). The index is read one request at a time, at least 3s apart, with backoff (10s, doubling, 5 attempts) on the 5xx and 429 it serves under load. Each new board's public job feed is then sampled through the crawler's HTTP client, so the opt-out list applies and a board on it is never read (robots.txt is read for Crawl-delay only). The client also applies a per-host limiter. A board qualifies when a sampled job names its country, whatever the country; remote roles that name none do not count. When the source it would become crawls every listing (sitemap, workday, generic_html), at least half of the sampled jobs must. The other boards are proposed with a recipe that opens gradually (`crawl.worldwide_share`). An approved sitemap, workday or generic_html board is read in full, so check the size of the board before approving it. The source gets a country only when every located job is in that one country. Boards that already exist as sources, or that an aggregate recipe already lists (`greenhouse-africa`, `ashby-africa`), are skipped. Each run samples at most `max-tenants` boards per platform, chosen at random. A run proposes at most `SOURCE_DISCOVERY_MAX_PROPOSALS` (25) sources, taking one board of each country in turn; the rest are found again by a later run.
 
 | Platform | Index pattern | Sampled feed | Proposed source |
 |---|---|---|---|
-| greenhouse | `boards.greenhouse.io/*` | boards-api `/v1/boards/{t}/jobs` | `api` + board recipe (Africa filter) |
+| greenhouse | `boards.greenhouse.io/*` | boards-api `/v1/boards/{t}/jobs` | `api` + board recipe (opens gradually) |
 | lever | `jobs.lever.co/*` | `api.lever.co/v0/postings/{t}` | `api` + board recipe |
 | ashby | `jobs.ashbyhq.com/*` | posting-api job-board | `api` + board recipe |
 | workable | `apply.workable.com/*` | widget `/api/v1/widget/accounts/{t}` | `api` + board recipe |
@@ -1102,9 +1103,9 @@ Because an unchanged listing is never re-fanned, a change to the matching rules 
 
 Board recipes are templates in `pkg/sourcediscovery/recipes/`. The source gets its own copy, recorded as model `discovery:<platform>`, so a seed reload never replaces it. SmartRecruiters is absent: it was left out while robots.txt gated crawling (`api.smartrecruiters.com` disallows every agent except LinkedInBot); adding it is a follow-up now that robots.txt does not gate.
 
-**Employer career sites** (`discovered_by=sitemap_jsonld`). Candidate hosts come from two places. The first is Common Crawl queries on African country domains (`*.ke`, `*.ug`, `*.tz`, ... East Africa first) filtered to career-page URLs (`/careers`, `/jobs`, `/vacancies`, ...), reading a few random index pages per domain per run. The second is a curated list in `definitions/discovery/employers.json`, which since 2026-12-04 also names East African sector employers (airlines, ports and railways, pipelines, geothermal and power transmission, hotels, the Teachers Service Commission, a referral hospital, the police and defence ministries) whose career pages discovery re-checks on every run (there is no backoff) until one qualifies and is proposed; a test keeps every host distinct, bare and off the job-board hosts. The list's `country` is documentation only: a posting with no country takes its domain's, so a `.com` employer qualifies only on postings that name an African country. Hosts of job boards and ATSs are left out. For each host, discovery reads the `Sitemap:` lines of its robots.txt (or `/sitemap.xml`, `/sitemap_index.xml` or `/wp-sitemap.xml`), job sitemaps first, collects job-page URLs and reads a few of them spread across the list. A host qualifies when at least two pages carry schema.org JobPosting JSON-LD and most of the postings are in Africa; a posting with no country takes the country of its domain. A site on the opt-out list is not checked or proposed; a site's terms are not read (they do not gate crawling since 2026-12-09). Qualifying hosts are proposed as `sitemap` sources.
+**Employer career sites** (`discovered_by=sitemap_jsonld`). Candidate hosts come from two places. The first is Common Crawl queries on the country domains of the world (`*.ke`, `*.de`, `*.in`, `*.uk`, ...; not the ones used mostly by sites of no country, such as `.io`) filtered to career-page URLs (`/careers`, `/jobs`, `/vacancies`, ...), reading a few random index pages per domain per run. The second is a curated list in `definitions/discovery/employers.json`, which since 2026-12-04 also names East African sector employers (airlines, ports and railways, pipelines, geothermal and power transmission, hotels, the Teachers Service Commission, a referral hospital, the police and defence ministries) whose career pages discovery re-checks on every run (there is no backoff) until one qualifies and is proposed; a test keeps every host distinct, bare and off the job-board hosts. The list's `country` is documentation only: a posting with no country takes its domain's, so a `.com` employer qualifies only on postings that name their country. Hosts of job boards and ATSs are left out. For each host, discovery reads the `Sitemap:` lines of its robots.txt (or `/sitemap.xml`, `/sitemap_index.xml` or `/wp-sitemap.xml`), job sitemaps first, collects job-page URLs and reads a few of them spread across the list. A host qualifies when at least two pages carry schema.org JobPosting JSON-LD and at least half of the postings name their country; a posting with no country takes the country of its domain. A site on the opt-out list is not checked or proposed; a site's terms are not read (they do not gate crawling since 2026-12-09). Qualifying hosts are proposed as `sitemap` sources.
 
-**Scheduled job.** Trustage `definitions/trustage/sources-discovery.json` POSTs `/admin/sources/discovery/run` on the crawler daily at 01:37 UTC. The endpoint answers 202 at once and wakes the crawler's `source-discovery` background loop, which does one run at a time; a request that arrives while a run is waiting is coalesced. Each run does a bounded, randomly picked slice of the work so that successive runs cover everything: `SOURCE_DISCOVERY_PLATFORMS_PER_RUN` (3) ATS platforms with up to `SOURCE_DISCOVERY_MAX_TENANTS` (100) boards each, `SOURCE_DISCOVERY_EA_TLDS_PER_RUN` (2) East African and `SOURCE_DISCOVERY_OTHER_TLDS_PER_RUN` (1) other country domains, and up to `SOURCE_DISCOVERY_MAX_SITES` (150) employer sites. Politeness: Common Crawl requests are spaced `SOURCE_DISCOVERY_CC_INTERVAL` (3s) apart, and every other host `SOURCE_DISCOVERY_HOST_INTERVAL` (2s) apart; the run also honours each host's Crawl-delay. `SOURCE_DISCOVERY_ENABLED=false` turns the endpoint into a no-op. The run summary (candidates and proposals by country and `discovered_by`) is logged, and the endpoint's answer shows the previous run's report. Metrics are `source_discovery.runs.total{outcome}`, `cc_requests.total{status}`, `sampled.total{platform,outcome}` and `proposed.total{discovered_by}`.
+**Scheduled job.** Trustage `definitions/trustage/sources-discovery.json` POSTs `/admin/sources/discovery/run` on the crawler daily at 01:37 UTC. The endpoint answers 202 at once and wakes the crawler's `source-discovery` background loop, which does one run at a time; a request that arrives while a run is waiting is coalesced. Each run does a bounded, randomly picked slice of the work so that successive runs cover everything: `SOURCE_DISCOVERY_PLATFORMS_PER_RUN` (3) ATS platforms with up to `SOURCE_DISCOVERY_MAX_TENANTS` (100) boards each, `SOURCE_DISCOVERY_TLDS_PER_RUN` (3) country domains picked at random, and up to `SOURCE_DISCOVERY_MAX_SITES` (150) employer sites. Politeness: Common Crawl requests are spaced `SOURCE_DISCOVERY_CC_INTERVAL` (3s) apart, and every other host `SOURCE_DISCOVERY_HOST_INTERVAL` (2s) apart; the run also honours each host's Crawl-delay. `SOURCE_DISCOVERY_ENABLED=false` turns the endpoint into a no-op. The run summary (candidates and proposals by country and `discovered_by`) is logged, and the endpoint's answer shows the previous run's report. Metrics are `source_discovery.runs.total{outcome}`, `cc_requests.total{status}`, `sampled.total{platform,outcome}` and `proposed.total{discovered_by}`.
 
 Run it by hand with `go run ./cmd/ats-tenants -platform workable,recruitee -out candidates.json`. That prints the candidates and their evidence; `-insert` with `DATABASE_URL` inserts them for review, and `-format tokens` prints the tenant tokens only.
 

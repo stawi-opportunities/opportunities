@@ -718,7 +718,7 @@ func (e *Executor) Page(ctx context.Context, src domain.Source, st PageState) (i
 		}
 		kept := items[:0]
 		for _, it := range items {
-			if e.recipe.keepForMarket(it, tenant) {
+			if e.recipe.keepForMarket(ctx, it, tenant) {
 				kept = append(kept, it)
 			}
 		}
@@ -919,7 +919,7 @@ func (e *Executor) loadSitemapURLs(ctx context.Context, src domain.Source) ([]st
 		if pat != "" && !strings.Contains(u, pat) {
 			return
 		}
-		if !e.recipe.linkKept(u) {
+		if !e.recipe.linkKept(ctx, u) {
 			filteredOut++
 			return
 		}

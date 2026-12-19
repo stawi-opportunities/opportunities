@@ -26,7 +26,7 @@ func InitDiscovery() error {
 		return err
 	}
 	if DiscoverySampled, err = meter.Int64Counter("source_discovery.sampled.total",
-		metric.WithDescription("Candidate boards and career sites sampled, by platform and outcome (qualified, not_africa, no_board, blocked, failed)"),
+		metric.WithDescription("Candidate boards and career sites sampled, by platform and outcome (qualified, no_country, no_board, blocked, failed)"),
 	); err != nil {
 		return err
 	}

@@ -3,7 +3,7 @@ import clsx from 'clsx';
 import { boardLinks, clean, countryFromPlace } from '@/utils/externalBoards';
 import { getVisitorLocale } from '@/utils/locale';
 import { useVisitorCountry } from '@/utils/visitorCountry';
-import { countryName } from '@/utils/countryName';
+import { countryInSentence } from '@/utils/listing';
 import { trackExternalBoardClick, type ExternalBoardPlacement } from '@/analytics/posthog';
 
 export interface ExternalBoardLinksProps {
@@ -51,7 +51,7 @@ export function ExternalBoardLinks({
 
   const shownQ = clean(q);
   const what = shownQ ? `“${shownQ}” jobs` : 'jobs';
-  const where = clean(town) || (effective.length === 1 ? countryName(effective[0]!) : '');
+  const where = clean(town) || (effective.length === 1 ? countryInSentence(effective[0]!) : '');
   const country = effective.length === 1 ? effective[0]! : undefined;
 
   return (

@@ -24,3 +24,23 @@ func TestAfricanRegionsAgreeWithTheMarket(t *testing.T) {
 		}
 	}
 }
+
+// CountryIn reads the country of a URL slug anywhere in the world; a slug
+// naming none, or several, gives none.
+func TestCountryIn(t *testing.T) {
+	for text, want := range map[string]string{
+		"/job/Geneva-Programme-Officer/1/":               "CH",
+		"/job/Nairobi-National-Project-Coordinator-NOA/": "KE",
+		"/job/Manila%2C-Philippines-Nurse/":              "PH",
+		"/job/Berlin-Cook/2/":                            "DE",
+		"/job/New-Delhi-India-Driver/":                   "IN",
+		"/job/South-Korea-Welder/":                       "KR",
+		"/job/New-Jersey-Guard/":                         "",
+		"/job/Driver-France-or-Spain/":                   "",
+		"/job/Programme-Officer/":                        "",
+	} {
+		if got := CountryIn(text); got != want {
+			t.Errorf("CountryIn(%q) = %q, want %q", text, got, want)
+		}
+	}
+}

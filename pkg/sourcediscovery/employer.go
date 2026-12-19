@@ -28,12 +28,32 @@ type SiteSeed struct {
 	FoundVia string
 }
 
-// AfricanTLDs are the country domains searched for employer career pages,
-// East Africa first.
-var AfricanTLDs = []string{
-	"ke", "ug", "tz", "rw", "et", "bi", "ss", "so",
-	"ng", "gh", "za", "zm", "mw", "zw", "bw", "na", "mz", "cm", "sn", "ci", "eg", "ma", "tn", "dz", "ao", "cd", "sd", "ls", "sz", "mu",
+// genericCountryDomains are country domains used mostly by sites of no
+// particular country (a ".io" start-up is not in the Chagos Islands), or
+// with next to none of their own: they are not searched for employers and
+// say nothing about where a job is.
+var genericCountryDomains = map[string]bool{
+	"ac": true, "ag": true, "ai": true, "as": true, "bz": true, "cc": true, "co": true, "cx": true,
+	"fm": true, "gg": true, "io": true, "la": true, "ly": true, "me": true, "nu": true, "pw": true,
+	"sh": true, "st": true, "tk": true, "to": true, "tv": true, "vc": true, "ws": true,
+	"aq": true, "bv": true, "hm": true, "um": true, "eh": true, "bl": true, "mf": true,
 }
+
+// CountryTLDs are the country domains searched for employer career pages:
+// every country's but the generic ones. The United Kingdom's is .uk.
+var CountryTLDs = func() []string {
+	var out []string
+	for _, code := range locale.ValidCountryCodes() {
+		tld := strings.ToLower(code)
+		if code == "GB" {
+			tld = "uk"
+		}
+		if !genericCountryDomains[tld] {
+			out = append(out, tld)
+		}
+	}
+	return out
+}()
 
 // careerPathFilter is the CDX filter for career-page URLs.
 const careerPathFilter = `~url:.*/(careers?|jobs|vacanc(y|ies)|job-openings|work-with-us|join-us|recruitment)([/?#].*)?$`
@@ -123,7 +143,7 @@ type SiteConfig struct {
 	MaxSitemaps int
 	SamplePages int
 	MinJobPages int
-	// MinShare of the sampled postings must be in Africa (default 0.5):
+	// MinShare of the sampled postings must name a country (default 0.5):
 	// the sitemap engine crawls every listing.
 	MinShare float64
 	// Known reports a site already a source (by base URL).
@@ -166,13 +186,12 @@ type SiteReport struct {
 	NoSitemap int `json:"no_sitemap"`
 	NoJobs    int `json:"no_jobs"`
 	Blocked   int `json:"blocked"`
-	Elsewhere int `json:"not_africa"`
+	NoCountry int `json:"no_country"`
 	Qualified int `json:"qualified"`
 }
 
 // DiscoverSites checks each employer host for a sitemap whose job pages
-// carry schema.org JobPosting JSON-LD for jobs in Africa, and whose terms do
-// not forbid automated collection.
+// carry schema.org JobPosting JSON-LD for jobs that name their country.
 func DiscoverSites(ctx context.Context, cfg SiteConfig, seeds []SiteSeed) ([]Candidate, SiteReport, error) {
 	cfg.defaults()
 	rep := SiteReport{Hosts: len(seeds)}
@@ -230,13 +249,13 @@ func DiscoverSites(ctx context.Context, cfg SiteConfig, seeds []SiteSeed) ([]Can
 				rep.NoJobs++
 			case outcomeBlocked:
 				rep.Blocked++
-			case outcomeElsewhere:
-				rep.Elsewhere++
+			case outcomeNoCountry:
+				rep.NoCountry++
 			}
 		}(s)
 	}
 	wg.Wait()
-	eastAfricaFirst(out)
+	spreadCountries(out)
 	return out, rep, ctx.Err()
 }
 
@@ -327,8 +346,8 @@ func checkSite(ctx context.Context, cfg SiteConfig, seed SiteSeed) (Candidate, s
 		return Candidate{}, outcomeNoJobs
 	}
 	s := Summarize(jobs)
-	if s.African == 0 || s.Share() < cfg.MinShare {
-		return Candidate{}, outcomeElsewhere
+	if s.Located == 0 || s.Share() < cfg.MinShare {
+		return Candidate{}, outcomeNoCountry
 	}
 	if name == "" {
 		name = seed.Host
@@ -340,17 +359,20 @@ func checkSite(ctx context.Context, cfg SiteConfig, seed SiteSeed) (Candidate, s
 	}, outcomeQualified
 }
 
-// tldCountry is the African country of a host's country domain, or "".
+// tldCountry is the country of a host's country domain, or "".
 func tldCountry(host string) string {
 	i := strings.LastIndex(host, ".")
 	if i < 0 || len(host)-i-1 != 2 {
 		return "" // country domains are two letters ("com" would read as Comoros)
 	}
-	c := locale.CountryCode(host[i+1:])
-	if c == "" || !locale.IsAfrican(c) {
+	tld := strings.ToLower(host[i+1:])
+	if tld == "uk" {
+		return "GB"
+	}
+	if genericCountryDomains[tld] {
 		return ""
 	}
-	return c
+	return locale.CountryCode(tld)
 }
 
 // spread picks n URLs spread over the list (sitemaps are often in date

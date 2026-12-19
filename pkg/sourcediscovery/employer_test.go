@@ -111,7 +111,7 @@ func employerSite(host string, jobs map[string]string, terms string) site {
 	}
 }
 
-func TestDiscoverSitesProposesAfricanCareerSites(t *testing.T) {
+func TestDiscoverSitesProposesCareerSitesOfAnyCountry(t *testing.T) {
 	sites := map[string]site{
 		"acme.co.ke": employerSite("acme.co.ke", map[string]string{
 			"/jobs/cook":    jobPage("Cook", "KE", "Nairobi"),
@@ -155,13 +155,14 @@ func TestDiscoverSitesProposesAfricanCareerSites(t *testing.T) {
 	require.NoError(t, err)
 	// forbid.co.ke's terms forbid automated access: terms do not gate
 	// crawling, so it qualifies like acme.co.ke.
-	require.Equal(t, SiteReport{Hosts: 7, Known: 1, Checked: 6, NoSitemap: 1, NoJobs: 1, Blocked: 1, Elsewhere: 1, Qualified: 2}, rep)
-	require.Len(t, cands, 2)
+	require.Equal(t, SiteReport{Hosts: 7, Known: 1, Checked: 6, NoSitemap: 1, NoJobs: 1, Blocked: 1, Qualified: 3}, rep)
+	require.Len(t, cands, 3)
 	byHost := map[string]Candidate{}
 	for _, c := range cands {
 		byHost[c.Tenant] = c
 	}
 	require.Contains(t, byHost, "forbid.co.ke")
+	require.Equal(t, map[string]int{"US": 1, "DE": 1, "KE": 1}, byHost["foreign.co.ke"].Sample.Countries)
 	c := byHost["acme.co.ke"]
 	require.Equal(t, "sitemap_jsonld", c.DiscoveredBy())
 	require.Equal(t, "acme.co.ke", c.Tenant)
@@ -218,11 +219,25 @@ func TestSpreadPicksAcrossTheList(t *testing.T) {
 	require.Equal(t, []string{"0", "3", "6", "9"}, spread([]string{"0", "1", "2", "3", "4", "5", "6", "7", "8", "9"}, 4))
 }
 
+func TestCountryTLDsCoverTheWorld(t *testing.T) {
+	for _, tld := range []string{"ke", "ng", "us", "uk", "in", "br", "de", "ph", "jp"} {
+		require.Contains(t, CountryTLDs, tld)
+	}
+	for _, tld := range []string{"gb", "io", "ai", "co", "tv"} {
+		require.NotContains(t, CountryTLDs, tld)
+	}
+	for _, tld := range CountryTLDs {
+		require.NotEmpty(t, tldCountry("acme."+tld), tld)
+	}
+}
+
 func TestTLDCountry(t *testing.T) {
 	require.Equal(t, "KE", tldCountry("acme.co.ke"))
 	require.Equal(t, "UG", tldCountry("acme.ug"))
 	require.Equal(t, "", tldCountry("acme.com"))
-	require.Equal(t, "", tldCountry("acme.de"), "only African country domains")
+	require.Equal(t, "DE", tldCountry("acme.de"))
+	require.Equal(t, "GB", tldCountry("acme.co.uk"))
+	require.Equal(t, "", tldCountry("acme.io"), "a generic-use domain names no country")
 	require.Equal(t, "", tldCountry("acme.org"), "a three-letter domain is not a country code")
 }
 

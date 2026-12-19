@@ -13,4 +13,10 @@ describe('COUNTRY_PAGE_CODES', () => {
     expect(shards.length).toBeGreaterThan(0);
     expect([...COUNTRY_PAGE_CODES].sort()).toEqual([...new Set(shards)].sort());
   });
+
+  it('lists a country without the article only a sentence takes', () => {
+    const yaml = readFileSync(fileURLToPath(new URL('../../data/locale_shards.yaml', import.meta.url)), 'utf8');
+    expect(yaml).not.toMatch(/^\s*name:\s*the\s/m);
+    expect(yaml).toMatch(/name: United States\n\s*sentence: the United States\n/);
+  });
 });

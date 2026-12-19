@@ -73,7 +73,7 @@ const (
 	mixedBoard   = `[{"name":"Clerk","url":"https://x/7","location":{"country":{"id":"KE"}}},{"name":"Dev","url":"https://x/8","location":{"country":{"id":"US"}}},{"name":"PM","url":"https://x/9","location":{"country":{"id":"DE"}}}]`
 )
 
-func TestDiscoverATSProposesAfricanBoards(t *testing.T) {
+func TestDiscoverATSProposesBoardsOfAnyCountry(t *testing.T) {
 	bs := &boardServer{
 		robots: "User-agent: *\nDisallow: /\n", // does not gate discovery
 		boards: map[string]string{
@@ -108,12 +108,11 @@ func TestDiscoverATSProposesAfricanBoards(t *testing.T) {
 		require.Equal(t, "ats:breezy", c.DiscoveredBy())
 		require.Equal(t, "commoncrawl:CC-MAIN-2026-47", c.FoundVia)
 	}
-	// East Africa first; "mixed" (1 of 3 in Africa) fails the share rule of
-	// an unfiltered engine; "usonly" has no African job.
-	require.Equal(t, []string{"kenya", "nigeria"}, got)
+
+	require.ElementsMatch(t, []string{"nigeria", "mixed", "kenya", "usonly"}, got)
 	require.Equal(t, PlatformReport{
 		Platform: "breezy", IndexURLs: len(tenantURLs), Tenants: 7, Known: 1,
-		Sampled: 4, NoBoard: 1, Blocked: 1, Qualified: 2,
+		Sampled: 4, NoBoard: 1, Blocked: 1, Qualified: 4,
 	}, rep)
 	for _, p := range bs.asked {
 		require.NotContains(t, p, "blocked.breezy.hr", "a board on the opt-out list is never read")
@@ -121,12 +120,12 @@ func TestDiscoverATSProposesAfricanBoards(t *testing.T) {
 	}
 }
 
-// A filtered platform (board recipe with the Africa location filter)
-// qualifies on any African job; an unfiltered one needs a majority.
+// A platform whose recipe opens gradually qualifies on any job that names its
+// country; an engine that crawls every listing needs most of them to.
 func TestDiscoverATSShareRuleOnlyForUnfilteredEngines(t *testing.T) {
 	p := platform(t, "breezy")
-	p.Filtered = true
-	bs := &boardServer{robots: "User-agent: *\nDisallow:\n", boards: map[string]string{"mixed": mixedBoard}}
+	const placeless = `[{"name":"Clerk","url":"https://x/7","location":{"country":{"id":"DE"}}},{"name":"Dev","url":"https://x/8"},{"name":"PM","url":"https://x/9"}]`
+	bs := &boardServer{robots: "User-agent: *\nDisallow:\n", boards: map[string]string{"mixed": placeless}}
 	cfg := ATSConfig{
 		Index:   fakeIndex{urls: map[string][]string{"*.breezy.hr": {"https://mixed.breezy.hr/"}}},
 		Fetcher: testFetcher(),
@@ -134,8 +133,12 @@ func TestDiscoverATSShareRuleOnlyForUnfilteredEngines(t *testing.T) {
 	}
 	cands, _, err := DiscoverATS(context.Background(), cfg, p)
 	require.NoError(t, err)
+	require.Empty(t, cands)
+	p.Filtered = true
+	cands, _, err = DiscoverATS(context.Background(), cfg, p)
+	require.NoError(t, err)
 	require.Len(t, cands, 1)
-	require.Equal(t, 1, cands[0].Sample.African)
+	require.Equal(t, 1, cands[0].Sample.Located)
 }
 
 func TestDiscoverATSKeepsGoingOnAPartialIndex(t *testing.T) {
@@ -179,7 +182,7 @@ func TestDiscoverATSStopsOnCancel(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 }
 
-func TestSummarizeCountsAfricanCountries(t *testing.T) {
+func TestSummarizeCountsCountries(t *testing.T) {
 	s := Summarize([]Job{
 		{Title: "Cook", Country: "Kenya"},
 		{Title: "Guard", Location: "Kampala"},
@@ -189,15 +192,14 @@ func TestSummarizeCountsAfricanCountries(t *testing.T) {
 		{Title: "Teacher", Location: "Lagos, Nigeria"},
 	})
 	require.Equal(t, 6, s.Jobs)
-	require.Equal(t, 4, s.African, "remote roles do not count: a board qualifies by hiring in Africa")
-	require.Equal(t, map[string]int{"KE": 2, "UG": 1, "NG": 1}, s.Countries)
-	require.Equal(t, []string{"KE", "UG", "NG"}, s.SortedCountries())
-	require.Equal(t, 3, s.EastAfrican())
-	require.Equal(t, "", s.MainCountry(), "KE holds half, under 60%")
+	require.Equal(t, 5, s.Located, "a remote role that names no country does not count")
+	require.Equal(t, map[string]int{"KE": 2, "UG": 1, "NG": 1, "US": 1}, s.Countries)
+	require.Equal(t, []string{"KE", "NG", "UG", "US"}, s.SortedCountries())
+	require.Equal(t, "", s.OnlyCountry(), "several countries: the source gets none")
 	require.Equal(t, "Cook", s.Titles[0])
 
-	one := Summarize([]Job{{Country: "Rwanda"}, {Country: "Rwanda"}, {Country: "Ghana"}})
-	require.Equal(t, "RW", one.MainCountry())
+	one := Summarize([]Job{{Country: "Germany"}, {Country: "Germany"}, {Location: "Remote"}})
+	require.Equal(t, "DE", one.OnlyCountry())
 	require.Zero(t, Summarize(nil).Share())
 }
 
@@ -213,15 +215,12 @@ func TestCandidateSourceIsPausedPendingReview(t *testing.T) {
 	require.Equal(t, domain.SourcePaused, src.Status)
 	require.Equal(t, domain.DiscoveryReviewPending, src.DiscoveryReview)
 	require.Equal(t, "ats:workable", src.DiscoveredBy)
-	require.Equal(t, domain.PriorityHigh, src.Priority, "East African boards are prioritised")
+	require.Equal(t, domain.PriorityNormal, src.Priority, "no country is put first")
 	require.Equal(t, "KE", src.Country)
 	require.Equal(t, "https://apply.workable.com/acme", src.BaseURL)
-	require.Equal(t, 2, src.DiscoveryEvidence.AfricanJobs)
+	require.Equal(t, 2, src.DiscoveryEvidence.LocatedJobs)
 	require.Equal(t, now, src.DiscoveryEvidence.DiscoveredAt)
 	require.False(t, src.AutoApprove)
-
-	c.Sample = Summarize([]Job{{Country: "Nigeria"}})
-	require.Equal(t, domain.PriorityNormal, c.Source(now).Priority)
 }
 
 func TestKnownBoards(t *testing.T) {

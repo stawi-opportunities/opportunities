@@ -132,19 +132,19 @@ func TestPlatformSamplesReadTheBoardFeed(t *testing.T) {
 		platform  string
 		tenant    string
 		jobs      int
-		african   int
+		located   int
 		countries map[string]int
 	}{
-		{"greenhouse", "acme", 3, 2, map[string]int{"KE": 1, "UG": 1}},
-		{"lever", "acme", 2, 1, map[string]int{"KE": 1}},
-		{"ashby", "acme", 2, 1, map[string]int{"RW": 1}},
-		{"workable", "acme", 3, 2, map[string]int{"TZ": 1, "KE": 1}},
-		{"recruitee", "acme", 2, 1, map[string]int{"KE": 1}},
+		{"greenhouse", "acme", 3, 3, map[string]int{"DE": 1, "KE": 1, "UG": 1}},
+		{"lever", "acme", 2, 2, map[string]int{"KE": 1, "US": 1}},
+		{"ashby", "acme", 2, 2, map[string]int{"GB": 1, "RW": 1}},
+		{"workable", "acme", 3, 3, map[string]int{"TZ": 1, "KE": 1, "US": 1}},
+		{"recruitee", "acme", 2, 2, map[string]int{"KE": 1, "NL": 1}},
 		{"manatal", "acme", 2, 1, map[string]int{"UG": 1}},
-		{"breezy", "acme", 3, 2, map[string]int{"ET": 2}},
+		{"breezy", "acme", 3, 3, map[string]int{"ET": 2, "IN": 1}},
 		{"teamtailor", "acme", 3, 2, map[string]int{"TZ": 2}},
 		{"bamboohr", "acme", 2, 2, map[string]int{"NG": 2}},
-		{"zoho_recruit", "acme", 2, 1, map[string]int{"KE": 1}},
+		{"zoho_recruit", "acme", 2, 2, map[string]int{"IN": 1, "KE": 1}},
 		{"workday", "https://absa.wd3.myworkdayjobs.com/ABSAcareersite", 3, 2, map[string]int{"KE": 2}},
 	}
 	for _, tc := range cases {
@@ -153,7 +153,7 @@ func TestPlatformSamplesReadTheBoardFeed(t *testing.T) {
 			require.NoError(t, err)
 			s := Summarize(jobs)
 			require.Equal(t, tc.jobs, s.Jobs)
-			require.Equal(t, tc.african, s.African)
+			require.Equal(t, tc.located, s.Located)
 			require.Equal(t, tc.countries, s.Countries)
 			for _, j := range jobs {
 				require.NotEmpty(t, j.Title)

@@ -44,6 +44,7 @@ Registered: 41 knobs, 23 live and 18 restart.
 | `HOW_TO_APPLY_BACKFILL_CONCURRENCY` | 2 | Rows a tick peels at once (`how_to_apply.backfill_concurrency`, 1..16) | - | Admin (live) |
 | `HOW_TO_APPLY_BACKFILL_INTERVAL` | 1m | Pause between in-process backfill ticks; 0 pauses the loop without a restart (`how_to_apply.backfill_interval`, 0s..24h) | - | Admin (live) |
 | `CRAWL_SLICE_MAX_PAGES` | 50 | Pages per crawl slice (`crawl.slice_max_pages`, 1..500) | - | Admin (live) |
+| `CRAWL_WORLDWIDE_SHARE` | 10 | Percent of the jobs outside Africa kept from the sources that used to keep African jobs only (`crawl.worldwide_share`, 0..100; `pkg/opening`, crawl-framework.md "Every country, opened gradually"). Above the default needs a confirmation | - | Admin (live) |
 | `CRAWL_OVERDUE_BATCH` | 25 | Sources per overdue catch-up sweep, both the HTTP route and the in-process loop (`crawl.overdue_batch`, 1..500) | - | Admin (live) |
 | `RECIPE_BACKFILL_LIMIT` | 25 | Recipe-less sources queued for generation per tick (`recipe.backfill_limit`, 0..500) | 1 | Admin (live) |
 | `CRAWL_SLICE_MAX_SECONDS` | 120 | Wall-clock budget of a slice; also raises the run lease floor (`crawl.slice_max_seconds`, 10..900) | 600 | Admin (restart) |

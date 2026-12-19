@@ -529,6 +529,7 @@ func main() {
 		Admitter:            crawlAdmitter,
 		SliceMaxPages:       cfg.CrawlSliceMaxPages,
 		SliceMaxPagesFn:     liveInt(settings, crawlsettings.KeyCrawlSliceMaxPages),
+		WorldwideShareFn:    liveInt(settings, crawlsettings.KeyCrawlWorldwideShare),
 		SliceMaxSeconds:     cfg.CrawlSliceMaxSeconds,
 		RunLeaseTTLSec:      runLeaseTTLSec,
 		RunStuckMaxAttempts: cfg.CrawlRunStuckMaxAttempts,

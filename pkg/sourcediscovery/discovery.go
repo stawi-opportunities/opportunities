@@ -1,8 +1,8 @@
 // Package sourcediscovery finds new crawl sources automatically and proposes
 // them for operator review: tenants of multi-tenant ATS platforms whose jobs
-// are in Africa (Common Crawl URL index, then a sample of each board's jobs)
-// and African employer career sites whose job pages carry schema.org
-// JobPosting JSON-LD. Every proposal is checked against the crawl opt-out
+// name the country they are in (Common Crawl URL index, then a sample of each
+// board's jobs) and employer career sites of any country whose job pages
+// carry schema.org JobPosting JSON-LD. Every proposal is checked against the crawl opt-out
 // list (robots.txt and site terms do not gate it), and is inserted PAUSED with
 // discovery_review=pending: nothing it finds is crawled until an operator
 // approves it in the admin crawl screens.
@@ -21,7 +21,6 @@ import (
 	"time"
 
 	"github.com/stawi-opportunities/opportunities/pkg/locale"
-	"github.com/stawi-opportunities/opportunities/pkg/market"
 )
 
 // Fetcher reads public URLs. *httpx.Client satisfies it (the opt-out list,
@@ -135,8 +134,9 @@ func (j Job) CountryCode() string {
 // Sample is what reading a candidate's jobs showed.
 type Sample struct {
 	Jobs int
-	// African counts the jobs located in an African country, by ISO code.
-	African   int
+	// Located counts the jobs that name a country, Countries those jobs by
+	// ISO code.
+	Located   int
 	Countries map[string]int
 	Titles    []string
 	URLs      []string
@@ -145,19 +145,19 @@ type Sample struct {
 // maxSampleTitles caps the titles and URLs kept as evidence.
 const maxSampleTitles = 5
 
-// Summarize counts the jobs located in African countries. Remote roles
-// open to Africa are not counted: a board qualifies by hiring in Africa.
-// Titles and URLs of African jobs come first in the evidence.
+// Summarize counts the jobs by the country they name. Remote roles that name
+// none are not counted: a board qualifies by hiring somewhere a listing can
+// say. Titles and URLs of located jobs come first in the evidence.
 func Summarize(jobs []Job) Sample {
 	s := Sample{Jobs: len(jobs), Countries: map[string]int{}}
 	var other []Job
 	for _, j := range jobs {
 		c := j.CountryCode()
-		if c == "" || !locale.IsAfrican(c) {
+		if c == "" {
 			other = append(other, j)
 			continue
 		}
-		s.African++
+		s.Located++
 		s.Countries[c]++
 		s.addExample(j)
 	}
@@ -176,37 +176,25 @@ func (s *Sample) addExample(j Job) {
 	}
 }
 
-// Share is the fraction of sampled jobs in Africa.
+// Share is the fraction of sampled jobs that name a country.
 func (s Sample) Share() float64 {
 	if s.Jobs == 0 {
 		return 0
 	}
-	return float64(s.African) / float64(s.Jobs)
+	return float64(s.Located) / float64(s.Jobs)
 }
 
-// EastAfrican counts the sampled jobs in the priority region.
-func (s Sample) EastAfrican() int {
-	n := 0
-	for c, k := range s.Countries {
-		if market.IsEastAfrica(c) {
-			n += k
-		}
+// OnlyCountry is the country every located job is in, or "". It becomes the
+// source's country, which a listing that names none falls back to, so a
+// board hiring in several countries has none.
+func (s Sample) OnlyCountry() string {
+	if len(s.Countries) != 1 {
+		return ""
 	}
-	return n
+	return s.SortedCountries()[0]
 }
 
-// MainCountry is the country holding at least 60% of the African jobs, or
-// "" when they spread over several.
-func (s Sample) MainCountry() string {
-	cs := s.SortedCountries()
-	if len(cs) > 0 && float64(s.Countries[cs[0]]) >= 0.6*float64(s.African) {
-		return cs[0]
-	}
-	return ""
-}
-
-// SortedCountries lists the countries most jobs first, East Africa first on
-// a tie, then alphabetically.
+// SortedCountries lists the countries most jobs first, then alphabetically.
 func (s Sample) SortedCountries() []string {
 	cs := make([]string, 0, len(s.Countries))
 	for c := range s.Countries {
@@ -217,23 +205,23 @@ func (s Sample) SortedCountries() []string {
 		if s.Countries[a] != s.Countries[b] {
 			return s.Countries[a] > s.Countries[b]
 		}
-		if ea, eb := market.IsEastAfrica(a), market.IsEastAfrica(b); ea != eb {
-			return ea
-		}
 		return a < b
 	})
 	return cs
 }
 
-// eastAfricaFirst orders candidates East Africa first, then by African jobs.
-func eastAfricaFirst(cs []Candidate) {
+// spreadCountries orders candidates so that no one country fills a capped
+// run: the candidate with most located jobs of each country in turn.
+func spreadCountries(cs []Candidate) {
+	slices.SortStableFunc(cs, func(a, b Candidate) int { return b.Sample.Located - a.Sample.Located })
+	turn := map[string]int{}
+	turns := make(map[string]int, len(cs)) // by base URL, unique per candidate
+	for _, c := range cs {
+		country := c.country()
+		turns[c.Proposal.BaseURL] = turn[country]
+		turn[country]++
+	}
 	slices.SortStableFunc(cs, func(a, b Candidate) int {
-		if ea, eb := a.Sample.EastAfrican() > 0, b.Sample.EastAfrican() > 0; ea != eb {
-			if ea {
-				return -1
-			}
-			return 1
-		}
-		return b.Sample.African - a.Sample.African
+		return turns[a.Proposal.BaseURL] - turns[b.Proposal.BaseURL]
 	})
 }

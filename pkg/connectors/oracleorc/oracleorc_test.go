@@ -23,6 +23,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/httpx"
 	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
+	"github.com/stawi-opportunities/opportunities/pkg/opening"
 )
 
 const (
@@ -1026,4 +1027,24 @@ func TestMarketSiteDropsGulfRequisitions(t *testing.T) {
 	for _, j := range got {
 		assert.Equal(t, "KE", j.AnchorLocation.Country)
 	}
+}
+
+// With a worldwide share a market site queues its other requisitions too,
+// each anchored to its own country.
+func TestMarketSiteOpensByShare(t *testing.T) {
+	f := newFake(t, 6, everyOther)
+	for i := range f.rows {
+		if i%2 == 1 {
+			f.rows[i].PrimaryLocation, f.rows[i].PrimaryLocationCountry = "Dubai, United Arab Emirates", "AE"
+		}
+	}
+	ctx := opening.WithShare(context.Background(), 100)
+	it := newConnector(f).Crawl(ctx, nrc)
+	got := drain(ctx, it, 10)
+	require.NoError(t, it.Err())
+	countries := map[string]int{}
+	for _, j := range got {
+		countries[j.AnchorLocation.Country]++
+	}
+	assert.Equal(t, map[string]int{"AE": 3, "KE": 3}, countries)
 }

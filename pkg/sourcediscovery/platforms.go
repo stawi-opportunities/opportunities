@@ -42,11 +42,11 @@ type Platform struct {
 	Sample func(ctx context.Context, f Fetcher, rewrite func(string) string, tenant string) ([]Job, error)
 	// Propose is the source a qualifying tenant becomes.
 	Propose func(tenant string) (Proposal, error)
-	// Filtered reports that the proposed source keeps only African
-	// listings (its recipe's location filter): a tenant then qualifies on
-	// any African job. An unfiltered engine (sitemap, workday, an HTML
-	// recipe still to be generated) crawls every listing, so the tenant
-	// must hire mainly in Africa.
+	// Filtered reports that the proposed source opens gradually to
+	// countries outside Africa (its recipe's location filter, pkg/opening):
+	// a tenant then qualifies on any job that names its country. An
+	// unfiltered engine (sitemap, workday, an HTML recipe still to be
+	// generated) crawls every listing, so most of the tenant's jobs must.
 	Filtered bool
 }
 

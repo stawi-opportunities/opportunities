@@ -189,7 +189,10 @@ export type DiscoveryEvidence = {
   tenant?: string;
   found_via?: string;
   sampled_jobs: number;
-  african_jobs: number;
+  /** Sampled jobs that name their country. */
+  located_jobs?: number;
+  /** Recorded instead of located_jobs before discovery went worldwide. */
+  african_jobs?: number;
   countries?: Record<string, number>;
   sample_titles?: string[];
   sample_urls?: string[];

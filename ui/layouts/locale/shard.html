@@ -1,7 +1,7 @@
 {{ define "main" }}
 {{ $cc := upper (.Params.country | default "") }}
 {{ $shard := index (where hugo.Data.locale_shards.shards "country" $cc) 0 }}
-{{ $name := cond (ne $shard nil) $shard.name $cc }}
+{{ $name := cond (ne $shard nil) (default $shard.name $shard.sentence) $cc }}
 {{/* Geo-redirect from / lands here; signed-in visitors go on to /dashboard/. */}}
 <div id="mount-home-redirect"></div>
 {{ partial "listing-page.html" (dict
@@ -11,7 +11,7 @@
   "title" (printf "%s." $name)
   "lead" (printf "Every open role in %s we found this morning, newest first. Narrow by town, job type or level." $name)
   "country" $cc
-  "crumbs" (slice (dict "href" "/jobs/" "label" "Jobs") (dict "href" "/l/" "label" "Countries") (dict "label" $name))
+  "crumbs" (slice (dict "href" "/jobs/" "label" "Jobs") (dict "href" "/l/" "label" "Countries") (dict "label" (cond (ne $shard nil) $shard.name $cc)))
 ) }}
 {{ partial "page-intro.html" . }}
 {{ end }}

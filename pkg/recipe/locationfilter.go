@@ -1,21 +1,28 @@
 package recipe
 
 import (
+	"context"
 	"net/url"
 	"strings"
 
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/locale"
+	"github.com/stawi-opportunities/opportunities/pkg/opening"
 )
 
-// LocationFilterAfrica keeps listings located in Africa or remote roles
-// open to it (ListRule.LocationFilter).
+// LocationFilterAfrica marks a source first crawled for its African jobs: it
+// keeps all of those, and its jobs in other countries as the catalogue opens
+// to them (pkg/opening, the crawl.worldwide_share setting). Stored recipes
+// carry the value, so it keeps its first name.
 const LocationFilterAfrica = "africa"
 
 // keepForMarket applies the recipe's location filter to a listing built
 // from tenant's board ("" outside multi-tenant recipes).
-func (r *Recipe) keepForMarket(opp domain.ExternalOpportunity, tenant string) bool {
+func (r *Recipe) keepForMarket(ctx context.Context, opp domain.ExternalOpportunity, tenant string) bool {
 	if r.List.LocationFilter != LocationFilterAfrica || r.skipsFilter(tenant) {
+		return true
+	}
+	if opening.Opened(ctx, openingKey(opp)) {
 		return true
 	}
 	country := ""
@@ -33,6 +40,15 @@ func (r *Recipe) keepForMarket(opp domain.ExternalOpportunity, tenant string) bo
 	return eligible
 }
 
+// openingKey identifies a listing for pkg/opening: its page URL, which is
+// what linkKept saw (sitemap mode), else its apply link (API mode).
+func openingKey(opp domain.ExternalOpportunity) string {
+	if opp.SourceURL != "" {
+		return opp.SourceURL
+	}
+	return opp.ApplyURL
+}
+
 func (r *Recipe) keepsUnknown(tenant string) bool {
 	for _, t := range r.List.LocationKeepUnknown {
 		if t == "*" || (tenant != "" && strings.EqualFold(t, tenant)) {
@@ -43,10 +59,11 @@ func (r *Recipe) keepsUnknown(tenant string) bool {
 }
 
 // linkKept applies the recipe's sitemap link filter to a job URL: with
-// "africa", only a URL whose path names an African place is read. An
-// unparseable URL is judged on its whole text.
-func (r *Recipe) linkKept(raw string) bool {
-	if r.List.LinkFilter != LocationFilterAfrica {
+// "africa", only a URL whose path names an African place is read, and the
+// share of the others the catalogue is open to. An unparseable URL is
+// judged on its whole text.
+func (r *Recipe) linkKept(ctx context.Context, raw string) bool {
+	if r.List.LinkFilter != LocationFilterAfrica || opening.Opened(ctx, raw) {
 		return true
 	}
 	path := raw

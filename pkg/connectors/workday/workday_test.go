@@ -19,6 +19,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/httpx"
 	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
+	"github.com/stawi-opportunities/opportunities/pkg/opening"
 )
 
 func TestParseBoard(t *testing.T) {
@@ -420,7 +421,7 @@ func TestCrawlKeepsEveryPostingOfABoardCrawledBefore(t *testing.T) {
 
 // Only the boards added for Africa are filtered, matched by tenant and site
 // whatever the case or base-URL form.
-func TestAfricaFilteredBoards(t *testing.T) {
+func TestGradualBoards(t *testing.T) {
 	cases := map[string]bool{
 		"https://theirc.wd1.myworkdayjobs.com/External_Careers":              true,
 		"https://theirc.wd1.myworkdayjobs.com/en-US/External_Careers":        true,
@@ -439,7 +440,7 @@ func TestAfricaFilteredBoards(t *testing.T) {
 	for base, want := range cases {
 		b, err := ParseBoard(base)
 		require.NoError(t, err, base)
-		assert.Equal(t, want, b.AfricaFiltered(), base)
+		assert.Equal(t, want, b.Gradual(), base)
 	}
 }
 
@@ -550,10 +551,40 @@ func TestWorldwideSectorBoards(t *testing.T) {
 		require.NoError(t, err, base)
 		assert.Equal(t, want, b.WorldwideSector(), base)
 		if want {
-			assert.False(t, b.AfricaFiltered(), base)
+			assert.False(t, b.Gradual(), base)
 		}
 	}
 	for board := range worldwideSectorBoards {
-		assert.False(t, africaFilteredBoards[board], "%s is on both lists", board)
+		assert.False(t, gradualBoards[board], "%s is on both lists", board)
 	}
+}
+
+// With a worldwide share, a gradually opened board keeps its postings in
+// other countries too, each with its own country; at 100 every row is read.
+func TestGradualBoardOpensByShare(t *testing.T) {
+	const n = 40
+	crawl := func(ctx context.Context) ([]domain.ExternalOpportunity, *fakeWorkday) {
+		f := newFake(t, n)
+		f.board = "maersk/Maersk_Careers"
+		f.detail = []byte(inNewYork.Replace(string(f.detail)))
+		f.locations = func(int) string { return "New York, United States of America" }
+		it := New(httpx.NewClientFromDoer(f, "opportunities-bot/2.0")).Crawl(ctx,
+			domain.Source{BaseURL: "https://maersk.wd3.myworkdayjobs.com/Maersk_Careers"})
+		got := drain(ctx, it, 5)
+		require.NoError(t, it.Err())
+		return got, f
+	}
+	none, f := crawl(context.Background())
+	assert.Empty(t, none)
+	assert.Empty(t, f.gets)
+
+	some, f := crawl(opening.WithShare(context.Background(), 50))
+	assert.Greater(t, len(some), 8)
+	assert.Less(t, len(some), 32)
+	assert.Len(t, f.gets, len(some), "a posting outside the share costs no detail request")
+
+	all, _ := crawl(opening.WithShare(context.Background(), 100))
+	require.Len(t, all, n)
+	require.NotNil(t, all[0].AnchorLocation)
+	assert.Equal(t, "US", all[0].AnchorLocation.Country)
 }

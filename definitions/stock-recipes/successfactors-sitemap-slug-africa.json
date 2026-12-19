@@ -57,7 +57,7 @@
         "page_url"
       ],
       "transform": [
-        "african_country"
+        "slug_country"
       ]
     },
     "posted_at": {

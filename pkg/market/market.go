@@ -1,8 +1,7 @@
-// Package market is the product's launch market: the countries whose
-// listings the crawl engines keep when a board spans the world, East Africa
-// first. Connectors filter with it (oracle_orc today; ATS location filters
-// for Greenhouse and Workday can share it), so one list decides what "our
-// market" means.
+// Package market names the countries the crawl began with. A source that keeps
+// only part of a world-spanning board keeps every job in these, and its jobs
+// elsewhere by the share the catalogue is open to (pkg/opening). It is a
+// floor for what stays, not a limit on what is accepted or an order.
 package market
 
 import (
@@ -41,19 +40,10 @@ func IsAfrica(code string) bool {
 // first, in priority order.
 func Countries() []string { return slices.Concat(eastAfrica, rest) }
 
-// EastAfricaCountries returns the priority region's codes in priority order.
-func EastAfricaCountries() []string { return slices.Clone(eastAfrica) }
-
 // Contains reports whether an ISO-2 country code is in the market.
 func Contains(code string) bool {
 	cc := strings.ToUpper(strings.TrimSpace(code))
 	return slices.Contains(eastAfrica, cc) || slices.Contains(rest, cc)
-}
-
-// IsEastAfrica reports whether an ISO-2 country code is in the priority
-// region.
-func IsEastAfrica(code string) bool {
-	return slices.Contains(eastAfrica, strings.ToUpper(strings.TrimSpace(code)))
 }
 
 // namesRe matches free text naming Africa or a market country, or a

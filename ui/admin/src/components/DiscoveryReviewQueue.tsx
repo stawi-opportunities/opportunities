@@ -21,7 +21,12 @@ export const DISCOVERY_METHODS: ReadonlyArray<[value: string, label: string]> = 
   ["crawl_link", "Links on crawled pages"],
 ];
 
-/** "KE 3 · UG 1" — the countries of the sampled African jobs, most first. */
+/** How many of the sampled jobs name their country ("6 of 8"). */
+export function locatedSummary(ev: DiscoveryEvidence): string {
+  return `${ev.located_jobs ?? ev.african_jobs ?? 0} of ${ev.sampled_jobs}`;
+}
+
+/** "KE 3 · DE 1": the countries of the sampled jobs, most first. */
 export function countrySummary(ev?: DiscoveryEvidence, max = 4): string {
   const entries = Object.entries(ev?.countries ?? {}).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   if (entries.length === 0) return "—";
@@ -130,7 +135,7 @@ export function DiscoveryReviewQueue({ search }: { search: string }) {
               <tr>
                 <th>Source</th>
                 <th>Found by</th>
-                <th>African jobs</th>
+                <th>Jobs with a country</th>
                 <th>Countries</th>
                 <th></th>
               </tr>
@@ -156,7 +161,7 @@ export function DiscoveryReviewQueue({ search }: { search: string }) {
                     <td>
                       <code>{discoveryLabel(s)}</code>
                     </td>
-                    <td>{ev ? `${ev.african_jobs} of ${ev.sampled_jobs}` : "—"}</td>
+                    <td>{ev ? locatedSummary(ev) : "—"}</td>
                     <td>{countrySummary(ev)}</td>
                     <td style={{ whiteSpace: "nowrap" }}>
                       {s.status === "paused" ? (

@@ -106,6 +106,18 @@ var transformRegistry = map[string]transformFn{
 		}
 		return "", fmt.Errorf("african_country: no African place in %q", s)
 	},
+	// slug_country is the country a page URL's path names, whatever the
+	// country ("/job/Geneva-Programme-Officer/1/" → CH); an error when it
+	// names none or several, so the field falls back.
+	"slug_country": func(s string, _ transformCtx) (string, error) {
+		if u, err := url.Parse(s); err == nil && u.Scheme != "" && u.Host != "" {
+			s = u.Path
+		}
+		if cc := locale.CountryIn(s); cc != "" {
+			return cc, nil
+		}
+		return "", fmt.Errorf("slug_country: no one country in %q", s)
+	},
 	// title_place keeps the place of a careers-site page title written
 	// "<job> in <Place> | <site>" (iCIMS: "Consultant in Kigali | Careers
 	// at Rwanda" → "Kigali"), so a later country transform reads the place
