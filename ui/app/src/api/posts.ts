@@ -189,14 +189,18 @@ export interface PostingConfig {
   freePostAvailable: boolean;
   /** How long the free post stays up. */
   freePostDays: number;
-  /** The posting products, shortest length first. */
+  /** One post of each length sold, shortest first (a cart is N × one of these). */
   prices: PostPrice[];
+  /** The most posts one payment may buy (N in post_<days>d_x<N>). */
+  maxPostsPerPurchase: number;
   /** The caller's unused paid posts, by length. */
   credits: PostCredits[];
   /** The caller's charge currency (the prices' currency; "USD" from older APIs). */
   currency: string;
+  /** The caller may pay by card in US dollars instead of the local price. */
+  usdCard: boolean;
   /**
-   * Paid posting (longer lengths, packs, renewals) can be bought. False
+   * Paid posting (more posts, longer lengths, renewals) can be bought. False
    * (also when an older backend omits it): only the free post and the
    * caller's unused paid posts are offered, and prices is empty.
    */
@@ -207,10 +211,9 @@ export interface PostingConfig {
 export interface PostPrice {
   productId: string;
   days: number;
-  /** 1, or a pack (5, 10). */
+  /** 1 in the config's prices; a cart of N posts costs N × the one-post price. */
   posts: number;
   usdCents: number;
-  discountPercent: number;
   /** The price for the caller's country: hundredths of the unit, currency, "KES 650". */
   amountMinor: number;
   currency: string;
@@ -242,13 +245,14 @@ export type PaymentStatus = 'pending' | 'paid' | 'failed' | 'refunded';
 export interface PostPaymentState {
   status: PaymentStatus;
   productId: string;
-  /** The post the payment is for ("" for a pack bought on its own). */
+  /** The post the payment is for ("" for posts bought on their own). */
   postId: string;
 }
 
 /** The server's fallbacks for limits an older or partial answer leaves out. */
 export const CONFIG_DEFAULTS = {
-  durationDays: [7, 14, 30],
+  durationDays: [7, 14, 30, 60, 90],
+  maxPostsPerPurchase: 10,
   defaultDurationDays: 7,
   freePostDays: 7,
   descriptionMin: 20,
@@ -346,16 +350,17 @@ export function toConfig(w: Wire<PostingConfig> | undefined): PostingConfig {
         days: num(p.days),
         posts: num(p.posts) || 1,
         usdCents: num(p.usdCents),
-        discountPercent: num(p.discountPercent),
         amountMinor: num(p.amountMinor),
         currency: str(p.currency),
         display: str(p.display),
       }))
       .filter((p) => p.productId && p.days > 0 && p.usdCents > 0),
+    maxPostsPerPurchase: num(c.maxPostsPerPurchase) || CONFIG_DEFAULTS.maxPostsPerPurchase,
     credits: list(c.credits)
       .map((p) => ({ days: num(p.days), count: num(p.count) }))
       .filter((p) => p.days > 0 && p.count > 0),
     currency: str(c.currency) || 'USD',
+    usdCard: c.usdCard === true,
     paidAvailable,
   };
 }
@@ -378,12 +383,18 @@ export const postsApi = {
   getPostingConfig: async (): Promise<PostingConfig> =>
     toConfig(await rpc<Wire<PostingConfig>>('GetPostingConfig', {})),
 
-  /** draftToken: the WhatsApp/SMS draft the post came from, if any. */
+  /**
+   * posts: how many jobs to pay for at once (this one uses the first).
+   * draftToken: the WhatsApp/SMS draft the post came from, if any.
+   * currency: "USD" pays by card in US dollars; omitted is the local price.
+   */
   createPost: async (
     post: PostInput,
     durationDays: number,
+    posts: number,
     idempotencyKey: string,
-    draftToken?: string | null
+    draftToken?: string | null,
+    currency?: 'USD'
   ): Promise<PostResult> =>
     toResult(
       await rpc<PaidRes>(
@@ -391,7 +402,9 @@ export const postsApi = {
         {
           post,
           duration_days: durationDays,
+          ...(posts > 1 ? { posts } : {}),
           ...(draftToken ? { draft_token: draftToken } : {}),
+          ...(currency ? { currency } : {}),
         },
         { idempotencyKey }
       )
@@ -423,23 +436,20 @@ export const postsApi = {
   closeMyPost: async (id: string): Promise<Post> =>
     toPost((await rpc<PostRes>('CloseMyPost', { id })).post),
 
-  /** More days on a post: a paid post of that length at once, else a checkout (currency as createPost). */
-  renewMyPost: async (id: string, durationDays: number): Promise<PostResult> =>
+  /** More days on a post: a paid post of that length at once, else a checkout (posts, currency as createPost). */
+  renewMyPost: async (
+    id: string,
+    durationDays: number,
+    posts = 1,
+    currency?: 'USD'
+  ): Promise<PostResult> =>
     toResult(
       await rpc<PaidRes>('RenewMyPost', {
         id,
         duration_days: durationDays,
+        ...(posts > 1 ? { posts } : {}),
+        ...(currency ? { currency } : {}),
       })
-    ),
-
-  /** A checkout for posts bought on their own (a pack; currency as createPost). */
-  buyPostPack: async (productId: string): Promise<PostPayment | null> =>
-    toPayment(
-      (
-        await rpc<{ payment?: unknown }>('BuyPostPack', {
-          product_id: productId,
-        })
-      ).payment
     ),
 
   getPostPayment: async (paymentId: string): Promise<PostPaymentState> => {

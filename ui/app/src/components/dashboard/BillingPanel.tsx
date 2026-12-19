@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
-import { OFFERED_PLANS, planById, type PlanId } from '@/utils/plans';
+import { OFFERED_PLANS, planById, type Plan, type PlanId } from '@/utils/plans';
 import { useProductPrice } from '@/utils/localPrice';
 import { Button } from '@/components/ui/Button';
 import { Panel } from './Panel';
 import { InvoiceHistory } from './InvoiceHistory';
 import { fetchInvoices, type Invoice } from '@/api/billing';
 import type { StringKey } from '@/i18n/strings';
+import { formatMoney } from '@/utils/money';
 import { passDate, renewalOpen } from '@/utils/pass';
 import type { RenewState } from '@/hooks/useRenewLink';
 import { usePausedRenewal } from '@/hooks/usePausedRenewal';
@@ -34,7 +35,6 @@ export function BillingPanel({
   renewState,
   onRenew,
   onRestored,
-  onOpenPlanChange,
   onOpenCancel,
   t,
   now = Date.now(),
@@ -58,15 +58,13 @@ export function BillingPanel({
   onRenew: (plan: PlanId) => void;
   /** A paused plan was renewed, cancelled or ended without leaving the page: refetch it. */
   onRestored?: () => void;
-  onOpenPlanChange: () => void;
   onOpenCancel: () => void;
   t: (k: StringKey, fallback?: string) => string;
   now?: number;
 }) {
   const info = planById(plan);
-  const price = useProductPrice(plan);
-  // Only offer a plan change when another plan is actually on offer.
-  const canChangePlan = OFFERED_PLANS.some((p) => p.id !== plan);
+  const listed = useProductPrice(plan);
+  const other = OFFERED_PLANS.find((p) => p.id !== plan);
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [historyLoading, setHistoryLoading] = useState(true);
 
@@ -77,13 +75,21 @@ export function BillingPanel({
       .catch(() => [] as Invoice[])
       .then((inv) => {
         if (cancelled) return;
-        setInvoices(inv);
+        setInvoices(Array.isArray(inv) ? inv : []);
         setHistoryLoading(false);
       });
     return () => {
       cancelled = true;
     };
   }, []);
+
+  // What this subscriber pays: a subscription renews at the price it started
+  // at, which may not be today's list price. Their own last payment says it.
+  const paid = invoices.find((i) => i.status === 'paid' && i.plan_id === plan);
+  const ownPrice = paid
+    ? formatMoney(Math.round(paid.amount * 100), paid.currency)
+    : listed.display;
+  const price = { display: kind === 'subscription' && historyLoading ? '…' : ownPrice };
 
   const pausedRenewal = usePausedRenewal(onRestored);
 
@@ -196,6 +202,7 @@ export function BillingPanel({
               ? 'Your subscription will not renew and you will not be charged again.'
               : 'Renews every month until you cancel. If you cancel, you keep access to the end of the month you paid for.'}
           </p>
+          {other && <SwitchPlanNote to={other} until={until} cancelled={cancelAtPeriodEnd} />}
           {renewState?.kind === 'subscribed' && (
             <p className="callout mt-4" role="status">
               You already have a monthly subscription, so there is nothing to buy.
@@ -204,11 +211,6 @@ export function BillingPanel({
           )}
 
           <div className="mt-4 flex flex-wrap gap-2">
-            {canChangePlan && (
-              <Button variant="primary" size="sm" type="button" onClick={onOpenPlanChange}>
-                {t('dash.changePlan')}
-              </Button>
-            )}
             {renews && !cancelAtPeriodEnd && (
               <Button
                 variant="ghost"
@@ -286,16 +288,6 @@ export function BillingPanel({
               {starting ? 'Opening checkout…' : t('dash.buyNextMonth')}
             </Button>
           )}
-          {canChangePlan && (
-            <Button
-              variant={canRenew ? 'secondary' : 'primary'}
-              size="sm"
-              type="button"
-              onClick={onOpenPlanChange}
-            >
-              {t('dash.changePlan')}
-            </Button>
-          )}
           {!cancelAtPeriodEnd && (
             <Button variant="ghost" size="sm" type="button" onClick={onOpenCancel}>
               {t('cancel.title')}
@@ -306,6 +298,29 @@ export function BillingPanel({
 
       <ReceiptsPanel loading={historyLoading} invoices={invoices} t={t} />
     </div>
+  );
+}
+
+/**
+ * How to move to the other plan. Billing holds one subscription at a time
+ * (checkout refuses a second while one is active), so nobody pays for two.
+ */
+function SwitchPlanNote({
+  to,
+  until,
+  cancelled,
+}: {
+  to: Plan;
+  until: string;
+  cancelled?: boolean;
+}) {
+  const price = useProductPrice(to.id);
+  return (
+    <p className="mt-3 text-sm text-secondary" data-testid="switch-plan">
+      Want {to.name} ({price.display} a month)?{' '}
+      {cancelled ? 'Choose it' : 'Cancel the renewal, then choose it'} when this month ends
+      {until ? ` on ${until}` : ''}. You never pay for two plans at once.
+    </p>
   );
 }
 

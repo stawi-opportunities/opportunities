@@ -134,13 +134,13 @@ test.describe('posting a job', () => {
     await form.getByLabel('Town or area').fill('Kisumu');
     await form.getByLabel('From', { exact: true }).fill('8000');
     await form.getByLabel('To', { exact: true }).fill('10,000');
-    await form.getByRole('radio', { name: 'Month' }).click();
+    await form.getByRole('radio', { name: 'Month', exact: true }).click();
     await form.getByLabel('Describe the job').fill('Cooking, cleaning and caring for two children. Monday to Saturday.');
     // No way to give a phone number or a contact method.
     await expect(form.getByLabel(/phone/i)).toHaveCount(0);
     await expect(form.getByRole('radio', { name: /WhatsApp|Call|Both/ })).toHaveCount(0);
     await expect(form).not.toContainText('How should people reach you');
-    await form.getByRole('radio', { name: '30 days' }).click();
+    await form.getByRole('radio', { name: /^Monthly/ }).click();
     await form.getByRole('button', { name: 'Post the job' }).click();
 
     const done = page.getByTestId('post-done');
@@ -273,35 +273,52 @@ test.describe('posting a job', () => {
 });
 
 test.describe('paid posting', () => {
-  test('signed out: the pricing page shows the free first post, not the post prices', async ({ page }) => {
-    await mockBackends(page);
-    await page.goto('/pricing/');
+  // The employers' view: the free post always, the two ways to pay for one
+  // only once they can be bought.
+  async function prices(page: Page, paid: boolean) {
+    await page.goto('/pricing/employers/');
     const section = page.getByTestId('posting-prices');
     await expect(section).toContainText('first post is free');
-    await expect(section.getByRole('table')).toBeHidden();
-    await expect(section.getByText(/you pay once per post/)).toBeHidden();
+    const cards = section.locator('[data-options="posting"] > [data-plan]');
+    await expect(cards).toHaveCount(2);
+    for (const card of await cards.all()) await expect(card).toBeVisible({ visible: paid });
+  }
+
+  test('signed out: the pricing page shows the free first post, not the post prices', async ({ page }) => {
+    await mockBackends(page);
+    await prices(page, false);
   });
 
-  test('paid posts available: the pricing page shows the post prices', async ({ page }) => {
-    await signedIn(page, { paid: true }, '/post-job/');
-    await expect(page.getByTestId('post-form').getByRole('radio', { name: /^30 days/ })).toBeVisible();
-    await page.goto('/pricing/');
-    const section = page.getByTestId('posting-prices');
-    await expect(section.getByRole('table')).toBeVisible();
-    await expect(section.locator('tr[data-days="14"]')).toBeVisible();
+  test('two lengths at a time; jobs × months is one total, paid once', async ({ page }) => {
+    const backend = await signedIn(page, { paid: true, freePost: false }, '/post-job/');
+    const form = page.getByTestId('post-form');
+    const picker = form.getByTestId('length-picker');
+    await expect(picker.getByRole('radio')).toHaveCount(2);
+    await picker.getByRole('radio', { name: /^Monthly/ }).click();
+    const total = picker.getByTestId('post-total');
+    await expect(total).toContainText('US$13');
+    await picker.getByTestId('stepper-months').getByRole('button').last().click();
+    await picker.getByTestId('stepper-jobs').getByRole('button').last().click();
+    await picker.getByTestId('stepper-jobs').getByRole('button').last().click();
+    await expect(total).toContainText('US$78');
+
+    await form.getByRole('radio', { name: /House help/ }).click();
+    await form.getByLabel('Town or area').fill('Kisumu');
+    await form.getByLabel('From', { exact: true }).fill('8000');
+    await form.getByLabel('Describe the job').fill('Cooking, cleaning and caring for two children. Monday to Saturday.');
+    await form.getByRole('button', { name: /^(Post the job|Pay)/ }).click();
+    await expect(page.getByTestId('post-done')).toBeVisible();
+    expect(backend.calls.find((c) => c.method === 'CreatePost')!.body).toMatchObject({ duration_days: 60, posts: 3 });
+    await prices(page, true);
   });
 
   test('not available yet: no post prices, and the form offers only the free post', async ({ page }) => {
     const backend = await signedIn(page, { paid: false }, '/post-job/');
     const form = page.getByTestId('post-form');
     await expect(form.getByRole('radio', { name: /^7 days/ })).toBeVisible();
-    await expect(form.getByRole('radio', { name: /^(14|30) days/ })).toHaveCount(0);
-    await expect(page.getByTestId('post-packs')).toHaveCount(0);
+    await expect(form.getByRole('radio', { name: /^(14 days|Monthly)/ })).toHaveCount(0);
     expect(backend.calls.some((c) => c.method === 'GetPostingConfig')).toBe(true);
-    await page.goto('/pricing/');
-    const section = page.getByTestId('posting-prices');
-    await expect(section).toContainText('first post is free');
-    await expect(section.getByRole('table')).toBeHidden();
+    await prices(page, false);
   });
 });
 

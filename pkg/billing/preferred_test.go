@@ -23,10 +23,10 @@ func TestChoosePrice(t *testing.T) {
 		{"Kenyan prefers KES", "KE", "", "kes", "KES", true, nil},
 		{"Kenyan, no preference", "KE", "", "", "KES", false, nil},
 		{"US visitor prefers KES: not offered, USD default", "US", "", "KES", "USD", false, nil},
-		{"Nigerian prefers USD: not offered (NGN locally)", "NG", "", "USD", "NGN", false, nil},
+		{"Nigerian prefers USD (card in USD)", "NG", "", "USD", "USD", true, nil},
 		{"Kenyan prefers USD, asks for KES", "KE", "KES", "USD", "KES", false, nil},
 		{"Kenyan asks for USD", "KE", "usd", "", "USD", false, nil},
-		{"explicit currency not offered", "ZA", "USD", "ZAR", "", false, billing.ErrCurrencyNotOffered},
+		{"explicit currency not offered", "ZA", "ZAR", "USD", "", false, billing.ErrCurrencyNotOffered},
 		{"unknown preference", "KE", "", "EUR", "KES", false, nil},
 	}
 	for _, tc := range cases {
@@ -53,8 +53,8 @@ func TestOfferedCurrencies(t *testing.T) {
 	}{
 		{"KE", []string{"KES", "USD"}},
 		{"GH", []string{"GHS", "USD"}},
-		{"NG", []string{"NGN"}},
-		{"ZA", []string{"ZAR"}},
+		{"NG", []string{"NGN", "USD"}},
+		{"ZA", []string{"USD"}},
 		{"US", []string{"USD"}},
 		{"", []string{"USD"}},
 	}

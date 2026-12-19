@@ -20,7 +20,7 @@ import (
 // --- GET /billing/plans (public) ---------------------------------------
 
 // billingPlan mirrors ui/app/src/api/billing.ts BillingPlan.
-// Amount is major units (10 = US$10); USDCents is minor units (1000 = US$10).
+// Amount is major units (11 = US$11); USDCents is minor units (1100 = US$11).
 // Pricing pages must format with usd_cents/100 (or amount as-is) — never amount/100.
 // Price is what the caller's country is charged by default; Prices lists
 // every way they may pay, the default first (then card in USD where the
@@ -39,7 +39,7 @@ type billingPlan struct {
 
 // billingPrice mirrors ui/app/src/api/billing.ts BillingPrice: a charge in
 // one currency. AmountMinor is hundredths of the currency unit; Display is
-// the amount as the payer reads it ("KES 1,300", "US$10").
+// the amount as the payer reads it ("KES 1,429", "US$11").
 // Preferred marks the price in the signed-in caller's preferred currency
 // (when their country is offered it).
 type billingPrice struct {

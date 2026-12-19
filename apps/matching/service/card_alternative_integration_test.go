@@ -37,7 +37,7 @@ func TestCardAlternative_OneOffSessionLinksCardInUSD(t *testing.T) {
 	alts := e.sessions.last().Alternatives
 	require.Len(t, alts, 1, "a KES session links card in USD")
 	require.Equal(t, "card", alts[0].MethodType)
-	require.Equal(t, "Pay by card in USD (US$2)", alts[0].Label)
+	require.Equal(t, "Pay by card in USD (US$7)", alts[0].Label)
 	u, err := url.Parse(alts[0].URL)
 	require.NoError(t, err)
 	require.Equal(t, "https://stawicv.test/dashboard/", u.Scheme+"://"+u.Host+u.Path)
@@ -49,7 +49,7 @@ func TestCardAlternative_OneOffSessionLinksCardInUSD(t *testing.T) {
 		require.Equal(t, http.StatusOK, code, raw)
 		require.Equal(t, "ats_report", body["product"])
 		require.Equal(t, "USD", body["currency"])
-		require.Equal(t, "US$2", body["display"])
+		require.Equal(t, "US$7", body["display"])
 		require.Equal(t, ref, body["prompt_id"])
 	}
 
@@ -70,10 +70,10 @@ func TestCardAlternative_OneOffSessionLinksCardInUSD(t *testing.T) {
 	require.Equal(t, "already_paid", body["title"])
 }
 
-// TestCardAlternative_NotWhereCardInUSDIsNotOffered: Nigeria pays NGN by
-// mobile money or card and is not offered USD, so no alternative is linked
-// and a hand-back ref resolves to card_not_offered.
-func TestCardAlternative_NotWhereCardInUSDIsNotOffered(t *testing.T) {
+// TestCardAlternative_NoneWhenAlreadyCardInUSD: where mobile money does not
+// collect (Nigeria until pawaPay lists it), the seeker is charged by card
+// in USD at once, so no alternative is linked.
+func TestCardAlternative_NoneWhenAlreadyCardInUSD(t *testing.T) {
 	e := newLocalEnv(t)
 	cand, err := e.repo.EnsureByProfileID(e.ctx, "prof_ng")
 	require.NoError(t, err)
@@ -83,11 +83,9 @@ func TestCardAlternative_NotWhereCardInUSDIsNotOffered(t *testing.T) {
 
 	code, body, raw := e.call(http.MethodPost, "/me/tools/ats-report", cand.ID, "NG", nil)
 	require.Equal(t, http.StatusOK, code, raw)
+	require.Equal(t, "US$7", body["display"])
+	require.Equal(t, []string{"card"}, e.sessions.last().Methods)
 	require.Empty(t, e.sessions.last().Alternatives)
-	code, body, raw = e.call(http.MethodGet, "/billing/checkout/alternative?ref="+url.QueryEscape(body["prompt_id"].(string)),
-		cand.ID, "NG", nil)
-	require.Equal(t, http.StatusConflict, code, raw)
-	require.Equal(t, "card_not_offered", body["title"])
 }
 
 // TestCardAlternative_SubscriptionCheckoutResolvesToItsPlan: a KES Starter
@@ -102,7 +100,7 @@ func TestCardAlternative_SubscriptionCheckoutResolvesToItsPlan(t *testing.T) {
 	ref := body["prompt_id"].(string)
 	alts := e.bill.starts[0].Alternatives
 	require.Len(t, alts, 1)
-	require.Equal(t, "Pay by card in USD (US$10)", alts[0].Label)
+	require.Equal(t, "Pay by card in USD (US$11)", alts[0].Label)
 	require.Equal(t, "https://stawicv.test/dashboard/?checkout_alternative=card&checkout_plan=starter", alts[0].URL)
 
 	for _, q := range []string{"ref=" + url.QueryEscape(ref), "plan=starter"} {
@@ -110,7 +108,7 @@ func TestCardAlternative_SubscriptionCheckoutResolvesToItsPlan(t *testing.T) {
 		require.Equal(t, http.StatusOK, code, raw)
 		require.Equal(t, "plan", body["product"])
 		require.Equal(t, "starter", body["plan_id"])
-		require.Equal(t, "US$10", body["display"])
+		require.Equal(t, "US$11", body["display"])
 	}
 	code, _, raw = e.call(http.MethodGet, "/billing/checkout/alternative?plan=starter", "prof_nobody", "KE", nil)
 	require.Equal(t, http.StatusNotFound, code, "no checkout of the plan for this payer: %s", raw)
@@ -219,7 +217,7 @@ func TestCardAlternative_InvoicedPurchaseLinksCardInUSD(t *testing.T) {
 	alts := inv.last().Alternatives
 	require.Len(t, alts, 1, "a KES invoice links card in USD on billing's checkout")
 	require.Equal(t, "card", alts[0].MethodType)
-	require.Equal(t, "Pay by card in USD (US$2)", alts[0].Label)
+	require.Equal(t, "Pay by card in USD (US$7)", alts[0].Label)
 	u, err := url.Parse(alts[0].URL)
 	require.NoError(t, err)
 	require.Equal(t, "https://stawicv.test/dashboard/", u.Scheme+"://"+u.Host+u.Path)
@@ -229,7 +227,7 @@ func TestCardAlternative_InvoicedPurchaseLinksCardInUSD(t *testing.T) {
 		code, body, raw = e.call(http.MethodGet, "/billing/checkout/alternative?ref="+url.QueryEscape(lookup), cand.ID, "KE", nil)
 		require.Equal(t, http.StatusOK, code, "lookup %s: %s", lookup, raw)
 		require.Equal(t, "ats_report", body["product"])
-		require.Equal(t, "US$2", body["display"])
+		require.Equal(t, "US$7", body["display"])
 		require.Equal(t, ref, body["prompt_id"])
 	}
 

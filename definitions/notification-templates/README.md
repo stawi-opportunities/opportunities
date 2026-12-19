@@ -11,7 +11,7 @@ The matching service **ensures** they exist during setup/migrate
 | `template.opportunities.matches.digest` | `MESSAGE_TEMPLATE_MATCHES_DIGEST` | Paid match digest (≤3 unseen) |
 | `template.opportunities.weekly_jobs.digest` | `MESSAGE_TEMPLATE_WEEKLY_JOBS_DIGEST` | Free weekly jobs re-engagement |
 | `template.opportunities.cv.stale_nudge` | `MESSAGE_TEMPLATE_CV_STALE_NUDGE` | CV freshness Trustage job |
-| `template.opportunities.cv.ats_report` | `MESSAGE_TEMPLATE_ATS_REPORT` | Paid $2 ATS report email |
+| `template.opportunities.cv.ats_report` | `MESSAGE_TEMPLATE_ATS_REPORT` | Paid CV ATS report email |
 
 Source of truth for bodies: `pkg/notify/catalog.go` (subject / html / text Go templates).
 

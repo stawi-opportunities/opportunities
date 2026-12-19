@@ -6,11 +6,10 @@ date: 2026-11-29
 weight: 20
 cta:
   title: "Find out why your CV gets rejected"
-  text: "The {brand} ATS report scores your CV the way screening software reads it, lists what to fix first and why, and checks your keywords against the jobs you are matched to. US$2, once."
+  text: "The {brand} ATS report scores your CV the way screening software reads it, lists what to fix first and why, and checks your keywords against the jobs you are matched to. {atsReport}, once."
   label: "Get my ATS report"
   href: "/login/?next=%2Fdashboard%2F%23cv"
-  secondaryLabel: "See plans"
-  secondaryHref: "/pricing/"
+product: atsReport
 ---
 
 Many employers in Africa now receive hundreds of applications for one
@@ -88,6 +87,6 @@ way screening software does and gives you:
   reason it costs you;
 - keyword fit against the jobs {brand} has matched you to.
 
-It costs US$2, once, and arrives by email. To check one advert first, the free
+It costs {atsReport}, once, and arrives by email. To check one advert first, the free
 job-fit check in your {brand} dashboard compares your profile with any job
 description you paste in.

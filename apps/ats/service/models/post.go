@@ -79,7 +79,7 @@ const (
 )
 
 // PostCredit is one post's worth of a paid posting product: a checkout for
-// a pack of five 14-day posts grants five credits of 14 days. A credit is
+// a payment for five 14-day posts (post_14d_x5) grants five credits of 14 days; one post of 3 months (post_90d) one credit of 90. A credit is
 // used by putting a post up for its days or adding its days to a post, and
 // withdrawn (RevokedAt) when the checkout is refunded. Credits live in the
 // poster's personal workspace partition, with their posts.

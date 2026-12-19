@@ -100,6 +100,12 @@ type ServiceOptions struct {
 	// NoPayments leaves the posting checkout unwired (CHECKOUT_SERVICE_URI
 	// unset): only the free post can be had.
 	NoPayments bool
+	// PostCheckout replaces the in-process checkout fake, with PostBilling
+	// confirming its invoices (paid posts over the wire). MobileMoney is
+	// where mobile money collects; nil prices by country alone.
+	PostCheckout billing.Gateway
+	PostBilling  billing.CollectionClient
+	MobileMoney  billing.MobileMoneyCapability
 }
 
 // RandomDatabase is another empty database on the suite's Postgres.
@@ -183,11 +189,16 @@ func (s *ATSBaseTestSuite) CreateServiceWith(t *testing.T, opts ServiceOptions) 
 	require.NoError(t, err)
 	ledger := billing.NewStore(sqlDB)
 	var postCheckout billing.Gateway = checkout
+	if opts.PostCheckout != nil {
+		postCheckout = opts.PostCheckout
+	}
 	if opts.NoPayments {
 		postCheckout = nil
 	}
 	biz := business.NewService(business.Deps{
 		PostCheckout: postCheckout,
+		PostBilling:  opts.PostBilling,
+		MobileMoney:  opts.MobileMoney,
 		PostLedger:   ledger,
 		Workspaces:   repository.NewWorkspaceRepository(dbPool, TestRegistry),
 		Posts:        repository.NewPostRepository(dbPool, PostRegistry),

@@ -34,7 +34,8 @@ fit score and how-to-apply details; see [pricing](/pricing/).
 
 ## What we don't do
 
-We don't apply to jobs on your behalf. Jobs that employers post on
+Unless you choose the Managed plan, where our team applies for you, we
+don't apply to jobs on your behalf. Jobs that employers post on
 {{< brand >}} you apply to here, and those posts never show the employer's
 contacts. Every other listing sends you to the employer's own site or the
 board that published it, so you control what you send and when. We never

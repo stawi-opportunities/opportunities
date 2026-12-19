@@ -8,7 +8,7 @@ import { API, mockBackends } from '../support/mock';
 
 type Price = { amount_minor: number; currency: string; display: string; methods: string[] };
 
-const usd: Price = { amount_minor: 1000, currency: 'USD', display: 'US$10', methods: ['card'] };
+const usd: Price = { amount_minor: 1100, currency: 'USD', display: 'US$11', methods: ['card'] };
 
 function plans(price: Price, withUSD = false) {
   const prices = withUSD ? [price, usd] : [price];
@@ -21,20 +21,20 @@ function plans(price: Price, withUSD = false) {
 const cases: { name: string; body: unknown; amount: string; hint: string }[] = [
   {
     name: 'Nigeria: NGN, card (mobile money is never promised)',
-    body: plans({ amount_minor: 1500000, currency: 'NGN', display: 'NGN 15,000', methods: ['card'] }),
-    amount: 'NGN 15,000',
+    body: plans({ amount_minor: 1649300, currency: 'NGN', display: 'NGN 16,493', methods: ['card'] }),
+    amount: 'NGN 16,493',
     hint: 'Pay by card on a secure hosted checkout. Renews every month until you cancel.',
   },
   {
     name: 'Kenya: KES by mobile money, or card in USD',
-    body: plans({ amount_minor: 130000, currency: 'KES', display: 'KES 1,300', methods: ['mobile_money'] }, true),
-    amount: 'KES 1,300',
+    body: plans({ amount_minor: 142900, currency: 'KES', display: 'KES 1,429', methods: ['mobile_money'] }, true),
+    amount: 'KES 1,429',
     hint: 'Pay by mobile money, or by card in US dollars, on a secure hosted checkout. Renews every month until you cancel.',
   },
   {
     name: 'synthetic: every method the answer lists, in its order',
-    body: plans({ amount_minor: 15000, currency: 'GHS', display: 'GHS 150', methods: ['mobile_money', 'card'] }),
-    amount: 'GHS 150',
+    body: plans({ amount_minor: 16300, currency: 'GHS', display: 'GHS 163', methods: ['mobile_money', 'card'] }),
+    amount: 'GHS 163',
     hint: 'Pay by mobile money or card on a secure hosted checkout. Renews every month until you cancel.',
   },
 ];

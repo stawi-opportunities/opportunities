@@ -30,7 +30,8 @@ type pricedPlan struct {
 // /billing/plans prices every plan and the CV report for the caller's edge
 // country, the default first; the USD fields stay for older clients. The
 // methods are those the pages may name: Nigeria's mobile money is live-only
-// (offered on the checkout page where pawaPay allows), so it reads card.
+// (offered on the checkout page where pawaPay allows), so NGN names none and
+// card is offered in USD beside it.
 func TestPlansHandler_PricesForTheCallersCountry(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -38,11 +39,11 @@ func TestPlansHandler_PricesForTheCallersCountry(t *testing.T) {
 		wantOptions                                 int
 		wantMethods                                 []string
 	}{
-		{"KE", "KES", "KES 1,300", "KES 260", 2, []string{"mobile_money"}},
-		{"UG", "UGX", "UGX 37,000", "UGX 7,500", 2, []string{"mobile_money"}},
-		{"NG", "NGN", "NGN 15,000", "NGN 3,000", 1, []string{"card"}},
-		{"FR", "USD", "US$10", "US$2", 1, []string{"card"}},
-		{"", "USD", "US$10", "US$2", 1, []string{"card"}},
+		{"KE", "KES", "KES 1,429", "KES 911", 2, []string{"mobile_money"}},
+		{"UG", "UGX", "UGX 40,699", "UGX 26,249", 2, []string{"mobile_money"}},
+		{"NG", "NGN", "NGN 16,493", "NGN 10,499", 2, []string{}},
+		{"FR", "USD", "US$11", "US$7", 1, []string{"card"}},
+		{"", "USD", "US$11", "US$7", 1, []string{"card"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.country, func(t *testing.T) {
@@ -62,19 +63,21 @@ func TestPlansHandler_PricesForTheCallersCountry(t *testing.T) {
 			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
 			require.Equal(t, tc.wantCurrency, body.Currency)
 			require.Equal(t, "starter", body.Plans[0].ID)
-			require.Equal(t, 1000, body.Plans[0].USDCents)
+			require.Equal(t, 1100, body.Plans[0].USDCents)
 			require.Equal(t, tc.wantStarter, body.Plans[0].Price.Display)
 			require.Equal(t, tc.wantMethods, body.Plans[0].Price.Methods)
 			require.Equal(t, tc.wantMethods, body.ATSReport.Price.Methods)
 			require.Len(t, body.Plans[0].Prices, tc.wantOptions)
 			require.Equal(t, body.Plans[0].Price, body.Plans[0].Prices[0])
 			if tc.wantOptions == 2 {
-				require.Equal(t, planPrice{AmountMinor: 1000, Currency: "USD", Display: "US$10", Methods: []string{"card"}},
+				require.Equal(t, planPrice{AmountMinor: 1100, Currency: "USD", Display: "US$11", Methods: []string{"card"}},
 					body.Plans[0].Prices[1])
 			}
 			require.Equal(t, "ats_report", body.ATSReport.ID)
 			require.Equal(t, tc.wantATS, body.ATSReport.Price.Display)
-			require.Equal(t, "USD", body.Plans[1].Price.Currency, "Managed is USD only")
+			require.Equal(t, "managed", body.Plans[1].ID)
+			require.Equal(t, 9700, body.Plans[1].USDCents)
+			require.Equal(t, body.Plans[0].Price.Currency, body.Plans[1].Price.Currency, "both plans in the caller's currency")
 		})
 	}
 }
@@ -86,8 +89,8 @@ func TestCheckoutHandler_Currency(t *testing.T) {
 	t.Parallel()
 	gw := &stubGateway{}
 	h := httpmw.NewCandidateAuth(nil)(v1.CheckoutHandler(v1.CheckoutDeps{Gateway: gw}))
-	req := candReq(t, http.MethodPost, "/billing/checkout", "cand_1", `{"plan_id":"starter","currency":"USD"}`)
-	req.Header.Set("CF-IPCountry", "ZA")
+	req := candReq(t, http.MethodPost, "/billing/checkout", "cand_1", `{"plan_id":"starter","currency":"KES"}`)
+	req.Header.Set("CF-IPCountry", "US")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	require.Equal(t, http.StatusBadRequest, rec.Code)
@@ -95,7 +98,7 @@ func TestCheckoutHandler_Currency(t *testing.T) {
 	require.Empty(t, gw.lastReq.CandidateID, "the gateway is not called")
 
 	gw = &stubGateway{createResult: billing.CheckoutResult{Status: billing.StatusFailed, Route: billing.RouteCheckout,
-		Error: "declined", AmountMinor: 1000, Currency: "USD"}}
+		Error: "declined", AmountMinor: 1100, Currency: "USD"}}
 	h = httpmw.NewCandidateAuth(nil)(v1.CheckoutHandler(v1.CheckoutDeps{Gateway: gw}))
 	req = candReq(t, http.MethodPost, "/billing/checkout", "cand_1", `{"plan_id":"starter","currency":"usd"}`)
 	req.Header.Set("CF-IPCountry", "KE")
@@ -107,6 +110,6 @@ func TestCheckoutHandler_Currency(t *testing.T) {
 	var out map[string]any
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &out))
 	require.Equal(t, "USD", out["currency"])
-	require.InDelta(t, 1000, out["amount_minor"], 0)
-	require.InDelta(t, 10, out["amount"], 0)
+	require.InDelta(t, 1100, out["amount_minor"], 0)
+	require.InDelta(t, 11, out["amount"], 0)
 }

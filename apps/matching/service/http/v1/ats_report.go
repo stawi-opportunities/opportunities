@@ -48,7 +48,7 @@ type ATSReportDeps struct {
 const DefaultTemplateATSReport = "template.opportunities.cv.ats_report"
 
 // ATSReportCheckoutHandler serves POST /me/tools/ats-report.
-// Starts a $2 one-time hosted checkout; after payment, fulfillment emails
+// Starts a one-time hosted checkout at the plans.json price; after payment, fulfillment emails
 // a comprehensive ATS report vs the candidate's matched preference jobs.
 func ATSReportCheckoutHandler(deps ATSReportDeps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {

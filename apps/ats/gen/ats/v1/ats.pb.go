@@ -5596,15 +5596,19 @@ func (x *PostPayment) GetDisplay() string {
 	return ""
 }
 
-// PostPrice is one posting product.
+// PostPrice is the price of one post of a length on sale; n posts of it
+// cost n times as much (product_id "post_<days>d_x<n>").
 type PostPrice struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	ProductId string                 `protobuf:"bytes,1,opt,name=product_id,json=productId,proto3" json:"product_id,omitempty"`
-	// How long each post stays up.
+	// How long the post stays up.
 	Days int32 `protobuf:"varint,2,opt,name=days,proto3" json:"days,omitempty"`
-	// Posts in the product (1, or a pack).
-	Posts           int32 `protobuf:"varint,3,opt,name=posts,proto3" json:"posts,omitempty"`
-	UsdCents        int32 `protobuf:"varint,4,opt,name=usd_cents,json=usdCents,proto3" json:"usd_cents,omitempty"`
+	// Posts in the product (always 1 in GetPostingConfig.prices).
+	Posts    int32 `protobuf:"varint,3,opt,name=posts,proto3" json:"posts,omitempty"`
+	UsdCents int32 `protobuf:"varint,4,opt,name=usd_cents,json=usdCents,proto3" json:"usd_cents,omitempty"`
+	// Always 0: posts are priced per post, with no volume discount.
+	//
+	// Deprecated: Marked as deprecated in ats/v1/ats.proto.
 	DiscountPercent int32 `protobuf:"varint,5,opt,name=discount_percent,json=discountPercent,proto3" json:"discount_percent,omitempty"`
 	// The price for the caller's country (local currency where it has one,
 	// else USD): hundredths of the currency unit, currency and display text.
@@ -5673,6 +5677,7 @@ func (x *PostPrice) GetUsdCents() int32 {
 	return 0
 }
 
+// Deprecated: Marked as deprecated in ats/v1/ats.proto.
 func (x *PostPrice) GetDiscountPercent() int32 {
 	if x != nil {
 		return x.DiscountPercent
@@ -5928,13 +5933,15 @@ type GetPostingConfigResponse struct {
 	// True where the caller may pay by card in USD instead (usd_cents) of the
 	// local price: send currency "USD" with the checkout.
 	UsdCard bool `protobuf:"varint,16,opt,name=usd_card,json=usdCard,proto3" json:"usd_card,omitempty"`
-	// True when paid posting (longer lengths, packs, renewals) can be bought
-	// here. False while payments are not wired (paid choices answer
+	// True when paid posting (longer lengths, several posts, renewals) can
+	// be bought here. False while payments are not wired (paid choices answer
 	// UNAVAILABLE) and whenever enabled is false: clients then offer only
 	// the free post.
 	PaidAvailable bool `protobuf:"varint,17,opt,name=paid_available,json=paidAvailable,proto3" json:"paid_available,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// The most posts one purchase (BuyPostPack) holds.
+	MaxPostsPerPurchase int32 `protobuf:"varint,18,opt,name=max_posts_per_purchase,json=maxPostsPerPurchase,proto3" json:"max_posts_per_purchase,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *GetPostingConfigResponse) Reset() {
@@ -6079,16 +6086,27 @@ func (x *GetPostingConfigResponse) GetPaidAvailable() bool {
 	return false
 }
 
+func (x *GetPostingConfigResponse) GetMaxPostsPerPurchase() int32 {
+	if x != nil {
+		return x.MaxPostsPerPurchase
+	}
+	return 0
+}
+
 type CreatePostRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Post  *PostInput             `protobuf:"bytes,1,opt,name=post,proto3" json:"post,omitempty"`
-	// 7, 14 or 30 (0: the default, 7).
+	// One of duration_days (0: default_duration_days).
 	DurationDays int32 `protobuf:"varint,2,opt,name=duration_days,json=durationDays,proto3" json:"duration_days,omitempty"`
 	// The WhatsApp/SMS draft link token the post came from (ClaimPostDraft),
 	// if any: a post that needs paying is also sent its checkout link there.
 	DraftToken string `protobuf:"bytes,3,opt,name=draft_token,json=draftToken,proto3" json:"draft_token,omitempty"`
 	// "USD" pays by card in USD where usd_card is offered; "" the local price.
-	Currency      string `protobuf:"bytes,4,opt,name=currency,proto3" json:"currency,omitempty"`
+	Currency string `protobuf:"bytes,4,opt,name=currency,proto3" json:"currency,omitempty"`
+	// How many jobs to pay for at once (0 or 1: this one only; at most
+	// max_posts_per_purchase). More than one always opens a checkout for all
+	// of them: this post uses one and the rest are kept as credits.
+	Posts         int32 `protobuf:"varint,5,opt,name=posts,proto3" json:"posts,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6149,6 +6167,13 @@ func (x *CreatePostRequest) GetCurrency() string {
 		return x.Currency
 	}
 	return ""
+}
+
+func (x *CreatePostRequest) GetPosts() int32 {
+	if x != nil {
+		return x.Posts
+	}
+	return 0
 }
 
 type CreatePostResponse struct {
@@ -6586,7 +6611,9 @@ type RenewMyPostRequest struct {
 	Id           string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	DurationDays int32                  `protobuf:"varint,2,opt,name=duration_days,json=durationDays,proto3" json:"duration_days,omitempty"`
 	// "USD" pays by card in USD where usd_card is offered; "" the local price.
-	Currency      string `protobuf:"bytes,3,opt,name=currency,proto3" json:"currency,omitempty"`
+	Currency string `protobuf:"bytes,3,opt,name=currency,proto3" json:"currency,omitempty"`
+	// How many jobs to pay for at once, as in CreatePostRequest.
+	Posts         int32 `protobuf:"varint,4,opt,name=posts,proto3" json:"posts,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6640,6 +6667,13 @@ func (x *RenewMyPostRequest) GetCurrency() string {
 		return x.Currency
 	}
 	return ""
+}
+
+func (x *RenewMyPostRequest) GetPosts() int32 {
+	if x != nil {
+		return x.Posts
+	}
+	return 0
 }
 
 type RenewMyPostResponse struct {
@@ -7408,14 +7442,14 @@ const file_ats_v1_ats_proto_rawDesc = "" +
 	"\x05posts\x18\x06 \x01(\x05R\x05posts\x12!\n" +
 	"\famount_minor\x18\a \x01(\x03R\vamountMinor\x12\x1a\n" +
 	"\bcurrency\x18\b \x01(\tR\bcurrency\x12\x18\n" +
-	"\adisplay\x18\t \x01(\tR\adisplay\"\xf5\x01\n" +
+	"\adisplay\x18\t \x01(\tR\adisplay\"\xf9\x01\n" +
 	"\tPostPrice\x12\x1d\n" +
 	"\n" +
 	"product_id\x18\x01 \x01(\tR\tproductId\x12\x12\n" +
 	"\x04days\x18\x02 \x01(\x05R\x04days\x12\x14\n" +
 	"\x05posts\x18\x03 \x01(\x05R\x05posts\x12\x1b\n" +
-	"\tusd_cents\x18\x04 \x01(\x05R\busdCents\x12)\n" +
-	"\x10discount_percent\x18\x05 \x01(\x05R\x0fdiscountPercent\x12!\n" +
+	"\tusd_cents\x18\x04 \x01(\x05R\busdCents\x12-\n" +
+	"\x10discount_percent\x18\x05 \x01(\x05B\x02\x18\x01R\x0fdiscountPercent\x12!\n" +
 	"\famount_minor\x18\x06 \x01(\x03R\vamountMinor\x12\x1a\n" +
 	"\bcurrency\x18\a \x01(\tR\bcurrency\x12\x18\n" +
 	"\adisplay\x18\b \x01(\tR\adisplay\"7\n" +
@@ -7437,7 +7471,7 @@ const file_ats_v1_ats_proto_rawDesc = "" +
 	"\rbusiness_name\x18\v \x01(\tR\fbusinessNameJ\x04\b\t\x10\n" +
 	"J\x04\b\n" +
 	"\x10\vR\rcontact_phoneR\x0econtact_method\"\x19\n" +
-	"\x17GetPostingConfigRequest\"\x8b\x05\n" +
+	"\x17GetPostingConfigRequest\"\xc0\x05\n" +
 	"\x18GetPostingConfigResponse\x12\x18\n" +
 	"\aenabled\x18\x01 \x01(\bR\aenabled\x12\x18\n" +
 	"\ablocker\x18\x02 \x01(\tR\ablocker\x12!\n" +
@@ -7455,13 +7489,15 @@ const file_ats_v1_ats_proto_rawDesc = "" +
 	"\acredits\x18\x0e \x03(\v2\x13.ats.v1.PostCreditsR\acredits\x12\x1a\n" +
 	"\bcurrency\x18\x0f \x01(\tR\bcurrency\x12\x19\n" +
 	"\busd_card\x18\x10 \x01(\bR\ausdCard\x12%\n" +
-	"\x0epaid_available\x18\x11 \x01(\bR\rpaidAvailableJ\x04\b\x03\x10\x04R\x0fverified_phones\"\x9c\x01\n" +
+	"\x0epaid_available\x18\x11 \x01(\bR\rpaidAvailable\x123\n" +
+	"\x16max_posts_per_purchase\x18\x12 \x01(\x05R\x13maxPostsPerPurchaseJ\x04\b\x03\x10\x04R\x0fverified_phones\"\xb2\x01\n" +
 	"\x11CreatePostRequest\x12%\n" +
 	"\x04post\x18\x01 \x01(\v2\x11.ats.v1.PostInputR\x04post\x12#\n" +
 	"\rduration_days\x18\x02 \x01(\x05R\fdurationDays\x12\x1f\n" +
 	"\vdraft_token\x18\x03 \x01(\tR\n" +
 	"draftToken\x12\x1a\n" +
-	"\bcurrency\x18\x04 \x01(\tR\bcurrency\"e\n" +
+	"\bcurrency\x18\x04 \x01(\tR\bcurrency\x12\x14\n" +
+	"\x05posts\x18\x05 \x01(\x05R\x05posts\"e\n" +
 	"\x12CreatePostResponse\x12 \n" +
 	"\x04post\x18\x01 \x01(\v2\f.ats.v1.PostR\x04post\x12-\n" +
 	"\apayment\x18\x02 \x01(\v2\x13.ats.v1.PostPaymentR\apayment\"P\n" +
@@ -7484,11 +7520,12 @@ const file_ats_v1_ats_proto_rawDesc = "" +
 	"\x12CloseMyPostRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"7\n" +
 	"\x13CloseMyPostResponse\x12 \n" +
-	"\x04post\x18\x01 \x01(\v2\f.ats.v1.PostR\x04post\"e\n" +
+	"\x04post\x18\x01 \x01(\v2\f.ats.v1.PostR\x04post\"{\n" +
 	"\x12RenewMyPostRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12#\n" +
 	"\rduration_days\x18\x02 \x01(\x05R\fdurationDays\x12\x1a\n" +
-	"\bcurrency\x18\x03 \x01(\tR\bcurrency\"f\n" +
+	"\bcurrency\x18\x03 \x01(\tR\bcurrency\x12\x14\n" +
+	"\x05posts\x18\x04 \x01(\x05R\x05posts\"f\n" +
 	"\x13RenewMyPostResponse\x12 \n" +
 	"\x04post\x18\x01 \x01(\v2\f.ats.v1.PostR\x04post\x12-\n" +
 	"\apayment\x18\x02 \x01(\v2\x13.ats.v1.PostPaymentR\apayment\"O\n" +

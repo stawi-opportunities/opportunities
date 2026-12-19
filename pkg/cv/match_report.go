@@ -274,7 +274,7 @@ h2{font-size:1.1rem;margin:1.5rem 0 .5rem;border-bottom:1px solid #e2e8f0;paddin
 		}
 	}
 
-	b.WriteString(`<p class="meta" style="margin-top:2rem">This report was generated after your $2 ATS report purchase. Re-run anytime after updating your CV or preferences.</p>`)
+	b.WriteString(`<p class="meta" style="margin-top:2rem">This report was generated after your CV ATS report purchase. Re-run anytime after updating your CV or preferences.</p>`)
 	b.WriteString(`</body></html>`)
 	return b.String()
 }

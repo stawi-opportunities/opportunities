@@ -55,13 +55,13 @@ What the research and the market say (sources at the end):
 | Free: search every job yourself; no free shortlist (visibleMatches 0), only a count of background matches **capped at 6** | Yes, server-enforced | `ui/data/free_tier.json`, `pkg/freetier` |
 | Free: no match alerts or digests; at most one strong match (fit >= 85%) per 48 h, 48 h after it was found, with the count of more strong matches; 10 saved jobs; no fit score, no apply URL | Yes, server-enforced | `apps/matching/service/alerts/alerts.go`, `me_saved_jobs.go`, `me_opportunities.go` |
 | Paid: every match, fit score, how-to-apply text, alerts with the best 2 new matches (fit >= 85%, nothing sent when none qualify; on by default, can be turned off in Settings), digests twice daily/daily/weekly (same cap), unlimited saves | Yes | `me_apply.go`, `alerts.go`, `pkg/matching/receipts.go`, `pkg/matching/digest_schedule.go` |
-| Plans on sale | Starter only, a one-month pass with no automatic renewal (Managed retired from sale 2026-11-29) | `pkg/billing/catalog.go` `OfferedPlans` |
+| Plans on sale | Starter (US$11 a month) and Managed (US$97 a month: everything in Starter, and the team applies for the subscriber) | `ui/data/plans.json` `offers.subscriptions`, `pkg/billing/catalog.go` `OfferedPlans` |
 | Dedicated agent, priority alerts, auto-apply, interview prep | **No** | `Priority` is never read; `MeAgent` never filled; auto-apply off |
-| $2 ATS report: score /100 on 5 parts, priority fixes with a reason, keyword fit vs matched jobs (shortlist only for an unpaid buyer), emailed | Yes | `apps/matching/service/http/v1/ats_report.go`, `pkg/cv/scorer.go`, `pkg/cv/fixes.go` |
+| US$7 ATS report: score /100 on 5 parts, priority fixes with a reason, keyword fit vs matched jobs (shortlist only for an unpaid buyer), emailed | Yes | `apps/matching/service/http/v1/ats_report.go`, `pkg/cv/scorer.go`, `pkg/cv/fixes.go` |
 | ATS report rewrites (before/after) | **No** (`AttachRewrites` never called) | |
 | Free CV ATS score | **No.** The free tool is the job-fit check (paste a job advert) | `apps/matching/service/http/v1/tools.go` |
 | Payment | Hosted checkout (provider-neutral copy: the payment provider may change), in the payer's currency by country: Kenya, Ghana, Uganda by mobile money (or card in USD); Nigeria by card (mobile money on the checkout page where our pawaPay account offers it; never promised in copy); South Africa by card; elsewhere card in USD | `ui/data/plans.json` `localPrices`, `pkg/billing/pricing.go`, `payment_gateway.go` |
-| Renewal | One payment = one month; **no auto-renewal**; cancel any time | `pkg/repository/candidate.go` |
+| Renewal | Plans renew every month until cancelled (a pass bought before subscriptions still ends on its date); CV reports and job posts are paid once | `apps/matching/service/http/v1/billing_subscription.go` |
 | Alert channels | **Email only** (WhatsApp/Telegram/SMS flags exist but nothing sends) | `pkg/notify` |
 | Localisation | English only, so no hreflang | `ui/app/src/i18n/strings.ts` |
 | Scholarships, tenders, funding, deals | Pages exist; only jobs and scholarships (DAAD) have seeded sources | `seeds/**`. Do not promise volume for tenders, funding, deals |
@@ -79,7 +79,7 @@ the limit.
 | No time to search daily | One strong match at most every 2 days, 2 days after members | Your best 2 matches the moment they appear and a digest twice daily, daily or weekly |
 | Missing deadlines | Closing date and days left on every listing; closed adverts removed | Alerts the day a match appears, not 2 days later, while the advert is still open |
 | Unclear how to apply | Apply button to the employer's page | How to apply: the email steps, contacts and portal notes pulled out of the advert |
-| CV rejected by ATS | Free job-fit check for one advert; free guide | US$2 ATS report: why the CV is filtered out and what to fix first |
+| CV rejected by ATS | Free job-fit check for one advert; free guide | US$7 ATS report: why the CV is filtered out and what to fix first |
 | Scattered listings | Free, always: one list, every country page, search | (not sold; acquisition) |
 | Scams, expired, duplicates | Free, always: named employer, real apply link, duplicates merged, closed adverts removed, flagging | (not sold; trust) |
 | Too many saved jobs to track | 10 saved jobs | Unlimited saved jobs |
@@ -91,10 +91,14 @@ imply a total. Owner decision: raise `lockedPreview` or send the real total
 (`pkg/freetier`) if "X matches found" is wanted; the strongest paywall is the
 real number.
 
-**Managed.** Retired from sale (owner decision 2026-11-29): only Starter is
-offered until auto-apply is real and robust. Existing Managed holders still
-resolve in `pkg/billing`, but no public page, plan picker or JSON-LD lists it;
-`ui/data/plans.json` lists exactly `billing.OfferedPlans()`.
+**Managed.** On sale beside Starter (owner decision 2026-12-19), US$97 a
+month: everything in Starter, and our team applies for the subscriber to at
+least 1 to 2 suitable opportunities as they show up. People do the work, so
+never call it automatic, and never promise an interview, a job or a number
+per week. Every place that sells a subscription shows exactly these two
+(`ui/data/plans.json` `offers.subscriptions`, equal to
+`billing.OfferedPlans()`); never a third option. Helping by phone is said
+only once `ui/data/brand.json` has a `supportPhone`.
 
 ## 5. Messages
 
@@ -111,10 +115,10 @@ every morning. / Good work, close to home.
 1. One list, not fifty groups.
 2. No closed adverts.
 3. A named employer, every time. You never pay us to apply.
-4. Know why your CV is rejected (US$2 ATS report).
+4. Know why your CV is rejected (US$7 ATS report).
 
 **Words to use:** fit, your CV, match, closing date, how to apply, named
-employer, US$, one month, does not renew.
+employer, US$, renews monthly until you cancel.
 **Words to avoid:** AI (as a selling word), curated, verified, guaranteed,
 unlimited discovery, priority, agent, mobile money, rewrites, "every job in
 Africa".
@@ -124,11 +128,11 @@ Africa".
 | Objection | Answer (as on /pricing/ and /faq/) |
 |---|---|
 | Why pay when browsing is free? | Browsing shows everything, but you have to search. Starter does the searching: your best 2 matches the moment they appear instead of one match 2 days later, a fit score on every match, and the exact steps to apply. |
-| Is it a scam itself? / Will I be charged again? | Card on a secure hosted checkout. Each payment covers one month and does not renew on its own; renewal reminders can be turned off from the dashboard. |
+| Is it a scam itself? / Will I be charged again? | Card on a secure hosted checkout. Plans renew every month until cancelled from the dashboard; CV reports and job posts are paid once. |
 | Are the jobs real? | From established job boards and employer sites, not forwarded chats; named employer and real apply link required; closed adverts removed; flag anything that asks for money. No check catches every fake (honest). |
 | Will anyone ask me to pay for a job? | Not through Stawi CV, and a real employer never will. |
-| Price | US$10 is one month of every match; US$2 for the ATS report, once, no plan. Prices in USD; the bank converts. |
-| Do you apply for me? | No; you apply yourself: on Stawi CV for jobs employers post here, on the employer's site for the rest. |
+| Price | Starter is US$11 a month for every match; Managed is US$97 a month; US$7 for the ATS report, once, no plan. Prices in USD; the bank converts. |
+| Do you apply for me? | On Managed, our team does. Otherwise you apply yourself: on Stawi CV for jobs employers post here, on the employer's site for the rest. |
 | Can employers post jobs? | Yes, self-serve at /post-job/: first post free for 7 days, paid posts where paid posting is open. Job posts never show contacts; applicants are never asked for money. |
 
 ## 7. Calls to action per page

@@ -24,8 +24,8 @@ func currencyBindings() *memBindings {
 
 // A Kenyan seeker subscribes in KES on the KES catalog (mobile money); the
 // same seeker choosing card in USD subscribes on the USD catalog, card only.
-// A Nigerian seeker subscribes in NGN, by mobile money or card (mobile money
-// first; checkout reorders by the payer's contact and pawaPay's capability).
+// A Nigerian seeker subscribes in NGN by mobile money (where pawaPay's
+// capability offers it), or by card in USD.
 // The subscription renews in the currency it started in (its catalog
 // version's).
 func TestSubscriptionCheckout_StartsInThePayersCurrency(t *testing.T) {
@@ -39,7 +39,8 @@ func TestSubscriptionCheckout_StartsInThePayersCurrency(t *testing.T) {
 	}{
 		{"Kenya local", "KE", "", "bp_kes", "cv_kes", "KES", 130000, []string{"mobile_money"}},
 		{"Kenya card in USD", "KE", "USD", "bp_usd", "cv_usd", "USD", 1000, []string{"card"}},
-		{"Nigeria local", "NG", "", "bp_ngn", "cv_ngn", "NGN", 1500000, []string{"mobile_money", "card"}},
+		{"Nigeria local", "NG", "", "bp_ngn", "cv_ngn", "NGN", 1500000, []string{"mobile_money"}},
+		{"Nigeria card in USD", "NG", "USD", "bp_usd", "cv_usd", "USD", 1000, []string{"card"}},
 		{"elsewhere", "FR", "", "bp_usd", "cv_usd", "USD", 1000, []string{"card"}},
 	}
 	for _, tc := range cases {
@@ -65,10 +66,10 @@ func TestSubscriptionCheckout_StartsInThePayersCurrency(t *testing.T) {
 	}
 
 	sc := billing.NewSubscriptionCheckout(&fakeCollection{}, currencyBindings(), "https://x")
-	_, err := sc.Start(context.Background(), billing.CheckoutRequest{CandidateID: "c", Plan: starterPlan(t), Country: "NG", Currency: "USD"})
+	_, err := sc.Start(context.Background(), billing.CheckoutRequest{CandidateID: "c", Plan: starterPlan(t), Country: "NG", Currency: "KES"})
 	require.ErrorIs(t, err, billing.ErrCurrencyNotOffered)
-	_, err = sc.Start(context.Background(), billing.CheckoutRequest{CandidateID: "c", Plan: starterPlan(t), Country: "ZA"})
-	require.ErrorIs(t, err, billing.ErrPlanNotBound, "ZAR not published yet")
+	_, err = sc.Start(context.Background(), billing.CheckoutRequest{CandidateID: "c", Plan: starterPlan(t), Country: "GH"})
+	require.ErrorIs(t, err, billing.ErrPlanNotBound, "GHS not published yet")
 	require.ErrorIs(t, err, billing.ErrGatewayUnavailable)
 }
 
@@ -252,8 +253,8 @@ func TestLifecycle_RenewalKeepsTheSubscriptionsCurrency(t *testing.T) {
 		{"binding, event KES", "bp_kes_old", "kes", "KES", 120000, []string{"mobile_money"}},
 		{"binding, event currency empty", "bp_kes_old", "", "KES", 120000, []string{"mobile_money"}},
 		{"binding wins over event", "bp_kes", "USD", "KES", 130000, []string{"mobile_money"}},
-		{"no binding, event currency", "bp_unknown", "KES", "KES", 130000, []string{"mobile_money"}},
-		{"no binding, no currency", "bp_unknown", "", "USD", 1000, []string{"card"}},
+		{"no binding, event currency", "bp_unknown", "KES", "KES", 142900, []string{"mobile_money"}},
+		{"no binding, no currency", "bp_unknown", "", "USD", 1100, []string{"card"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

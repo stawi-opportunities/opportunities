@@ -140,7 +140,13 @@ func (g *paymentGateway) createHostedCheckout(ctx context.Context, req CheckoutR
 	}
 	if IsOneTimeProduct(req.Plan.ID) {
 		meta["product"] = "one_time"
-		meta["product_id"] = string(req.Plan.ID)
+		// product_id is the kind of item (cv_report, job_post), not a
+		// price: the card checkout charges the session's amount for it.
+		// Card is in USD everywhere, so a local session names none and
+		// never offers a card it cannot charge.
+		if price.Currency == CurrencyUSD {
+			_, meta["product_id"] = invoiceSource(req.Plan.ID)
+		}
 	}
 	if req.Email != "" {
 		meta["email"] = req.Email
@@ -323,8 +329,8 @@ const (
 // cardAlternatives offers card in USD on a local-currency session where the
 // payer's country may pay that way, as a link back to the dashboard that
 // starts the USD checkout (the page shows it when it has no card itself).
-// Job posts are left out: their checkout needs the post, so the post page's
-// own "Pay by card in USD" option serves them.
+// Job posts are left out: their checkout needs the post, so /post-job/ offers
+// "Pay by card in US dollars" beside the local price before checkout.
 func (g *paymentGateway) cardAlternatives(req CheckoutRequest, price Price, checkoutID string) []HostedAlternative {
 	site := strings.TrimRight(strings.TrimSpace(g.opts.PublicSiteURL), "/")
 	if site == "" || price.Currency == CurrencyUSD || IsPostingProduct(req.Plan.ID) {
