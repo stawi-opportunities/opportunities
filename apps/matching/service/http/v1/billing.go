@@ -578,7 +578,7 @@ func CheckoutStatusHandler(deps CheckoutStatusDeps) http.HandlerFunc {
 					Warn("billing/status: gateway poll failed; serving stored status")
 				writeStatus(w, checkoutStatusResponse{
 					Status:         string(stored.Status),
-					RedirectURL:    stored.RedirectURL,
+					RedirectURL:    PayPageForStatus(stored.Status, stored.RedirectURL),
 					SubscriptionID: stored.SubscriptionID,
 					Error:          stored.Error,
 				})
@@ -611,11 +611,22 @@ func CheckoutStatusHandler(deps CheckoutStatusDeps) http.HandlerFunc {
 		}
 		writeStatus(w, checkoutStatusResponse{
 			Status:         string(st.Status),
-			RedirectURL:    redirect,
+			RedirectURL:    PayPageForStatus(st.Status, redirect),
 			SubscriptionID: subID,
 			Error:          st.Error,
 		})
 	}
+}
+
+// PayPageForStatus is the pay page a status answer may carry: only while
+// the checkout still waits for its payment. A paid or failed checkout's pay
+// page is its receipt, which returns the payer to the dashboard; handing it
+// back made the dashboard open it again, an endless loop.
+func PayPageForStatus(status billing.Status, redirect string) string {
+	if status == billing.StatusPending || status == billing.StatusRedirect {
+		return redirect
+	}
+	return ""
 }
 
 func writeStatus(w http.ResponseWriter, resp checkoutStatusResponse) {
