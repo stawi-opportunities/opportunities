@@ -141,10 +141,19 @@ describe('onboarding paywall', () => {
     await paywall();
     fireEvent.click(confirm());
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      "We couldn't start checkout (gateway timeout). You have not been charged."
+      "We couldn't start checkout (gateway timeout). Check your phone or your dashboard before trying again."
     );
     fireEvent.click(confirm());
     await waitFor(() => expect(startCheckout).toHaveBeenCalledTimes(2));
+  });
+
+  it('a payment already under way is never called not charged', async () => {
+    startCheckout.mockRejectedValueOnce(new Error('409 payment_in_progress'));
+    await paywall();
+    fireEvent.click(confirm());
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(/approve or decline it there/);
+    expect(alert).not.toHaveTextContent(/not been charged/);
   });
 
   it('a failed draft autosave does not block payment', async () => {

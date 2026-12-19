@@ -22,10 +22,18 @@ type FakeCheckout struct {
 	refunds  map[string]string
 	// Down makes every call fail (the checkout is unreachable).
 	Down bool
+	// OnCreate, when set, runs before a session is opened: it can hold the
+	// request, or fail it.
+	OnCreate func(ctx context.Context) error
 }
 
 // CreateCheckout opens a session for req.
-func (f *FakeCheckout) CreateCheckout(_ context.Context, req billing.CheckoutRequest) (billing.CheckoutResult, error) {
+func (f *FakeCheckout) CreateCheckout(ctx context.Context, req billing.CheckoutRequest) (billing.CheckoutResult, error) {
+	if f.OnCreate != nil {
+		if err := f.OnCreate(ctx); err != nil {
+			return billing.CheckoutResult{}, err
+		}
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.Down {

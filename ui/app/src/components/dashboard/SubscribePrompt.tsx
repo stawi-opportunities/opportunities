@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { PlanOptions } from '@/components/billing/PlanOptions';
 import { startCheckoutAndNavigate } from '@/utils/checkout';
-import { PriceChangedError } from '@/utils/priceChanged';
+import { CHECK_BEFORE_RETRY, checkoutRefusal } from '@/utils/checkoutRefusal';
 import { OFFERED_PLANS, type PlanId } from '@/utils/plans';
 import { paymentMethodsSentence } from '@/utils/paymentMethods';
 import { productPriceFrom, useBillingPlans } from '@/utils/localPrice';
@@ -44,9 +44,8 @@ export function SubscribePrompt({
       await startCheckoutAndNavigate(currency ? { plan_id: plan, currency } : { plan_id: plan });
     } catch (e) {
       setError(
-        e instanceof PriceChangedError
-          ? e.message
-          : `We couldn't open checkout (${e instanceof Error && e.message ? e.message : 'network error'}). You have not been charged.`
+        checkoutRefusal(e) ??
+          `We couldn't open checkout (${e instanceof Error && e.message ? e.message : 'network error'}). ${CHECK_BEFORE_RETRY}`
       );
       setBusyPlan(null);
     }

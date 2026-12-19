@@ -6,12 +6,15 @@ import {
 } from '@/utils/localPrice';
 import { formatMoney } from '@/utils/money';
 
-/** The checkout would charge something other than the price on screen. */
+/**
+ * The checkout would charge something other than the price on screen. A
+ * monthly plan's payment may already be waiting on the buyer's phone.
+ */
 export class PriceChangedError extends Error {
   constructor(charged: string, shown: string) {
     super(
-      `The price is ${charged}, not the ${shown} shown here. You have not been charged. ` +
-        `To pay ${charged}, tap again.`
+      `The price is ${charged}, not the ${shown} shown here. ` +
+        `To pay ${charged}, approve the request on your phone if there is one, or tap again.`
     );
     this.name = 'PriceChangedError';
   }
