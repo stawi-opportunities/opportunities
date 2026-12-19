@@ -235,7 +235,7 @@ func (s *Service) CreatePost(ctx context.Context, in PostInput, durationDays, po
 		j.Status, j.Visibility = models.JobStatusDraft, models.VisibilityPrivate
 		p.ClosedReason, p.PendingPromptID, p.PendingSince = models.PostUnpaid, payment.PromptID, &now
 	}
-	if err := s.Posts.Create(ctx, part, pj, msg, limits, ent, now); err != nil {
+	if err := s.Posts.Create(answering(ctx, &pj, payment), part, pj, msg, limits, ent, now); err != nil {
 		return nil, nil, err
 	}
 	if payment != nil && draftToken != "" {
@@ -535,13 +535,13 @@ func (s *Service) RenewMyPost(ctx context.Context, id string, durationDays, post
 		}
 		if free {
 			pj.Post.Free = true
-			out, err := s.addDays(ctx, *pj, days, now, s.postLimits().OpenPerPoster, &repository.CreditUse{FreeClaimKeys: keys})
+			out, err := s.addDays(answering(ctx, pj, nil), *pj, days, now, s.postLimits().OpenPerPoster, &repository.CreditUse{FreeClaimKeys: keys})
 			return out, nil, err
 		}
 	}
 	if jobs == 1 && credits[days] > 0 {
 		// Putting a post back up counts against the running limit.
-		out, err := s.addDays(ctx, *pj, days, now, s.postLimits().OpenPerPoster, &repository.CreditUse{Days: days})
+		out, err := s.addDays(answering(ctx, pj, nil), *pj, days, now, s.postLimits().OpenPerPoster, &repository.CreditUse{Days: days})
 		return out, nil, err
 	}
 	product, ok := billing.PostingProductByID(billing.PostingProductID(days, jobs))
@@ -568,10 +568,35 @@ func (s *Service) RenewMyPost(ctx context.Context, id string, durationDays, post
 		fields = append(fields, "expires_at")
 	}
 	// Nothing public changes until it is paid: no listing update.
-	if err := s.Posts.Save(ctx, *pj, nil, fields, nil, 0, nil); err != nil {
+	if err := s.Posts.Save(answering(ctx, pj, payment), *pj, nil, fields, nil, 0, nil); err != nil {
 		return nil, nil, err
 	}
 	return pj, payment, nil
+}
+
+// PostReply renders the stored reply of a request that returns pj and the
+// checkout to pay it with.
+type PostReply func(pj *repository.PostedJob, payment *PostPayment) (string, error)
+
+type postReplyKey struct{}
+
+// WithPostReply returns ctx carrying the reply CreatePost and RenewMyPost
+// store, with their effect, under the request's idempotency key.
+func WithPostReply(ctx context.Context, reply PostReply) context.Context {
+	return context.WithValue(ctx, postReplyKey{}, reply)
+}
+
+// answering marks the write under the returned context as the request's
+// effect: it completes the request's idempotency key, if it has one, with
+// the reply for pj and payment.
+func answering(ctx context.Context, pj *repository.PostedJob, payment *PostPayment) context.Context {
+	claim, claimed := repository.KeyClaimFrom(ctx)
+	reply, ok := ctx.Value(postReplyKey{}).(PostReply)
+	if !claimed || !ok {
+		return ctx
+	}
+	claim.Response = func() (string, error) { return reply(pj, payment) }
+	return repository.WithKeyClaim(ctx, claim)
 }
 
 // savePost writes the changed fields with the listing's new state: listed

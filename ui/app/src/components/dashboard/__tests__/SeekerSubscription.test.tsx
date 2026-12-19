@@ -166,7 +166,10 @@ describe('BillingPanel: paused monthly subscription', () => {
     ],
     ['no_outstanding_invoice', 'Your renewal is not ready to pay yet. Try again in a few minutes.'],
     ['plan_ended', 'This plan has ended. Choose a plan to subscribe again.'],
-    ['boom', "We couldn't open the payment. You have not been charged."],
+    [
+      'boom',
+      "We couldn't open the payment. Check your phone or your dashboard before trying again.",
+    ],
   ])('a %s refusal says what to do', async (code, message) => {
     renewPausedPlan.mockRejectedValue(new Error(`409 ${code}`));
     paused();
@@ -260,7 +263,7 @@ describe('BillingPanel: legacy one-month pass', () => {
     (kind) => {
       const h = panel({ kind, status: 'active' });
       expect(screen.getByText(/one-month pass/)).toBeInTheDocument();
-      expect(screen.getByText(/Passes do not renew on their own/)).toBeInTheDocument();
+      expect(screen.getByText(/nothing renews by itself/)).toBeInTheDocument();
       expect(screen.getByTestId('access-until')).toHaveTextContent(`Access until ${DATE}`);
       fireEvent.click(screen.getByTestId('buy-next-month'));
       expect(h.onRenew).toHaveBeenCalledWith('starter');

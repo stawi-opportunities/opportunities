@@ -67,6 +67,13 @@ type ConfirmPaymentResult struct {
 	Paid              bool
 }
 
+// InvoiceVoided reports that the confirmed session's invoice is voided.
+// Billing answers so only for a completed payment (a session nobody paid is
+// FailedPrecondition): the money applies to nothing and is due back.
+func (r ConfirmPaymentResult) InvoiceVoided() bool {
+	return strings.TrimPrefix(strings.ToUpper(strings.TrimSpace(r.InvoiceState)), "INVOICE_STATE_") == "VOIDED"
+}
+
 // CancelSubscriptionResult is soft-cancel for ACTIVE (end of period) or hard for PENDING.
 type CancelSubscriptionResult struct {
 	SubscriptionID    string

@@ -105,6 +105,8 @@ func RenderMatchAwareEmailHTML(r *MatchAwareReport) string {
 		b.WriteString(`</div>`)
 	}
 	switch {
+	case len(r.MatchedJobs) == 0 && r.LockedCount == 0:
+		p(emStyleMeta, "%s", noMatchedJobs)
 	case r.Limited:
 		for _, j := range r.MatchedJobs {
 			job(j.Title, j.Company, nil)
@@ -112,8 +114,6 @@ func RenderMatchAwareEmailHTML(r *MatchAwareReport) string {
 		if r.LockedCount > 0 {
 			p(emStyleP, "<strong>%d more matches are locked on the free plan.</strong> Upgrade to see them and how well each suits your CV.", r.LockedCount)
 		}
-	case r.JobsScored == 0:
-		p(emStyleMeta, "No matched jobs yet — overall CV score only. Complete preferences and wait for matches for a fuller report.")
 	default:
 		p(emStyleMeta, "Average CV↔job fit: <strong>%d</strong>/100 across %d matches", r.AvgMatchFit, r.JobsScored)
 		for _, j := range r.MatchedJobs {

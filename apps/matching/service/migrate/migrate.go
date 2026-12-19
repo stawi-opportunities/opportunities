@@ -17,6 +17,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/catalogfix"
 	"github.com/stawi-opportunities/opportunities/pkg/destination"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
+	"github.com/stawi-opportunities/opportunities/pkg/fx"
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
 	"github.com/stawi-opportunities/opportunities/pkg/moderation"
@@ -63,6 +64,7 @@ func Models() []any {
 	models = append(models, applications.Schema()...)
 	models = append(models, savedjobs.Schema()...)
 	models = append(models, billing.Schema()...)
+	models = append(models, fx.Schema()...)
 	models = append(models, candidatestore.Schema()...)
 	models = append(models, destination.Schema()...)
 	models = append(models, whatsappbot.Schema()...)

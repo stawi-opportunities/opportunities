@@ -33,6 +33,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/billing"
 	"github.com/stawi-opportunities/opportunities/pkg/calendarclient"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
+	"github.com/stawi-opportunities/opportunities/pkg/fx"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
 	"github.com/stawi-opportunities/opportunities/pkg/notify"
 	"github.com/stawi-opportunities/opportunities/pkg/oidcboot"
@@ -287,12 +288,17 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 	if catalog == nil && posts != nil {
 		log.Warn("ats: MATCHING_SERVICE_URI unset — free posts take no applications (their catalog state cannot be read)")
 	}
-	var mobileMoney billing.MobileMoneyCapability
+	// Posts are priced in the same exchange rates as the seeker products:
+	// the ones the matching service keeps.
+	markets := billing.Markets{}
 	if mmc := billing.NewHTTPMobileMoneyCapability(cfg.MobileMoneyCapabilityURL); mmc != nil {
-		mobileMoney = mmc
+		markets.MobileMoney = mmc
+	}
+	if base := strings.TrimRight(strings.TrimSpace(cfg.MatchingServiceURI), "/"); base != "" {
+		markets.Rates = fx.NewHTTPReader(base + "/billing/rates")
 	}
 	biz := business.NewService(business.Deps{
-		MobileMoney:  mobileMoney,
+		Markets:      markets,
 		Catalog:      catalog,
 		Posts:        posts,
 		Drafts:       drafts,

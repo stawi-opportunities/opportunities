@@ -706,7 +706,8 @@ UPDATE candidate_profiles
         ORDER BY current_period_end, id
         LIMIT ?
         FOR UPDATE SKIP LOCKED)
-RETURNING id, COALESCE(profile_id, '') AS profile_id, COALESCE(plan_id, '') AS plan_id, current_period_end`,
+RETURNING id, COALESCE(profile_id, '') AS profile_id, COALESCE(plan_id, '') AS plan_id, current_period_end,
+       COALESCE((SELECT c.country FROM candidate_checkouts c WHERE c.prompt_id = candidate_profiles.subscription_id), '') AS country`,
 		billing.EntitledTiers(), now.UTC(), now.UTC().Add(lead), limit).Scan(&out).Error
 	if err != nil {
 		return nil, fmt.Errorf("repository: claim pass reminders: %w", err)
@@ -749,7 +750,8 @@ UPDATE candidate_profiles
         ORDER BY current_period_end, id
         LIMIT ?
         FOR UPDATE SKIP LOCKED)
-RETURNING id, COALESCE(profile_id, '') AS profile_id, COALESCE(plan_id, '') AS plan_id, current_period_end`,
+RETURNING id, COALESCE(profile_id, '') AS profile_id, COALESCE(plan_id, '') AS plan_id, current_period_end,
+       COALESCE((SELECT c.country FROM candidate_checkouts c WHERE c.prompt_id = candidate_profiles.subscription_id), '') AS country`,
 		domain.SubscriptionCancelled, now.UTC(), now.UTC().Add(-grace), limit).Scan(&out).Error
 	if err != nil {
 		return nil, fmt.Errorf("repository: claim pass expiry notices: %w", err)

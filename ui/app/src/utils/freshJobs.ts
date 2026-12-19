@@ -1,0 +1,133 @@
+// The home page's "Fresh jobs": a random pick from the pools of recent jobs
+// the API returns (GET /api/feed?fresh=1, apps/api/cmd/fresh.go), drawn anew
+// on every visit. Pure functions with the random source and the clock passed
+// in: the page Function draws for the first HTML, the browser for later ones.
+// Relative imports only: the Functions bundle this file.
+import type { FeedResponse, FeedTier, SearchResult } from '../types/search';
+import { isClosed } from './deadline';
+
+/** Jobs shown. */
+export const FRESH_SLOTS = 8;
+/** A job older than this is never called fresh (freshMaxAge in the API). */
+export const FRESH_MAX_AGE_DAYS = 14;
+/** Jobs asked for per pool. */
+export const FRESH_POOL = 60;
+/** Most jobs one employer gets, even when little else is left. */
+const PER_EMPLOYER = 2;
+const DAY = 86_400_000;
+
+/** The request both the server and the browser make for the pools. */
+export function freshParams(country: string | undefined) {
+  return { fresh: 1, tier_limit: FRESH_POOL, country: country || undefined } as const;
+}
+
+export interface FreshSection {
+  /** local: the visitor's country; regional: its region; global: anywhere. */
+  tier: 'local' | 'regional' | 'global';
+  /** The API's name for the region ("South Asia"). */
+  label: string;
+  jobs: SearchResult[];
+}
+
+export interface FreshDraw {
+  /** When it was drawn (epoch ms): dates are shown as of this moment, so
+   *  server and browser render the same words. */
+  at: number;
+  /** The visitor's country (ISO-2), '' when unknown. */
+  country: string;
+  sections: FreshSection[];
+}
+
+export interface DrawOptions {
+  /** Uniform in [0, 1), like Math.random. */
+  random: () => number;
+  now: number;
+}
+
+/** Posted (or first seen) inside the age limit, and still open. */
+export function isFresh(job: SearchResult, now: number): boolean {
+  const posted = Date.parse(job.posted_at ?? '');
+  // An hour of slack for a source whose clock runs ahead.
+  if (!Number.isFinite(posted) || posted > now + DAY / 24) return false;
+  return now - posted <= FRESH_MAX_AGE_DAYS * DAY && !isClosed(job.deadline, now);
+}
+
+function shuffled<T>(items: readonly T[], random: () => number): T[] {
+  const out = [...items];
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1));
+    [out[i], out[j]] = [out[j]!, out[i]!];
+  }
+  return out;
+}
+
+/**
+ * Draws up to FRESH_SLOTS jobs: from the visitor's country first, then (only
+ * when that runs short) its region, then the world. Within a pool the pick
+ * prefers one job per employer, different kinds of work and, outside the
+ * country, different countries; each
+ * preference gives way only when the pool has nothing else. Never an old,
+ * closed or repeated job. Sections read newest first.
+ */
+export function drawFresh(
+  feed: Pick<FeedResponse, 'context' | 'tiers'>,
+  opts: DrawOptions
+): FreshDraw {
+  const { random, now } = opts;
+  // Cloudflare's XX and T1 (Tor) name no country.
+  const country = (feed.context?.country ?? '').toUpperCase().replace(/^(XX|T1)$/, '');
+  const used = new Set<string>();
+  const employers = new Map<string, number>();
+  const work = new Map<string, number>();
+  const places = new Map<string, number>();
+  const sections: FreshSection[] = [];
+  let left = FRESH_SLOTS;
+
+  const employerOf = (j: SearchResult) => (j.company || j.issuing_entity || j.id).toLowerCase();
+  const count = (m: Map<string, number>, k: string) => (k ? (m.get(k) ?? 0) : 0);
+  const bump = (m: Map<string, number>, k: string) => k && m.set(k, (m.get(k) ?? 0) + 1);
+
+  for (const id of ['local', 'regional', 'global'] as const) {
+    const tier: FeedTier | undefined = feed.tiers.find((t) => t.id === id);
+    if (!tier || left === 0) continue;
+    const local = id === 'local';
+    const pool = shuffled(
+      tier.jobs.filter(
+        (j) =>
+          (j.kind ?? 'job') === 'job' &&
+          isFresh(j, now) &&
+          // Only the visitor's own country goes under its name; elsewhere a
+          // job names its country or is remote.
+          (j.country || j.remote_type === 'remote') &&
+          (!country || (j.country.toUpperCase() === country) === local)
+      ),
+      random
+    );
+    const place = (j: SearchResult) => j.country || 'remote';
+    const newEmployer = (j: SearchResult) => count(employers, employerOf(j)) === 0;
+    const passes: ((j: SearchResult) => boolean)[] = [
+      (j) =>
+        newEmployer(j) && count(work, j.category) === 0 && (local || count(places, place(j)) === 0),
+      (j) => newEmployer(j) && (local || count(places, place(j)) < 2),
+      newEmployer,
+      (j) => count(employers, employerOf(j)) < PER_EMPLOYER,
+    ];
+    const picked: SearchResult[] = [];
+    for (const ok of passes) {
+      for (const j of pool) {
+        if (left === 0) break;
+        if (used.has(j.id) || !ok(j)) continue;
+        used.add(j.id);
+        bump(employers, employerOf(j));
+        bump(work, j.category);
+        bump(places, place(j));
+        picked.push(j);
+        left--;
+      }
+    }
+    if (!picked.length) continue;
+    picked.sort((a, b) => Date.parse(b.posted_at!) - Date.parse(a.posted_at!));
+    sections.push({ tier: id, label: tier.label, jobs: picked });
+  }
+  return { at: now, country, sections };
+}

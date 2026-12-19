@@ -132,6 +132,11 @@ const EN = {
   'paid.failed': 'The payment did not go through',
   'paid.failedLead': 'You can try again.',
   'paid.retry': 'Try paying again',
+  'price.changed': 'The price is {price}',
+  'price.changedLead':
+    'This page showed {shown}. You have not been charged, and your job is saved.',
+  'price.pay': 'Pay {price}',
+  'price.later': 'Not now',
   'paid.refunded': 'This payment was refunded',
   'paid.error': 'We could not check your payment. Check your connection and try again.',
   'paid.ok': 'OK',
@@ -201,6 +206,8 @@ const EN = {
   'mine.close': 'Close',
   'mine.renew': 'Add days',
   'mine.closeConfirm': 'Close this job? People will no longer see it. You cannot open it again.',
+  'mine.closeUnpaidConfirm':
+    'Close this job? You have not paid for it. If a payment is still going through, it is kept for your next job.',
   'mine.closeYes': 'Yes, close it',
   'mine.keep': 'Keep it',
   'mine.closed': 'Job closed',
@@ -209,6 +216,8 @@ const EN = {
   'mine.renewPay': 'Pay {price}',
   'mine.postNow': 'Put the job up',
   'mine.renewed': 'Days added',
+  'mine.renewedEarlier':
+    'Your earlier request went through: {added} days were added, not {asked}. To add more, choose again.',
   'mine.saved': 'Changes saved. Changed jobs are checked again before they go live.',
 } as const;
 

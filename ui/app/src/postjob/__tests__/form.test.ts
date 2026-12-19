@@ -19,6 +19,8 @@ import {
   isPaid,
   needsVerification,
   cartPrice,
+  shownPay,
+  totalNote,
   lengthLabel,
   lengthOptions,
   parsePostingProductId,
@@ -69,6 +71,8 @@ const PRICES = [
   },
 ];
 
+const KES_RATE = { currency: 'KES', micros: 130_230_000, id: 'r1' };
+
 const CONFIG: PostingConfig = {
   enabled: true,
   blocker: '',
@@ -87,6 +91,7 @@ const CONFIG: PostingConfig = {
   currency: 'USD',
   usdCard: false,
   paidAvailable: true,
+  rate: null,
 };
 const NOW = new Date('2026-12-02T10:00:00');
 
@@ -444,7 +449,7 @@ describe('paying for posts', () => {
   });
 
   it('prices jobs × length as one payment, with no volume discount', () => {
-    const thirty = { ...PRICES[1]!, amountMinor: 166900, currency: 'KES' };
+    const thirty = { ...PRICES[1]!, amountMinor: 169300, currency: 'KES' };
     const cases: {
       name: string;
       one: PostPrice;
@@ -491,11 +496,11 @@ describe('paying for posts', () => {
         posts: 3,
         id: 'post_30d_x3',
         usd: 3900,
-        shown: 'KES 5,007',
+        shown: 'KES 5,079',
       },
     ];
     for (const tc of cases) {
-      const cart = cartPrice(tc.one, tc.posts);
+      const cart = cartPrice(tc.one, tc.posts, KES_RATE);
       expect(cart.productId, tc.name).toBe(tc.id);
       expect(cart.usdCents, tc.name).toBe(tc.usd);
       expect(cart.posts, tc.name).toBe(tc.posts);
@@ -504,6 +509,33 @@ describe('paying for posts', () => {
     expect(postingProductId(14, 1)).toBe('post_14d');
     expect(postingProductId(30, 10)).toBe('post_30d_x10');
     expect(cartPrice(PRICES[1]!, 0).productId, 'at least one post').toBe('post_30d');
+  });
+
+  // The same totals as pkg/billing: the dollar total at the rate, never units added up.
+  it.each([
+    ['KES', 130.23, 700, 3, 'KES 2,735'], // 3 × KES 912 would be 2,736
+    ['GHS', 11.902, 1300, 10, 'GHS 1,547'], // 10 × GHS 155 would be 1,550
+    ['UGX', 4342.73, 700, 2, 'UGX 60,798'],
+    ['NGN', 1393.09, 1300, 1, 'NGN 18,110'],
+  ])('converts the total in %s', (currency, perDollar, usdCents, posts, shown) => {
+    const one = { ...PRICES[0]!, usdCents, amountMinor: 100, currency };
+    const rate = { currency, micros: Math.round(perDollar * 1e6), id: 'r1' };
+    expect(priceText(cartPrice(one, posts, rate))).toBe(shown);
+  });
+
+  it('notes dollars under a local total, and roughly the local value under a card total', () => {
+    const local = { ...CONFIG, currency: 'KES', rate: KES_RATE };
+    const kes = cartPrice({ ...PRICES[0]!, amountMinor: 91200, currency: 'KES' }, 3, KES_RATE);
+    expect(totalNote(local, kes)).toBe("US$21 at today's rate");
+    expect(shownPay(local)).toEqual({ rateId: 'r1' });
+    expect(shownPay(local, 'USD')).toEqual({ currency: 'USD' });
+
+    const germany = { ...CONFIG, rate: { currency: 'EUR', micros: 933670, id: 'r1' } };
+    const usd = cartPrice({ ...PRICES[0]!, amountMinor: 700, currency: 'USD' }, 3, germany.rate);
+    expect(priceText(usd)).toBe('US$21');
+    expect(totalNote(germany, usd)).toBe('about €20. Card is charged in US dollars.');
+    expect(shownPay(germany)).toEqual({ currency: 'USD' });
+    expect(totalNote(CONFIG, usd)).toBe('');
   });
 
   it('offers at most two lengths, whatever is sold, free or already paid', () => {

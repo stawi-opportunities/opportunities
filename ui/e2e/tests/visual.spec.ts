@@ -9,7 +9,8 @@ import { JOBS, MISSING_SLUG, NOW, SCHOLARSHIP_SLUG } from '../fixtures/data.mjs'
 // everywhere; update baselines with `make ui-visual-update` and review the
 // diff images in the PR.
 export const VISUAL_PAGES: Record<string, string> = {
-  home: '/?force=1',
+  // The country is fixed: the page is the visitor's own (and E2E_SEED its pick).
+  home: '/?force=1&country=US',
   jobs: '/jobs/',
   'job-detail': `/jobs/${JOBS[0].slug}/`,
   'job-missing': `/jobs/${MISSING_SLUG}/`,

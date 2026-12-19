@@ -62,59 +62,92 @@ and no product id is sent from this service.
 
 ## Local prices
 
-Prices follow the payer's country, read from the edge's `CF-IPCountry`
-header (Cloudflare sets it and overwrites any client value; the API is
-reachable only through the Cloudflare tunnel, deploy repo docs/edge.md). The
-table is `ui/data/plans.json` → `localPrices`: per country its currency, the
-hosted checkout methods a local payment asks for (`liveMethods` among them
-are offered only where the provider's live capability says; see below),
-whether card in USD is
-offered beside it (`usdCard`: every locality, since the card rail charges USD
-only) and whole-unit prices per product. Posting is priced per unit
-(`post_14d`, `post_30d`): N jobs × M months is N × M × the local unit price,
-the same rule as USD. Any other country pays the USD price
-by card. Ledger rows (`candidate_checkouts.amount_cents`, `currency`) record
+US dollar prices are the only prices kept. A payer in a country listed in
+`ui/data/plans.json` → `mobileMoney.countries` (read from the edge's
+`CF-IPCountry` header: Cloudflare sets it and overwrites any client value; the
+API is reachable only through the Cloudflare tunnel, deploy repo docs/edge.md)
+pays by mobile money the US dollar price × the day's rate, rounded to the
+nearest whole unit, while the provider's live capability
+(`MOBILE_MONEY_CAPABILITY_URL`) says mobile money collects there and the rate
+is usable. Otherwise, and always by card, the charge is in US dollars. Job
+posts convert the purchase's US dollar total, not the price of one post.
+`mobileMoney.marginPercent` (0) is the one place to add a margin.
+
+### Exchange rates (`pkg/fx`)
+
+One table, `fx_rates` in the matching database, filled once a day by
+`definitions/trustage/fx-rates-refresh.json` (`POST
+/_admin/billing/rates/refresh`); the setup Job stores the first rates. ats
+reads the same table over HTTP (`GET /billing/rates`).
+
+- Source: Frankfurter (api.frankfurter.dev), central bank rates, free for
+  commercial use, no key and no attribution. Checked against currency-api
+  (CC0). Both are plain GETs that carry no user data.
+- A rate is stored only when both sources have it, they are within 5% of each
+  other, it moved less than 10% since the last accepted one (or the day
+  before showed the same level), and it is at most 7 days old at the source.
+  A held rate is logged at error level for the currencies we charge in; the
+  last accepted one stays in use.
+- A currency's rate older than 72 hours is not used: mobile money in it stops
+  and the payer is offered card in US dollars. Nothing is charged from a guess.
+- A price sent to a page carries its `rate_id`. Checkout charges the amount of
+  that rate while it is current or was replaced less than 24 hours ago;
+  otherwise it starts nothing and answers 409 `price_changed` with the new
+  price. A local checkout without a `rate_id` opens the pay page, never a
+  prompt on the phone.
+- Each purchase keeps the rate, its id and time, and the US dollar amount
+  (`candidate_checkouts`, and the ats post payments).
+
+### Adding a country
+
+Add it to `mobileMoney.countries` once the provider serves it: our account
+collects there (`PAWAPAY_ALLOWED_MARKETS` on the payment service, and the
+capability endpoint lists the currency), checkout has a `CHECKOUT_METHODS`
+entry for the currency, the operators' maximum per payment covers the largest
+purchase, and both rate sources carry the currency. No price is entered.
+
+Ledger rows (`candidate_checkouts.amount_cents`, `currency`) record
 what was charged, in hundredths of the currency unit. Receipts and
 invoices are service-billing's; the product sends none of its own.
 
 Checkout sessions are opened in the Stawi CV partition (`tenant_id` /
 `partition_id` on `POST /internal/v1/sessions`). The deployment's checkout
-must offer `mobile_money` for KES, GHS and UGX (pawaPay where its live
-capability says, Fincra's mobile money as the fallback; a `CHECKOUT_METHODS`
-entry each), and `card` for USD. NGN sessions ask for `mobile_money` only, which is
-live-only there (`liveMethods`): checkout offers it only once pawaPay's
-capability lists Nigeria for our account (channels enabled and allowed), and
-the pages never name it; until then Nigerians pay by card in USD.
-Fincra's mobile money (`mobile_money_fincra`, KES/GHS/UGX) is a separate key
-that NGN sessions never ask for, so NGN mobile money is pawaPay only.
+must offer `mobile_money` for each `mobileMoney` currency and `card` for USD.
+A currency's mobile money is offered only while the live capability lists it.
 
 ## Monthly seeker subscriptions (service-billing)
 
-With `BILLING_SUBSCRIPTIONS_URI` set, the seeker plans (Starter, Managed) are
-monthly subscriptions kept in service-billing, which is the source of truth;
+With `BILLING_SUBSCRIPTIONS_URI` set, the seeker plans (Starter, Managed) by
+card are monthly subscriptions kept in service-billing, which is the source of truth;
 `candidate_profiles` mirrors them (`subscription`, `billing_subscription_id`,
 `current_period_end`, `cancel_at_period_end`). One-time items (CV ATS report,
 job posts) keep the hosted checkout path above. Unset, seeker plans are still
 sold as one-month passes. People holding a one-month pass keep it until it
 ends; nothing is migrated.
 
+By mobile money a plan is bought one month at a time: each month is a one-off
+invoice in service-billing for that day's local amount, and gives the same
+access as a card subscription. Nothing renews by itself. `billing-pass-reminders`
+tells the buyer 3 days before the end, with the US dollar price and that day's
+local amount; the next month can be paid in the last 7 days and is added after
+the running one; otherwise access ends at the period end. One payable checkout
+at a time covers months and card subscriptions together. Local-currency
+subscriptions sold before this keep renewing at their agreed amount from their
+own catalog version, which is never changed.
+
 ```
 setup Job   bootstrap step → billing.SyncCatalogs: one published catalog version
-            per charge currency (catalog_id stawi-cv-seekers for USD,
-            stawi-cv-seekers-kes, -ngn, -ghs, -ugx; version currency =
-            that currency) with a plan per seeker plan priced in it
+            in USD (catalog_id stawi-cv-seekers; the local ones sold before
+            are left as they are) with a plan per seeker plan
             (external_id = plan code, FLAT "subscription_fee" component, tier
             flat_fee = monthly price in that currency); ids recorded in
             billing_plan_bindings (looked up by plan code + currency; a new
             version of a currency only when its price/name changes)
 checkout    POST /billing/checkout → CollectionService.StartSubscription on the
-            binding of the payer's currency (local price by CF-IPCountry, or
-            {"currency":"USD"} for card in USD where offered); the
-            subscription renews in that currency
+            USD binding, paid by card; a local price (mobile money) is one
+            month instead: CreateInvoice for the day's amount + CollectPayment
             (profile_id = JWT sub, external_entity_id = candidate id,
-            external_entity_type stawi_cv_seeker, methods = the currency's
-            (KES/GHS/UGX mobile_money; NGN mobile_money (live-only);
-            USD card),
+            external_entity_type stawi_cv_seeker, methods = card),
             return_url /dashboard/?billing=success) → redirect to page_url;
             candidate_checkouts row keyed by billing's session_ref (kind=subscription)
 confirm     status poll / reconciler: session completed → ConfirmPayment(session_ref)
@@ -255,6 +288,11 @@ SELECT prompt_id, candidate_id, billing_subscription_id, paid_at
 
 The refund watch records the refund without touching the subscription the
 candidate holds.
+
+A checkout closed because the payer chose again, and then paid anyway, also
+grants nothing: it is flagged `activation_outcome = 'refund_due'` and
+counted on every reconcile run (`refunds_due`, with an error log) until it
+is refunded. The same query with that outcome lists them.
 
 ### Pass holders who subscribe
 

@@ -131,7 +131,7 @@ describe('wire mapping', () => {
     expect(toConfig({ ...wire, paidAvailable: true }).prices).toHaveLength(1);
   });
   it('reads local prices (int64 amount_minor as a string)', () => {
-    const c = toConfig({
+    const wire = {
       enabled: true,
       paidAvailable: true,
       currency: 'KES',
@@ -146,9 +146,15 @@ describe('wire mapping', () => {
           display: 'KES 650',
         },
       ],
-    } as Parameters<typeof toConfig>[0]);
+    };
+    const config = (w: object) => toConfig(w as Parameters<typeof toConfig>[0]);
+    const c = config({ ...wire, rate: { currency: 'KES', micros: '130000000', id: 'r1' } });
     expect(c).toMatchObject({ currency: 'KES' });
     expect(c.prices[0]).toMatchObject({ amountMinor: 65000, currency: 'KES', display: 'KES 650' });
+    // An API from before day rates: card in US dollars.
+    const older = config(wire);
+    expect(older).toMatchObject({ currency: 'USD', rate: null });
+    expect(older.prices[0]).toMatchObject({ amountMinor: 500, currency: 'USD', display: '' });
     expect(
       toPayment({ redirectUrl: 'https://pay.test/1', amountMinor: '65000', currency: 'KES' })
     ).toMatchObject({ amountMinor: 65000, currency: 'KES', display: '' });
@@ -238,14 +244,15 @@ describe('postsApi', () => {
 
   it('adds days, for several jobs too, and reads a payment', async () => {
     fetchMock.mockResolvedValueOnce({ post: { id: 'p1' } });
-    expect((await postsApi.renewMyPost('p1', 30)).payment).toBeNull();
+    expect((await postsApi.renewMyPost('p1', 30, 1, undefined, 'key_r')).payment).toBeNull();
+    expect(fetchMock.mock.calls[0]![1].headers).toMatchObject({ 'Idempotency-Key': 'key_r' });
     expect(JSON.parse(fetchMock.mock.calls[0]![1].body)).toEqual({ id: 'p1', duration_days: 30 });
 
     fetchMock.mockResolvedValueOnce({
       post: { id: 'p1' },
       payment: { paymentId: 'pay_2', redirectUrl: 'https://pay.test/2', posts: 5 },
     });
-    expect((await postsApi.renewMyPost('p1', 14, 5)).payment).toMatchObject({
+    expect((await postsApi.renewMyPost('p1', 14, 5, undefined, 'key_s')).payment).toMatchObject({
       paymentId: 'pay_2',
       posts: 5,
     });

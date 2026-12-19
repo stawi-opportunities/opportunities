@@ -59,6 +59,7 @@ const CONFIG: PostingConfig = {
   currency: 'USD',
   usdCard: false,
   paidAvailable: true,
+  rate: null,
 };
 
 function setup(over: Partial<Parameters<typeof PostForm>[0]> = {}) {
@@ -204,10 +205,14 @@ describe('PostForm', () => {
     step('months', /^More/);
     step('months', /^More/);
     expect(total()).toHaveTextContent('US$39');
-    expect(
-      within(within(picker).getByTestId('stepper-months')).getByRole('button', { name: /^More/ }),
-      'three months at most'
-    ).toBeDisabled();
+    const more = within(within(picker).getByTestId('stepper-months')).getByRole('button', {
+      name: /^More/,
+    });
+    expect(more, 'three months at most').toHaveAttribute('aria-disabled', 'true');
+    more.focus();
+    step('months', /^More/);
+    expect(total()).toHaveTextContent('US$39');
+    expect(more, 'keeps the keyboard focus at the end').toHaveFocus();
     step('jobs', /^More/);
     expect(total()).toHaveTextContent('2 jobs × 3 months');
     expect(total()).toHaveTextContent('US$78');

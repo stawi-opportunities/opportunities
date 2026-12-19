@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -31,6 +32,7 @@ type billingFake struct {
 	subs      map[string]billing.BillingSubscription
 	confirms  map[string]int
 	paid      map[string]bool // session ref -> settled
+	voided    map[string]bool // session ref of an invoice ("bsess_*") -> voided
 	cancels   []string
 	collects  []string
 	refunds   map[string]billing.RefundStatus
@@ -45,7 +47,7 @@ type billingFake struct {
 
 func newBillingFake() *billingFake {
 	return &billingFake{subs: map[string]billing.BillingSubscription{}, confirms: map[string]int{},
-		paid: map[string]bool{}, refunds: map[string]billing.RefundStatus{}, sessionOf: map[string]string{}}
+		paid: map[string]bool{}, voided: map[string]bool{}, refunds: map[string]billing.RefundStatus{}, sessionOf: map[string]string{}}
 }
 
 func (f *billingFake) StartSubscription(_ context.Context, in billing.StartSubscriptionRequest) (billing.StartSubscriptionResult, error) {
@@ -65,6 +67,15 @@ func (f *billingFake) ConfirmPayment(_ context.Context, ref string) (billing.Con
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.confirms[ref]++
+	if strings.HasPrefix(ref, "bsess_") { // a purchase's invoice, no subscription
+		switch {
+		case !f.paid[ref]:
+			return billing.ConfirmPaymentResult{}, connect.NewError(connect.CodeFailedPrecondition, "checkout session is not completed")
+		case f.voided[ref]:
+			return billing.ConfirmPaymentResult{InvoiceState: "VOIDED"}, nil
+		}
+		return billing.ConfirmPaymentResult{InvoiceState: "PAID", Paid: true}, nil
+	}
 	sub := f.sessionOf[ref]
 	if !f.paid[ref] {
 		return billing.ConfirmPaymentResult{SubscriptionID: sub, InvoiceState: "ISSUED"}, nil
@@ -447,14 +458,38 @@ func TestSubscriptionLifecycle_ChangesPlanBeforePaying(t *testing.T) {
 
 			// The first page is paid after all: nothing changes.
 			e.bill.set(func(f *billingFake) { f.paid[firstRef] = true })
+			e.gw.set(firstRef, billing.StatusResult{Status: billing.StatusPaid})
 			_, err = e.rec.Run(e.ctx)
 			require.NoError(t, err)
 			row := e.row(cand.ID)
 			require.Equal(t, tc.second, row.PlanID)
 			require.Equal(t, secondSub, row.BillingSubscriptionID)
 			require.Zero(t, e.cancelsOf(secondSub))
+			require.Equal(t, billing.OutcomeRefundDue, e.outcome(firstRef), "handled, not retried")
 		})
 	}
+
+	// The closed request is approved before anything else was paid: the
+	// payer is refunded and can still buy.
+	t.Run("Closed request approved late, nothing else paid", func(t *testing.T) {
+		e := newSubsEnv(t)
+		const sub = "prof_late_approval"
+		buy := func(plan string) string {
+			code, body, raw := e.call(http.MethodPost, "/billing/checkout", sub, map[string]string{"plan_id": plan})
+			require.Equal(t, http.StatusOK, code, raw)
+			return body["prompt_id"].(string)
+		}
+		first := buy("starter")
+		second := buy("managed")
+		e.bill.set(func(f *billingFake) { f.paid[first] = true })
+		e.gw.set(first, billing.StatusResult{Status: billing.StatusPaid})
+		code, _, raw := e.call(http.MethodGet, "/billing/checkout/status?prompt_id="+first, sub, nil)
+		require.Equal(t, http.StatusOK, code, raw)
+		_, err := e.rec.Run(e.ctx)
+		require.NoError(t, err)
+		require.Equal(t, billing.OutcomeRefundDue, e.outcome(first))
+		require.Equal(t, second, buy("managed"), "not blocked: the open checkout is offered again")
+	})
 
 	t.Run("Starter already paid", func(t *testing.T) {
 		e := newSubsEnv(t)
@@ -643,6 +678,14 @@ func (e *subsEnv) deferRefund(sub string) (*domain.CandidateProfile, string, str
 	require.NoError(e.t, err)
 	require.Equal(e.t, domain.SubscriptionPaid, e.row(cand.ID).Subscription, "deferred to the event")
 	return cand, billingSub, ref
+}
+
+func (e *subsEnv) outcome(ref string) string {
+	e.t.Helper()
+	var out string
+	require.NoError(e.t, e.db.QueryRowContext(e.ctx,
+		`SELECT activation_outcome FROM candidate_checkouts WHERE prompt_id = $1`, ref).Scan(&out))
+	return out
 }
 
 func (e *subsEnv) cancelsOf(sub string) int {

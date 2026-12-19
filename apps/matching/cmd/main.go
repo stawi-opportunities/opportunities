@@ -65,6 +65,7 @@ import (
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/extraction"
 	"github.com/stawi-opportunities/opportunities/pkg/freetier"
+	"github.com/stawi-opportunities/opportunities/pkg/fx"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
@@ -260,7 +261,11 @@ func main() {
 		// Monthly seeker plans → service-billing catalog (when configured).
 		// A failure fails the Job: checkout cannot sell a plan billing does
 		// not know.
-		return syncBillingCatalog(sctx, &cfg, dbFn)
+		if err := syncBillingCatalog(sctx, &cfg, dbFn); err != nil {
+			return err
+		}
+		seedRates(sctx, dbFn)
+		return nil
 	})
 	if setupmode.ShouldMigrate(&cfg) {
 		if err := svc.RunSetupForProcess(ctx, &cfg); err != nil {
@@ -516,7 +521,18 @@ func main() {
 		ok, err := candidatestore.AcceptsEmail(ctx, sqlDB, candidateID)
 		return err == nil && ok
 	}
+	// What can be charged now besides card in USD: the day's exchange rates
+	// (pkg/fx, refreshed by Trustage) and where mobile money collects.
+	fxStore := fx.NewStore(dbFn)
+	fxReader := fx.NewReader(fxStore)
+	markets := billing.Markets{Rates: fxReader}
+	if mmc := billing.NewHTTPMobileMoneyCapability(cfg.MobileMoneyCapabilityURL); mmc != nil {
+		markets.MobileMoney = mmc
+	} else {
+		log.Warn("billing: MOBILE_MONEY_CAPABILITY_URL unset — everyone is charged in USD by card")
+	}
 	matchAlerts := &alerts.Dispatcher{
+		Markets:   markets,
 		Notify:    notificationCli,
 		Templates: notifyTemplates,
 		ProfileID: profileIDForCandidate,
@@ -1252,14 +1268,6 @@ func main() {
 		prefs = prefStore
 		payerPhones = prefStore
 	}
-	// Where mobile money collects now: a checkout is priced locally only
-	// for a payer it can charge, else in USD by card.
-	var mobileMoney billing.MobileMoneyCapability
-	if mmc := billing.NewHTTPMobileMoneyCapability(cfg.MobileMoneyCapabilityURL); mmc != nil {
-		mobileMoney = mmc
-	} else {
-		log.Warn("billing: MOBILE_MONEY_CAPABILITY_URL unset — mobile-money-only localities are charged in USD by card")
-	}
 
 	var subscriptionCheckout *billing.SubscriptionCheckout
 	var billingCollection billing.CollectionClient
@@ -1282,15 +1290,19 @@ func main() {
 		if sqlDB, dbErr := gdb.DB(); dbErr == nil {
 			checkoutStore = billing.NewStore(sqlDB)
 			// A second click on Subscribe reopens the open checkout instead
-			// of starting a second billing subscription.
+			// of starting a second one.
 			subscriptionCheckout.WithPending(checkoutStore)
+			if billingSubs != nil && strings.TrimSpace(cfg.CheckoutServiceURI) != "" {
+				subscriptionCheckout.WithMonths(billingGateway, billingSubs, billing.NewHTTPCheckoutClient(
+					cfg.CheckoutServiceURI, cfg.CheckoutInternalToken, cfg.CheckoutPublicBaseURL))
+			}
 			billingActivator = billing.NewActivator(checkoutStore, candidateRepo)
 			if billingSubs != nil {
 				billingActivator = billingActivator.WithSubscriptions(billingSubs, billingSubs, candidateRepo)
 			}
 			// $2 one-time CV ATS report vs matched jobs → email HTML attachment.
 			atsReportDeps := httpv1.ATSReportDeps{
-				MobileMoney:   mobileMoney,
+				Markets:       markets,
 				Phones:        payerPhones,
 				DB:            sqlDB,
 				Scorer:        cvScorer,
@@ -1329,7 +1341,9 @@ func main() {
 	// Public: the catalog answers anyone; a signed-in caller's preferred
 	// currency is the default where their country is offered it.
 	mux.Handle("GET /billing/plans", httpmw.OptionalCandidateAuth(authenticator)(
-		httpv1.PlansHandler(httpv1.PlansDeps{Preferences: prefs, Phones: payerPhones, MobileMoney: mobileMoney})))
+		httpv1.PlansHandler(httpv1.PlansDeps{Preferences: prefs, Phones: payerPhones, Markets: markets})))
+	// The day's rates, for the other services that price in them.
+	mux.Handle("GET /billing/rates", httpv1.RatesHandler(fxReader))
 	// Upgrade starts the payment on the hosted checkout at once (the prompt
 	// or the card page, no tap on the checkout page). nil without a
 	// checkout service: the payer starts it on the page.
@@ -1348,7 +1362,7 @@ func main() {
 			Subscriptions:         subscriptionCheckout,
 			Preferences:           prefs,
 			Phones:                payerPhones,
-			MobileMoney:           mobileMoney,
+			Markets:               markets,
 		}),
 	))
 	// Status enforces ownership via the stored checkout, so it requires the
@@ -1467,6 +1481,11 @@ func main() {
 		log.Warn("billing: BILLING_LIFECYCLE_QUEUE_URI unset — subscriptions are mirrored by the reconciler only")
 	}
 
+	// Trustage fires this daily: fetch, check and store the exchange rates.
+	fxRefresher := newRatesRefresher(fxStore)
+	mux.Handle("POST /_admin/billing/rates/refresh", httpmw.RequireAdmin(adminAuth,
+		adminv1.RatesRefreshHandler(fxRefresher, fxReader.Forget)))
+
 	// One-month passes never renew on their own: Trustage fires this hourly
 	// to email holders 3 days before and after their pass ends.
 	mux.Handle("POST /_admin/billing/pass_reminders", httpmw.RequireAdmin(adminAuth,
@@ -1475,6 +1494,7 @@ func main() {
 			Send:          adminv1.NotifySender(notificationCli),
 			Templates:     notifyTemplates,
 			PublicSiteURL: cfg.PublicSiteURL,
+			Markets:       markets,
 		})))
 
 	// POST /_admin/matches/refanout — operator re-fan-out of the live

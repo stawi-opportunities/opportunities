@@ -6,12 +6,15 @@ import (
 	"time"
 
 	"connectrpc.com/connect/v2"
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
 
 	atsv1 "github.com/stawi-opportunities/opportunities/apps/ats/gen/ats/v1"
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/business"
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/models"
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/repository"
 	"github.com/stawi-opportunities/opportunities/pkg/billing"
+	"github.com/stawi-opportunities/opportunities/pkg/fx"
 )
 
 // --- Free job posts (self-service) ---
@@ -32,12 +35,9 @@ func (s *ConnectServer) GetPostingConfig(ctx context.Context, _ *atsv1.GetPostin
 	catalog := billing.Posting()
 	country := edgeCountry(ctx)
 	var prices []*atsv1.PostPrice
-	payerPrices := s.svc.PostingPrices(ctx, country)
+	payerPrices, rate := s.svc.PostingPrices(ctx, country)
 	for _, p := range catalog.Products() {
-		local, ok := payerPrices[p.ID]
-		if !ok {
-			local = billing.PriceFor(p.Plan, country)
-		}
+		local := payerPrices[p.ID]
 		prices = append(prices, &atsv1.PostPrice{
 			ProductId: string(p.ID), Days: int32(p.Days), Posts: int32(p.Posts), //nolint:gosec // small catalog values
 			UsdCents:    int32(p.USDCents), //nolint:gosec // small catalog values
@@ -66,8 +66,9 @@ func (s *ConnectServer) GetPostingConfig(ctx context.Context, _ *atsv1.GetPostin
 		FreePostDays:        int32(catalog.FreePostDays), //nolint:gosec // a few days
 		Prices:              prices,
 		Credits:             credits,
-		Currency:            chargeCurrency(prices, country),
-		UsdCard:             billing.USDCardOffered(country),
+		Currency:            chargeCurrency(prices),
+		UsdCard:             chargeCurrency(prices) != billing.CurrencyUSD,
+		Rate:                rateProto(rate),
 		PaidAvailable:       cfg.PaidAvailable,
 		PostsPerDay:         int32(cfg.Limits.PerPosterPerDay), //nolint:gosec // small configured limit
 		OpenPostsMax:        int32(cfg.Limits.OpenPerPoster),   //nolint:gosec // small configured limit
@@ -77,12 +78,16 @@ func (s *ConnectServer) GetPostingConfig(ctx context.Context, _ *atsv1.GetPostin
 }
 
 func (s *ConnectServer) CreatePost(ctx context.Context, req *atsv1.CreatePostRequest) (*atsv1.CreatePostResponse, error) {
-	ctx = withPayer(ctx, req.GetCurrency())
+	ctx = withPayer(ctx, req.GetCurrency(), req.GetRateId())
+	reply := func(pj *repository.PostedJob, payment *business.PostPayment) *atsv1.CreatePostResponse {
+		return &atsv1.CreatePostResponse{Post: postProto(*pj, time.Now().UTC()), Payment: paymentProto(payment)}
+	}
+	ctx = business.WithPostReply(ctx, storedReply(reply))
 	pj, payment, err := s.svc.CreatePost(ctx, postInput(req.GetPost()), req.GetDurationDays(), req.GetPosts(), req.GetDraftToken())
 	if err != nil {
 		return nil, mapConnectErr(ctx, err)
 	}
-	return &atsv1.CreatePostResponse{Post: postProto(*pj, time.Now().UTC()), Payment: paymentProto(payment)}, nil
+	return reply(pj, payment), nil
 }
 
 func (s *ConnectServer) ListMyPosts(ctx context.Context, req *atsv1.ListMyPostsRequest) (*atsv1.ListMyPostsResponse, error) {
@@ -123,16 +128,28 @@ func (s *ConnectServer) CloseMyPost(ctx context.Context, req *atsv1.CloseMyPostR
 }
 
 func (s *ConnectServer) RenewMyPost(ctx context.Context, req *atsv1.RenewMyPostRequest) (*atsv1.RenewMyPostResponse, error) {
-	ctx = withPayer(ctx, req.GetCurrency())
+	ctx = withPayer(ctx, req.GetCurrency(), req.GetRateId())
+	reply := func(pj *repository.PostedJob, payment *business.PostPayment) *atsv1.RenewMyPostResponse {
+		return &atsv1.RenewMyPostResponse{Post: postProto(*pj, time.Now().UTC()), Payment: paymentProto(payment)}
+	}
+	ctx = business.WithPostReply(ctx, storedReply(reply))
 	pj, payment, err := s.svc.RenewMyPost(ctx, req.GetId(), req.GetDurationDays(), req.GetPosts())
 	if err != nil {
 		return nil, mapConnectErr(ctx, err)
 	}
-	return &atsv1.RenewMyPostResponse{Post: postProto(*pj, time.Now().UTC()), Payment: paymentProto(payment)}, nil
+	return reply(pj, payment), nil
+}
+
+// storedReply is reply in the form the idempotency store replays.
+func storedReply[M proto.Message](reply func(*repository.PostedJob, *business.PostPayment) M) business.PostReply {
+	return func(pj *repository.PostedJob, payment *business.PostPayment) (string, error) {
+		out, err := protojson.Marshal(reply(pj, payment))
+		return string(out), err
+	}
 }
 
 func (s *ConnectServer) BuyPostPack(ctx context.Context, req *atsv1.BuyPostPackRequest) (*atsv1.BuyPostPackResponse, error) {
-	ctx = withPayer(ctx, req.GetCurrency())
+	ctx = withPayer(ctx, req.GetCurrency(), req.GetRateId())
 	payment, err := s.svc.BuyPostPack(ctx, req.GetProductId())
 	if err != nil {
 		return nil, mapConnectErr(ctx, err)
@@ -170,10 +187,10 @@ func edgeCountry(ctx context.Context) string {
 	return strings.ToUpper(strings.TrimSpace(info.RequestHeader().Get("CF-IPCountry")))
 }
 
-// withPayer puts the caller's country and chosen currency on ctx for the
-// posting checkout.
-func withPayer(ctx context.Context, currency string) context.Context {
-	return billing.WithPayer(ctx, billing.Payer{Country: edgeCountry(ctx), Currency: currency})
+// withPayer puts the caller's country, chosen currency and the rate they
+// were shown on ctx for the posting checkout.
+func withPayer(ctx context.Context, currency, rateID string) context.Context {
+	return billing.WithPayer(ctx, billing.Payer{Country: edgeCountry(ctx), Currency: currency, RateID: rateID})
 }
 
 func postInput(p *atsv1.PostInput) business.PostInput {
@@ -233,10 +250,17 @@ func (s *ConnectServer) ClaimPostDraft(ctx context.Context, req *atsv1.ClaimPost
 }
 
 // chargeCurrency is the currency the caller's prices are in (the first
-// product's; every product is priced the same way), else the country's.
-func chargeCurrency(prices []*atsv1.PostPrice, country string) string {
+// product's; every product is priced the same way).
+func chargeCurrency(prices []*atsv1.PostPrice) string {
 	if len(prices) > 0 && prices[0].GetCurrency() != "" {
 		return prices[0].GetCurrency()
 	}
-	return billing.CurrencyFor(country)
+	return billing.CurrencyUSD
+}
+
+func rateProto(q fx.Quote) *atsv1.ExchangeRate {
+	if q.RateID == "" {
+		return nil
+	}
+	return &atsv1.ExchangeRate{Currency: q.Currency, Micros: float64(q.Micros), Id: q.RateID}
 }

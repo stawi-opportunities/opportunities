@@ -205,13 +205,27 @@ export interface PostingConfig {
    * caller's unused paid posts are offered, and prices is empty.
    */
   paidAvailable: boolean;
+  /** The day's rate of the caller's own currency; null when there is none to use. */
+  rate: ExchangeRate | null;
+}
+
+/**
+ * A currency's rate against the US dollar. When it is the charge currency's, a
+ * purchase costs its US$ total at this rate, in whole units; otherwise card is
+ * charged in US dollars and it only tells roughly what that is.
+ */
+export interface ExchangeRate {
+  currency: string;
+  /** Units of the currency per US dollar, in millionths. */
+  micros: number;
+  id: string;
 }
 
 /** One posting product: `posts` posts of `days` days each. */
 export interface PostPrice {
   productId: string;
   days: number;
-  /** 1 in the config's prices; a cart of N posts costs N × the one-post price. */
+  /** 1 in the config's prices; a cart of N posts costs N × the one-post US$ price. */
   posts: number;
   usdCents: number;
   /** The price for the caller's country: hundredths of the unit, currency, "KES 650". */
@@ -323,11 +337,23 @@ export function toPayment(w: unknown): PostPayment | null {
   };
 }
 
+function toRate(w: unknown): ExchangeRate | null {
+  if (!w || typeof w !== 'object') return null;
+  const r = w as Record<string, unknown>;
+  const rate = { currency: str(r.currency), micros: num(r.micros), id: str(r.id) };
+  return rate.currency && rate.micros > 0 && rate.id ? rate : null;
+}
+
 const PAYMENT_STATUSES: PaymentStatus[] = ['pending', 'paid', 'failed', 'refunded'];
 
 export function toConfig(w: Wire<PostingConfig> | undefined): PostingConfig {
   const c = w ?? {};
   const paidAvailable = c.paidAvailable === true;
+  const rate = toRate(c.rate);
+  // A local price without its rate is an API from before day rates (a fixed
+  // price): card in US dollars is offered instead.
+  const payable = (currency: string) =>
+    !currency || currency === rate?.currency ? currency : 'USD';
   const durations = (Array.isArray(c.durationDays) ? c.durationDays : [])
     .map(num)
     .filter((d) => d > 0);
@@ -354,14 +380,20 @@ export function toConfig(w: Wire<PostingConfig> | undefined): PostingConfig {
         currency: str(p.currency),
         display: str(p.display),
       }))
+      .map((p) =>
+        payable(p.currency) === p.currency
+          ? p
+          : { ...p, amountMinor: p.usdCents, currency: 'USD', display: '' }
+      )
       .filter((p) => p.productId && p.days > 0 && p.usdCents > 0),
     maxPostsPerPurchase: num(c.maxPostsPerPurchase) || CONFIG_DEFAULTS.maxPostsPerPurchase,
     credits: list(c.credits)
       .map((p) => ({ days: num(p.days), count: num(p.count) }))
       .filter((p) => p.days > 0 && p.count > 0),
-    currency: str(c.currency) || 'USD',
+    currency: payable(str(c.currency)) || 'USD',
     usdCard: c.usdCard === true,
     paidAvailable,
+    rate,
   };
 }
 
@@ -387,6 +419,7 @@ export const postsApi = {
    * posts: how many jobs to pay for at once (this one uses the first).
    * draftToken: the WhatsApp/SMS draft the post came from, if any.
    * currency: "USD" pays by card in US dollars; omitted is the local price.
+   * rateId: the rate of the local amount on screen (PostingConfig.rate).
    */
   createPost: async (
     post: PostInput,
@@ -394,7 +427,8 @@ export const postsApi = {
     posts: number,
     idempotencyKey: string,
     draftToken?: string | null,
-    currency?: 'USD'
+    currency?: 'USD',
+    rateId?: string
   ): Promise<PostResult> =>
     toResult(
       await rpc<PaidRes>(
@@ -405,6 +439,7 @@ export const postsApi = {
           ...(posts > 1 ? { posts } : {}),
           ...(draftToken ? { draft_token: draftToken } : {}),
           ...(currency ? { currency } : {}),
+          ...(rateId ? { rate_id: rateId } : {}),
         },
         { idempotencyKey }
       )
@@ -436,20 +471,27 @@ export const postsApi = {
   closeMyPost: async (id: string): Promise<Post> =>
     toPost((await rpc<PostRes>('CloseMyPost', { id })).post),
 
-  /** More days on a post: a paid post of that length at once, else a checkout (posts, currency as createPost). */
+  /** More days on a post: a paid post of that length at once, else a checkout (posts, currency, rateId as createPost). */
   renewMyPost: async (
     id: string,
     durationDays: number,
-    posts = 1,
-    currency?: 'USD'
+    posts: number,
+    currency: 'USD' | undefined,
+    idempotencyKey: string,
+    rateId?: string
   ): Promise<PostResult> =>
     toResult(
-      await rpc<PaidRes>('RenewMyPost', {
-        id,
-        duration_days: durationDays,
-        ...(posts > 1 ? { posts } : {}),
-        ...(currency ? { currency } : {}),
-      })
+      await rpc<PaidRes>(
+        'RenewMyPost',
+        {
+          id,
+          duration_days: durationDays,
+          ...(posts > 1 ? { posts } : {}),
+          ...(currency ? { currency } : {}),
+          ...(rateId ? { rate_id: rateId } : {}),
+        },
+        { idempotencyKey }
+      )
     ),
 
   getPostPayment: async (paymentId: string): Promise<PostPaymentState> => {

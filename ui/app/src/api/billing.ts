@@ -22,14 +22,20 @@ export interface BillingPlan {
   price?: BillingPrice;
   /** Every way the caller may pay, the default first (then card in USD where offered). */
   prices?: BillingPrice[];
+  /**
+   * Roughly what the US$ price is in the caller's own currency ("€10").
+   * Missing where the price is local already, in dollar countries, and while
+   * there is no rate to use. Never a charge.
+   */
+  about?: string;
 }
 
 /** A charge in one currency, as GET /billing/plans prices it for the caller. */
 export interface BillingPrice {
-  /** Hundredths of the currency unit (KES 1,300 is 130000). */
+  /** Hundredths of the currency unit (KES 1,433 is 143300). */
   amount_minor: number;
   currency: string;
-  /** The amount as the payer reads it: "KES 1,300", "US$10". */
+  /** The amount as the payer reads it: "KES 1,433", "US$11". */
   display: string;
   /**
    * Methods the pages may name ("mobile_money", "card"): those checkout
@@ -38,6 +44,11 @@ export interface BillingPrice {
   methods: string[];
   /** The signed-in caller's preferred currency (offered where they are). */
   preferred?: boolean;
+  /**
+   * The exchange rate a local amount was worked out at. A checkout that sends
+   * it back is charged exactly this amount, or answers price_changed.
+   */
+  rate_id?: string;
 }
 
 /**
@@ -107,15 +118,22 @@ export interface CheckoutCreateInput {
   phone?: string;
   /** "USD" pays by card in USD where offered; omitted is the caller's default currency. */
   currency?: string;
+  /** The rate_id of the local price on screen: that amount is charged, or nothing starts. */
+  rate_id?: string;
 }
 
-/** POST /billing/checkout — auth'd. 400 currency_not_offered for a currency the country is not offered. */
+/**
+ * POST /billing/checkout — auth'd. 400 currency_not_offered for a currency
+ * the country is not offered; 409 price_changed when the amount of rate_id is
+ * no longer honoured.
+ */
 export async function createCheckout(input: CheckoutCreateInput): Promise<CheckoutResponse> {
   const body = JSON.stringify({
     plan_id: input.plan_id,
     email: input.email ?? '',
     phone: input.phone ?? '',
     ...(input.currency ? { currency: input.currency } : {}),
+    ...(input.rate_id ? { rate_id: input.rate_id } : {}),
   });
   try {
     return await authRuntime().fetch('/matching/billing/checkout', {

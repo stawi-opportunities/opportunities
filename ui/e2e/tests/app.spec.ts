@@ -183,14 +183,14 @@ test.describe('paywall', () => {
     await page.waitForURL(`${PAY_HOST}/checkout/old`);
   });
 
-  test('a checkout failure is shown, nothing is charged, and it can be retried', async ({ page }) => {
+  test('a checkout failure is shown, says where to check, and can be retried', async ({ page }) => {
     const state = candidateState({ checkout: { status: 503, error: 'payment provider down' } });
     await signIn(page, state, '/onboarding/?plan=starter');
     await stubPaymentPage(page);
     await page.getByTestId('subscribe-starter').click();
     const alert = page.getByRole('alert').filter({ hasText: "We couldn't start checkout" });
     await expect(alert).toBeVisible();
-    await expect(alert).toContainText('You have not been charged.');
+    await expect(alert).toContainText('Check your phone or your dashboard before trying again.');
     await expect(page).toHaveURL(/\/onboarding\/\?plan=starter$/);
 
     state.checkout = { redirect_url: `${PAY_HOST}/checkout/retry` };

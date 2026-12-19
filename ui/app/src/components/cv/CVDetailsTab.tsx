@@ -10,8 +10,8 @@ import {
   type MeCVDocument,
 } from '@/api/profile';
 import { purchaseATSReport } from '@/api/tools';
-import { assertShownPrice } from '@/utils/priceChanged';
-import { useProductPrice } from '@/utils/localPrice';
+import { assertShownPrice, atShownPrice, shownCharge } from '@/utils/priceChanged';
+import { priceNote, useProductPrice } from '@/utils/localPrice';
 import { useCandidateProfile } from '@/hooks/useCandidateProfile';
 import { useToast } from '@/hooks/useToast';
 import { Button } from '@/components/ui/Button';
@@ -226,7 +226,10 @@ export function CVDetailsTab() {
     setBuyingReport(true);
     try {
       // In the currency on the button: the caller's preferred one, where offered.
-      const res = await purchaseATSReport(reportPrice.currency || undefined);
+      const charge = await shownCharge('ats_report', reportPrice.currency);
+      const res = await atShownPrice('ats_report', () =>
+        purchaseATSReport(charge.currency, charge.rate_id)
+      );
       if (res.redirect_url) {
         await assertShownPrice('ats_report', res);
         toast(`Redirecting to secure checkout (${res.display || reportPrice.display})…`, 'success');
@@ -588,6 +591,11 @@ export function CVDetailsTab() {
               </Button>
               {!present && <span className="text-xs text-warning-ink">Add CV content first</span>}
             </div>
+            {priceNote(reportPrice) && (
+              <p className="mt-2 text-sm text-secondary" data-testid="price-note">
+                {priceNote(reportPrice)}
+              </p>
+            )}
             <p className="mt-3 text-xs text-secondary">
               Save your latest edits before purchasing. Delivery is by email after payment succeeds
               (usually within a few minutes).

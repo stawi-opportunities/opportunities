@@ -5,6 +5,7 @@ package billing_test
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -358,7 +359,7 @@ func TestStore_ListRecentlyFailedRotatesAndBounds(t *testing.T) {
 		_, _, err := s.ResolveStatus(ctx, id, billing.StatusFailed, "", "expired")
 		require.NoError(t, err)
 	}
-	_, err := db.ExecContext(ctx, `UPDATE candidate_checkouts SET created_at = now() - interval '25 hours' WHERE prompt_id = 'f_old'`)
+	_, err := db.ExecContext(ctx, `UPDATE candidate_checkouts SET created_at = now() - interval '26 hours' WHERE prompt_id = 'f_old'`)
 	require.NoError(t, err)
 	_, err = db.ExecContext(ctx, `UPDATE candidate_checkouts SET updated_at = now() - interval '2 minutes' WHERE prompt_id = 'f_b'`)
 	require.NoError(t, err)
@@ -399,7 +400,7 @@ func TestStore_ListByCandidateMatchesEveryKey(t *testing.T) {
 	}
 }
 
-func TestStore_OpenSubscriptionCheckouts(t *testing.T) {
+func TestStore_OpenPlanCheckouts(t *testing.T) {
 	s, db, ctx := setupStoreDB(t)
 	create := func(prompt, cand, plan string, age time.Duration) {
 		t.Helper()
@@ -432,13 +433,21 @@ func TestStore_OpenSubscriptionCheckouts(t *testing.T) {
 	require.NoError(t, s.Create(ctx, billing.Checkout{PromptID: "pass", CandidateID: "c5", PlanID: "starter",
 		Status: billing.StatusPending, RedirectURL: "https://pay/pass"}))
 
+	// A month bought by mobile money counts; a job post of the same buyer,
+	// invoiced the same way, does not.
+	for prompt, plan := range map[string]string{"month": "managed", "post": "post_14d", "report": "ats_report"} {
+		require.NoError(t, s.Create(ctx, billing.Checkout{PromptID: prompt, CandidateID: "c6", PlanID: plan, Status: billing.StatusPending,
+			Kind: billing.KindInvoice, RedirectURL: "https://pay/" + prompt, BillingSubscriptionID: "sub_" + prompt}))
+	}
+
 	for cand, want := range map[string][]string{
+		"c6": {"month"},
 		"c":  {"managed", "starter", "expired"},
 		"c3": {"applying"},
 		"c4": nil,
 		"c5": nil, // a pass checkout is not a subscription checkout
 	} {
-		rows, err := s.OpenSubscriptionCheckouts(ctx, cand, time.Now().Add(-billing.SubscriptionPayableWindow))
+		rows, err := s.OpenPlanCheckouts(ctx, cand, time.Now().Add(-billing.SubscriptionPayableWindow))
 		require.NoError(t, err)
 		var got []string
 		for _, r := range rows {
@@ -450,21 +459,68 @@ func TestStore_OpenSubscriptionCheckouts(t *testing.T) {
 	}
 }
 
-func TestStore_CountDuplicateSubscriptionsUnrefunded(t *testing.T) {
+// A checkout that had already failed when a newer one replaced it is marked
+// replaced: the next purchase does not close it again. A late payment of it
+// is still recorded, and once its refund is noted the payer is not blocked.
+func TestStore_ReplacingAFailedCheckout(t *testing.T) {
 	s, db, ctx := setupStoreDB(t)
-	for _, p := range []string{"d1", "d2"} {
-		paidCheckout(t, s, ctx, p, "c", "starter")
-		require.NoError(t, s.MarkActivated(ctx, p, billing.OutcomeDuplicateSubscription))
+	require.NoError(t, s.Create(ctx, billing.Checkout{PromptID: "old", CandidateID: "c", PlanID: "starter", Status: billing.StatusPending,
+		Kind: billing.KindSubscription, RedirectURL: "https://pay/old", BillingSubscriptionID: "sub_old"}))
+	open := func() int {
+		t.Helper()
+		rows, err := s.OpenPlanCheckouts(ctx, "c", time.Now().Add(-billing.SubscriptionPayableWindow))
+		require.NoError(t, err)
+		return len(rows)
 	}
-	n, err := s.CountDuplicateSubscriptionsUnrefunded(ctx)
-	require.NoError(t, err)
-	require.EqualValues(t, 2, n)
+	resolve := func(st billing.Status, msg string) (billing.Checkout, bool) {
+		t.Helper()
+		row, changed, err := s.ResolveStatus(ctx, "old", st, "", msg)
+		require.NoError(t, err)
+		return row, changed
+	}
+	resolve(billing.StatusFailed, "session expired")
+	require.Equal(t, 1, open())
+	row, changed := resolve(billing.StatusFailed, "declined")
+	require.False(t, changed)
+	require.Equal(t, "session expired", row.Error, "only a replacement re-marks a failed checkout")
 
-	_, err = db.ExecContext(ctx, `UPDATE candidate_checkouts SET refund_applied_at = now() WHERE prompt_id = 'd1'`)
-	require.NoError(t, err)
-	n, err = s.CountDuplicateSubscriptionsUnrefunded(ctx)
-	require.NoError(t, err)
-	require.EqualValues(t, 1, n, "refunded duplicates are settled")
+	row, changed = resolve(billing.StatusFailed, "replaced by a newer checkout")
+	require.True(t, changed)
+	require.Equal(t, billing.StatusFailed, row.Status)
+	require.Equal(t, "replaced by a newer checkout", row.Error)
+	require.Zero(t, open())
+	_, changed = resolve(billing.StatusFailed, "replaced by a newer checkout")
+	require.False(t, changed, "marked once")
+
+	_, changed = resolve(billing.StatusPaid, "")
+	require.True(t, changed)
+	require.Equal(t, 1, open(), "paid, not handled yet")
+	require.NoError(t, s.MarkActivated(ctx, "old", billing.OutcomeRefundDue))
+	require.Zero(t, open(), "the payer can buy again")
+	var outcome string
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT activation_outcome FROM candidate_checkouts WHERE prompt_id = 'old'`).Scan(&outcome))
+	require.Equal(t, "refund_due", outcome)
+}
+
+func TestStore_CountUnrefunded(t *testing.T) {
+	s, db, ctx := setupStoreDB(t)
+	count := func(outcome string) int64 {
+		t.Helper()
+		n, err := s.CountUnrefunded(ctx, outcome)
+		require.NoError(t, err)
+		return n
+	}
+	for i, outcome := range []string{billing.OutcomeDuplicateSubscription, billing.OutcomeRefundDue} {
+		first, second := fmt.Sprintf("a%d", i), fmt.Sprintf("b%d", i)
+		for _, p := range []string{first, second} {
+			paidCheckout(t, s, ctx, p, "c", "starter")
+			require.NoError(t, s.MarkActivated(ctx, p, outcome))
+		}
+		require.EqualValues(t, 2, count(outcome))
+		_, err := db.ExecContext(ctx, `UPDATE candidate_checkouts SET refund_applied_at = now() WHERE prompt_id = $1`, first)
+		require.NoError(t, err)
+		require.EqualValues(t, 1, count(outcome), "a refunded one is settled")
+	}
 }
 
 // A refund is recorded on a paid checkout only, once.
@@ -567,6 +623,41 @@ func promptIDs(rows []billing.Checkout) []string {
 		out[i] = r.PromptID
 	}
 	return out
+}
+
+// The price a checkout charges is kept with it: the US dollar amount, the
+// rate and when that rate was true.
+func TestStore_KeepsTheRateOfTheAmount(t *testing.T) {
+	s, ctx := setupStore(t)
+	price := priceIn(t, starterPlan(t), "KE", "")
+	row := billing.Checkout{PromptID: "chk_kes", CandidateID: "cand_fx", PlanID: "starter", Status: billing.StatusPending,
+		Kind: billing.KindInvoice, AmountCents: price.AmountMinor, Currency: price.Currency}
+	require.NoError(t, s.Create(ctx, row.PricedAt(price)))
+	got, err := s.GetByPromptID(ctx, "chk_kes")
+	require.NoError(t, err)
+	require.Equal(t, int64(143300), got.AmountCents)
+	require.Equal(t, int64(1100), got.USDCents)
+	require.Equal(t, int64(130_230_000), got.RateMicros)
+	require.Equal(t, price.Rate.RateID, got.RateID)
+	require.NotNil(t, got.RateAt)
+	require.WithinDuration(t, price.Rate.At, *got.RateAt, time.Second)
+
+	usd := priceIn(t, starterPlan(t), "US", "")
+	row.PromptID, row.AmountCents, row.Currency = "chk_usd", usd.AmountMinor, usd.Currency
+	require.NoError(t, s.Create(ctx, row.PricedAt(usd)))
+	got, err = s.GetByPromptID(ctx, "chk_usd")
+	require.NoError(t, err)
+	require.Equal(t, int64(1100), got.USDCents)
+	require.Zero(t, got.RateMicros)
+	require.Empty(t, got.RateID)
+	require.Nil(t, got.RateAt)
+
+	last, err := s.LastCheckoutID(ctx, "cand_fx")
+	require.NoError(t, err)
+	require.Equal(t, "chk_usd", last)
+	last, err = s.LastCheckoutID(ctx, "nobody")
+	require.NoError(t, err)
+	require.Empty(t, last)
 }
 
 // An invoiced purchase keeps billing's invoice and session on its row, and
