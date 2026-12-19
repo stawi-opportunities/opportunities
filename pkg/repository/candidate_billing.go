@@ -355,6 +355,23 @@ func applySuspended(tx *gorm.DB, cand *domain.CandidateProfile, ch billing.Subsc
 	if err != nil || closed {
 		return false, err
 	}
+	// The disputed payment was already refunded in full (a lost dispute's
+	// refund delivered before its suspended event): the refund settled the
+	// dispute and no reinstated will follow, so it is closed now and
+	// nothing is withheld.
+	if inv := strings.TrimSpace(ch.Receipt.InvoiceID); inv != "" {
+		refunded, err := receiptExists(tx, billing.ReceiptKey(billing.LifecycleRefunded, ch.SubscriptionID, inv))
+		if err != nil {
+			return false, err
+		}
+		if refunded {
+			_, err := insertReceipt(tx, billing.Receipt{
+				Key:   billing.DisputeClosedKey(ch.SubscriptionID, ch.DisputeID),
+				Event: billing.LifecycleRefunded, SubscriptionID: ch.SubscriptionID, InvoiceID: inv, CandidateID: cand.ID,
+			})
+			return false, err
+		}
+	}
 	res := tx.Model(&domain.CandidateProfile{}).
 		Where("id = ? AND billing_subscription_id = ? AND subscription IN ?", cand.ID, ch.SubscriptionID, billing.EntitledTiers()).
 		Updates(map[string]any{"subscription": domain.SubscriptionSuspended, "auto_apply": false})

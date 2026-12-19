@@ -356,3 +356,31 @@ func TestDispute_PassActivatedWhileSuspendedStartsNow(t *testing.T) {
 	require.WithinDuration(t, want, *got.CurrentPeriodEnd, time.Minute, "a month from now, not from the disputed period end")
 	require.Empty(t, got.BillingSubscriptionID, "the disputed subscription is let go")
 }
+
+// The refund of a lost dispute's payment delivered before the dispute's
+// suspended event: the late suspended neither puts the row on hold (no
+// reinstated would ever lift it) nor leaves the dispute open.
+func TestDispute_SuspendedAfterTheRefundOfThatPaymentChangesNothing(t *testing.T) {
+	e := newDisputeEnv(t)
+	periodA := time.Now().UTC().Add(time.Hour).Truncate(time.Second)
+	c := e.subscribe("prof_dispute_late", "sub_dlate", periodA)
+
+	// Renewal B is paid; then payment A is refunded for its ended period.
+	periodB := time.Now().UTC().AddDate(0, 1, 0).Truncate(time.Second)
+	_, err := e.repo.ApplySubscriptionChange(e.ctx, billing.SubscriptionChange{
+		Kind: billing.ChangePaid, CandidateKey: c.ID, SubscriptionID: "sub_dlate", PeriodEnd: periodB})
+	require.NoError(t, err)
+	e.refunded(c, "sub_dlate", "inv_a", time.Now().UTC().Add(-time.Hour))
+	e.requireAccess(c, domain.SubscriptionPaid, starterCaps, "refund of the older payment records only")
+
+	e.openedOn(c, "sub_dlate", "dp_a", "inv_a")
+	got := e.requireAccess(c, domain.SubscriptionPaid, starterCaps, "late suspended of the refunded payment")
+	require.True(t, periodB.Equal(*got.CurrentPeriodEnd))
+	closed, err := e.repo.HasReceipt(e.ctx, billing.DisputeClosedKey("sub_dlate", "dp_a"))
+	require.NoError(t, err)
+	require.True(t, closed, "the refund settled the dispute")
+
+	// A dispute on another payment still puts it on hold.
+	e.openedOn(c, "sub_dlate", "dp_b", "inv_b")
+	e.requireAccess(c, domain.SubscriptionSuspended, freeCaps, "dispute on an unrefunded payment")
+}
