@@ -360,7 +360,8 @@ func (r *CandidateRepository) resolveKey(ctx context.Context, key string) (*doma
 
 // ActivateSubscription grants a one-month pass on a confirmed payment.
 // candidateID is the product id or the profile_id. The pass runs from
-// max(now, current pass end), so buying again before the pass ends adds a
+// max(now, current pass end) (now for a row suspended during a card
+// dispute), so buying again before the pass ends adds a
 // month instead of discarding the remaining days.
 //
 // A billing subscription id the row is no longer entitled on is cleared
@@ -385,8 +386,11 @@ func (r *CandidateRepository) ActivateSubscription(ctx context.Context, candidat
 	updates := map[string]any{
 		"subscription":    domain.SubscriptionPaid,
 		"subscription_id": subID,
+		// A row suspended during a card dispute holds paid days it has no
+		// access to: the pass starts now, never after those disputed days.
 		"current_period_end": gorm.Expr(
-			"GREATEST(COALESCE(current_period_end, now()), now()) + ?::interval", PassLength),
+			"CASE WHEN subscription = ? THEN now() ELSE GREATEST(COALESCE(current_period_end, now()), now()) END + ?::interval",
+			domain.SubscriptionSuspended, PassLength),
 		"cancel_at_period_end": false,
 		// Auto-apply remains off until a real automation product ships (all plans).
 		"auto_apply": false,

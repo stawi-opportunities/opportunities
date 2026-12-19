@@ -169,12 +169,13 @@ func SubscriptionHandler(deps SubscriptionDeps) http.HandlerFunc {
 // planKindOf reports whether the candidate's plan is a billing
 // subscription (active, paused or suspended) or a one-month pass, and
 // whether it renews (a paused plan renews only when its renewal is paid; a
-// suspended one is on hold while a card dispute is open).
+// suspended one is on hold during a card dispute but billing keeps
+// renewing it until its renewal is cancelled).
 func planKindOf(c *domain.CandidateProfile) (kind string, renews bool) {
 	if c == nil || !billing.HoldsPlan(string(c.Subscription)) {
 		return "", false
 	}
-	if billing.Paused(string(c.Subscription)) || billing.Suspended(string(c.Subscription)) {
+	if billing.Paused(string(c.Subscription)) {
 		if c.HasBillingSubscription() {
 			return "subscription", false
 		}

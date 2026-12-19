@@ -20,9 +20,9 @@ func TestSubscriptionDispute_PausesAccessUntilWon(t *testing.T) {
 	e := newSubsEnv(t)
 	const sub = "prof_disputed"
 	cand, billingSub, _ := e.subscribe(sub)
-	dispute := map[string]any{"reason": "dispute", "dispute_id": "dp_e2e", "invoice_id": "pay_e2e"}
+	dispute := map[string]any{"reason": "dispute", "dispute_id": "dp_e2e"}
 
-	e.deliver(e.lifecycleEvent(billing.LifecycleSuspended, billingSub, cand, "ACTIVE", "", dispute))
+	e.deliver(e.lifecycleEvent(billing.LifecycleSuspended, billingSub, cand, "ACTIVE", "pay_e2e", dispute))
 	row := e.row(cand.ID)
 	require.Equal(t, domain.SubscriptionSuspended, row.Subscription)
 	require.Equal(t, "starter", row.PlanID)
@@ -31,7 +31,9 @@ func TestSubscriptionDispute_PausesAccessUntilWon(t *testing.T) {
 	code, body, raw := e.call(http.MethodGet, "/me/subscription", sub, nil)
 	require.Equal(t, http.StatusOK, code, raw)
 	require.Equal(t, "suspended", body["status"])
-	require.Equal(t, false, body["renews"])
+	require.Equal(t, "subscription", body["kind"])
+	require.Equal(t, true, body["renews"], "billing keeps renewing the disputed card")
+	require.NotNil(t, body["next_charge_at"])
 
 	code, _, raw = e.call(http.MethodPost, "/billing/checkout", sub, map[string]string{"plan_id": "starter"})
 	require.Equal(t, http.StatusConflict, code, raw)
@@ -42,7 +44,16 @@ func TestSubscriptionDispute_PausesAccessUntilWon(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, domain.SubscriptionSuspended, e.row(cand.ID).Subscription, "reconciler does not restore")
 
-	e.deliver(e.lifecycleEvent(billing.LifecycleReinstated, billingSub, cand, "ACTIVE", "", dispute))
+	// "Cancel renewal" from the on-hold panel stops it; access stays on hold.
+	code, _, raw = e.call(http.MethodPost, "/billing/cancel", sub, map[string]string{"reason": "dispute"})
+	require.Equal(t, http.StatusOK, code, raw)
+	code, body, raw = e.call(http.MethodGet, "/me/subscription", sub, nil)
+	require.Equal(t, http.StatusOK, code, raw)
+	require.Equal(t, "suspended", body["status"])
+	require.Equal(t, false, body["renews"])
+	require.Equal(t, true, body["cancel_at_period_end"])
+
+	e.deliver(e.lifecycleEvent(billing.LifecycleReinstated, billingSub, cand, "ACTIVE", "pay_e2e", dispute))
 	require.Equal(t, domain.SubscriptionPaid, e.row(cand.ID).Subscription)
 	require.Equal(t, []int{2, 5}, e.caps(sub))
 	code, body, raw = e.call(http.MethodGet, "/me/subscription", sub, nil)

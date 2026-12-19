@@ -42,10 +42,12 @@ func newDisputeEnv(t *testing.T) *disputeEnv {
 	return &disputeEnv{passEnv: e, h: &billing.LifecycleHandler{Mirror: e.repo, Collection: &cancelOnlyCollection{}}}
 }
 
-func (e *disputeEnv) deliver(c *domain.CandidateProfile, name, sub string, data map[string]any) {
+// deliver hands the handler an event in billing's payload shape (the
+// payment is the event's top-level invoice_id).
+func (e *disputeEnv) deliver(c *domain.CandidateProfile, name, sub, invoice string, data map[string]any) {
 	e.t.Helper()
 	raw, err := json.Marshal(billing.LifecycleEvent{
-		Event: name, SubscriptionID: sub, ProfileID: c.ProfileID,
+		Event: name, SubscriptionID: sub, ProfileID: c.ProfileID, InvoiceID: invoice,
 		ExternalEntityID: c.ID, ExternalEntityType: billing.ExternalEntityTypeSeeker,
 		Data: data, OccurredAt: time.Now().UTC(),
 	})
@@ -53,14 +55,27 @@ func (e *disputeEnv) deliver(c *domain.CandidateProfile, name, sub string, data 
 	require.NoError(e.t, e.h.Handle(e.ctx, nil, raw))
 }
 
+func (e *disputeEnv) openedOn(c *domain.CandidateProfile, sub, dispute, invoice string) {
+	e.t.Helper()
+	e.deliver(c, billing.LifecycleSuspended, sub, invoice, map[string]any{"reason": "dispute", "dispute_id": dispute})
+}
+
 func (e *disputeEnv) opened(c *domain.CandidateProfile, sub, dispute string) {
 	e.t.Helper()
-	e.deliver(c, billing.LifecycleSuspended, sub, map[string]any{"reason": "dispute", "dispute_id": dispute, "invoice_id": "pay_" + dispute})
+	e.openedOn(c, sub, dispute, "pay_"+dispute)
 }
 
 func (e *disputeEnv) closed(c *domain.CandidateProfile, sub, dispute string) {
 	e.t.Helper()
-	e.deliver(c, billing.LifecycleReinstated, sub, map[string]any{"reason": "dispute", "dispute_id": dispute, "invoice_id": "pay_" + dispute})
+	e.deliver(c, billing.LifecycleReinstated, sub, "pay_"+dispute, map[string]any{"reason": "dispute", "dispute_id": dispute})
+}
+
+// refunded delivers billing's full subscription.refunded of invoice for
+// the period ending periodEnd.
+func (e *disputeEnv) refunded(c *domain.CandidateProfile, sub, invoice string, periodEnd time.Time) {
+	e.t.Helper()
+	e.deliver(c, billing.LifecycleRefunded, sub, invoice, map[string]any{
+		"refund_state": "full", "refunded_amount": "10.00", "period_end": periodEnd.UTC().Format(time.RFC3339)})
 }
 
 // requireAccess asserts the row's tier, whether it is entitled, and its
@@ -149,20 +164,15 @@ func TestDispute_LostViaRefundRevokesOnce(t *testing.T) {
 	c := e.subscribe("prof_dispute_lost", "sub_dl", end)
 	e.opened(c, "sub_dl", "dp_1")
 
-	refund := map[string]any{"refund_state": "full", "refunded_amount": "10.00", "period_end": end.Format(time.RFC3339)}
-	raw, err := json.Marshal(billing.LifecycleEvent{
-		Event: billing.LifecycleRefunded, SubscriptionID: "sub_dl", ProfileID: c.ProfileID, InvoiceID: "pay_dp_1",
-		ExternalEntityID: c.ID, ExternalEntityType: billing.ExternalEntityTypeSeeker, Data: refund})
-	require.NoError(t, err)
-	require.NoError(t, e.h.Handle(e.ctx, nil, raw))
+	e.refunded(c, "sub_dl", "pay_dp_1", end)
 	got := e.requireAccess(c, domain.SubscriptionFree, freeCaps, "lost: revoked")
 	require.Empty(t, got.PlanID)
 	require.False(t, got.CurrentPeriodEnd.After(time.Now()))
 	periodAfterRefund := *got.CurrentPeriodEnd
 
-	require.NoError(t, e.h.Handle(e.ctx, nil, raw), "refund redelivered")
+	e.refunded(c, "sub_dl", "pay_dp_1", end) // redelivered
 	e.closed(c, "sub_dl", "dp_1")
-	_, err = e.repo.ApplySubscriptionChange(e.ctx, billing.SubscriptionChange{
+	_, err := e.repo.ApplySubscriptionChange(e.ctx, billing.SubscriptionChange{
 		Kind: billing.ChangePaid, SubscriptionID: "sub_dl", PeriodEnd: end.AddDate(0, 1, 0)})
 	require.NoError(t, err)
 	got = e.requireAccess(c, domain.SubscriptionFree, freeCaps, "never re-granted")
@@ -263,7 +273,7 @@ func TestDispute_ConcurrentOpenAndCloseEndRestored(t *testing.T) {
 			go func() {
 				defer wg.Done()
 				raw, err := json.Marshal(billing.LifecycleEvent{
-					Event: name, SubscriptionID: c.BillingSubscriptionID, ProfileID: c.ProfileID,
+					Event: name, SubscriptionID: c.BillingSubscriptionID, ProfileID: c.ProfileID, InvoiceID: "pay_race",
 					ExternalEntityID: c.ID, ExternalEntityType: billing.ExternalEntityTypeSeeker,
 					Data: map[string]any{"reason": "dispute", "dispute_id": "dp_race"}})
 				if err == nil {
@@ -279,4 +289,70 @@ func TestDispute_ConcurrentOpenAndCloseEndRestored(t *testing.T) {
 		}
 		e.requireAccess(c, domain.SubscriptionPaid, starterCaps, "race "+c.ID)
 	}
+}
+
+// A dispute lost on an older payment: the renewal paid during the dispute
+// is what the seeker holds, so the refund of the disputed payment (for its
+// ended period) records only, settles the dispute, and gives the held
+// period back. Another open dispute keeps it on hold.
+func TestDispute_LostOnAnOlderPaymentRestoresTheHeldRenewal(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		otherDispute bool
+		want         domain.SubscriptionTier
+		caps         []int
+	}{
+		{"no other dispute: the renewal is paid again", false, domain.SubscriptionPaid, starterCaps},
+		{"another dispute open: still on hold", true, domain.SubscriptionSuspended, freeCaps},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newDisputeEnv(t)
+			periodA := time.Now().UTC().Add(time.Hour).Truncate(time.Second)
+			c := e.subscribe("prof_dispute_older", "sub_do", periodA)
+			e.openedOn(c, "sub_do", "dp_a", "inv_a")
+			if tc.otherDispute {
+				e.openedOn(c, "sub_do", "dp_b", "inv_b")
+			}
+
+			// Renewal B is paid during the dispute; period A then ends.
+			periodB := time.Now().UTC().AddDate(0, 1, 0).Truncate(time.Second)
+			_, err := e.repo.ApplySubscriptionChange(e.ctx, billing.SubscriptionChange{
+				Kind: billing.ChangePaid, CandidateKey: c.ID, SubscriptionID: "sub_do", PeriodEnd: periodB})
+			require.NoError(t, err)
+			e.requireAccess(c, domain.SubscriptionSuspended, freeCaps, "renewed while disputed")
+			endedA := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+
+			// Dispute A is lost: billing refunds payment A for its ended period.
+			e.refunded(c, "sub_do", "inv_a", endedA)
+			got := e.requireAccess(c, tc.want, tc.caps, "after the lost dispute on A")
+			require.True(t, periodB.Equal(*got.CurrentPeriodEnd), "period B kept")
+			require.Equal(t, "starter", got.PlanID)
+
+			// The refunded subscription is never renewed again, and a late
+			// suspended of A does not put it back on hold.
+			e.openedOn(c, "sub_do", "dp_a", "inv_a")
+			_, err = e.repo.ApplySubscriptionChange(e.ctx, billing.SubscriptionChange{
+				Kind: billing.ChangePaid, CandidateKey: c.ID, SubscriptionID: "sub_do", PeriodEnd: periodB.AddDate(0, 1, 0)})
+			require.NoError(t, err)
+			got = e.requireAccess(c, tc.want, tc.caps, "replays")
+			require.True(t, periodB.Equal(*got.CurrentPeriodEnd), "no renewal granted after the refund")
+		})
+	}
+}
+
+// A one-month pass activated while the row is suspended (a checkout begun
+// before the dispute) starts now: the disputed paid days are not added.
+func TestDispute_PassActivatedWhileSuspendedStartsNow(t *testing.T) {
+	e := newDisputeEnv(t)
+	c := e.subscribe("prof_dispute_pass", "sub_dpass", time.Now().UTC().AddDate(0, 0, 25))
+	e.opened(c, "sub_dpass", "dp_1")
+
+	want := e.passEndFrom("now()")
+	changed, err := e.repo.ActivateSubscription(e.ctx, c.ID, "chk_during_dispute", "starter")
+	require.NoError(t, err)
+	require.True(t, changed)
+	got := e.get(c.ID)
+	require.Equal(t, domain.SubscriptionPaid, got.Subscription)
+	require.WithinDuration(t, want, *got.CurrentPeriodEnd, time.Minute, "a month from now, not from the disputed period end")
+	require.Empty(t, got.BillingSubscriptionID, "the disputed subscription is let go")
 }

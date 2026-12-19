@@ -290,9 +290,11 @@ func (h *LifecycleHandler) dispute(ctx context.Context, evt LifecycleEvent, kind
 		log.Warn("billing lifecycle: dispute event without dispute id; dropped")
 		return nil
 	}
-	invoice := stringFromData(evt.Data, "invoice_id")
+	// Billing names the disputed payment in the event's invoice_id (as on
+	// subscription.refunded); data.invoice_id is accepted as a fallback.
+	invoice := strings.TrimSpace(evt.InvoiceID)
 	if invoice == "" {
-		invoice = strings.TrimSpace(evt.InvoiceID)
+		invoice = stringFromData(evt.Data, "invoice_id")
 	}
 	key := DisputeOpenedKey(evt.SubscriptionID, disputeID)
 	if kind == ChangeReinstated {
