@@ -163,7 +163,7 @@ func (e *localEnv) ledger(prompt string) (int64, string, string) {
 	return amount, currency, country
 }
 
-// A Kenyan seeker sees, is charged and is receipted KES 1,300 for Starter:
+// A Kenyan seeker sees, is charged and is receipted KES 1,429 for Starter:
 // billing starts the subscription on the KES catalog with mobile money, the
 // ledger records KES and the seeker is paid once however often activation
 // fires. Card in USD opens a USD, card-only subscription; Nigeria, where
@@ -176,17 +176,17 @@ func TestLocalPricing_SubscriptionInTheSeekersCurrency(t *testing.T) {
 	require.Equal(t, "KES", plans["currency"])
 	starter := plans["plans"].([]any)[0].(map[string]any)
 	require.Equal(t, "starter", starter["id"])
-	require.Equal(t, "KES 1,300", starter["price"].(map[string]any)["display"])
+	require.Equal(t, "KES 1,429", starter["price"].(map[string]any)["display"])
 	require.Len(t, starter["prices"], 2, "KES, then card in USD")
-	require.Equal(t, "US$10", starter["prices"].([]any)[1].(map[string]any)["display"])
+	require.Equal(t, "US$11", starter["prices"].([]any)[1].(map[string]any)["display"])
 
 	code, body, raw := e.call(http.MethodPost, "/billing/checkout", "prof_ke", "KE", map[string]string{"plan_id": "starter"})
 	require.Equal(t, http.StatusOK, code, raw)
 	ref := body["prompt_id"].(string)
 	require.Equal(t, "KES", body["currency"])
-	require.InDelta(t, 130000, body["amount_minor"], 0)
+	require.InDelta(t, 142900, body["amount_minor"], 0)
 	amount, currency, country := e.ledger(ref)
-	require.Equal(t, int64(130000), amount)
+	require.Equal(t, int64(142900), amount)
 	require.Equal(t, "KES", currency)
 	require.Equal(t, "KE", country)
 	start := e.bill.starts[0]
@@ -209,7 +209,7 @@ func TestLocalPricing_SubscriptionInTheSeekersCurrency(t *testing.T) {
 		map[string]string{"plan_id": "starter", "currency": "USD"})
 	require.Equal(t, http.StatusOK, code, raw)
 	amount, currency, _ = e.ledger(body["prompt_id"].(string))
-	require.Equal(t, int64(1000), amount)
+	require.Equal(t, int64(1100), amount)
 	require.Equal(t, "USD", currency)
 	require.Equal(t, "bp_usd", e.bill.starts[1].PlanID)
 	require.Equal(t, "USD", e.bill.starts[1].Currency)
