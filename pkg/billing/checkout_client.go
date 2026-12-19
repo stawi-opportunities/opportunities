@@ -4,12 +4,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/pitabwire/util"
 
 	"github.com/stawi-opportunities/opportunities/pkg/outbound"
 )
@@ -20,6 +23,38 @@ import (
 type CheckoutSessionClient interface {
 	CreateSession(ctx context.Context, req CreateHostedSessionRequest) (CreateHostedSessionResult, error)
 	GetSession(ctx context.Context, refOrOrderRef string) (HostedSessionStatus, error)
+}
+
+// SessionStarter asks the hosted checkout to start a session's payment
+// at once (the payer's own tap on Upgrade): checkout decides from the
+// payer's profile whether to send the mobile money prompt, open the card
+// processor's page, or show its own page. *HTTPCheckoutClient implements
+// it.
+type SessionStarter interface {
+	StartSession(ctx context.Context, ref string) (StartSessionResult, error)
+}
+
+// Outcomes of StartSession (checkout's POST /internal/v1/sessions/{ref}/start).
+const (
+	StartOutcomePush    = "push"    // the mobile money prompt was sent
+	StartOutcomeCard    = "card"    // the card processor's page is being opened
+	StartOutcomeHosted  = "hosted"  // another provider page is being opened
+	StartOutcomeChoose  = "choose"  // several verified contacts: the payer chooses
+	StartOutcomePage    = "page"    // the checkout page leads (nothing started)
+	StartOutcomeStarted = "started" // an attempt already exists (no-op)
+	StartOutcomePaid    = "paid"    // already paid (no-op)
+	StartOutcomeGone    = "gone"    // expired or closed (no-op)
+)
+
+// ErrStartNotConfigured is StartSession's answer when the client has no
+// internal token: nothing is sent and the payer's pay page starts the
+// payment instead.
+var ErrStartNotConfigured = errors.New("checkout start not configured: CHECKOUT_INTERNAL_TOKEN is not set")
+
+// StartSessionResult is checkout's answer to a start.
+type StartSessionResult struct {
+	Outcome string
+	PageURL string
 }
 
 // CreateHostedSessionRequest is the portable session create payload.
@@ -73,6 +108,11 @@ type HostedSessionStatus struct {
 // checkoutTimeout bounds one call to the internal checkout sessions API.
 const checkoutTimeout = 30 * time.Second
 
+// startTimeout bounds the start call. The payer is waiting on the Upgrade
+// tap, and the start is best effort (the pay page starts the payment when
+// it is slow), so it gets a shorter client of its own.
+const startTimeout = 8 * time.Second
+
 // HTTPCheckoutClient talks to checkout's cluster-internal session API.
 //
 // Uses POST /internal/v1/sessions with X-Checkout-Internal-Token rather than
@@ -84,6 +124,9 @@ type HTTPCheckoutClient struct {
 	InternalToken string
 	PublicBaseURL string // fallback page URL builder
 	HTTPClient    *http.Client
+	// StartHTTPClient carries the start call (StartSession) with the
+	// shorter startTimeout.
+	StartHTTPClient *http.Client
 }
 
 // NewHTTPCheckoutClient builds a client for the internal sessions API.
@@ -94,7 +137,8 @@ func NewHTTPCheckoutClient(baseURL, internalToken, publicBaseURL string) *HTTPCh
 		PublicBaseURL: strings.TrimRight(strings.TrimSpace(publicBaseURL), "/"),
 		// Shared-token auth (X-Checkout-Internal-Token), not OAuth, and no
 		// transport retry: replaying a create-session POST could open two.
-		HTTPClient: outbound.NewClient(checkoutTimeout),
+		HTTPClient:      outbound.NewClient(checkoutTimeout),
+		StartHTTPClient: outbound.NewClient(startTimeout),
 	}
 }
 
@@ -154,6 +198,64 @@ func (c *HTTPCheckoutClient) CreateSession(
 		return CreateHostedSessionResult{}, fmt.Errorf("checkout: empty session response")
 	}
 	return CreateHostedSessionResult{Ref: ref, PageURL: pageURL}, nil
+}
+
+// StartSession starts the session's payment on checkout (idempotent per
+// session there: it never sends a second prompt for one session). Like
+// CreateSession it is never retried by the transport.
+func (c *HTTPCheckoutClient) StartSession(ctx context.Context, ref string) (StartSessionResult, error) {
+	if c == nil || c.BaseURL == "" {
+		return StartSessionResult{}, fmt.Errorf("checkout client not configured")
+	}
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return StartSessionResult{}, fmt.Errorf("checkout: empty session ref")
+	}
+	if c.InternalToken == "" {
+		util.Log(ctx).WithField("session_ref", ref).
+			Warn("billing/checkout: CHECKOUT_INTERNAL_TOKEN is not set; payment not started on the tap, the pay page starts it")
+		return StartSessionResult{}, ErrStartNotConfigured
+	}
+	var resp struct {
+		Ref     string `json:"ref"`
+		Outcome string `json:"outcome"`
+		PageURL string `json:"page_url"`
+		Error   string `json:"error"`
+	}
+	path := "/internal/v1/sessions/" + url.PathEscape(ref) + "/start"
+	client := c.StartHTTPClient
+	if client == nil {
+		client = outbound.NewClient(startTimeout)
+	}
+	if err := c.doJSONWith(ctx, client, http.MethodPost, path, map[string]any{}, &resp); err != nil {
+		return StartSessionResult{}, err
+	}
+	if resp.Error != "" {
+		return StartSessionResult{}, fmt.Errorf("checkout: %s", resp.Error)
+	}
+	return StartSessionResult{Outcome: resp.Outcome, PageURL: resp.PageURL}, nil
+}
+
+// HostedSessionRef is the checkout session ref of a hosted checkout page
+// URL (https://<checkout host>/c/{ref}): the ref is the single path
+// segment after /c/. When publicBaseURL is set, the page must be on its
+// host. Anything else is refused.
+func HostedSessionRef(pageURL, publicBaseURL string) (string, bool) {
+	u, err := url.Parse(strings.TrimSpace(pageURL))
+	if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
+		return "", false
+	}
+	if base := strings.TrimSpace(publicBaseURL); base != "" {
+		b, err := url.Parse(base)
+		if err != nil || b.Host == "" || !strings.EqualFold(b.Host, u.Host) {
+			return "", false
+		}
+	}
+	rest, ok := strings.CutPrefix(strings.TrimSuffix(u.Path, "/"), "/c/")
+	if !ok || rest == "" || strings.Contains(rest, "/") {
+		return "", false
+	}
+	return rest, true
 }
 
 // GetSession loads session status by session ref or product order_ref (chk_*).
@@ -221,6 +323,20 @@ func (c *HTTPCheckoutClient) publicStatus(ctx context.Context, ref string) (Host
 }
 
 func (c *HTTPCheckoutClient) doJSON(ctx context.Context, method, path string, body any, out any) error {
+	client := c.HTTPClient
+	if client == nil {
+		client = outbound.NewClient(checkoutTimeout)
+	}
+	return c.doJSONWith(ctx, client, method, path, body, out)
+}
+
+func (c *HTTPCheckoutClient) doJSONWith(
+	ctx context.Context,
+	client *http.Client,
+	method, path string,
+	body any,
+	out any,
+) error {
 	var rdr io.Reader
 	if body != nil {
 		raw, err := json.Marshal(body)
@@ -241,10 +357,6 @@ func (c *HTTPCheckoutClient) doJSON(ctx context.Context, method, path string, bo
 		httpReq.Header.Set("X-Checkout-Internal-Token", c.InternalToken)
 	}
 
-	client := c.HTTPClient
-	if client == nil {
-		client = outbound.NewClient(checkoutTimeout)
-	}
 	resp, err := client.Do(httpReq)
 	if err != nil {
 		return fmt.Errorf("checkout request: %w", err)

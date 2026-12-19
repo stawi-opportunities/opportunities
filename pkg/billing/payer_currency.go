@@ -13,6 +13,15 @@ import (
 // collects is never offered to a payer mobile money cannot charge (an
 // email-only payer, or a country our mobile money rail does not serve right
 // now): that session would offer them no way to pay.
+//
+// The hosted checkout routes the payment by the same rule, from the same
+// source (pawaPay's live /capability): service-payment apps/checkout
+// business.DecideDirect sends the mobile money prompt at once to a profile
+// phone the rail serves in the session currency, and otherwise opens the
+// card processor's page (USD). Should the two ever disagree (each caches
+// the capability for a few minutes), a local-currency session whose phone
+// mobile money cannot charge falls back to the checkout page, which offers
+// the other ways to pay: never a dead end.
 
 // methodMobileMoney is the hosted checkout's mobile money method key.
 const methodMobileMoney = "mobile_money"

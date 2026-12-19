@@ -331,6 +331,10 @@ export interface Strings {
   'dash.celebrationStep1': string;
   'dash.celebrationStep2': string;
   'dash.celebrationStep3': string;
+  'dash.finishPaymentTitle': string;
+  'dash.finishPaymentBody': string;
+  'dash.finishPaymentCta': string;
+  'dash.finishPaymentDismiss': string;
   'dash.celebrationDismiss': string;
   'onboard.profileSaved': string;
   'dash.breadcrumbDashboard': string;
@@ -1113,6 +1117,10 @@ const en: Strings = {
   'dash.celebrationStep1': "We're now matching you with opportunities",
   'dash.celebrationStep2': "You'll receive email notifications for new matches",
   'dash.celebrationStep3': 'Your first matches will appear within 24 hours',
+  'dash.finishPaymentTitle': 'Finish your payment',
+  'dash.finishPaymentBody': 'Your plan starts as soon as your payment goes through.',
+  'dash.finishPaymentCta': 'Continue to payment',
+  'dash.finishPaymentDismiss': 'Not now',
   'dash.celebrationDismiss': 'Got it, show me my dashboard',
   'onboard.profileSaved': 'Profile saved!',
   'dash.breadcrumbDashboard': 'Dashboard',

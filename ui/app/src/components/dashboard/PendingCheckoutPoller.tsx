@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { pollCheckoutStatus } from '@/api/billing';
 import { fetchMeSubscription } from '@/api/profile';
@@ -11,7 +11,19 @@ import { useSubscription } from '@/hooks/useSubscription';
 import { isPaidSubscriptionStatus } from '@/hooks/useSubscriptionGate';
 import { normalizePlan } from '@/utils/plans';
 
-type Phase = 'idle' | 'polling' | 'paid' | 'failed' | 'success';
+type Phase = 'idle' | 'polling' | 'resume' | 'paid' | 'failed' | 'success';
+
+/** Recovery poll: every FAST_POLL_MS for the first FAST_POLL_WINDOW_MS. */
+export const FAST_POLL_MS = 4_000;
+export const FAST_POLL_WINDOW_MS = 3 * 60 * 1000;
+/**
+ * Once the "finish payment" banner is up and the fast window is over, a
+ * slow poll (and a check whenever the tab comes back into view) keeps going
+ * until SLOW_POLL_WINDOW_MS, so a late approval on the phone still opens
+ * the dashboard without a manual refresh.
+ */
+export const SLOW_POLL_MS = 30_000;
+export const SLOW_POLL_WINDOW_MS = 30 * 60 * 1000;
 
 const ONBOARDING_PATH = '/onboarding/';
 
@@ -23,6 +35,12 @@ const ONBOARDING_PATH = '/onboarding/';
  *   ?billing=success[&prompt_id=]  — return from pay.stawi.org
  *   ?billing=pending&prompt_id=    — rare: pay URL not ready at create
  *   ?billing=failed                — pay failed; retry or onboarding
+ *
+ * Only the explicit ?billing=pending recovery opens the pay page by
+ * itself. An ordinary visit with a checkout still awaiting payment (only
+ * the stashed prompt id) offers it with a button instead: the pay page may
+ * send the payer straight on to the card processor, so opening it here
+ * would trap a payer who pressed Back from there.
  */
 export function PendingCheckoutPoller() {
   const qc = useQueryClient();
@@ -31,6 +49,10 @@ export function PendingCheckoutPoller() {
   const [phase, setPhase] = useState<Phase>('idle');
   const [error, setError] = useState<string | null>(null);
   const [retryBusy, setRetryBusy] = useState(false);
+  // The pay page an ordinary visit offers (phase 'resume').
+  const [resumeURL, setResumeURL] = useState<string | null>(null);
+  // Set when the payer dismisses that offer: the poll stops.
+  const dismissed = useRef(false);
   // The checkout query as the page was opened, read once before any effect
   // can strip it from the address bar.
   const [opened] = useState(() => window.location.search);
@@ -124,17 +146,27 @@ export function PendingCheckoutPoller() {
     // ── Pending recovery (or stash after refresh) ───────────────────
     if (!promptId) return;
     if (urlPromptId) stash(urlPromptId);
+    // Only ?billing=pending&prompt_id= opens the pay page by itself.
+    const explicitRecovery = billing === 'pending' && !!urlPromptId;
 
     let cancelled = false;
+    let offered = false;
+    let inFlight = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     setPhase('polling');
     const start = Date.now();
-    const MAX_MS = 3 * 60 * 1000;
+
+    const schedule = (ms: number) => {
+      clearTimeout(timer);
+      timer = setTimeout(() => void tick(), ms);
+    };
 
     const tick = async () => {
-      if (cancelled) return;
+      if (cancelled || dismissed.current || inFlight) return;
+      inFlight = true;
       try {
         const res = await pollCheckoutStatus(promptId);
-        if (cancelled) return;
+        if (cancelled || dismissed.current) return;
         if (res.status === 'paid') {
           clearPendingPrompt();
           const subOk = await waitForActiveSubscription(qc, () => cancelled);
@@ -162,23 +194,56 @@ export function PendingCheckoutPoller() {
         // payer straight back here).
         if (res.redirect_url && isAwaitingPayment(res.status)) {
           stash(promptId);
-          window.location.assign(res.redirect_url);
-          return;
+          if (explicitRecovery) {
+            window.location.assign(res.redirect_url);
+            return;
+          }
+          // Offer it; keep polling so an approval elsewhere still lands.
+          offered = true;
+          setResumeURL(res.redirect_url);
+          setPhase('resume');
         }
       } catch {
         /* transient */
+      } finally {
+        inFlight = false;
       }
-      if (Date.now() - start > MAX_MS) {
+      if (cancelled || dismissed.current) return;
+      const elapsed = Date.now() - start;
+      if (elapsed <= FAST_POLL_WINDOW_MS) {
+        schedule(FAST_POLL_MS);
+        return;
+      }
+      if (!offered) {
         setError("We're still waiting for your payment provider. Try again below.");
         setPhase('failed');
         clearPendingPrompt();
         return;
       }
-      setTimeout(tick, 4_000);
+      // The offer stays; the poll slows down (and pauses while the tab is
+      // hidden: the visibility listener checks again on return).
+      if (elapsed <= SLOW_POLL_WINDOW_MS && document.visibilityState !== 'hidden') {
+        schedule(SLOW_POLL_MS);
+      }
     };
+
+    // A payer who approved on their phone and comes back to this tab sees
+    // the result at once.
+    const onVisible = () => {
+      if (document.visibilityState !== 'visible' || !offered) return;
+      if (Date.now() - start > SLOW_POLL_WINDOW_MS) return;
+      clearTimeout(timer);
+      void tick();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', onVisible);
+
     void tick();
     return () => {
       cancelled = true;
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', onVisible);
     };
   }, [qc, opened]);
 
@@ -208,6 +273,41 @@ export function PendingCheckoutPoller() {
           window.location.replace('/dashboard/');
         }}
       />
+    );
+  }
+  if (phase === 'resume' && resumeURL) {
+    return (
+      <div
+        className="mt-4 rounded-md border border-info/30 bg-info-soft p-4 text-sm text-info-ink"
+        role="status"
+        data-testid="finish-payment"
+      >
+        <p className="font-semibold">{t('dash.finishPaymentTitle')}</p>
+        <p className="mt-1">{t('dash.finishPaymentBody')}</p>
+        <div className="mt-3 flex flex-wrap gap-2">
+          <Button
+            variant="primary"
+            size="sm"
+            type="button"
+            onClick={() => window.location.assign(resumeURL)}
+          >
+            {t('dash.finishPaymentCta')}
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            type="button"
+            onClick={() => {
+              dismissed.current = true;
+              clearPendingPrompt();
+              setResumeURL(null);
+              setPhase('idle');
+            }}
+          >
+            {t('dash.finishPaymentDismiss')}
+          </Button>
+        </div>
+      </div>
     );
   }
   if (phase === 'failed') {
