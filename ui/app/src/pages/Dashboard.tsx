@@ -14,6 +14,10 @@ import { SavedJobsPanel } from '@/components/dashboard/SavedJobsPanel';
 import { ApplicationsPanel } from '@/components/dashboard/ApplicationsPanel';
 import { CompletePaymentPanel } from '@/components/dashboard/CompletePaymentPanel';
 import { PendingCheckoutPoller } from '@/components/dashboard/PendingCheckoutPoller';
+import {
+  CardAlternativeHandoff,
+  readCardAlternative,
+} from '@/components/dashboard/CardAlternativeHandoff';
 import { MatchesPanel } from '@/components/dashboard/MatchesPanel';
 import { FreeDashboard } from '@/components/dashboard/FreeDashboard';
 import { CVPanel } from '@/components/dashboard/CVPanel';
@@ -103,8 +107,14 @@ export default function Dashboard() {
   const locationHash = useLocationHash();
   const adminPanelLink =
     isAdminPanelHash(locationHash) && (tokenRoles === null || hasAdminPanelRole(tokenRoles));
+  // A "pay by card instead" hand-back from the hosted checkout opens the
+  // card checkout from here, onboarding or not (read once: the handler
+  // drops it from the URL).
+  const [cardHandBack] = useState(
+    () => typeof window !== 'undefined' && readCardAlternative(window.location.search) !== null
+  );
   const subscriptionGate = useSubscriptionGate({
-    onboardingExempt: activeSection === 'settings' || adminPanelLink,
+    onboardingExempt: activeSection === 'settings' || adminPanelLink || cardHandBack,
   });
   const profileGate = useMatchingProfileGate({ enabled: subscriptionGate.allowed });
   // Full journey stage (subscription + readiness) for banners / data attributes.
@@ -268,6 +278,7 @@ export default function Dashboard() {
           </p>
         )}
         <PendingCheckoutPoller />
+        <CardAlternativeHandoff />
         {/* Renew link for someone without an active plan: the billing panel
             is not shown to them, so say what is happening here. */}
         {!isActive && renewal.state.kind === 'starting' && (
