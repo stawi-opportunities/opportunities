@@ -83,6 +83,10 @@ export const OTHER_KINDS = [
 
 /** Slugs the detail endpoint answers for, beyond JOBS. */
 export const EXPIRED_SLUG = 'expired-accountant-at-old-co-00000000';
+/** Date-only deadline (midnight UTC, as stored) on the fixtures' own day: its last day, still open. */
+export const LAST_DAY_SLUG = 'storekeeper-at-last-day-co-99999991';
+/** A Stawi CV post whose run ended an hour before NOW, the same day: closed at that instant. */
+export const ENDED_TODAY_SLUG = 'cook-nakuru-99999992';
 export const SCHOLARSHIP_SLUG = 'daad-masters-scholarship-2027-abcdef01';
 export const MISSING_SLUG = 'no-such-job-at-nowhere-deadbeef';
 /** The API answers 410 Gone (backend: expired/removed listing). */
@@ -226,6 +230,13 @@ export function opportunity(slug) {
   }
   if (slug === XSS_SLUG) {
     return { ...opportunity(JOBS[0].slug), slug, id: 'canon-xss', title: 'Evil </title><script>alert(6)</script> Role', description: XSS_DESCRIPTION, apply_url: 'javascript:alert(7)' };
+  }
+  if (slug === LAST_DAY_SLUG) {
+    const today = iso(Math.floor(NOW / DAY) * DAY);
+    return { ...opportunity(JOBS[0].slug), slug, id: 'canon-last-day', title: 'Storekeeper', deadline: today };
+  }
+  if (slug === ENDED_TODAY_SLUG) {
+    return { ...opportunity(POST_SLUG), slug, id: 'post-ended', title: 'Cook', deadline: iso(NOW - DAY / 24) };
   }
   if (slug === EXPIRED_SLUG) {
     return {

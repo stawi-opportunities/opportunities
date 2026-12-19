@@ -1,5 +1,5 @@
 // Display helpers shared by every listing row and the detail header.
-import { daysUntil } from './deadline';
+import { daysUntil, isClosed } from './deadline';
 
 const regionNames = (() => {
   try {
@@ -126,7 +126,7 @@ export function rowDate(
   if (deadline) {
     const d = daysUntil(deadline, now);
     if (d !== null) {
-      if (d < 0) return { label: 'Closed', tone: 'closed' };
+      if (isClosed(deadline, now)) return { label: 'Closed', tone: 'closed' };
       if (d === 0) return { label: 'Closes today', tone: 'urgent' };
       if (d === 1) return { label: '1 day left', tone: 'urgent' };
       if (d <= 60) return { label: `${d} days left`, tone: d <= 3 ? 'urgent' : 'normal' };
