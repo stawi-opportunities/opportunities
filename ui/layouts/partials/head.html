@@ -207,7 +207,9 @@
 {{ else }}
   {{ with (index hugo.Data "app_manifest") }}
     {{ with (index . "main.css") }}<link rel="stylesheet" href="/{{ . }}">{{ end }}
-    {{ with (index . "main.js") }}<script type="module" src="/{{ . }}"></script>{{ end }}
+    {{/* Before the main script: reloads a page whose files a release removed. */}}
+    <script>{{ (resources.Get "js/page-files.js" | minify).Content | safeJS }}</script>
+    {{ with (index . "main.js") }}<script type="module" src="/{{ . }}" data-main onerror="stawiPageFiles.failed()"></script>{{ end }}
     {{/* Preload the island this page will mount, so its code downloads with
          main.js instead of after it (one round trip less before content). */}}
     {{ $island := "" }}
