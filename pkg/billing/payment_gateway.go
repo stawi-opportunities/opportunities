@@ -158,7 +158,7 @@ func (g *paymentGateway) createHostedCheckout(ctx context.Context, req CheckoutR
 	// resolves chk_* via order_ref (and session.Ref as secondary).
 	returnURL := g.returnURL(req.Plan.ID, sessionID)
 
-	sessionName := brand.Name + " " + req.Plan.Name
+	sessionName := lineTitle(req.Plan)
 	sessionDesc := req.Plan.Description
 	if sessionDesc == "" {
 		if IsOneTimeProduct(req.Plan.ID) {
@@ -216,6 +216,15 @@ func (g *paymentGateway) createHostedCheckout(ctx context.Context, req CheckoutR
 	}, nil
 }
 
+// lineTitle names a purchase on the pay page, the invoice and the receipt. The
+// report's own name starts with "CV", which would read "Stawi CV CV ...".
+func lineTitle(p Plan) string {
+	if p.ID == ProductATSReport {
+		return brand.Name + " report"
+	}
+	return brand.Name + " " + p.Name
+}
+
 // returnURL is where the hosted checkout sends the payer back for a
 // purchase: it carries the purchase id the page polls.
 func (g *paymentGateway) returnURL(id PlanID, purchaseID string) string {
@@ -262,7 +271,7 @@ func (g *paymentGateway) createInvoiceCheckout(
 		SourceRef:   purchaseID,
 		ProfileID:   profileID,
 		Currency:    price.Currency,
-		Description: brand.Name + " " + req.Plan.Name,
+		Description: lineTitle(req.Plan),
 		ItemType:    itemType,
 		ItemRef:     string(req.Plan.ID),
 		AmountMinor: price.AmountMinor,

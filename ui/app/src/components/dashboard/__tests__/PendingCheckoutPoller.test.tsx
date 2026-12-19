@@ -368,3 +368,17 @@ describe('PendingCheckoutPoller keeps watching an offered checkout', () => {
     expect(pollCheckoutStatus.mock.calls.length).toBe(dismissed);
   });
 });
+
+it.each(['none', 'active'])('a paid CV report says nothing about plans (%s)', async (status) => {
+  subscriptionStatus = status;
+  window.history.replaceState(
+    {},
+    '',
+    '/dashboard/?session=REF&status=completed#cv?ats_report=chk_1'
+  );
+  const { container } = render(<PendingCheckoutPoller />);
+  await act(async () => {});
+  expect(container).toBeEmptyDOMElement();
+  expect(pollCheckoutStatus).not.toHaveBeenCalled();
+  expect(window.location.hash).toBe('#cv?ats_report=chk_1');
+});
