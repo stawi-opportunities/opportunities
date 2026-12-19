@@ -62,7 +62,18 @@ func TestContactLeak(t *testing.T) {
 		"Pay 200000-250000 per year":                         "",
 	}
 	for text, want := range cases {
-		assert.Equal(t, want, contactLeak(text), text)
+		assert.Equal(t, want, contactLeak(text, "KE"), text)
+	}
+	for _, tc := range []struct{ text, country, want string }{
+		{"Call (415) 555-2671 to apply", "US", "a phone number"},
+		{"WhatsApp 98765 43210", "IN", "a phone number"},
+		{"Ligue (11) 91234-5678", "BR", "a phone number"},
+		{"Tel 0171 2345678", "DE", "a phone number"},
+		{"Pay 65000-80000 a month", "IN", ""},
+		{"Salário de R$ 2.500 a 3.200 por mês", "BR", ""},
+		{"Monday to Friday, 40 hours, start 05.01.2027", "DE", ""},
+	} {
+		assert.Equal(t, tc.want, contactLeak(tc.text, tc.country), tc.text)
 	}
 }
 
@@ -70,12 +81,12 @@ func TestValidatePost(t *testing.T) {
 	now := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
 	base := PostInput{
 		Occupation: " Cook ", Description: "Cook for a family of five in Kilimani, lunch and supper.",
-		Town: "Nairobi",
+		Town: "Nairobi", Country: "KE",
 	}
 	got, err := ValidatePost(base, now)
 	require.NoError(t, err)
 	assert.Equal(t, "Cook", got.Title)
-	assert.Equal(t, "KE", got.Country, "Kenya by default")
+	assert.Equal(t, "KE", got.Country)
 	assert.Zero(t, got.PayMax)
 	assert.Empty(t, got.PayCurrency, "no pay, no currency")
 
@@ -84,6 +95,15 @@ func TestValidatePost(t *testing.T) {
 	got, err = ValidatePost(withPay, now)
 	require.NoError(t, err)
 	assert.Equal(t, "KES", got.PayCurrency)
+
+	// An employer anywhere: pay is in the currency of the job's country.
+	for country, currency := range map[string]string{"US": "USD", "DE": "EUR", "IN": "INR", "BR": "BRL"} {
+		withPay.Country, withPay.Town = country, "Springfield"
+		got, err = ValidatePost(withPay, now)
+		require.NoError(t, err, country)
+		assert.Equal(t, country, got.Country)
+		assert.Equal(t, currency, got.PayCurrency)
+	}
 
 	start := base
 	start.StartDate = "2026-12-05"
@@ -94,11 +114,13 @@ func TestValidatePost(t *testing.T) {
 	bad := map[string]func(p *PostInput){
 		"business link":  func(p *PostInput) { p.BusinessName = "mama.co.ke" },
 		"bad type":       func(p *PostInput) { p.EmploymentType = "forever" },
-		"bad currency":   func(p *PostInput) { p.PayMax, p.PayPeriod, p.Country, p.PayCurrency = 10, "day", "FR", "" },
+		"bad currency":   func(p *PostInput) { p.PayMax, p.PayPeriod, p.PayCurrency = 10, "day", "money" },
 		"start in past":  func(p *PostInput) { p.StartDate = "2026-11-01" },
 		"negative pay":   func(p *PostInput) { p.PayMax, p.PayPeriod = -1, "day" },
 		"long title":     func(p *PostInput) { p.Title = strings.Repeat("a", 81) },
 		"bad country":    func(p *PostInput) { p.Country = "Kenya" },
+		"no country":     func(p *PostInput) { p.Country = "" },
+		"not a country":  func(p *PostInput) { p.Country = "ZZ" },
 		"long text":      func(p *PostInput) { p.Description = strings.Repeat("a", PostDescriptionMax+1) },
 		"bad start date": func(p *PostInput) { p.StartDate = "tomorrow" },
 		"bidi in title":  func(p *PostInput) { p.Title = "Cook\u202e" },

@@ -299,7 +299,7 @@ func TestCandidatesOnboardHandler_CVLessSeeker(t *testing.T) {
 	require.Equal(t, "Kisumu", c.PreferredLocations)
 	require.True(t, c.CommWhatsapp)
 	require.True(t, c.MatchAlerts, "the WhatsApp alerts opt-in turns match alerts on")
-	require.Equal(t, []string{"+254 700 000000"}, contacts.got)
+	require.Equal(t, []string{"+254700000000"}, contacts.got)
 	require.Equal(t, []string{"contact_1"}, []string(c.CVContactIDs))
 	require.True(t, c.OnboardingComplete(), "title + country is the onboarding minimum")
 	require.Equal(t, []string{"job"}, trigger.kinds, "occupations are not opportunity kinds")
@@ -337,6 +337,37 @@ func TestCandidatesOnboardHandler_PhoneIsBestEffort(t *testing.T) {
 			require.Equal(t, []string{"seed_contact"}, []string(store.updatedCand.CVContactIDs),
 				"no new contact id on failure, and a known id is not duplicated")
 		})
+	}
+}
+
+// A number written the way people write it at home is stored in full
+// international form, whatever the country.
+func TestCandidatesOnboardHandler_PhoneOfAnyCountry(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ country, edge, phone, want string }{
+		{"US", "", "(415) 555-2671", "+14155552671"},
+		{"IN", "", "98765 43210", "+919876543210"},
+		{"BR", "", "(11) 91234-5678", "+5511912345678"},
+		{"", "DE", "0171 2345678", "+491712345678"},
+		{"KE", "", "0712 345 678", "+254712345678"},
+		{"KE", "", "+49 171 2345678", "+491712345678"},
+	} {
+		contacts := &fakeOnboardContacts{ids: []string{"c1"}}
+		h := httpmw.NewCandidateAuth(nil)(v1.CandidatesOnboardHandler(v1.CandidatesOnboardDeps{
+			Store: &fakeOnboardStore{}, Contacts: contacts,
+		}))
+		body, err := json.Marshal(map[string]any{
+			"target_job_title": "Cook", "country": tc.country, "phone": tc.phone, "plan": "starter", "agree_terms": true,
+		})
+		require.NoError(t, err)
+		req := reqOnboard(t, string(body))
+		if tc.edge != "" {
+			req.Header.Set("CF-IPCountry", tc.edge)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusOK, rec.Code)
+		require.Equal(t, []string{tc.want}, contacts.got, tc.phone)
 	}
 }
 

@@ -113,6 +113,13 @@ func ValidCountryCodes() []string {
 	return codes
 }
 
+// IsSubdivisionCode reports whether a two-letter code is also a US state's or
+// a Canadian province's ("CA", "DE").
+func IsSubdivisionCode(code string) bool {
+	c := strings.ToLower(code)
+	return usStateCodes[c] || caProvinceCodes[c]
+}
+
 // LocationCountry is the country a location field names, for fields that
 // may end in a code ("National, ZA", "SOKOTO (SKT), NG, 34269", "Nairobi,
 // KEN"), a country name ("Secunda, South Africa") or only a known place.

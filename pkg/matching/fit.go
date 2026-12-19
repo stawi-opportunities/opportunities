@@ -8,6 +8,8 @@ import (
 	"unicode"
 
 	lru "github.com/hashicorp/golang-lru/v2"
+
+	"github.com/stawi-opportunities/opportunities/pkg/locale"
 )
 
 // Seeker-side fit rules applied after semantic retrieval. Retrieval finds
@@ -225,9 +227,9 @@ func avoidsAll(p *SeekerProfile, countries []string, accepts func(string) bool) 
 func LanguageFit(p *SeekerProfile, j JobFacts) bool {
 	speaks := func(lang string) bool {
 		// The CV is read in English, so English is always workable; so is
-		// the common language of the seeker's home country (Swahili in
-		// Kenya, Tanzania and Uganda), which seekers rarely think to list.
-		if lang == "en" || slices.Contains(homeLanguages[p.HomeCountry], lang) {
+		// the common language of the seeker's home country (Portuguese in
+		// Brazil, Swahili in Kenya), which seekers rarely think to list.
+		if lang == "en" || slices.Contains(locale.HomeLanguages(p.HomeCountry), lang) {
 			return true
 		}
 		if len(p.Languages) == 0 {
@@ -251,13 +253,6 @@ func LanguageFit(p *SeekerProfile, j JobFacts) bool {
 		}
 	}
 	return true
-}
-
-// homeLanguages are the languages nearly everyone in a country works in
-// beside English (ISO 3166-1 alpha-2 → ISO 639-1).
-var homeLanguages = map[string][]string{
-	"KE": {"sw"}, "TZ": {"sw"}, "UG": {"sw"}, "RW": {"rw", "fr", "sw"}, "BI": {"rn", "fr", "sw"},
-	"CD": {"fr", "sw"}, "ET": {"am"}, "SO": {"so"}, "DJ": {"fr", "so"},
 }
 
 var titleLanguages = map[string]string{
@@ -1096,31 +1091,24 @@ func currentTitles(p *SeekerProfile, seekerTitle string) []string {
 	return []string{seekerTitle}
 }
 
-// Function words that tell French and Swahili text from English when a
-// listing carries no language.
-var (
-	englishWords = map[string]bool{"the": true, "and": true, "of": true, "to": true, "with": true, "for": true, "in": true, "is": true, "our": true, "you": true}
-	otherWords   = map[string]bool{
-		// French
-		"le": true, "la": true, "les": true, "des": true, "du": true, "et": true, "pour": true, "avec": true, "une": true, "est": true, "dans": true, "nous": true, "vous": true,
-		// Swahili
-		"na": true, "wa": true, "ya": true, "kwa": true, "katika": true, "ni": true, "za": true, "kazi": true, "kuhusu": true, "kama": true,
-	}
-)
+// englishWords are function words no English paragraph does without.
+var englishWords = map[string]bool{"the": true, "and": true, "of": true, "to": true, "with": true, "for": true, "in": true, "is": true, "our": true, "you": true, "a": true, "are": true, "will": true, "on": true}
 
-// notEnglish reports whether text reads as French or Swahili rather than
-// English (more of their function words than English ones).
+// minEnglishShare: at least one word in this many is an englishWords word in
+// English prose (about one in four); other languages share only a stray "in"
+// or "a".
+const minEnglishShare = 10
+
+// notEnglish reports whether text reads as a language other than English.
 func notEnglish(text string) bool {
-	var en, other int
+	var en, all int
 	for _, w := range strings.FieldsFunc(strings.ToLower(text), func(r rune) bool { return !unicode.IsLetter(r) }) {
-		switch {
-		case englishWords[w]:
+		all++
+		if englishWords[w] {
 			en++
-		case otherWords[w]:
-			other++
 		}
 	}
-	return other > en
+	return en*minEnglishShare < all
 }
 
 // hospitalityConfirmed: the listing is about a place people stay or eat —

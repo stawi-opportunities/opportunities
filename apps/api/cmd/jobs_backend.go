@@ -749,6 +749,10 @@ type searchRequest struct {
 	// visitor's geography before recency (local_first.go). A cursor cut
 	// from a local-first order resumes that order, whatever LocalFirst says.
 	LocalFirst *localFirst
+	// Varied, when set and Q is empty, deals recent listings in rounds of
+	// one per country and employer (varied.go). A cursor cut from that order
+	// keeps its window.
+	Varied *variedOrder
 }
 
 // searchPage is one page of results. Next is the cursor of the page after
@@ -807,7 +811,7 @@ func (p *jobsPostgres) planSearch(ctx context.Context, db *sql.DB, r searchReque
 
 	textSearch := q != "" && p.searchBackend != searchBackendPlain
 	var keys []sortKey
-	order := ""
+	order, join := "", ""
 	// The count shares the match but not the ranking, so its arguments are
 	// taken before the ranking-only ones.
 	countWhere, countArgs, counted := "", []any(nil), false
@@ -821,6 +825,12 @@ func (p *jobsPostgres) planSearch(ctx context.Context, db *sql.DB, r searchReque
 			lf = c
 		}
 		keys, order = lf.keys(), lf.String()
+	case q == "" && r.Varied != nil:
+		v := *r.Varied
+		if c, ok := cursorVariedOrder(r.After); ok {
+			v = c
+		}
+		keys, order, join = v.keys(), v.String(), v.join(where)
 	case q == "":
 		keys = browseKeys(r.Sort)
 	case !textSearch:
@@ -950,7 +960,7 @@ func (p *jobsPostgres) planSearch(ctx context.Context, db *sql.DB, r searchReque
 		}
 	}
 	query := `SELECT ` + selectColumns + `, ` + selectKeysSQL(keys) + `
-	          FROM opportunities
+	          FROM opportunities` + join + `
 	          WHERE ` + activePred() + where + `
 	          ORDER BY ` + orderBySQL(keys) + `
 	          ` + page

@@ -13,6 +13,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/billing"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
+	"github.com/stawi-opportunities/opportunities/pkg/phonenumber"
 	"github.com/stawi-opportunities/opportunities/pkg/profilecontacts"
 )
 
@@ -146,7 +147,7 @@ func CandidatesOnboardHandler(deps CandidatesOnboardDeps) http.HandlerFunc {
 			return
 		}
 
-		contactIDs := onboardPhoneContact(ctx, deps.Contacts, in.Phone)
+		contactIDs := onboardPhoneContact(ctx, deps.Contacts, in.Phone, firstNonEmpty(in.Country, EdgeCountry(r)))
 
 		candidateID, err := deps.Store.OnboardAtomically(ctx, profileID, func(c *domain.CandidateProfile) {
 			c.ProfileID = profileID
@@ -306,10 +307,14 @@ func setIf(dst *string, v string) {
 // onboardPhoneContact stores the optional phone number as a ProfileService
 // contact and returns its ids. Best-effort: a missing directory, a blank or
 // oversized number, or a ProfileService error returns nil.
-func onboardPhoneContact(ctx context.Context, contacts OnboardContacts, phone string) []string {
+func onboardPhoneContact(ctx context.Context, contacts OnboardContacts, phone, country string) []string {
 	phone = strings.TrimSpace(phone)
 	if contacts == nil || phone == "" || len(phone) > maxOnboardPhone {
 		return nil
+	}
+	// The profile service reads international numbers only.
+	if e164, ok := phonenumber.Normalize(phone, country); ok {
+		phone = e164
 	}
 	refs, err := contacts.EnsureDetails(ctx, []string{phone}, nil)
 	if err != nil {

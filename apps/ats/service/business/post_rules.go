@@ -14,6 +14,8 @@ import (
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/models"
 	"github.com/stawi-opportunities/opportunities/pkg/billing"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
+	"github.com/stawi-opportunities/opportunities/pkg/locale"
+	"github.com/stawi-opportunities/opportunities/pkg/phonenumber"
 )
 
 // Post field limits and choices.
@@ -37,23 +39,7 @@ func PostDurations() []int { return postingDays() }
 // post's.
 func DefaultPostDays() int { return billing.Posting().FreePostDays }
 
-// countryDialing is the calling code of the countries posters are in,
-// for numbers written the local way ("0712 345 678").
-var countryDialing = map[string]string{
-	"KE": "254", "UG": "256", "TZ": "255", "RW": "250", "BI": "257", "SS": "211",
-	"ET": "251", "SO": "252", "CD": "243", "NG": "234", "GH": "233", "ZA": "27",
-	"ZM": "260", "MW": "265", "MZ": "258", "ZW": "263",
-}
-
-// countryCurrency is the usual pay currency per country.
-var countryCurrency = map[string]string{
-	"KE": "KES", "UG": "UGX", "TZ": "TZS", "RW": "RWF", "BI": "BIF", "SS": "SSP",
-	"ET": "ETB", "SO": "SOS", "CD": "CDF", "NG": "NGN", "GH": "GHS", "ZA": "ZAR",
-	"ZM": "ZMW", "MW": "MWK", "MZ": "MZN", "ZW": "USD",
-}
-
 var (
-	countryRe  = regexp.MustCompile(`^[A-Z]{2}$`)
 	currencyRe = regexp.MustCompile(`^[A-Z]{3}$`)
 	// urlRe: a web address in free text (scheme, www, or a name ending in a
 	// common top-level domain).
@@ -76,43 +62,7 @@ var employmentTypes = map[string]bool{"full_time": true, "part_time": true, "tem
 // written the local way ("0712 345 678") in country. ok is false when raw
 // is not a phone number.
 func NormalizePhone(raw, country string) (string, bool) {
-	s := strings.TrimSpace(raw)
-	if s == "" {
-		return "", false
-	}
-	plus := strings.HasPrefix(s, "+")
-	var b strings.Builder
-	for _, r := range s {
-		switch {
-		case r >= '0' && r <= '9':
-			b.WriteRune(r)
-		case r == '+' || r == ' ' || r == '-' || r == '(' || r == ')' || r == '.':
-		default:
-			return "", false
-		}
-	}
-	d := b.String()
-	switch {
-	case plus:
-	case strings.HasPrefix(d, "00"):
-		d = d[2:]
-	case strings.HasPrefix(d, "0"):
-		cc, known := countryDialing[strings.ToUpper(country)]
-		if !known {
-			return "", false
-		}
-		d = cc + d[1:]
-	default:
-		// Already international without the plus ("254712345678"), or a
-		// local number without its 0 ("712345678").
-		if cc, known := countryDialing[strings.ToUpper(country)]; known && !strings.HasPrefix(d, cc) && len(d) == 9 {
-			d = cc + d
-		}
-	}
-	if len(d) < 8 || len(d) > 15 || d[0] == '0' {
-		return "", false
-	}
-	return "+" + d, true
+	return phonenumber.Normalize(raw, country)
 }
 
 // plainText rejects markup and control characters.
@@ -128,8 +78,9 @@ func plainText(field, s string) error {
 // contactLeak reports why free text must not be published: it holds a web
 // address, an email address or a phone number. Seekers apply on the site
 // and the poster reaches them through Stawi CV Hire, so a post carries no
-// contact details (scrapers and scammers harvest them).
-func contactLeak(s string) string {
+// contact details (scrapers and scammers harvest them). country is the
+// post's, for numbers written the local way there.
+func contactLeak(s, country string) string {
 	switch {
 	case emailRe.MatchString(s):
 		return "an email address"
@@ -137,7 +88,7 @@ func contactLeak(s string) string {
 		return "a web address"
 	}
 	for _, run := range phoneRunRe.FindAllString(s, -1) {
-		if looksLikePhone(run) {
+		if looksLikePhone(run) || phonenumber.LooksLocal(run, country) {
 			return "a phone number"
 		}
 	}
@@ -147,7 +98,9 @@ func contactLeak(s string) string {
 // looksLikePhone tells a phone number written any way ("+254 712 345 678",
 // "0712/345/678", "712345678") from figures that sit side by side in a job
 // ad ("8000-12000 a month", "12,000 - 15,000"): some run of its digit
-// groups must read as a whole East African number.
+// groups must read as a whole number. This catches the mobile numbers of
+// 0/7/1-prefixed plans in any spacing; phonenumber.LooksLocal reads the
+// rest by the rules of the post's country.
 func looksLikePhone(run string) bool {
 	var groups []string
 	var cur strings.Builder
@@ -192,11 +145,7 @@ func phoneDigits(d string, compact bool) bool {
 	case 10:
 		return d[0] == '0' && (d[1] == '7' || d[1] == '1')
 	case 12:
-		for _, cc := range countryDialing {
-			if len(cc) == 3 && strings.HasPrefix(d, cc) && (d[3] == '7' || d[3] == '1') {
-				return true
-			}
-		}
+		return d[0] == '2' && (d[3] == '7' || d[3] == '1') && phonenumber.Country("+"+d) != ""
 	case 9:
 		return compact && (d[0] == '7' || d[0] == '1')
 	}
@@ -243,7 +192,10 @@ func ValidatePost(in PostInput, now time.Time) (PostContent, error) {
 		Country:     strings.ToUpper(strings.TrimSpace(in.Country)),
 	}
 	if out.Country == "" {
-		out.Country = "KE"
+		return PostContent{}, fmt.Errorf("%w: say which country the job is in", models.ErrInvalid)
+	}
+	if !locale.IsCountry(out.Country) {
+		return PostContent{}, fmt.Errorf("%w: country must be a 2-letter country code", models.ErrInvalid)
 	}
 	fields := []struct{ name, val string }{
 		{"job type", out.Occupation}, {"title", out.Title}, {"description", out.Description}, {"town", out.Town},
@@ -274,15 +226,12 @@ func ValidatePost(in PostInput, now time.Time) (PostContent, error) {
 		{"job type", out.Occupation}, {"title", out.Title}, {"description", out.Description},
 		{"town", out.Town}, {"business name", in.BusinessName},
 	} {
-		if leak := contactLeak(f.val); leak != "" {
+		if leak := contactLeak(f.val, out.Country); leak != "" {
 			return PostContent{}, fmt.Errorf("%w: the %s has %s; leave contact details out: seekers apply on Stawi CV and you see them in your applicants", models.ErrInvalid, f.name, leak)
 		}
 	}
 	if n := len([]rune(out.Town)); n < 2 || n > postTownMax {
 		return PostContent{}, fmt.Errorf("%w: say which town the job is in", models.ErrInvalid)
-	}
-	if !countryRe.MatchString(out.Country) {
-		return PostContent{}, fmt.Errorf("%w: country must be a 2-letter code", models.ErrInvalid)
 	}
 	if err := validatePay(in, &out); err != nil {
 		return PostContent{}, err
@@ -330,7 +279,7 @@ func validatePay(in PostInput, out *PostContent) error {
 	}
 	cur := strings.ToUpper(strings.TrimSpace(in.PayCurrency))
 	if cur == "" {
-		cur = countryCurrency[out.Country]
+		cur = locale.Currency(out.Country)
 	}
 	if !currencyRe.MatchString(cur) {
 		return fmt.Errorf("%w: pay currency must be a 3-letter code", models.ErrInvalid)

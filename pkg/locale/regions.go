@@ -37,6 +37,7 @@ const (
 	RegionSouthAsia      Region = "south_asia"
 	RegionSoutheastAsia  Region = "southeast_asia"
 	RegionEastAsia       Region = "east_asia"
+	RegionCentralAsia    Region = "central_asia"
 	RegionOceania        Region = "oceania"
 	RegionUnknown        Region = "unknown"
 )
@@ -66,6 +67,7 @@ var regionByCountry = map[string]Region{
 	"MZ": RegionSouthernAfrica, "SZ": RegionSouthernAfrica,
 	"LS": RegionSouthernAfrica, "AO": RegionSouthernAfrica,
 	"MG": RegionSouthernAfrica, "MU": RegionSouthernAfrica,
+	"SC": RegionSouthernAfrica, "RE": RegionSouthernAfrica, "YT": RegionSouthernAfrica, "SH": RegionSouthernAfrica,
 
 	// North Africa — Arabic + French/English mix.
 	"EG": RegionNorthAfrica, "MA": RegionNorthAfrica,
@@ -83,6 +85,7 @@ var regionByCountry = map[string]Region{
 	// North America.
 	"US": RegionNorthAmerica, "CA": RegionNorthAmerica,
 	"MX": RegionNorthAmerica, "PR": RegionNorthAmerica,
+	"BM": RegionNorthAmerica, "GL": RegionNorthAmerica, "PM": RegionNorthAmerica,
 
 	// Latin America — ES + PT + indigenous.
 	"BR": RegionLatinAmerica, "AR": RegionLatinAmerica,
@@ -96,6 +99,14 @@ var regionByCountry = map[string]Region{
 	"SV": RegionLatinAmerica, "NI": RegionLatinAmerica,
 	"JM": RegionLatinAmerica, "TT": RegionLatinAmerica,
 	"HT": RegionLatinAmerica,
+	// The Caribbean and the Guianas.
+	"AG": RegionLatinAmerica, "AI": RegionLatinAmerica, "AW": RegionLatinAmerica, "BB": RegionLatinAmerica,
+	"BL": RegionLatinAmerica, "BQ": RegionLatinAmerica, "BS": RegionLatinAmerica, "BZ": RegionLatinAmerica,
+	"CW": RegionLatinAmerica, "DM": RegionLatinAmerica, "GD": RegionLatinAmerica, "GF": RegionLatinAmerica,
+	"GP": RegionLatinAmerica, "GY": RegionLatinAmerica, "KN": RegionLatinAmerica, "KY": RegionLatinAmerica,
+	"LC": RegionLatinAmerica, "MF": RegionLatinAmerica, "MQ": RegionLatinAmerica, "MS": RegionLatinAmerica,
+	"SR": RegionLatinAmerica, "SX": RegionLatinAmerica, "TC": RegionLatinAmerica, "VC": RegionLatinAmerica,
+	"VG": RegionLatinAmerica, "VI": RegionLatinAmerica, "FK": RegionLatinAmerica,
 
 	// Western Europe — EUR core + UK/IE.
 	"GB": RegionWesternEurope, "IE": RegionWesternEurope,
@@ -103,19 +114,22 @@ var regionByCountry = map[string]Region{
 	"NL": RegionWesternEurope, "LU": RegionWesternEurope,
 	"DE": RegionWesternEurope, "AT": RegionWesternEurope,
 	"CH": RegionWesternEurope, "LI": RegionWesternEurope,
-	"MC": RegionWesternEurope,
+	"MC": RegionWesternEurope, "JE": RegionWesternEurope,
+	"GG": RegionWesternEurope, "IM": RegionWesternEurope,
 
 	// Northern Europe — Scandinavian + Baltics.
 	"SE": RegionNorthernEurope, "NO": RegionNorthernEurope,
 	"DK": RegionNorthernEurope, "FI": RegionNorthernEurope,
 	"IS": RegionNorthernEurope, "EE": RegionNorthernEurope,
 	"LV": RegionNorthernEurope, "LT": RegionNorthernEurope,
+	"FO": RegionNorthernEurope, "AX": RegionNorthernEurope, "SJ": RegionNorthernEurope,
 
 	// Southern Europe.
 	"ES": RegionSouthernEurope, "PT": RegionSouthernEurope,
 	"IT": RegionSouthernEurope, "GR": RegionSouthernEurope,
 	"CY": RegionSouthernEurope, "MT": RegionSouthernEurope,
 	"AD": RegionSouthernEurope, "SM": RegionSouthernEurope,
+	"GI": RegionSouthernEurope, "VA": RegionSouthernEurope,
 
 	// Eastern Europe.
 	"PL": RegionEasternEurope, "CZ": RegionEasternEurope,
@@ -152,6 +166,12 @@ var regionByCountry = map[string]Region{
 	"LA": RegionSoutheastAsia, "BN": RegionSoutheastAsia,
 	"TL": RegionSoutheastAsia,
 
+	// Central Asia and the Caucasus.
+	"KZ": RegionCentralAsia, "UZ": RegionCentralAsia,
+	"KG": RegionCentralAsia, "TJ": RegionCentralAsia,
+	"TM": RegionCentralAsia, "AM": RegionCentralAsia,
+	"AZ": RegionCentralAsia, "GE": RegionCentralAsia,
+
 	// East Asia.
 	"CN": RegionEastAsia, "JP": RegionEastAsia,
 	"KR": RegionEastAsia, "TW": RegionEastAsia,
@@ -164,6 +184,10 @@ var regionByCountry = map[string]Region{
 	"SB": RegionOceania, "VU": RegionOceania,
 	"WS": RegionOceania, "TO": RegionOceania,
 	"KI": RegionOceania, "FM": RegionOceania,
+	"AS": RegionOceania, "CK": RegionOceania, "CC": RegionOceania, "CX": RegionOceania,
+	"GU": RegionOceania, "MH": RegionOceania, "MP": RegionOceania, "NC": RegionOceania,
+	"NF": RegionOceania, "NR": RegionOceania, "NU": RegionOceania, "PF": RegionOceania,
+	"PN": RegionOceania, "PW": RegionOceania, "TK": RegionOceania, "TV": RegionOceania, "WF": RegionOceania,
 }
 
 // countriesByRegion is the inverse of regionByCountry, built once at
@@ -249,6 +273,8 @@ func RegionLabel(r Region) string {
 		return "Southeast Asia"
 	case RegionEastAsia:
 		return "East Asia"
+	case RegionCentralAsia:
+		return "Central Asia"
 	case RegionOceania:
 		return "Oceania"
 	default:

@@ -6,13 +6,17 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/pitabwire/util"
 
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
+	"github.com/stawi-opportunities/opportunities/pkg/locale"
 	"github.com/stawi-opportunities/opportunities/pkg/placement"
 )
 
@@ -844,7 +848,7 @@ func applySafeDefaults(f onboardingChatFields) onboardingChatFields {
 		out.JobTypes = []string{"Full-time"}
 	}
 	if out.Currency == "" && (out.SalaryMin != nil || out.SalaryMax != nil) {
-		out.Currency = "USD"
+		out.Currency = salaryCurrency(out)
 	}
 	return out
 }
@@ -1030,6 +1034,8 @@ func formatSalary(f onboardingChatFields) string {
 		cur = "USD"
 	}
 	switch {
+	case f.SalaryMin != nil && f.SalaryMax != nil && *f.SalaryMin == *f.SalaryMax:
+		return fmt.Sprintf("%s %.0f", cur, *f.SalaryMin)
 	case f.SalaryMin != nil && f.SalaryMax != nil:
 		return fmt.Sprintf("%s %.0f–%.0f", cur, *f.SalaryMin, *f.SalaryMax)
 	case f.SalaryMin != nil:
@@ -1249,41 +1255,22 @@ func heuristicExtract(msg string) onboardingChatFields {
 	f.PreferredRegions = normalizeRegions(regions)
 
 	var langs []string
-	for _, l := range []string{"English", "French", "Arabic", "Swahili", "Portuguese", "Spanish", "German", "Mandarin"} {
-		if strings.Contains(low, strings.ToLower(l)) {
+	for _, l := range chatLanguages {
+		if containsWord(low, strings.ToLower(l)) {
 			langs = append(langs, l)
 		}
 	}
 	f.PreferredLanguages = normalizeLanguages(langs)
 
-	countryHints := []struct {
-		needle string
-		code   string
-	}{
-		{"kenya", "KE"}, {"nairobi", "KE"},
-		{"uganda", "UG"}, {"kampala", "UG"},
-		{"nigeria", "NG"}, {"lagos", "NG"}, {"abuja", "NG"},
-		{"ghana", "GH"}, {"accra", "GH"},
-		{"south africa", "ZA"}, {"johannesburg", "ZA"}, {"cape town", "ZA"},
-		{"united states", "US"}, {"u.s.a", "US"}, {"usa", "US"},
-		{"united kingdom", "GB"}, {"london", "GB"},
-		{"germany", "DE"}, {"france", "FR"}, {"india", "IN"},
-		{"philippines", "PH"}, {"rwanda", "RW"}, {"tanzania", "TZ"},
-		{"ethiopia", "ET"}, {"egypt", "EG"}, {"morocco", "MA"},
+	// "Jobs from Germany" names where the jobs are, not where the seeker
+	// lives. With no such phrase the home country is the one to match in.
+	home := countriesIn(jobsIn.ReplaceAllString(msg, " "))
+	if len(home) > 0 {
+		f.Country = home[0]
 	}
-	// Word-boundary-ish: avoid matching "ke" inside other words by requiring
-	// longer needles first (already ordered). Collect all opportunity countries.
-	var foundCountries []string
-	seenC := map[string]bool{}
-	for _, h := range countryHints {
-		if strings.Contains(low, h.needle) && !seenC[h.code] {
-			seenC[h.code] = true
-			foundCountries = append(foundCountries, h.code)
-		}
-	}
-	if len(foundCountries) > 0 {
-		f.Country = foundCountries[0]
-		f.PreferredCountries = foundCountries
+	f.PreferredCountries = countriesIn(strings.Join(jobsIn.FindAllString(msg, -1), " "))
+	if len(f.PreferredCountries) == 0 {
+		f.PreferredCountries = home
 	}
 
 	// LinkedIn URL or handle.
@@ -1295,7 +1282,10 @@ func heuristicExtract(msg string) onboardingChatFields {
 		f.SalaryMin = min
 		f.SalaryMax = max
 		f.Currency = cur
-		f.SalaryExpectation = formatSalary(f)
+		if cur == "" {
+			f.Currency = salaryCurrency(f)
+		}
+		f.SalaryExpectation = strings.TrimSpace(formatSalary(f) + " " + payPeriodText(msg))
 	}
 
 	f.TargetJobTitle = guessTitle(msg)
@@ -1363,15 +1353,72 @@ func normalizeLinkedIn(s string) string {
 	return s
 }
 
+// jobsIn is a phrase naming where the wanted jobs are: "jobs from Germany",
+// "a role in Spain or Italy", "move to Canada", up to the end of the sentence
+// or the next thing the seeker says about themselves.
+var jobsIn = regexp.MustCompile(`(?i)\b(?:(?:jobs?|roles?|positions?|openings?|vacanc(?:y|ies)|opportunit(?:y|ies)|employers?|companies)` +
+	`\b[^,.;\n]{0,30}?\b(?:in|from|at|across)|(?:relocate|move|moving|relocating)\s+to)\s` +
+	`.*?(?:[.;\n]|\b(?:i|i'm|im|my|but|currently|based|living)\b|$)`)
+
+// countriesIn lists the countries a text names, itself or by a large city.
+func countriesIn(text string) []string {
+	out := locale.CountriesNamed(text)
+	low := strings.ToLower(text)
+	for _, h := range cityHints {
+		if containsWord(low, h.city) && !slices.Contains(out, h.country) {
+			out = append(out, h.country)
+		}
+	}
+	return out
+}
+
+// salaryCurrency is the currency of a pay amount given without one: that of
+// the country the jobs are in, when there is one, else of the home country.
+func salaryCurrency(f onboardingChatFields) string {
+	country := f.Country
+	if len(f.PreferredCountries) == 1 {
+		country = f.PreferredCountries[0]
+	}
+	if c := locale.Currency(country); c != "" {
+		return c
+	}
+	return "USD"
+}
+
+// payPeriod is how often the named pay is paid: "a month", "/hour", "weekly".
+var payPeriod = regexp.MustCompile(`(?i)(?:(?:\b(?:an?|per|each|every)\s+|/\s*)(hour|day|week|month|year)\b|\b(hour|dai|week|month|year|annual)ly\b)`)
+
+// payPeriodText is the pay period of a chat answer as plain words, "" when
+// it names none. "3000 a month" must not read as 3000 a year.
+func payPeriodText(msg string) string {
+	m := payPeriod.FindStringSubmatch(msg)
+	if m == nil {
+		return ""
+	}
+	switch p := strings.ToLower(m[1] + m[2]); p {
+	case "hour":
+		return "an hour"
+	case "dai":
+		return "a day"
+	case "annual":
+		return "a year"
+	default:
+		return "a " + p
+	}
+}
+
+// paidPer reports whether the text right after a number is a pay period, so
+// an hourly or daily rate counts as pay however small it is.
+func paidPer(rest string) bool {
+	m := payPeriod.FindStringIndex(rest)
+	return m != nil && m[0] <= len("usd ")
+}
+
 func normalizeCountryList(in []string) []string {
 	var out []string
 	seen := map[string]bool{}
 	for _, c := range in {
 		code := normalizeCountry(c)
-		if code == "" {
-			// Try full name via heuristic table
-			code = countryCodeFromName(c)
-		}
 		if code == "" || !looksLikeCountry(code) || seen[code] {
 			continue
 		}
@@ -1379,21 +1426,6 @@ func normalizeCountryList(in []string) []string {
 		out = append(out, code)
 	}
 	return out
-}
-
-func countryCodeFromName(s string) string {
-	low := strings.ToLower(strings.TrimSpace(s))
-	hints := map[string]string{
-		"kenya": "KE", "uganda": "UG", "nigeria": "NG", "ghana": "GH",
-		"south africa": "ZA", "united states": "US", "usa": "US", "us": "US",
-		"united kingdom": "GB", "uk": "GB", "germany": "DE", "france": "FR",
-		"india": "IN", "philippines": "PH", "rwanda": "RW", "tanzania": "TZ",
-		"ethiopia": "ET", "egypt": "EG", "morocco": "MA",
-	}
-	if c, ok := hints[low]; ok {
-		return c
-	}
-	return normalizeCountry(s)
 }
 
 func extractSalary(msg string) (min, max *float64, currency string) {
@@ -1404,14 +1436,11 @@ func extractSalary(msg string) (min, max *float64, currency string) {
 
 	// Find currency token near numbers.
 	cur := ""
-	for _, c := range []string{"usd", "eur", "gbp", "kes", "ngn", "zar", "ghs", "aed", "inr"} {
-		if strings.Contains(low, c) {
-			cur = strings.ToUpper(c)
+	for _, c := range salaryCurrencies {
+		if strings.Contains(low, c.symbol) && (len(c.symbol) != 3 || c.symbol[0] > 'z' || containsWord(low, c.symbol)) {
+			cur = c.code
 			break
 		}
-	}
-	if strings.Contains(low, "$") && cur == "" {
-		cur = "USD"
 	}
 
 	// Collect number(+k) tokens with optional range.
@@ -1448,7 +1477,9 @@ func extractSalary(msg string) (min, max *float64, currency string) {
 			i = j
 			continue
 		}
-		if n >= 1000 { // salary floor
+		// The floor keeps ages and counts out; a named currency and period
+		// ("15 EUR an hour") make any number pay.
+		if n >= 1000 || (cur != "" && n > 0 && paidPer(rest)) {
 			nums = append(nums, num{v: n, i: i})
 		}
 		i = j
@@ -1471,10 +1502,19 @@ func extractSalary(msg string) (min, max *float64, currency string) {
 	} else {
 		max = &lo
 	}
-	if cur == "" {
-		cur = "USD"
-	}
+	// No currency named: applySafeDefaults takes the one of their country.
 	return min, max, cur
+}
+
+// salaryCurrencies are the ways a chat answer names a currency, the longer
+// symbols first ("r$" is the real, not the dollar).
+var salaryCurrencies = []struct{ symbol, code string }{
+	{"usd", "USD"}, {"eur", "EUR"}, {"gbp", "GBP"}, {"kes", "KES"}, {"ksh", "KES"}, {"ngn", "NGN"}, {"zar", "ZAR"},
+	{"ghs", "GHS"}, {"ugx", "UGX"}, {"tzs", "TZS"}, {"egp", "EGP"}, {"aed", "AED"}, {"sar", "SAR"}, {"inr", "INR"},
+	{"pkr", "PKR"}, {"bdt", "BDT"}, {"php", "PHP"}, {"idr", "IDR"}, {"brl", "BRL"}, {"mxn", "MXN"}, {"cad", "CAD"},
+	{"aud", "AUD"}, {"nzd", "NZD"}, {"chf", "CHF"}, {"pln", "PLN"}, {"sek", "SEK"}, {"sgd", "SGD"}, {"jpy", "JPY"},
+	{"r$", "BRL"}, {"c$", "CAD"}, {"a$", "AUD"}, {"€", "EUR"}, {"£", "GBP"}, {"₹", "INR"}, {"₦", "NGN"}, {"₱", "PHP"},
+	{"$", "USD"},
 }
 
 func yearsOfExperience(low string) int {
@@ -1684,16 +1724,8 @@ func normalizeCountry(s string) string {
 	if len(s) == 2 {
 		return strings.ToUpper(s)
 	}
-	aliases := map[string]string{
-		"kenya": "KE", "uganda": "UG", "nigeria": "NG", "ghana": "GH",
-		"south africa": "ZA", "united states": "US", "usa": "US", "u.s.": "US", "u.s.a.": "US",
-		"united kingdom": "GB", "uk": "GB", "great britain": "GB",
-		"germany": "DE", "france": "FR", "india": "IN", "philippines": "PH",
-		"brazil": "BR", "rwanda": "RW", "tanzania": "TZ", "ethiopia": "ET",
-		"egypt": "EG", "morocco": "MA",
-	}
-	if c, ok := aliases[strings.ToLower(s)]; ok {
-		return c
+	if code := locale.CountryCode(s); code != "" {
+		return code
 	}
 	return s
 }
@@ -1737,10 +1769,11 @@ func normalizeRegions(in []string) []string {
 
 func normalizeLanguages(in []string) []string {
 	known := map[string]string{
-		"english": "English", "french": "French", "arabic": "Arabic",
-		"swahili": "Swahili", "kiswahili": "Swahili",
-		"portuguese": "Portuguese", "spanish": "Spanish",
-		"german": "German", "mandarin": "Mandarin", "chinese": "Mandarin",
+		"kiswahili": "Swahili", "chinese": "Mandarin", "deutsch": "German", "español": "Spanish",
+		"português": "Portuguese", "français": "French", "farsi": "Persian", "filipino": "Tagalog",
+	}
+	for _, l := range chatLanguages {
+		known[strings.ToLower(l)] = l
 	}
 	var out []string
 	for _, s := range in {
@@ -1758,28 +1791,70 @@ func normalizeLanguages(in []string) []string {
 	return uniqueNonEmpty(out)
 }
 
+// regionForCountry is the part of the world a country is in, as the
+// preferences name it (allowedRegions).
 func regionForCountry(cc string) []string {
-	c := strings.ToUpper(strings.TrimSpace(cc))
-	africa := map[string]struct{}{
-		"KE": {}, "UG": {}, "NG": {}, "GH": {}, "ZA": {}, "RW": {}, "TZ": {}, "ET": {}, "EG": {}, "MA": {},
-		"SN": {}, "CI": {}, "CM": {}, "ZM": {}, "ZW": {}, "BW": {}, "MW": {},
-	}
-	if _, ok := africa[c]; ok {
-		return []string{"Africa"}
-	}
-	switch c {
-	case "US", "CA", "MX":
+	if strings.EqualFold(strings.TrimSpace(cc), "MX") {
 		return []string{"North America"}
-	case "GB", "DE", "FR", "NL", "IE", "ES", "IT", "SE", "NO", "CH", "BE", "AT", "PT", "PL":
-		return []string{"Europe"}
-	case "IN", "PH", "SG", "JP", "CN", "AE", "SA", "KR", "ID", "MY":
-		return []string{"Asia"}
-	case "BR", "AR", "CL", "CO", "PE":
+	}
+	switch locale.RegionOf(cc) {
+	case locale.RegionEastAfrica, locale.RegionWestAfrica, locale.RegionSouthernAfrica, locale.RegionNorthAfrica, locale.RegionCentralAfrica:
+		return []string{"Africa"}
+	case locale.RegionNorthAmerica:
+		return []string{"North America"}
+	case locale.RegionLatinAmerica:
 		return []string{"South America"}
-	case "AU", "NZ":
+	case locale.RegionWesternEurope, locale.RegionNorthernEurope, locale.RegionSouthernEurope, locale.RegionEasternEurope:
+		return []string{"Europe"}
+	case locale.RegionMiddleEast:
+		return []string{"Middle East"}
+	case locale.RegionSouthAsia, locale.RegionSoutheastAsia, locale.RegionEastAsia, locale.RegionCentralAsia:
+		return []string{"Asia"}
+	case locale.RegionOceania:
 		return []string{"Oceania"}
 	default:
 		return []string{"Anywhere"}
+	}
+}
+
+// chatLanguages are the languages a chat answer is read for by name.
+var chatLanguages = []string{
+	"English", "French", "Arabic", "Swahili", "Portuguese", "Spanish", "German", "Mandarin", "Hindi", "Bengali",
+	"Urdu", "Punjabi", "Tamil", "Telugu", "Indonesian", "Malay", "Tagalog", "Vietnamese", "Thai", "Japanese",
+	"Korean", "Cantonese", "Russian", "Ukrainian", "Polish", "Romanian", "Dutch", "Italian", "Greek", "Turkish",
+	"Persian", "Hebrew", "Amharic", "Somali", "Hausa", "Yoruba", "Igbo", "Zulu", "Afrikaans", "Nepali", "Sinhala",
+	"Czech", "Hungarian", "Swedish", "Norwegian", "Danish", "Finnish",
+}
+
+// cityHints are large cities people name instead of their country.
+var cityHints = []struct{ city, country string }{
+	{"nairobi", "KE"}, {"kampala", "UG"}, {"lagos", "NG"}, {"abuja", "NG"}, {"accra", "GH"},
+	{"johannesburg", "ZA"}, {"cape town", "ZA"}, {"cairo", "EG"}, {"casablanca", "MA"}, {"addis ababa", "ET"},
+	{"london", "GB"}, {"berlin", "DE"}, {"munich", "DE"}, {"paris", "FR"}, {"madrid", "ES"}, {"lisbon", "PT"},
+	{"rome", "IT"}, {"amsterdam", "NL"}, {"warsaw", "PL"}, {"istanbul", "TR"}, {"dubai", "AE"}, {"riyadh", "SA"},
+	{"mumbai", "IN"}, {"delhi", "IN"}, {"bangalore", "IN"}, {"bengaluru", "IN"}, {"karachi", "PK"}, {"lahore", "PK"},
+	{"dhaka", "BD"}, {"manila", "PH"}, {"jakarta", "ID"}, {"tokyo", "JP"}, {"toronto", "CA"}, {"vancouver", "CA"},
+	{"new york", "US"}, {"los angeles", "US"}, {"chicago", "US"}, {"houston", "US"}, {"são paulo", "BR"},
+	{"sao paulo", "BR"}, {"rio de janeiro", "BR"}, {"buenos aires", "AR"}, {"lima", "PE"}, {"santiago", "CL"}, {"bogota", "CO"}, {"bogotá", "CO"},
+	{"mexico city", "MX"}, {"sydney", "AU"}, {"melbourne", "AU"}, {"auckland", "NZ"},
+}
+
+// containsWord reports whether the lower-case word or phrase stands on its
+// own in the lower-case text ("thai" is not in "thailand").
+func containsWord(text, word string) bool {
+	for from := 0; ; {
+		i := strings.Index(text[from:], word)
+		if i < 0 {
+			return false
+		}
+		start := from + i
+		end := start + len(word)
+		before, _ := utf8.DecodeLastRuneInString(text[:start])
+		after, _ := utf8.DecodeRuneInString(text[end:])
+		if (start == 0 || !unicode.IsLetter(before)) && (end == len(text) || !unicode.IsLetter(after)) {
+			return true
+		}
+		from = end
 	}
 }
 
