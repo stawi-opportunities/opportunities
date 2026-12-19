@@ -11,6 +11,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/stawi-opportunities/opportunities/pkg/backoff"
+	"github.com/stawi-opportunities/opportunities/pkg/domain"
 )
 
 // Catalog command kinds and outcomes.
@@ -261,7 +262,7 @@ func (s *Store) RequestSourceReconcile(ctx context.Context, r ReconcileRequest) 
 	return nil
 }
 
-const reconcileHiddenReason = "not observed in latest full crawl"
+const reconcileHiddenReason = domain.HiddenNotOnSource
 
 // runReconcile applies reconcile_source:
 //  1. a stopped source is superseded (its deactivation hides everything);

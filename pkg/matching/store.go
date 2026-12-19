@@ -302,7 +302,8 @@ const maxPageLimit = 200
 
 // ListByCandidate returns one page of matches for a candidate, ordered
 // by (score DESC, created_at DESC, match_id ASC) so the ordering is
-// fully deterministic and cursor-resumable.
+// fully deterministic and cursor-resumable. A match still to act on (new,
+// viewed, applying) is left out once its listing has closed.
 func (s *Store) ListByCandidate(ctx context.Context, p ListByCandidateParams) (ListByCandidatePage, error) {
 	limit := p.Limit
 	if limit <= 0 {
@@ -327,7 +328,8 @@ func (s *Store) ListByCandidate(ctx context.Context, p ListByCandidateParams) (L
 	args := []any{p.CandidateID, statusStrs}
 	// A listing the candidate marked "not for me" is never listed (the
 	// filter needs the candidate bound: feedback RLS).
-	where := "candidate_id = $1 AND status = ANY($2)" + notForMeFilter("$1", "candidate_matches.opportunity_id")
+	where := "candidate_id = $1 AND status = ANY($2)" + notForMeFilter("$1", "candidate_matches.opportunity_id") +
+		" AND NOT (status IN ('new', 'viewed', 'applying') AND " + listingClosedSQL("candidate_matches.opportunity_id") + ")"
 	if p.OnlyOpportunities != nil {
 		args = append(args, pq.StringArray(p.OnlyOpportunities))
 		where += fmt.Sprintf(" AND opportunity_id = ANY($%d)", len(args))
@@ -339,9 +341,8 @@ func (s *Store) ListByCandidate(ctx context.Context, p ListByCandidateParams) (L
 		}
 		n := len(args)
 		args = append(args, cur.Score, cur.CreatedAt, cur.MatchID)
-		where += fmt.Sprintf(` AND (
-            (score, created_at, match_id) < ($%d, $%d::timestamptz, $%d)
-        )`, n+1, n+2, n+3)
+		where += " AND " + afterCursorSQL("score", "created_at", "match_id",
+			fmt.Sprintf("$%d", n+1), fmt.Sprintf("$%d::timestamptz", n+2), fmt.Sprintf("$%d", n+3))
 	}
 	args = append(args, limit+1)
 	q := `
@@ -406,7 +407,7 @@ type DigestMatch struct {
 }
 
 // ListTopMatchesForDigest returns the highest-scoring non-overflow matches
-// with opportunity card fields for MatchesReadyV1.matches[].
+// on open listings, with card fields for MatchesReadyV1.matches[].
 func (s *Store) ListTopMatchesForDigest(ctx context.Context, candidateID string, limit int) ([]DigestMatch, error) {
 	if limit <= 0 {
 		limit = 10
@@ -414,7 +415,7 @@ func (s *Store) ListTopMatchesForDigest(ctx context.Context, candidateID string,
 	if limit > 50 {
 		limit = 50
 	}
-	const q = `
+	q := `
 SELECT m.opportunity_id,
        COALESCE(o.apply_url, ''),
        m.score,
@@ -422,7 +423,7 @@ SELECT m.opportunity_id,
        COALESCE(o.issuing_entity, ''),
        COALESCE(o.slug, '')
 FROM candidate_matches m
-JOIN opportunities o ON o.canonical_id = m.opportunity_id
+JOIN opportunities o ON o.canonical_id = m.opportunity_id AND ` + OpenListingSQL("o") + `
 WHERE m.candidate_id = $1
   AND m.status NOT IN ('overflow', 'dismissed', 'retired')
 ORDER BY m.score DESC, m.created_at DESC
@@ -460,7 +461,8 @@ WHERE candidate_id = $1`, candidateID, dailyCap, weeklyCap)
 // candidate dashboard surfaces alongside subscription state:
 //
 //   - queued: rows still in `new` (matched but the candidate hasn't
-//     viewed yet).
+//     viewed yet) and still worth opening: the listing is open and not
+//     marked "not for me", as in the match list.
 //   - deliveredThisWeek: rows created in the last seven days that
 //     reached the candidate, i.e. anything that isn't still `new`
 //     (viewed/applying/applied/dismissed) and isn't suppressed by
@@ -469,9 +471,11 @@ WHERE candidate_id = $1`, candidateID, dailyCap, weeklyCap)
 // One round-trip — the dashboard /me/subscription handler calls this
 // per request and the two scalars are tiny.
 func (s *Store) SubscriptionSummary(ctx context.Context, candidateID string) (queued, deliveredThisWeek int, err error) {
-	const q = `
+	q := `
 SELECT
-  COUNT(*) FILTER (WHERE status = 'new')                                                  AS queued,
+  COUNT(*) FILTER (WHERE status = 'new'
+    AND NOT ` + listingClosedSQL("candidate_matches.opportunity_id") +
+		notForMeFilter("$1", "candidate_matches.opportunity_id") + `) AS queued,
   COUNT(*) FILTER (
     WHERE status IN ('viewed','applying','applied','dismissed')
       AND created_at > NOW() - INTERVAL '7 days'
@@ -479,7 +483,10 @@ SELECT
 FROM candidate_matches
 WHERE candidate_id = $1
 `
-	if err := s.db.QueryRowContext(ctx, q, candidateID).Scan(&queued, &deliveredThisWeek); err != nil {
+	// The not-for-me filter reads candidate_match_feedback (candidate RLS).
+	if err := inCandidateTx(ctx, s.db, candidateID, true, func(tx *sql.Tx) error {
+		return tx.QueryRowContext(ctx, q, candidateID).Scan(&queued, &deliveredThisWeek)
+	}); err != nil {
 		return 0, 0, fmt.Errorf("matching: subscription summary: %w", err)
 	}
 	return queued, deliveredThisWeek, nil
@@ -507,6 +514,14 @@ type pageCursor struct {
 	Score     float64   `json:"s"`
 	CreatedAt time.Time `json:"c"`
 	MatchID   string    `json:"m"`
+}
+
+// afterCursorSQL is "this row comes after the cursor" in the order score
+// DESC, created_at DESC, id ASC. Matches written together share created_at,
+// and a list without scores shares 0, so ids break ties their own way round.
+func afterCursorSQL(scoreCol, createdCol, idCol, score, created, id string) string {
+	return "(" + scoreCol + " < " + score + " OR (" + scoreCol + " = " + score + " AND (" +
+		createdCol + " < " + created + " OR (" + createdCol + " = " + created + " AND " + idCol + " > " + id + "))))"
 }
 
 func encodeCursor(c pageCursor) string {
@@ -600,6 +615,8 @@ type OpportunityFeedItem struct {
 	// Reason is the match's one-line "why this matches"
 	// (candidate_matches.metadata.fit.why); empty without a seeker fit.
 	Reason string
+	// Ended: the listing has closed. Only a saved or applied row can be.
+	Ended bool
 }
 
 // ListOpportunitiesParams configures the unified opportunities feed query.
@@ -633,9 +650,12 @@ type ListOpportunitiesPage struct {
 //
 //	FilterAll      — union of matches (excluding overflow) ∪ starred ∪ applied
 //	FilterMatches  — active matches only (not overflow/dismissed), score≥MinScore,
-//	                 ranked by COALESCE(rerank_score,score) DESC; open opportunities only
+//	                 ranked by COALESCE(rerank_score,score) DESC
 //	FilterStarred  — starred only; annotated with score (if matched) + application
 //	FilterApplied  — applied only; annotated with score + starred
+//
+// A match is listed only while its listing is open. A listing the candidate
+// saved or applied to stays after it closes, marked Ended.
 //
 // Pagination via pageCursor (score-desc, created-at-desc, opportunity-id-asc)
 // so ordering is fully deterministic and cursor-resumable. Prefer partial
@@ -732,14 +752,25 @@ WITH base AS (
 )`
 	}
 
+	// What each list keeps, decided in SQL so pages are full and the cursor
+	// agrees with what is shown.
+	listed := OpenListingSQL("o")
+	switch p.Filter {
+	case FilterMatches:
+	case FilterStarred, FilterApplied:
+		listed = keepableSQL("o")
+	default: // FilterAll
+		listed = "(" + listed + " OR ((s.opportunity_id IS NOT NULL OR a.opportunity_id IS NOT NULL) AND " + keepableSQL("o") + "))"
+	}
+
 	cursorWhere := ""
 	if p.Cursor != "" {
 		cur, err := decodeCursor(p.Cursor)
 		if err != nil {
 			return ListOpportunitiesPage{}, fmt.Errorf("matching: cursor: %w", err)
 		}
-		cursorWhere = " AND (b.score, b.created_at, b.opportunity_id) < (" +
-			bind(cur.Score) + ", " + bind(cur.CreatedAt) + "::timestamptz, " + bind(cur.MatchID) + ")"
+		cursorWhere = " AND " + afterCursorSQL("b.score", "b.created_at", "b.opportunity_id",
+			bind(cur.Score), bind(cur.CreatedAt)+"::timestamptz", bind(cur.MatchID))
 	}
 	args = append(args, limit+1)
 
@@ -756,17 +787,16 @@ SELECT b.match_id, b.opportunity_id, b.score, b.created_at,
        COALESCE(o.remote, false),
        o.posted_at, o.deadline, o.amount_min, o.amount_max, COALESCE(o.currency, ''),
        (COALESCE(o.how_to_apply, '') <> '') AS has_how_to_apply,
-       COALESCE(cm.metadata->'fit'->>'why', '') AS reason
+       COALESCE(cm.metadata->'fit'->>'why', '') AS reason,
+       NOT ` + OpenListingSQL("o") + ` AS ended
 FROM base b
 JOIN opportunities o ON o.canonical_id = b.opportunity_id
-  AND COALESCE(o.status, 'active') = 'active'
-  AND COALESCE(o.hidden, false) = false
 LEFT JOIN candidate_saved_jobs s
   ON s.candidate_id = $1 AND s.opportunity_id = b.opportunity_id
 LEFT JOIN applications a
   ON a.candidate_id = $1 AND a.opportunity_id = b.opportunity_id
 LEFT JOIN candidate_matches cm ON cm.match_id = b.match_id
-WHERE 1=1` + cursorWhere + `
+WHERE ` + listed + cursorWhere + `
 ORDER BY b.score DESC, b.created_at DESC, b.opportunity_id ASC
 LIMIT $` + fmt.Sprint(len(args))
 
@@ -800,7 +830,7 @@ LIMIT $` + fmt.Sprint(len(args))
 				&item.Starred, &appStatus, &appAt, &appUpdated, &appMethod, &appStage, &appChannel,
 				&item.Slug, &item.Title, &item.Kind, &item.IssuingEntity,
 				&item.Country, &item.Region, &item.City, &item.Remote,
-				&postedAt, &deadline, &amtMin, &amtMax, &item.Currency, &item.HasHowToApply, &item.Reason,
+				&postedAt, &deadline, &amtMin, &amtMax, &item.Currency, &item.HasHowToApply, &item.Reason, &item.Ended,
 			); err != nil {
 				return fmt.Errorf("matching: scan opportunity feed: %w", err)
 			}
