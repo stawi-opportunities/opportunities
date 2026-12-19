@@ -6,19 +6,20 @@ import type { PostingConfig } from '@/api/posts';
 import { postCopy as c } from '@/postjob/copy';
 import {
   PAY_PERIODS,
-  costLabel,
-  costNote,
+  cartPrice,
   costOf,
   leakWarning,
-  lengthLabel,
-  offeredDays,
+  lengthOptions,
   offeredOr,
+  priceFor,
+  priceText,
   startBounds,
   validate,
   type FieldName,
   type FormErrors,
   type PostForm as Form,
 } from '@/postjob/form';
+import { LengthPicker } from './LengthPicker';
 
 /** Order the fields appear in, so the first error gets focus. */
 const ORDER: FieldName[] = [
@@ -63,7 +64,7 @@ export function PostForm({
 }) {
   // While paid posting is off only the free length (or one the poster has
   // an unused paid post of) is offered; start on one that is.
-  const offered = offeredDays(config, { newPost: true });
+  const offered = lengthOptions(config, { newPost: true }).flatMap((o) => o.days);
   const [f, setF] = useState<Form>(() => ({
     ...initial,
     durationDays: offeredOr(initial.durationDays, offered),
@@ -91,7 +92,8 @@ export function PostForm({
   const warning = leakWarning(f);
   const descLen = f.description.trim().length;
   const cost = costOf(config, f.durationDays, { newPost: true });
-  const note = costNote(cost, f.durationDays);
+  const one = priceFor(config, f.durationDays);
+  const total = one ? priceText(cartPrice(one, f.posts)) : '';
 
   function submit(e?: FormEvent) {
     e?.preventDefault();
@@ -313,22 +315,15 @@ export function PostForm({
 
       {mode === 'create' && offered.length > 0 && (
         <div className="flex flex-col gap-2">
-          <Choices
+          <LengthPicker
+            config={config}
+            newPost
+            jobs
             label={c('run.title')}
-            value={String(f.durationDays)}
-            options={offered.map((d) => ({
-              value: String(d),
-              label: <DaysLabel days={d} tag={costLabel(costOf(config, d, { newPost: true }))} />,
-            }))}
-            onChange={(v) => set({ durationDays: Number(v) })}
             name="duration"
-            big
+            value={{ days: f.durationDays, posts: f.posts }}
+            onChange={(v) => set({ durationDays: v.days, posts: v.posts })}
           />
-          {note && (
-            <p className="text-sm text-secondary" data-testid="cost-note">
-              {note}
-            </p>
-          )}
         </div>
       )}
 
@@ -383,7 +378,7 @@ export function PostForm({
               : busy
                 ? c('form.submitting')
                 : cost.kind === 'price'
-                  ? c('form.submitPay', { price: cost.price })
+                  ? c('form.submitPay', { price: total || cost.price })
                   : c('form.submit')}
         </Button>
         {onCancel && (
@@ -393,23 +388,6 @@ export function PostForm({
         )}
       </div>
     </form>
-  );
-}
-
-/** "14 days" or "1 month" over what it costs (Free / Uses 1 of your paid posts / US$8). */
-export function DaysLabel({ days, tag }: { days: number; tag: string }) {
-  return (
-    <span className="flex flex-col items-center leading-tight">
-      <span>{lengthLabel(days)}</span>
-      {tag && (
-        <>
-          {' '}
-          <span className="text-sm font-normal" data-testid="cost-tag">
-            {tag}
-          </span>
-        </>
-      )}
-    </span>
   );
 }
 

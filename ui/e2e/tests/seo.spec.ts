@@ -55,6 +55,7 @@ const PAGES: Record<string, string[]> = {
   '/l/ke/': ['BreadcrumbList'],
   '/l/ng/': ['BreadcrumbList'],
   '/pricing/': ['Product', 'BreadcrumbList'],
+  '/pricing/employers/': ['Product', 'BreadcrumbList'],
   '/faq/': ['FAQPage', 'BreadcrumbList'],
   '/about/': [],
   '/refunds/': [],
@@ -124,36 +125,38 @@ test('FAQPage JSON-LD carries every question on the page, as plain text', async 
   expect(free).toContain(`up to ${FREE.savedJobsLimit} jobs`);
 });
 
-test('pricing offers match the prices shown', async ({ request }) => {
-  const { html } = await page(request, '/pricing/');
-  const offers = [...html.matchAll(/<script type="?application\/ld\+json"?>([\s\S]*?)<\/script>/g)]
-    .map((m) => JSON.parse(m[1]!) as { '@type': string; name?: string; sku?: string; offers?: { price: string; priceCurrency: string } })
-    .filter((b) => b['@type'] === 'Product');
-  // Starter is the only plan on sale (billing.OfferedPlans), plus the one-off
-  // report and one job post of each length sold (billing.PostingProducts()).
-  expect(offers.map((o) => [o.sku, o.offers!.price, o.offers!.priceCurrency])).toEqual([
-    ['starter', '10.00', 'USD'],
-    ['ats_report', '2.00', 'USD'],
-    ['post_14d', '8.00', 'USD'],
-    ['post_30d', '12.00', 'USD'],
-    ['post_60d', '24.00', 'USD'],
-    ['post_90d', '36.00', 'USD'],
+type Offer = { '@type': string; name?: string; sku?: string; offers?: { price: string; priceCurrency: string } };
+const productsOf = (html: string) =>
+  [...html.matchAll(/<script type="?application\/ld\+json"?>([\s\S]*?)<\/script>/g)]
+    .map((m) => JSON.parse(m[1]!) as Offer)
+    .filter((b) => b['@type'] === 'Product')
+    .map((o) => [o.name, o.sku, o.offers!.price, o.offers!.priceCurrency]);
+/** The plan cards on a page, with the price each shows. */
+const cardsOf = (html: string) =>
+  [...html.matchAll(/<article[^>]*data-plan="?([a-z0-9_]+)"?[\s\S]*?data-role="?amount"?[^>]*>([^<]*)</g)].map((m) => [m[1], m[2]]);
+
+// Never more than two things to buy on a page: job seekers see the two
+// subscriptions, employers the two post lengths, and each page's structured
+// data names exactly what its cards show.
+test('pricing offers match the prices shown, two to a page', async ({ request }) => {
+  const seekers = (await page(request, '/pricing/')).html;
+  expect(cardsOf(seekers)).toEqual([
+    ['starter', 'US$11'],
+    ['managed', 'US$97'],
   ]);
-  expect(offers.map((o) => o.name)).toEqual([
-    'Stawi CV Starter plan',
-    'Stawi CV ATS report',
-    'Stawi CV job post, 14 days',
-    'Stawi CV job post, 1 month',
-    'Stawi CV job post, 2 months',
-    'Stawi CV job post, 3 months',
+  expect(productsOf(seekers)).toEqual([
+    ['Stawi CV Starter plan', 'starter', '11.00', 'USD'],
+    ['Stawi CV Managed plan', 'managed', '97.00', 'USD'],
   ]);
-  expect(html).toMatch(/data-plan="?starter"?[\s\S]*?US\$10</);
-  // Each post offer is the one-post price shown in its row of the posting table.
-  for (const [days, shown] of [['14', 'US$8'], ['30', 'US$12'], ['60', 'US$24'], ['90', 'US$36']]) {
-    const row = html.match(new RegExp(`<tr[^>]*data-days="?${days}"?[^>]*>([\\s\\S]*?)</tr>`))?.[1] ?? '';
-    expect(row.match(/<td[^>]*>([^<]*)<\/td>/)?.[1], `${days}-day post`).toBe(shown);
-  }
-  expect(html).not.toMatch(/managed|dedicated agent/i);
+  const employers = (await page(request, '/pricing/employers/')).html;
+  expect(cardsOf(employers)).toEqual([
+    ['post_14d', 'US$7'],
+    ['post_30d', 'US$13'],
+  ]);
+  expect(productsOf(employers)).toEqual([
+    ['Stawi CV job post, 14 days', 'post_14d', '7.00', 'USD'],
+    ['Stawi CV job post, 1 month', 'post_30d', '13.00', 'USD'],
+  ]);
 });
 
 test('search, filtered and paged lists are noindex, follow; tracking params are not', async ({ request }) => {

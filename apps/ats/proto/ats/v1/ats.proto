@@ -1054,6 +1054,10 @@ message CreatePostRequest {
   string draft_token = 3;
   // "USD" pays by card in USD where usd_card is offered; "" the local price.
   string currency = 4;
+  // How many jobs to pay for at once (0 or 1: this one only; at most
+  // max_posts_per_purchase). More than one always opens a checkout for all
+  // of them: this post uses one and the rest are kept as credits.
+  int32 posts = 5;
 }
 message CreatePostResponse {
   Post post = 1;
@@ -1098,6 +1102,8 @@ message RenewMyPostRequest {
   int32 duration_days = 2;
   // "USD" pays by card in USD where usd_card is offered; "" the local price.
   string currency = 3;
+  // How many jobs to pay for at once, as in CreatePostRequest.
+  int32 posts = 4;
 }
 message RenewMyPostResponse {
   Post post = 1;

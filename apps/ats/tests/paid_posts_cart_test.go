@@ -23,12 +23,12 @@ func (s *PostSuite) TestPaidPost_JobsTimesLengthPaidOnce() {
 		cents       int64
 		posts, days int32
 	}{
-		{"1 job × 1 month", "post_30d", 1200, 1, 30},
-		{"1 job × 3 months", "post_90d", 3600, 1, 90},
-		{"3 jobs × 1 month", "post_30d_x3", 3600, 3, 30},
-		{"3 jobs × 2 months", "post_60d_x3", 7200, 3, 60},
-		{"4 jobs × 14 days", "post_14d_x4", 3200, 4, 14},
-		{"1 job × 14 days", "post_14d", 800, 1, 14},
+		{"1 job × 1 month", "post_30d", 1300, 1, 30},
+		{"1 job × 3 months", "post_90d", 3900, 1, 90},
+		{"3 jobs × 1 month", "post_30d_x3", 3900, 3, 30},
+		{"3 jobs × 2 months", "post_60d_x3", 7800, 3, 60},
+		{"4 jobs × 14 days", "post_14d_x4", 2800, 4, 14},
+		{"1 job × 14 days", "post_14d", 700, 1, 14},
 	} {
 		s.Run(tc.name, func() {
 			t := s.T()
@@ -108,4 +108,54 @@ func (s *PostSuite) TestPaidPost_LegacyProductStillGranted() {
 	cfg, err = me.GetPostingConfig(ctx, &atsv1.GetPostingConfigRequest{})
 	require.NoError(t, err)
 	require.Equal(t, []*atsv1.PostCredits{{Days: 7, Count: 5}}, protoCredits(cfg), "not a posting product")
+}
+
+// Posting a job can pay for several at once: one checkout for all of them,
+// this post goes up when it is paid and the rest wait as credits. Paying
+// for an unpaid post again keeps the choice. A refund undoes all of it.
+func (s *PostSuite) TestPaidPost_SeveralJobsPaidWithThePost() {
+	t := s.T()
+	ctx, deps, srv := s.start(t)
+	poster := "poster-" + util.IDString()
+	deps.Emails.VerifyPhone(poster, newPhone())
+	me := srv.as(poster, "")
+
+	_, err := me.CreatePost(ctx, &atsv1.CreatePostRequest{Post: houseHelp(), DurationDays: 30, Posts: 11})
+	require.Error(t, err, "more than one purchase holds")
+	_, err = me.CreatePost(ctx, &atsv1.CreatePostRequest{Post: houseHelp(), DurationDays: 30, Posts: -1})
+	require.Error(t, err)
+
+	made, err := me.CreatePost(ctx, &atsv1.CreatePostRequest{Post: houseHelp(), DurationDays: 30, Posts: 3})
+	require.NoError(t, err)
+	require.Equal(t, "post_30d_x3", made.GetPayment().GetProductId())
+	require.EqualValues(t, 3900, made.GetPayment().GetAmountMinor())
+	require.Equal(t, "awaiting_payment", made.GetPost().GetStatus())
+	id := made.GetPost().GetId()
+
+	again, err := me.RenewMyPost(ctx, &atsv1.RenewMyPostRequest{Id: id, DurationDays: 60, Posts: 2})
+	require.NoError(t, err)
+	require.Equal(t, "post_60d_x2", again.GetPayment().GetProductId())
+	require.EqualValues(t, 5200, again.GetPayment().GetAmountMinor())
+	prompt := again.GetPayment().GetPaymentId()
+	s.pay(ctx, deps, srv, poster, prompt)
+
+	up, err := me.GetMyPost(ctx, &atsv1.GetMyPostRequest{Id: id})
+	require.NoError(t, err)
+	require.Equal(t, "open", up.GetPost().GetStatus())
+	cfg, err := me.GetPostingConfig(ctx, &atsv1.GetPostingConfigRequest{})
+	require.NoError(t, err)
+	require.Equal(t, []*atsv1.PostCredits{{Days: 60, Count: 1}}, protoCredits(cfg), "one job is left to post")
+	require.True(t, cfg.GetFreePostAvailable(), "paying does not use the free post")
+
+	// Asking for two more while one is in hand is a new purchase.
+	more, err := me.CreatePost(ctx, &atsv1.CreatePostRequest{Post: houseHelp(), DurationDays: 60, Posts: 2})
+	require.NoError(t, err)
+	require.Equal(t, "post_60d_x2", more.GetPayment().GetProductId())
+
+	status, out := s.adminRefund(ctx, deps, prompt)
+	require.Equal(t, http.StatusOK, status)
+	require.Equal(t, []any{id}, out["posts_taken_down"])
+	cfg, err = me.GetPostingConfig(ctx, &atsv1.GetPostingConfigRequest{})
+	require.NoError(t, err)
+	require.Empty(t, cfg.GetCredits())
 }

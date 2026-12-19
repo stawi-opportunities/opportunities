@@ -42,13 +42,13 @@ func TestPostPrice_ChargesWhatAMethodCanCollect(t *testing.T) {
 		wantCurrency string
 		wantMinor    int64
 	}{
-		{"no capability: the local price", nil, emailOnly, "KE", "", "KES", 465000},
-		{"Kenyan phone mobile money serves: KES", keMoMo, kePhone, "KE", "", "KES", 465000},
-		{"Kenyan with email only: card in USD", keMoMo, emailOnly, "KE", "", "USD", 3600},
-		{"mobile money down: card in USD", fixedMobileMoney{}, kePhone, "KE", "", "USD", 3600},
-		{"Nigeria before pawaPay lists it: card in USD", keMoMo, VerifiedContacts{Phones: []string{"+2348031234567"}}, "NG", "", "USD", 3600},
-		{"asked for USD", keMoMo, kePhone, "KE", "USD", "USD", 3600},
-		{"elsewhere: USD", keMoMo, kePhone, "FR", "", "USD", 3600},
+		{"no capability: the local price", nil, emailOnly, "KE", "", "KES", 500700},
+		{"Kenyan phone mobile money serves: KES", keMoMo, kePhone, "KE", "", "KES", 500700},
+		{"Kenyan with email only: card in USD", keMoMo, emailOnly, "KE", "", "USD", 3900},
+		{"mobile money down: card in USD", fixedMobileMoney{}, kePhone, "KE", "", "USD", 3900},
+		{"Nigeria before pawaPay lists it: card in USD", keMoMo, VerifiedContacts{Phones: []string{"+2348031234567"}}, "NG", "", "USD", 3900},
+		{"asked for USD", keMoMo, kePhone, "KE", "USD", "USD", 3900},
+		{"elsewhere: USD", keMoMo, kePhone, "FR", "", "USD", 3900},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

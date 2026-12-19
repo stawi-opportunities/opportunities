@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@/components/ui/Button';
-import { Choices, DaysLabel, PostForm } from '@/components/postjob/PostForm';
+import { PostForm } from '@/components/postjob/PostForm';
 import { MyPosts } from '@/components/postjob/MyPosts';
 import {
   fetchPostStatuses,
@@ -24,16 +24,13 @@ import {
   formFromPost,
   applicantsHref,
   costOf,
-  cartPrice,
   isPaid,
   mapServerError,
   needsVerification,
   newIdempotencyKey,
   offeredDays,
   lengthLabel,
-  lengthPrices,
   parsePostingProductId,
-  priceText,
   takeParam,
   toPostInput,
   type FormErrors,
@@ -188,6 +185,7 @@ function Poster({ config, draftToken }: { config: PostingConfig; draftToken: str
       postsApi.createPost(
         toPostInput(f),
         f.durationDays,
+        f.posts,
         attemptKey.current,
         draft ? draftToken : null
       ),
@@ -228,12 +226,14 @@ function Poster({ config, draftToken }: { config: PostingConfig; draftToken: str
       kind: 'close' | 'renew';
       post: Post;
       days?: number;
+      posts?: number;
     }): Promise<PostPayment | null> => {
       if (a.kind === 'close') {
         await postsApi.closeMyPost(a.post.id);
         return null;
       }
-      return (await postsApi.renewMyPost(a.post.id, a.days ?? config.defaultDurationDays)).payment;
+      const days = a.days ?? config.defaultDurationDays;
+      return (await postsApi.renewMyPost(a.post.id, days, a.posts)).payment;
     },
     onMutate: (a) => setBusyId(a.post.id),
     onSettled: () => setBusyId(null),
@@ -248,15 +248,6 @@ function Poster({ config, draftToken }: { config: PostingConfig; draftToken: str
         isPaid(costOf(config, a.days ?? config.defaultDurationDays, { newPost: false }));
       toast(mapServerError(toRpcError(e), { paid }).message, 'error');
     },
-  });
-
-  const buyPack = useMutation({
-    mutationFn: ({ productId }: { productId: string }) => postsApi.buyPostPack(productId),
-    onSuccess: (payment) => {
-      if (payment) pay(payment);
-      else toast(c('err.generic'), 'error');
-    },
-    onError: (e) => toast(mapServerError(toRpcError(e), { paid: true }).message, 'error'),
   });
 
   const initial = useMemo(
@@ -278,11 +269,12 @@ function Poster({ config, draftToken }: { config: PostingConfig; draftToken: str
             config={config}
             busy={act.isPending || redirecting}
             onSettled={refresh}
-            onRetry={(postId, days) =>
+            onRetry={(postId, days, posts) =>
               act.mutate({
                 kind: 'renew',
                 post: (postsQ.data ?? []).find((p) => p.id === postId) ?? toPostStub(postId),
                 days,
+                posts,
               })
             }
             onDismiss={() => setPaymentId(null)}
@@ -317,6 +309,7 @@ function Poster({ config, draftToken }: { config: PostingConfig; draftToken: str
               </h1>
               {view.kind === 'form' && <p className="lead mt-3">{c('page.lead')}</p>}
             </header>
+            {view.kind === 'form' && <PaidPosts config={config} />}
             {view.kind === 'form' && draft && (
               <p className="callout mb-6" role="status" data-testid="draft-note">
                 {c('draft.note')}
@@ -405,18 +398,10 @@ function Poster({ config, draftToken }: { config: PostingConfig; draftToken: str
                 requestAnimationFrame(() => topRef.current?.scrollIntoView({ block: 'start' }));
               }}
               onClose={(p) => act.mutate({ kind: 'close', post: p })}
-              onRenew={(p, days) => act.mutate({ kind: 'renew', post: p, days })}
+              onRenew={(p, days, posts) => act.mutate({ kind: 'renew', post: p, days, posts })}
             />
           )}
         </section>
-
-        {view.kind !== 'edit' && (
-          <Packs
-            config={config}
-            busy={buyPack.isPending || redirecting}
-            onBuy={(productId) => buyPack.mutate({ productId })}
-          />
-        )}
       </div>
     </div>
   );
@@ -465,7 +450,7 @@ function PaymentReturn({
   config: PostingConfig;
   busy: boolean;
   onSettled: () => void;
-  onRetry: (postId: string, days: number) => void;
+  onRetry: (postId: string, days: number, posts: number) => void;
   onDismiss: () => void;
 }) {
   const [started, setStarted] = useState(() => Date.now());
@@ -524,7 +509,7 @@ function PaymentReturn({
     if (q.data?.postId) {
       const postId = q.data.postId;
       body = (
-        <Button size="lg" loading={busy} onClick={() => onRetry(postId, days)}>
+        <Button size="lg" loading={busy} onClick={() => onRetry(postId, days, product?.posts ?? 1)}>
           {c('paid.retry')}
         </Button>
       );
@@ -571,96 +556,15 @@ function PaymentReturn({
   );
 }
 
-/**
- * Several posts in one payment: the poster picks how many jobs and how long
- * each stays up (the lengths the server sells), and pays once for jobs × the
- * one-post price. Also lists the paid posts the poster has.
- */
-function Packs({
-  config,
-  busy,
-  onBuy,
-}: {
-  config: PostingConfig;
-  busy: boolean;
-  onBuy: (productId: string) => void;
-}) {
-  const lengths = lengthPrices(config);
-  const max = Math.max(1, config.maxPostsPerPurchase);
-  const [posts, setPosts] = useState(Math.min(3, max));
-  const [days, setDays] = useState(
-    () => lengths.find((p) => p.days === 30)?.days ?? lengths[0]?.days ?? 0
-  );
+/** The paid posts the poster has not used yet. */
+function PaidPosts({ config }: { config: PostingConfig }) {
   const have = config.credits.filter((x) => x.count > 0).sort((a, b) => a.days - b.days);
-  if (!lengths.length && !have.length) return null;
-  const one = lengths.find((p) => p.days === days) ?? lengths[0];
-  const cart = one ? cartPrice(one, posts) : undefined;
+  if (!have.length) return null;
   return (
-    <section
-      aria-labelledby="packs-heading"
-      className="border-t border-muted pt-8"
-      data-testid="post-packs"
-    >
-      {have.length > 0 && (
-        <p className="callout mb-6" data-testid="post-credits">
-          {c('packs.have')}{' '}
-          {have
-            .map((x) => c('packs.haveItem', { n: x.count, length: lengthLabel(x.days) }))
-            .join(', ')}
-        </p>
-      )}
-      {cart && one && (
-        <>
-          <h2 id="packs-heading" className="text-2xl">
-            {c('packs.title')}
-          </h2>
-          <p className="mb-4 mt-1 text-secondary">{c('packs.lead')}</p>
-          <div className="panel flex flex-col gap-4" data-product={cart.productId}>
-            <label className="flex flex-col gap-1">
-              <span className="font-semibold text-main">{c('packs.count')}</span>
-              <select
-                className="input-field"
-                value={posts}
-                onChange={(e) => setPosts(Number(e.target.value))}
-                data-testid="pack-count"
-              >
-                {Array.from({ length: max }, (_, i) => i + 1).map((n) => (
-                  <option key={n} value={n}>
-                    {n}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <Choices
-              label={c('packs.length')}
-              value={String(one.days)}
-              options={lengths.map((p) => ({
-                value: String(p.days),
-                label: <DaysLabel days={p.days} tag={priceText(p)} />,
-              }))}
-              onChange={(v) => setDays(Number(v))}
-              name="pack-length"
-            />
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-              <p className="font-bold text-main" data-testid="pack-item">
-                {cart.posts > 1
-                  ? c('packs.item', { posts: cart.posts, length: lengthLabel(cart.days) })
-                  : c('packs.itemOne', { length: lengthLabel(cart.days) })}
-              </p>
-              <Button
-                variant="secondary"
-                size="lg"
-                loading={busy}
-                disabled={busy}
-                onClick={() => onBuy(cart.productId)}
-              >
-                {c('packs.buy', { price: priceText(cart) })}
-              </Button>
-            </div>
-          </div>
-        </>
-      )}
-    </section>
+    <p className="callout mb-6" data-testid="post-credits">
+      {c('packs.have')}{' '}
+      {have.map((x) => c('packs.haveItem', { n: x.count, length: lengthLabel(x.days) })).join(', ')}
+    </p>
   );
 }
 

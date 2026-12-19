@@ -140,7 +140,7 @@ test.describe('posting a job', () => {
     await expect(form.getByLabel(/phone/i)).toHaveCount(0);
     await expect(form.getByRole('radio', { name: /WhatsApp|Call|Both/ })).toHaveCount(0);
     await expect(form).not.toContainText('How should people reach you');
-    await form.getByRole('radio', { name: '1 month' }).click();
+    await form.getByRole('radio', { name: /^Monthly/ }).click();
     await form.getByRole('button', { name: 'Post the job' }).click();
 
     const done = page.getByTestId('post-done');

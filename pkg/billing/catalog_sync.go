@@ -59,18 +59,32 @@ type PlanBindings interface {
 	BindingOf(ctx context.Context, billingPlanID string) (PlanBinding, error)
 }
 
-// pricedPlan is a seeker plan priced in one currency.
+// pricedPlan is a seeker plan priced in one currency, and the provider
+// product that charges it there (zero: billing collects it).
 type pricedPlan struct {
 	Plan
-	Price Price
+	Price   Price
+	Product PlanProduct
+}
+
+// specHash is what a binding records: PlanSpecHash, plus the provider
+// product when the plan has one.
+func (p pricedPlan) specHash() string {
+	base := PlanSpecHash(p.Plan, p.Price)
+	if p.Product == (PlanProduct{}) {
+		return base
+	}
+	sum := sha256.Sum256([]byte(base + "|" + p.Product.Provider + "|" + p.Product.ProductID))
+	return hex.EncodeToString(sum[:8])
 }
 
 // pricedIn prices plans in currency, dropping those without a price in it.
-func pricedIn(plans []Plan, currency string) []pricedPlan {
+func pricedIn(plans []Plan, products PlanProducts, currency string) []pricedPlan {
 	out := make([]pricedPlan, 0, len(plans))
 	for _, p := range plans {
 		if price, ok := PriceInCurrency(p, currency); ok {
-			out = append(out, pricedPlan{Plan: p, Price: price})
+			product, _ := products.For(p.ID, currency)
+			out = append(out, pricedPlan{Plan: p, Price: price, Product: product})
 		}
 	}
 	return out
@@ -96,14 +110,14 @@ type SyncResult struct {
 
 // SyncCatalogs runs SyncCatalog for every charge currency a recurring plan
 // is priced in (ChargeCurrencies), so a seeker subscribes, and renews, in
-// their own currency.
-func SyncCatalogs(ctx context.Context, admin CatalogAdmin, bindings PlanBindings, plans []Plan, now time.Time) ([]SyncResult, error) {
+// their own currency. products names the plans a payment provider charges.
+func SyncCatalogs(ctx context.Context, admin CatalogAdmin, bindings PlanBindings, plans []Plan, products PlanProducts, now time.Time) ([]SyncResult, error) {
 	var out []SyncResult
 	for _, currency := range ChargeCurrencies() {
-		if len(pricedIn(plans, currency)) == 0 {
+		if len(pricedIn(plans, products, currency)) == 0 {
 			continue
 		}
-		res, err := SyncCatalog(ctx, admin, bindings, currency, plans, now)
+		res, err := SyncCatalog(ctx, admin, bindings, currency, plans, products, now)
 		if err != nil {
 			return out, err
 		}
@@ -120,12 +134,12 @@ func SyncCatalogs(ctx context.Context, admin CatalogAdmin, bindings PlanBindings
 // version exists, it only (re)publishes that version if needed. A run cut
 // short leaves an unpublished, unbound version that is never sold; the next
 // run builds a fresh one.
-func SyncCatalog(ctx context.Context, admin CatalogAdmin, bindings PlanBindings, currency string, plans []Plan, now time.Time) (SyncResult, error) {
+func SyncCatalog(ctx context.Context, admin CatalogAdmin, bindings PlanBindings, currency string, plans []Plan, products PlanProducts, now time.Time) (SyncResult, error) {
 	if admin == nil || bindings == nil {
 		return SyncResult{}, fmt.Errorf("%w: catalog sync needs the billing client and the binding store", ErrGatewayUnavailable)
 	}
 	currency = strings.ToUpper(strings.TrimSpace(currency))
-	priced := pricedIn(plans, currency)
+	priced := pricedIn(plans, products, currency)
 	if len(priced) == 0 {
 		return SyncResult{}, fmt.Errorf("billing: catalog sync: no recurring plans priced in %q", currency)
 	}
@@ -182,7 +196,7 @@ func bindingsMatch(current []PlanBinding, plans []pricedPlan) (string, bool) {
 	version := ""
 	for _, p := range plans {
 		b, ok := byCode[string(p.ID)]
-		if !ok || b.SpecHash != PlanSpecHash(p.Plan, p.Price) {
+		if !ok || b.SpecHash != p.specHash() {
 			return "", false
 		}
 		if version == "" {
@@ -198,7 +212,7 @@ func bindingsMatch(current []PlanBinding, plans []pricedPlan) (string, bool) {
 func buildVersion(ctx context.Context, admin CatalogAdmin, catalogID, currency string, plans []pricedPlan) (string, []PlanBinding, error) {
 	hashes := make([]string, 0, len(plans))
 	for _, p := range plans {
-		hashes = append(hashes, PlanSpecHash(p.Plan, p.Price))
+		hashes = append(hashes, p.specHash())
 	}
 	sort.Strings(hashes)
 	cv, err := admin.CreateCatalogVersion(ctx, &billingv1.CreateCatalogVersionRequest{
@@ -220,16 +234,22 @@ func buildVersion(ctx context.Context, admin CatalogAdmin, catalogID, currency s
 
 	out := make([]PlanBinding, 0, len(plans))
 	for _, p := range plans {
+		data := map[string]string{
+			"plan_code":  string(p.ID),
+			"interval":   "month",
+			"recurrence": string(RecurrenceMonthly),
+		}
+		if p.Product != (PlanProduct{}) {
+			// Billing hands the plan's charges to this provider product.
+			data["paymentProvider"] = p.Product.Provider
+			data["providerProductId"] = p.Product.ProductID
+		}
 		plan, err := admin.CreatePlan(ctx, &billingv1.CreatePlanRequest{
 			CatalogVersionId: versionID,
 			ExternalId:       string(p.ID),
 			Name:             p.Name,
 			Description:      p.Description,
-			Data: structOf(map[string]string{
-				"plan_code":  string(p.ID),
-				"interval":   "month",
-				"recurrence": string(RecurrenceMonthly),
-			}),
+			Data:             structOf(data),
 		})
 		if err != nil {
 			return "", nil, fmt.Errorf("billing: catalog sync: create plan %s: %w", p.ID, err)
@@ -263,7 +283,7 @@ func buildVersion(ctx context.Context, admin CatalogAdmin, catalogID, currency s
 			PlanCode:         string(p.ID),
 			CatalogID:        catalogID,
 			CatalogVersionID: versionID,
-			SpecHash:         PlanSpecHash(p.Plan, p.Price),
+			SpecHash:         p.specHash(),
 			AmountCents:      p.Price.AmountMinor,
 			Currency:         currency,
 			Current:          true,

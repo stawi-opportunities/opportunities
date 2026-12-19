@@ -66,10 +66,10 @@ export type PostingSeed = {
 
 /** The server's posting prices (ui/data/plans.json "posting"). */
 export const POSTING_PRICES = [
-  { product_id: 'post_14d', days: 14, posts: 1, usd_cents: 800 },
-  { product_id: 'post_30d', days: 30, posts: 1, usd_cents: 1200 },
-  { product_id: 'post_60d', days: 60, posts: 1, usd_cents: 2400 },
-  { product_id: 'post_90d', days: 90, posts: 1, usd_cents: 3600 },
+  { product_id: 'post_14d', days: 14, posts: 1, usd_cents: 700 },
+  { product_id: 'post_30d', days: 30, posts: 1, usd_cents: 1300 },
+  { product_id: 'post_60d', days: 60, posts: 1, usd_cents: 2600 },
+  { product_id: 'post_90d', days: 90, posts: 1, usd_cents: 3900 },
 ];
 
 export const PHONE = '+254712345678';

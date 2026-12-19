@@ -477,7 +477,7 @@ func TestPaymentGateway_InvoiceCheckoutCarriesCardAlternative(t *testing.T) {
 			}
 			require.Equal(t, []billing.HostedAlternative{{
 				MethodType: "card",
-				Label:      "Pay by card in USD (US$2)",
+				Label:      "Pay by card in USD (US$7)",
 				URL:        "https://stawicv.com/dashboard/?checkout_alternative=card&checkout_ref=" + res.PromptID,
 			}}, alts)
 		})

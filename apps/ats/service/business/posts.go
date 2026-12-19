@@ -165,7 +165,11 @@ func (s *Service) personalPartition(ctx context.Context, profileID string) (*mod
 // otherwise it waits for payment and the returned checkout is where the
 // poster pays. draftToken, when the post came from a WhatsApp/SMS message,
 // is the draft link: the checkout link is sent back there too.
-func (s *Service) CreatePost(ctx context.Context, in PostInput, durationDays int32, draftToken string) (*repository.PostedJob, *PostPayment, error) {
+//
+// posts (0 or 1: just this one) is how many jobs the poster pays for at
+// once: more than one always opens a checkout for all of them, this post
+// uses one of the credits it grants and the rest wait for later posts.
+func (s *Service) CreatePost(ctx context.Context, in PostInput, durationDays, posts int32, draftToken string) (*repository.PostedJob, *PostPayment, error) {
 	profileID, err := s.posting(ctx)
 	if err != nil {
 		return nil, nil, err
@@ -176,6 +180,10 @@ func (s *Service) CreatePost(ctx context.Context, in PostInput, durationDays int
 		return nil, nil, err
 	}
 	days, err := validDuration(durationDays)
+	if err != nil {
+		return nil, nil, err
+	}
+	jobs, err := jobCount(posts)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -210,7 +218,7 @@ func (s *Service) CreatePost(ctx context.Context, in PostInput, durationDays int
 	applyContent(j, p, c)
 	pj := repository.PostedJob{Job: j, Post: p, WorkspaceID: ws.ID}
 
-	ent, payment, err := s.newPostEntitlement(ctx, profileID, part, days)
+	ent, payment, err := s.newPostEntitlement(ctx, profileID, part, days, jobs)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -264,11 +272,21 @@ func (s *Service) defaultNewPostDays(ctx context.Context, profileID string) (int
 	return DefaultPaidPostDays(), nil
 }
 
+// jobCount reads how many jobs a request pays for: 0 is 1. The catalog
+// refuses more than one purchase holds.
+func jobCount(posts int32) (int, error) {
+	if posts < 0 {
+		return 0, fmt.Errorf("%w: posts must be positive", models.ErrInvalid)
+	}
+	return max(1, int(posts)), nil
+}
+
 // newPostEntitlement decides what pays for a new post of days: the free
 // post (when days is the free length and the poster identity has not had
 // it), else an unused credit of days, else a checkout (opened here).
-func (s *Service) newPostEntitlement(ctx context.Context, profileID string, part repository.Partition, days int) (repository.PostEntitlement, *PostPayment, error) {
-	if days == billing.Posting().FreePostDays {
+// Paying for several posts at once is always a checkout.
+func (s *Service) newPostEntitlement(ctx context.Context, profileID string, part repository.Partition, days, posts int) (repository.PostEntitlement, *PostPayment, error) {
+	if posts == 1 && days == billing.Posting().FreePostDays {
 		free, keys, err := s.freePostAvailable(ctx, profileID)
 		if err != nil {
 			return repository.PostEntitlement{}, nil, err
@@ -281,16 +299,16 @@ func (s *Service) newPostEntitlement(ctx context.Context, profileID string, part
 	if err != nil {
 		return repository.PostEntitlement{}, nil, err
 	}
-	if credits[days] > 0 {
+	if posts == 1 && credits[days] > 0 {
 		return repository.PostEntitlement{CreditDays: days}, nil, nil
 	}
-	product, ok := billing.PostingProductByID(billing.PostingProductID(days, 1))
+	product, ok := billing.PostingProductByID(billing.PostingProductID(days, posts))
 	if !ok {
-		if days == billing.Posting().FreePostDays {
+		if posts == 1 && days == billing.Posting().FreePostDays {
 			return repository.PostEntitlement{}, nil, fmt.Errorf("%w: your free %d-day post is used; choose a longer post",
 				models.ErrInvalid, days)
 		}
-		return repository.PostEntitlement{}, nil, fmt.Errorf("%w: no price for a %d-day post", models.ErrInvalid, days)
+		return repository.PostEntitlement{}, nil, fmt.Errorf("%w: no price for %d post(s) of %d days", models.ErrInvalid, posts, days)
 	}
 	// A post the limits would refuse opens no checkout: refused now, before
 	// the poster is sent to pay (the create checks again under its lock).
@@ -469,13 +487,17 @@ func Renewable(p *models.Post, now time.Time) bool {
 // RenewMyPost buys durationDays more for the caller's post: an unused
 // credit of that length is spent at once (added to a running post's end,
 // or from now for one that is not running); otherwise a checkout is opened
-// and the days are added when it is paid.
-func (s *Service) RenewMyPost(ctx context.Context, id string, durationDays int32) (*repository.PostedJob, *PostPayment, error) {
+// and the days are added when it is paid. posts is as for CreatePost.
+func (s *Service) RenewMyPost(ctx context.Context, id string, durationDays, posts int32) (*repository.PostedJob, *PostPayment, error) {
 	pj, err := s.GetMyPost(ctx, id)
 	if err != nil {
 		return nil, nil, err
 	}
 	days, err := validDuration(durationDays)
+	if err != nil {
+		return nil, nil, err
+	}
+	jobs, err := jobCount(posts)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -506,7 +528,7 @@ func (s *Service) RenewMyPost(ctx context.Context, id string, durationDays int32
 	}
 	// A post made at a paid length and not paid yet can still be the
 	// poster's free post, at the free length.
-	if pj.Post.ClosedReason == models.PostUnpaid && days == billing.Posting().FreePostDays {
+	if jobs == 1 && pj.Post.ClosedReason == models.PostUnpaid && days == billing.Posting().FreePostDays {
 		free, keys, err := s.freePostAvailable(ctx, pj.Post.PosterProfileID)
 		if err != nil {
 			return nil, nil, err
@@ -517,14 +539,14 @@ func (s *Service) RenewMyPost(ctx context.Context, id string, durationDays int32
 			return out, nil, err
 		}
 	}
-	if credits[days] > 0 {
+	if jobs == 1 && credits[days] > 0 {
 		// Putting a post back up counts against the running limit.
 		out, err := s.addDays(ctx, *pj, days, now, s.postLimits().OpenPerPoster, &repository.CreditUse{Days: days})
 		return out, nil, err
 	}
-	product, ok := billing.PostingProductByID(billing.PostingProductID(days, 1))
+	product, ok := billing.PostingProductByID(billing.PostingProductID(days, jobs))
 	if !ok {
-		return nil, nil, fmt.Errorf("%w: no price for %d days", models.ErrInvalid, days)
+		return nil, nil, fmt.Errorf("%w: no price for %d post(s) of %d days", models.ErrInvalid, jobs, days)
 	}
 	// Paying for a post that is not running puts it (back) up: refused now
 	// when the running-posts limit would refuse it.

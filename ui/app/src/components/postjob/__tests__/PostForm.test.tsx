@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { PostForm } from '../PostForm';
 import { emptyForm } from '@/postjob/form';
 import type { PostingConfig } from '@/api/posts';
@@ -21,7 +21,7 @@ const CONFIG: PostingConfig = {
       productId: 'post_14d',
       days: 14,
       posts: 1,
-      usdCents: 800,
+      usdCents: 700,
       amountMinor: 0,
       currency: '',
       display: '',
@@ -30,7 +30,7 @@ const CONFIG: PostingConfig = {
       productId: 'post_30d',
       days: 30,
       posts: 1,
-      usdCents: 1200,
+      usdCents: 1300,
       amountMinor: 0,
       currency: '',
       display: '',
@@ -39,7 +39,7 @@ const CONFIG: PostingConfig = {
       productId: 'post_60d',
       days: 60,
       posts: 1,
-      usdCents: 2400,
+      usdCents: 2600,
       amountMinor: 0,
       currency: '',
       display: '',
@@ -48,7 +48,7 @@ const CONFIG: PostingConfig = {
       productId: 'post_90d',
       days: 90,
       posts: 1,
-      usdCents: 3600,
+      usdCents: 3900,
       amountMinor: 0,
       currency: '',
       display: '',
@@ -102,8 +102,8 @@ describe('PostForm', () => {
     fireEvent.change(screen.getByLabelText('Describe the job'), {
       target: { value: 'Cook lunch and dinner for a family of five.' },
     });
-    fireEvent.click(screen.getByRole('radio', { name: /^1 month/ }));
-    fireEvent.click(screen.getByRole('button', { name: 'Post the job and pay US$12' }));
+    fireEvent.click(screen.getByRole('radio', { name: /^Monthly/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Post the job and pay US$13' }));
     expect(onSubmit).toHaveBeenCalledWith(
       expect.objectContaining({
         occupation: 'Cook',
@@ -162,16 +162,54 @@ describe('PostForm', () => {
       'aria-checked',
       'true'
     );
-    expect(screen.getByRole('radio', { name: '14 days US$8' })).toBeInTheDocument();
-    expect(screen.getByRole('radio', { name: '1 month US$12' })).toBeInTheDocument();
-    expect(screen.getByRole('radio', { name: '3 months US$36' })).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: 'Monthly US$13 a month' })).toBeInTheDocument();
     expect(screen.getByTestId('cost-note')).toHaveTextContent(
       'Your first job post is free for 7 days.'
     );
     expect(screen.getByRole('button', { name: 'Post the job' })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('radio', { name: /^14 days/ }));
-    expect(screen.getByTestId('cost-note')).toHaveTextContent('You pay US$8 once');
-    expect(screen.getByRole('button', { name: 'Post the job and pay US$8' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('radio', { name: /^Monthly/ }));
+    expect(screen.getByTestId('post-total')).toHaveTextContent('US$13');
+    expect(screen.getByRole('button', { name: 'Post the job and pay US$13' })).toBeInTheDocument();
+  });
+
+  it('never shows more than two lengths, and sells jobs × months in one total', () => {
+    const onSubmit = setup({
+      config: { ...CONFIG, freePostAvailable: false },
+      initial: {
+        ...emptyForm(CONFIG),
+        occupation: 'Cook',
+        town: 'Kisumu',
+        description: 'Cook lunch and dinner for a family of five.',
+        durationDays: 14,
+      },
+    });
+    const picker = screen.getByTestId('length-picker');
+    expect(within(picker).getAllByRole('radio')).toHaveLength(2);
+    expect(within(picker).getByRole('radio', { name: '14 days US$7' })).toHaveAttribute(
+      'aria-checked',
+      'true'
+    );
+    // 14 days has no month stepper; jobs can still be more than one.
+    expect(within(picker).queryByTestId('stepper-months')).toBeNull();
+    const step = (id: string, label: RegExp) =>
+      fireEvent.click(
+        within(within(picker).getByTestId(`stepper-${id}`)).getByRole('button', { name: label })
+      );
+    fireEvent.click(within(picker).getByRole('radio', { name: /^Monthly/ }));
+    const total = () => within(picker).getByTestId('post-total');
+    expect(total()).toHaveTextContent('US$13');
+    step('months', /^More/);
+    step('months', /^More/);
+    expect(total()).toHaveTextContent('US$39');
+    expect(
+      within(within(picker).getByTestId('stepper-months')).getByRole('button', { name: /^More/ }),
+      'three months at most'
+    ).toBeDisabled();
+    step('jobs', /^More/);
+    expect(total()).toHaveTextContent('2 jobs × 3 months');
+    expect(total()).toHaveTextContent('US$78');
+    fireEvent.click(screen.getByRole('button', { name: 'Post the job and pay US$78' }));
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ durationDays: 90, posts: 2 }));
   });
 
   it('uses a paid post the poster has, and drops 7 days (not sold) once the free post is used', () => {

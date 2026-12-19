@@ -151,42 +151,49 @@ test.describe('server-enforced free limits (#242)', () => {
 });
 
 test.describe('paywall', () => {
-  test('only Starter is offered beside free; Subscribe starts checkout for it', async ({ page }) => {
+  test('exactly Starter and Managed are offered; choosing one starts its checkout', async ({ page }) => {
     const state = candidateState({ checkout: { redirect_url: `${PAY_HOST}/checkout/abc` } });
     await signIn(page, state, '/onboarding/?plan=starter');
     await stubPaymentPage(page);
     const plans = page.getByTestId('plan-comparison');
     await expect(plans).toBeVisible();
     await expect(plans.locator('[data-plan]')).toHaveCount(2);
-    await expect(plans.locator('[data-plan="starter"]')).toBeVisible();
-    await expect(plans.locator('[data-plan="free"]')).toBeVisible();
-    await expect(page.getByText(/managed|dedicated agent|priority/i)).toHaveCount(0);
+    await expect(plans.locator('[data-plan="starter"]')).toContainText('US$11');
+    await expect(plans.locator('[data-plan="managed"]')).toContainText('US$97');
+    // What the team does on the buyer's behalf is said where they choose it.
+    await expect(plans.locator('[data-plan="managed"]').getByTestId('purchase-note')).toBeVisible();
+    await expect(plans.getByTestId('plan-free')).toBeVisible();
     expect(state.posts['/billing/checkout']).toBeUndefined();
 
-    await page.getByTestId('confirm-payment').click();
+    await page.getByTestId('subscribe-managed').click();
     await page.waitForURL(`${PAY_HOST}/checkout/abc`);
-    expect(state.posts['/billing/checkout']).toEqual([expect.objectContaining({ plan_id: 'starter' })]);
+    expect(state.posts['/billing/checkout']).toEqual([expect.objectContaining({ plan_id: 'managed' })]);
   });
 
-  test('an old ?plan=managed link still lands on Starter', async ({ page }) => {
-    await signIn(page, candidateState(), '/onboarding/?plan=managed');
-    const plans = page.getByTestId('plan-comparison');
-    await expect(plans.locator('[data-plan="starter"]')).toBeVisible();
-    await expect(plans.locator('[data-plan="managed"]')).toHaveCount(0);
+  test('a checkout for another amount than the page shows is refused, then paid knowingly', async ({ page }) => {
+    const state = candidateState({
+      checkout: { redirect_url: `${PAY_HOST}/checkout/old`, amount_minor: 1000, currency: 'USD' },
+    });
+    await signIn(page, state, '/onboarding/?plan=starter');
+    await stubPaymentPage(page);
+    await page.getByTestId('subscribe-starter').click();
+    await expect(page.getByRole('alert').filter({ hasText: 'The price is US$10, not the US$11 shown here.' })).toBeVisible();
+    await page.getByTestId('subscribe-starter').click();
+    await page.waitForURL(`${PAY_HOST}/checkout/old`);
   });
 
   test('a checkout failure is shown, nothing is charged, and it can be retried', async ({ page }) => {
     const state = candidateState({ checkout: { status: 503, error: 'payment provider down' } });
     await signIn(page, state, '/onboarding/?plan=starter');
     await stubPaymentPage(page);
-    await page.getByTestId('confirm-payment').click();
+    await page.getByTestId('subscribe-starter').click();
     const alert = page.getByRole('alert').filter({ hasText: "We couldn't start checkout" });
     await expect(alert).toBeVisible();
     await expect(alert).toContainText('You have not been charged.');
     await expect(page).toHaveURL(/\/onboarding\/\?plan=starter$/);
 
     state.checkout = { redirect_url: `${PAY_HOST}/checkout/retry` };
-    await page.getByTestId('confirm-payment').click();
+    await page.getByTestId('subscribe-starter').click();
     await page.waitForURL(`${PAY_HOST}/checkout/retry`);
   });
 });

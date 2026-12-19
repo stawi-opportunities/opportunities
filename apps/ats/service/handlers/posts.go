@@ -78,7 +78,7 @@ func (s *ConnectServer) GetPostingConfig(ctx context.Context, _ *atsv1.GetPostin
 
 func (s *ConnectServer) CreatePost(ctx context.Context, req *atsv1.CreatePostRequest) (*atsv1.CreatePostResponse, error) {
 	ctx = withPayer(ctx, req.GetCurrency())
-	pj, payment, err := s.svc.CreatePost(ctx, postInput(req.GetPost()), req.GetDurationDays(), req.GetDraftToken())
+	pj, payment, err := s.svc.CreatePost(ctx, postInput(req.GetPost()), req.GetDurationDays(), req.GetPosts(), req.GetDraftToken())
 	if err != nil {
 		return nil, mapConnectErr(ctx, err)
 	}
@@ -124,7 +124,7 @@ func (s *ConnectServer) CloseMyPost(ctx context.Context, req *atsv1.CloseMyPostR
 
 func (s *ConnectServer) RenewMyPost(ctx context.Context, req *atsv1.RenewMyPostRequest) (*atsv1.RenewMyPostResponse, error) {
 	ctx = withPayer(ctx, req.GetCurrency())
-	pj, payment, err := s.svc.RenewMyPost(ctx, req.GetId(), req.GetDurationDays())
+	pj, payment, err := s.svc.RenewMyPost(ctx, req.GetId(), req.GetDurationDays(), req.GetPosts())
 	if err != nil {
 		return nil, mapConnectErr(ctx, err)
 	}

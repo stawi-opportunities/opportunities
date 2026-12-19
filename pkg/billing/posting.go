@@ -16,9 +16,9 @@ import (
 // Job posting is sold as one-time purchases the buyer pays for once: a
 // number of posts, each staying up for one length. The lengths are periods
 // of a priced unit (14 days, or 1 to 3 months of 30 days), and a purchase
-// costs posts × periods × the unit's price: 1 post for a month is USD 12,
-// 1 post for 3 months USD 36, 3 posts for a month USD 36, 4 posts of 14
-// days USD 32. The prices live in ui/data/plans.json ("posting"), the file
+// costs posts × periods × the unit's price: 1 post for a month is USD 13,
+// 1 post for 3 months USD 39, 3 posts for a month USD 39, 4 posts of 14
+// days USD 28. The prices live in ui/data/plans.json ("posting"), the file
 // the pricing page and FAQ render, so the price shown is the price charged
 // and changing a price is an edit to that file. Local prices are the
 // locality's unit price times the same count (pricing.go).

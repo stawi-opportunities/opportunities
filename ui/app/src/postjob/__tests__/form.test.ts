@@ -21,7 +21,7 @@ import {
   needsVerification,
   cartPrice,
   lengthLabel,
-  lengthPrices,
+  lengthOptions,
   parsePostingProductId,
   postingProductId,
   priceText,
@@ -36,7 +36,7 @@ const PRICES = [
     productId: 'post_14d',
     days: 14,
     posts: 1,
-    usdCents: 800,
+    usdCents: 700,
     amountMinor: 0,
     currency: '',
     display: '',
@@ -45,7 +45,7 @@ const PRICES = [
     productId: 'post_30d',
     days: 30,
     posts: 1,
-    usdCents: 1200,
+    usdCents: 1300,
     amountMinor: 0,
     currency: '',
     display: '',
@@ -54,7 +54,7 @@ const PRICES = [
     productId: 'post_60d',
     days: 60,
     posts: 1,
-    usdCents: 2400,
+    usdCents: 2600,
     amountMinor: 0,
     currency: '',
     display: '',
@@ -63,7 +63,7 @@ const PRICES = [
     productId: 'post_90d',
     days: 90,
     posts: 1,
-    usdCents: 3600,
+    usdCents: 3900,
     amountMinor: 0,
     currency: '',
     display: '',
@@ -341,13 +341,13 @@ describe('paying for posts', () => {
     expect(costOf(CONFIG, 7, { newPost: true })).toEqual({ kind: 'free' });
     expect(costOf(CONFIG, 14, { newPost: true })).toEqual({
       kind: 'price',
-      price: 'US$8',
+      price: 'US$7',
     });
     const used = { ...CONFIG, freePostAvailable: false, credits: [{ days: 30, count: 2 }] };
     // 7 days is the free length only: it is not sold.
     expect(costOf(used, 7, { newPost: true })).toEqual({ kind: 'unknown' });
     expect(costOf(used, 30, { newPost: true })).toEqual({ kind: 'credit', left: 2 });
-    expect(costOf(used, 90, { newPost: true })).toEqual({ kind: 'price', price: 'US$36' });
+    expect(costOf(used, 90, { newPost: true })).toEqual({ kind: 'price', price: 'US$39' });
     // More days are never the free post.
     expect(costOf(CONFIG, 7, { newPost: false })).toEqual({ kind: 'unknown' });
     expect(costOf({ ...CONFIG, prices: [] }, 14, { newPost: true })).toEqual({ kind: 'unknown' });
@@ -355,7 +355,7 @@ describe('paying for posts', () => {
 
   it('shows the local price, falling back to US$ (priceText)', () => {
     const p = PRICES[0]!;
-    expect(priceText(p)).toBe('US$8');
+    expect(priceText(p)).toBe('US$7');
     expect(priceText({ ...p, amountMinor: 3700000, currency: 'UGX' })).toBe('UGX 37,000');
     expect(priceText({ ...p, display: 'GHS 120' })).toBe('GHS 120');
   });
@@ -363,9 +363,9 @@ describe('paying for posts', () => {
   it('labels each choice in plain words', () => {
     expect(costLabel({ kind: 'free' })).toBe('Free');
     expect(costLabel({ kind: 'credit', left: 1 })).toBe('Uses 1 of your paid posts');
-    expect(costLabel({ kind: 'price', price: 'US$12' })).toBe('US$12');
+    expect(costLabel({ kind: 'price', price: 'US$13' })).toBe('US$13');
     expect(costLabel({ kind: 'unknown' })).toBe('');
-    expect(costNote({ kind: 'price', price: 'US$8' }, 14)).toMatch(/US\$8 once/);
+    expect(costNote({ kind: 'price', price: 'US$7' }, 14)).toMatch(/pay once/);
     expect(costNote({ kind: 'free' }, 7)).toMatch(/free for 7 days/);
     expect(isPaid({ kind: 'price', price: 'US$1' })).toBe(true);
     expect(isPaid({ kind: 'credit', left: 1 })).toBe(false);
@@ -416,15 +416,7 @@ describe('paying for posts', () => {
   });
 
   it('prices jobs × length as one payment, with no volume discount', () => {
-    const local = lengthPrices({
-      prices: PRICES.map((p) => ({
-        ...p,
-        amountMinor: (p.usdCents / 1200) * 155000,
-        currency: 'KES',
-      })),
-    });
-    expect(local.map((p) => p.days)).toEqual([14, 30, 60, 90]);
-    const thirty = local[1]!;
+    const thirty = { ...PRICES[1]!, amountMinor: 166900, currency: 'KES' };
     const cases: {
       name: string;
       one: PostPrice;
@@ -438,40 +430,40 @@ describe('paying for posts', () => {
         one: PRICES[1]!,
         posts: 1,
         id: 'post_30d',
-        usd: 1200,
-        shown: 'US$12',
+        usd: 1300,
+        shown: 'US$13',
       },
       {
         name: '1 job × 3 months',
         one: PRICES[3]!,
         posts: 1,
         id: 'post_90d',
-        usd: 3600,
-        shown: 'US$36',
+        usd: 3900,
+        shown: 'US$39',
       },
       {
         name: '3 jobs × 1 month',
         one: PRICES[1]!,
         posts: 3,
         id: 'post_30d_x3',
-        usd: 3600,
-        shown: 'US$36',
+        usd: 3900,
+        shown: 'US$39',
       },
       {
         name: '5 jobs × 14 days',
         one: PRICES[0]!,
         posts: 5,
         id: 'post_14d_x5',
-        usd: 4000,
-        shown: 'US$40',
+        usd: 3500,
+        shown: 'US$35',
       },
       {
         name: '3 jobs × 1 month in KES',
         one: thirty,
         posts: 3,
         id: 'post_30d_x3',
-        usd: 3600,
-        shown: 'KES 4,650',
+        usd: 3900,
+        shown: 'KES 5,007',
       },
     ];
     for (const tc of cases) {
@@ -484,6 +476,42 @@ describe('paying for posts', () => {
     expect(postingProductId(14, 1)).toBe('post_14d');
     expect(postingProductId(30, 10)).toBe('post_30d_x10');
     expect(cartPrice(PRICES[1]!, 0).productId, 'at least one post').toBe('post_30d');
+  });
+
+  it('offers at most two lengths, whatever is sold, free or already paid', () => {
+    const used = { ...CONFIG, freePostAvailable: false };
+    const keys = (cfg: PostingConfig, newPost = true) =>
+      lengthOptions(cfg, { newPost }).map((o) => o.key);
+    const cases: { name: string; got: string[]; want: string[] }[] = [
+      { name: 'free post left: it and the month', got: keys(CONFIG), want: ['7d', 'month'] },
+      { name: 'free post used: 14 days or monthly', got: keys(used), want: ['14d', 'month'] },
+      { name: 'adding days: 14 days or monthly', got: keys(CONFIG, false), want: ['14d', 'month'] },
+      {
+        name: 'paid posts of 7 and 14 days left: those first',
+        got: keys({
+          ...used,
+          credits: [
+            { days: 7, count: 1 },
+            { days: 14, count: 1 },
+          ],
+        }),
+        want: ['7d', '14d'],
+      },
+      {
+        name: 'a server that sells more lengths',
+        got: keys({
+          ...used,
+          durationDays: [7, 14, 21, 30, 45, 60],
+          prices: [...PRICES, { ...PRICES[0]!, days: 21 }, { ...PRICES[0]!, days: 45 }],
+        }),
+        want: ['14d', 'month'],
+      },
+    ];
+    for (const tc of cases) {
+      expect(tc.got, tc.name).toEqual(tc.want);
+      expect(tc.got.length, tc.name).toBeLessThanOrEqual(2);
+    }
+    expect(lengthOptions(used, { newPost: true })[1]!.days).toEqual([30, 60, 90]);
   });
 
   it('reads what a posting product id bought, legacy ones included', () => {

@@ -15,7 +15,7 @@ const plan = (over: Partial<BillingPlan>): BillingPlan => ({
 });
 
 const USD10 = { amount_minor: 1000, currency: 'USD', display: 'US$10', methods: ['card'] };
-const USD2 = { amount_minor: 200, currency: 'USD', display: 'US$2', methods: ['card'] };
+const USD8 = { amount_minor: 800, currency: 'USD', display: 'US$8', methods: ['card'] };
 
 const kenya: BillingPlansResponse = {
   country: 'KE',
@@ -37,10 +37,15 @@ const kenya: BillingPlansResponse = {
   ],
   ats_report: plan({
     id: 'starter',
-    price: { amount_minor: 26000, currency: 'KES', display: 'KES 260', methods: ['mobile_money'] },
+    price: {
+      amount_minor: 105000,
+      currency: 'KES',
+      display: 'KES 1,050',
+      methods: ['mobile_money'],
+    },
     prices: [
-      { amount_minor: 26000, currency: 'KES', display: 'KES 260', methods: ['mobile_money'] },
-      USD2,
+      { amount_minor: 105000, currency: 'KES', display: 'KES 1,050', methods: ['mobile_money'] },
+      USD8,
     ],
   }),
 };
@@ -50,7 +55,7 @@ const france: BillingPlansResponse = {
   currency: 'USD',
   route: 'CHECKOUT',
   plans: [plan({ price: USD10, prices: [USD10] })],
-  ats_report: plan({ price: USD2, prices: [USD2] }),
+  ats_report: plan({ price: USD8, prices: [USD8] }),
 };
 
 describe('formatMoney', () => {
@@ -75,7 +80,7 @@ describe('productPriceFrom', () => {
       methods: ['mobile_money'],
     });
     expect(productPriceFrom(kenya, 'ats_report')).toMatchObject({
-      display: 'KES 260',
+      display: 'KES 1,050',
     });
   });
 
@@ -158,17 +163,17 @@ describe('productPriceFrom', () => {
 
   it('falls back to the static US$ catalog until the API answers (or from an older API)', () => {
     const fallback = { currency: '', methods: ['card'] };
-    expect(productPriceFrom(null, 'starter')).toEqual({ display: 'US$10', ...fallback });
-    expect(productPriceFrom(null, 'ats_report')).toEqual({ display: 'US$2', ...fallback });
+    expect(productPriceFrom(null, 'starter')).toEqual({ display: 'US$11', ...fallback });
+    expect(productPriceFrom(null, 'ats_report')).toEqual({ display: 'US$7', ...fallback });
     const older: BillingPlansResponse = { country: 'KE', route: 'CHECKOUT', plans: [plan({})] };
-    expect(productPriceFrom(older, 'starter')).toEqual({ display: 'US$10', ...fallback });
+    expect(productPriceFrom(older, 'starter')).toEqual({ display: 'US$11', ...fallback });
   });
 });
 
 describe('cardInUsdFrom', () => {
   it('offers card in USD beside a local default', () => {
     expect(cardInUsdFrom(kenya, 'starter')).toBe('US$10');
-    expect(cardInUsdFrom(kenya, 'ats_report')).toBe('US$2');
+    expect(cardInUsdFrom(kenya, 'ats_report')).toBe('US$8');
   });
 
   it('offers nothing when the default is already USD, or before the API answers', () => {

@@ -151,6 +151,8 @@ func newSubsEnv(t *testing.T) *subsEnv {
 	require.NoError(t, bindings.ReplaceCurrent(ctx, billing.CurrencyUSD, []billing.PlanBinding{
 		{BillingPlanID: "bp_starter", PlanCode: "starter", CatalogID: billing.SeekerCatalogID, CatalogVersionID: "cv_1",
 			SpecHash: "h", AmountCents: 1000, Currency: "USD"},
+		{BillingPlanID: "bp_managed", PlanCode: "managed", CatalogID: billing.SeekerCatalogID, CatalogVersionID: "cv_1",
+			SpecHash: "hm", AmountCents: 9700, Currency: "USD"},
 	}))
 	act := billing.NewActivator(store, repo).WithSubscriptions(bill, bill, repo)
 	gw := &lifecycleGateway{statuses: map[string]billing.StatusResult{}}
@@ -197,12 +199,17 @@ func (e *subsEnv) deliver(evt billing.LifecycleEvent) {
 // sub and returns the candidate and the billing subscription id.
 func (e *subsEnv) subscribe(sub string) (*domain.CandidateProfile, string, string) {
 	e.t.Helper()
+	return e.subscribeTo(sub, "starter")
+}
+
+func (e *subsEnv) subscribeTo(sub, plan string) (*domain.CandidateProfile, string, string) {
+	e.t.Helper()
 	cand, err := e.repo.EnsureByProfileID(e.ctx, sub)
 	require.NoError(e.t, err)
 	e.exec(`INSERT INTO candidate_match_indexes (candidate_id, embedding, daily_cap, weekly_cap)
 	        VALUES ($1, array_fill(0.1::real, ARRAY[1024])::vector, 1, 3) ON CONFLICT DO NOTHING`, sub)
 
-	code, body, raw := e.call(http.MethodPost, "/billing/checkout", sub, map[string]string{"plan_id": "starter"})
+	code, body, raw := e.call(http.MethodPost, "/billing/checkout", sub, map[string]string{"plan_id": plan})
 	require.Equal(e.t, http.StatusOK, code, raw)
 	require.Equal(e.t, "redirect", body["status"])
 	ref := body["prompt_id"].(string)
@@ -221,7 +228,7 @@ func (e *subsEnv) subscribe(sub string) (*domain.CandidateProfile, string, strin
 	e.gw.set(ref, billing.StatusResult{Status: billing.StatusPaid})
 	code, _, raw = e.call(http.MethodGet, "/billing/checkout/status?prompt_id="+ref, sub, nil)
 	require.Equal(e.t, http.StatusOK, code, raw)
-	require.Equal(e.t, domain.SubscriptionFree, e.row(cand.ID).Subscription, "not paid before billing settles")
+	require.NotEqual(e.t, domain.SubscriptionPaid, e.row(cand.ID).Subscription, "not paid before billing settles")
 
 	e.bill.set(func(f *billingFake) { f.paid[ref] = true })
 	e.exec(`UPDATE candidate_checkouts SET next_activation_at = NULL WHERE prompt_id = $1`, ref)
@@ -340,6 +347,64 @@ func TestSubscriptionLifecycle_CheckoutConfirmEventsCancel(t *testing.T) {
 	require.Equal(t, domain.SubscriptionCancelled, row.Subscription)
 	require.Empty(t, row.PlanID)
 	require.Equal(t, []int{1, 3}, e.caps(sub), "free caps")
+}
+
+// Managed is sold, paid and activated like Starter, at its own price.
+func TestSubscriptionLifecycle_ManagedPurchase(t *testing.T) {
+	e := newSubsEnv(t)
+	const sub = "prof_managed"
+	cand, billingSub, ref := e.subscribeTo(sub, "managed")
+
+	require.Equal(t, domain.SubscriptionPaid, cand.Subscription)
+	require.Equal(t, billingSub, cand.BillingSubscriptionID)
+	require.Equal(t, "managed", cand.PlanID)
+	require.Equal(t, "bp_managed", e.bill.starts[0].PlanID)
+	var amount int64
+	require.NoError(t, e.db.QueryRowContext(e.ctx,
+		`SELECT amount_cents FROM candidate_checkouts WHERE prompt_id = $1`, ref).Scan(&amount))
+	require.EqualValues(t, 9700, amount)
+
+	code, body, raw := e.call(http.MethodGet, "/me/subscription", sub, nil)
+	require.Equal(t, http.StatusOK, code, raw)
+	require.Equal(t, "managed", body["plan"])
+	require.Equal(t, "active", body["status"])
+	require.Equal(t, true, body["renews"])
+}
+
+// Starter to Managed never charges twice: no second checkout while Starter
+// is paid for, even with its renewal cancelled; Managed once it has ended.
+func TestSubscriptionLifecycle_StarterToManaged(t *testing.T) {
+	e := newSubsEnv(t)
+	const sub = "prof_moves_up"
+	cand, starterSub, _ := e.subscribe(sub)
+	managed := map[string]string{"plan_id": "managed"}
+
+	refused := func() {
+		t.Helper()
+		code, _, raw := e.call(http.MethodPost, "/billing/checkout", sub, managed)
+		require.Equal(t, http.StatusConflict, code, raw)
+		require.Contains(t, raw, "already_subscribed")
+		require.Len(t, e.bill.starts, 1)
+	}
+	refused()
+	code, _, raw := e.call(http.MethodPost, "/billing/cancel", sub, map[string]string{"reason": "switching"})
+	require.Equal(t, http.StatusOK, code, raw)
+	refused()
+
+	// The paid month ends in billing; the reconciler mirrors it.
+	e.bill.set(func(f *billingFake) {
+		s := f.subs[starterSub]
+		s.State, s.CurrentPeriodEnd = billing.BillingStateCancelled, time.Now().UTC().Add(-time.Minute)
+		f.subs[starterSub] = s
+	})
+	_, err := e.rec.Run(e.ctx)
+	require.NoError(t, err)
+	require.Equal(t, domain.SubscriptionCancelled, e.row(cand.ID).Subscription)
+
+	moved, managedSub, _ := e.subscribeTo(sub, "managed")
+	require.Equal(t, "managed", moved.PlanID)
+	require.Equal(t, managedSub, moved.BillingSubscriptionID)
+	require.Equal(t, 1, e.cancelsOf(starterSub))
 }
 
 func TestSubscriptionLifecycle_ReconcilerReadsBillingWhenEventsAreLost(t *testing.T) {

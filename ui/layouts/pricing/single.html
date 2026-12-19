@@ -1,11 +1,10 @@
 {{ define "main" }}
 {{- $brand := hugo.Data.brand -}}
 {{- $plans := hugo.Data.plans -}}
-{{- $free := hugo.Data.free_tier -}}
-{{- /* Product + Offer JSON-LD for each paid product, from data/plans.json
+{{- /* Product + Offer JSON-LD for each subscription, from data/plans.json
        (the same prices the cards show and pkg/billing charges). */ -}}
 {{- $products := slice -}}
-{{- range $plans.plans -}}
+{{- range where $plans.plans "id" "in" $plans.offers.subscriptions -}}
   {{- $products = $products | append (dict
     "@context" "https://schema.org"
     "@type" "Product"
@@ -26,58 +25,19 @@
         "priceCurrency" $plans.currency
         "referenceQuantity" (dict "@type" "QuantitativeValue" "value" 1 "unitCode" "MON")))) -}}
 {{- end -}}
-{{- with $plans.atsReport -}}
-  {{- $products = $products | append (dict
-    "@context" "https://schema.org"
-    "@type" "Product"
-    "name" (printf "%s %s" $brand.name (replaceRE "^CV " "" .name))
-    "sku" .id
-    "description" (printf "%s %s." .summary (delimit .features ". "))
-    "brand" (dict "@type" "Brand" "name" $brand.name)
-    "image" ($brand.ogImage | absURL)
-    "offers" (dict
-      "@type" "Offer"
-      "price" (printf "%d.00" (int .price))
-      "priceCurrency" $plans.currency
-      "availability" "https://schema.org/InStock"
-      "url" $.Permalink)) -}}
-{{- end -}}
-{{- /* One job post of each length sold (every period up to maxPeriods):
-       the posting prices, from the same file. */ -}}
-{{- range $d := $plans.posting.durations -}}
-  {{- range $n := seq (int (default 1 $d.maxPeriods)) -}}
-  {{- $days := mul (int $d.days) $n -}}
-  {{- $length := printf "%d days" $days -}}
-  {{- if eq (int $d.days) 30 }}{{ $length = cond (eq $n 1) "1 month" (printf "%d months" $n) }}{{ end -}}
-  {{- $products = $products | append (dict
-    "@context" "https://schema.org"
-    "@type" "Product"
-    "name" (printf "%s job post, %s" $brand.name $length)
-    "sku" (printf "post_%dd" $days)
-    "description" (printf "One job post on %s that stays up for %s. Seekers apply on the site; no phone number is shown." $brand.name $length)
-    "brand" (dict "@type" "Brand" "name" $brand.name)
-    "image" ($brand.ogImage | absURL)
-    "offers" (dict
-      "@type" "Offer"
-      "price" (printf "%.2f" (div (float (mul (int $d.usdCents) $n)) 100))
-      "priceCurrency" $plans.currency
-      "availability" "https://schema.org/InStock"
-      "url" $.Permalink)) -}}
-  {{- end -}}
-{{- end -}}
 {{ range $products }}<script type="application/ld+json">{{ . | jsonify | safeJS }}</script>
 {{ end }}
 {{ partial "jsonld-breadcrumbs.html" (slice (dict "label" "Pricing")) }}
 <section class="container-page py-10 sm:py-16">
   <header class="mx-auto max-w-3xl text-center">
     <h1 class="text-4xl sm:text-5xl"><span class="tone-light">Stop searching.</span> See every job that fits you.</h1>
-    <p class="lead mt-3">Starter sends you your best 2 matches the moment they appear, each a very strong fit, with the fit score and the steps to apply. It renews monthly until you cancel. Browsing, searching and applying stay free.</p>
+    <p class="lead mt-3">Starter sends you your best 2 matches the moment they appear, each a very strong fit, with the fit score and the steps to apply. On Managed our team applies for you. Both renew monthly until you cancel. Browsing, searching and applying stay free.</p>
   </header>
-  <div class="mt-10">
+  {{ partial "pricing-views.html" "seekers" }}
+  <div class="mt-8">
     {{ partial "pricing-cards.html" . }}
   </div>
   <p class="mx-auto mt-4 max-w-md text-center text-sm text-secondary" data-testid="pricing-refund-note"><strong class="text-main">14-day money-back guarantee.</strong> Ask within 14 days of any payment for a full refund, no questions asked. See the <a class="link" href="/refunds/">refund policy</a> and <a class="link" href="/terms/">terms</a>.</p>
-  {{ partial "posting-prices.html" . }}
   <div id="mount-pricing-login"></div>
   {{ partial "faq-block.html" (dict "category" "Plans and payment" "title" "Before you pay") }}
 </section>

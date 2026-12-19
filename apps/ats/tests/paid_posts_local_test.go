@@ -48,35 +48,35 @@ func (s *PostSuite) TestPaidPost_LocalPrices() {
 	for _, p := range cfg.GetPrices() {
 		prices[p.GetProductId()] = p
 	}
-	require.Equal(t, "KES 1,050", prices["post_14d"].GetDisplay())
-	require.EqualValues(t, 105000, prices["post_14d"].GetAmountMinor())
-	require.EqualValues(t, 800, prices["post_14d"].GetUsdCents())
-	require.Equal(t, "KES 1,550", prices["post_30d"].GetDisplay())
-	require.Equal(t, "KES 4,650", prices["post_90d"].GetDisplay(), "3 months: 3 × KES 1,550")
+	require.Equal(t, "KES 919", prices["post_14d"].GetDisplay())
+	require.EqualValues(t, 91900, prices["post_14d"].GetAmountMinor())
+	require.EqualValues(t, 700, prices["post_14d"].GetUsdCents())
+	require.Equal(t, "KES 1,669", prices["post_30d"].GetDisplay())
+	require.Equal(t, "KES 5,007", prices["post_90d"].GetDisplay(), "3 months: 3 × KES 1,669")
 	require.NotContains(t, prices, "post_7d", "the free length is not sold")
 
-	// 3 jobs × 1 month by mobile money: one KES 4,650 payment.
+	// 3 jobs × 1 month by mobile money: one KES 5,007 payment.
 	three, err := me.BuyPostPack(ctx, &atsv1.BuyPostPackRequest{ProductId: "post_30d_x3"})
 	require.NoError(t, err)
 	require.Equal(t, "KES", three.GetPayment().GetCurrency())
-	require.EqualValues(t, 465000, three.GetPayment().GetAmountMinor())
-	require.Equal(t, "KES 4,650", three.GetPayment().GetDisplay())
+	require.EqualValues(t, 500700, three.GetPayment().GetAmountMinor())
+	require.Equal(t, "KES 5,007", three.GetPayment().GetDisplay())
 	require.Equal(t, "KES", deps.Checkout.Last().Currency)
 
-	// A 14-day post is paid (the free one is 7 days): KES 1,050.
+	// A 14-day post is paid (the free one is 7 days): KES 919.
 	post, err := me.CreatePost(ctx, &atsv1.CreatePostRequest{Post: houseHelp(), DurationDays: 14})
 	require.NoError(t, err)
 	pay := post.GetPayment()
 	require.Equal(t, "post_14d", pay.GetProductId())
 	require.Equal(t, "KES", pay.GetCurrency())
-	require.EqualValues(t, 105000, pay.GetAmountMinor())
-	require.Equal(t, "KES 1,050", pay.GetDisplay())
+	require.EqualValues(t, 91900, pay.GetAmountMinor())
+	require.Equal(t, "KES 919", pay.GetDisplay())
 	sess := deps.Checkout.Last()
 	require.Equal(t, "KE", sess.Country)
 	require.Equal(t, "KES", sess.Currency)
 	row, err := deps.Ledger.GetByPromptID(repository.SystemScope(ctx, "test"), pay.GetPaymentId())
 	require.NoError(t, err)
-	require.Equal(t, int64(105000), row.AmountCents)
+	require.Equal(t, int64(91900), row.AmountCents)
 	require.Equal(t, "KES", row.Currency)
 
 	// Paid (polled, then reconciled): the ledger keeps the charged amount.
@@ -86,13 +86,13 @@ func (s *PostSuite) TestPaidPost_LocalPrices() {
 	paid, err := deps.Ledger.GetByPromptID(repository.SystemScope(ctx, "test"), pay.GetPaymentId())
 	require.NoError(t, err)
 	require.Equal(t, "paid", string(paid.Status))
-	require.Equal(t, int64(105000), paid.AmountCents)
+	require.Equal(t, int64(91900), paid.AmountCents)
 
 	// A pack by card in USD instead.
 	pack, err := me.BuyPostPack(ctx, &atsv1.BuyPostPackRequest{ProductId: "post_14d_x5", Currency: "USD"})
 	require.NoError(t, err)
 	require.Equal(t, "USD", pack.GetPayment().GetCurrency())
-	require.EqualValues(t, 4000, pack.GetPayment().GetAmountMinor(), "5 × US$8")
+	require.EqualValues(t, 3500, pack.GetPayment().GetAmountMinor(), "5 × US$7")
 	require.Equal(t, "USD", deps.Checkout.Last().Currency)
 
 	// Elsewhere: USD prices, no USD-card switch.
@@ -115,11 +115,11 @@ func (s *PostSuite) TestPaidPost_LocalPrices() {
 	ngPack, err := srv.asIn(ng, "NG").BuyPostPack(ctx, &atsv1.BuyPostPackRequest{ProductId: "post_14d_x5"})
 	require.NoError(t, err)
 	require.Equal(t, "NGN", ngPack.GetPayment().GetCurrency())
-	require.EqualValues(t, 6000000, ngPack.GetPayment().GetAmountMinor(), "5 × NGN 12,000")
+	require.EqualValues(t, 5249500, ngPack.GetPayment().GetAmountMinor(), "5 × NGN 10,499")
 	require.Equal(t, "NG", deps.Checkout.Last().Country)
 	require.Equal(t, "NGN", deps.Checkout.Last().Currency)
 	ngCard, err := srv.asIn(ng, "NG").BuyPostPack(ctx, &atsv1.BuyPostPackRequest{ProductId: "post_14d_x5", Currency: "USD"})
 	require.NoError(t, err)
 	require.Equal(t, "USD", ngCard.GetPayment().GetCurrency())
-	require.EqualValues(t, 4000, ngCard.GetPayment().GetAmountMinor())
+	require.EqualValues(t, 3500, ngCard.GetPayment().GetAmountMinor())
 }

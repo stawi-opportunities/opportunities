@@ -253,8 +253,8 @@ func TestLifecycle_RenewalKeepsTheSubscriptionsCurrency(t *testing.T) {
 		{"binding, event KES", "bp_kes_old", "kes", "KES", 120000, []string{"mobile_money"}},
 		{"binding, event currency empty", "bp_kes_old", "", "KES", 120000, []string{"mobile_money"}},
 		{"binding wins over event", "bp_kes", "USD", "KES", 130000, []string{"mobile_money"}},
-		{"no binding, event currency", "bp_unknown", "KES", "KES", 130000, []string{"mobile_money"}},
-		{"no binding, no currency", "bp_unknown", "", "USD", 1000, []string{"card"}},
+		{"no binding, event currency", "bp_unknown", "KES", "KES", 142900, []string{"mobile_money"}},
+		{"no binding, no currency", "bp_unknown", "", "USD", 1100, []string{"card"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

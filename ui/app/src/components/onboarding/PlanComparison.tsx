@@ -1,9 +1,9 @@
 import type { ReactNode } from 'react';
-import { Button } from '@/components/ui/Button';
+import { PlanOptions } from '@/components/billing/PlanOptions';
 import { FREE_TIER } from '@design/brand';
-import { planById, type PlanId } from '@/utils/plans';
+import { OFFERED_PLANS, type PlanId } from '@/utils/plans';
 import { paymentMethodsSentence } from '@/utils/paymentMethods';
-import type { ProductPrice } from '@/utils/localPrice';
+import { productPriceFrom, useBillingPlans } from '@/utils/localPrice';
 
 /**
  * What a free account gets, in plain words, from ui/data/free_tier.json (so
@@ -40,126 +40,42 @@ export function freeTierMissing(tier = FREE_TIER): string {
   return `No ${list}`;
 }
 
-function Tick({ on }: { on: boolean }) {
-  return (
-    <span
-      aria-hidden="true"
-      className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
-        on ? 'bg-brand text-brand-on' : 'bg-surface-muted text-secondary'
-      }`}
-    >
-      {on ? '✓' : '–'}
-    </span>
-  );
-}
-
 /**
- * The end of onboarding for a seeker without a plan: free and the paid plan
- * side by side (stacked on a phone) at the visitor's local price and one tap
- * to checkout. No countdowns, no invented numbers: the lines come from the
- * plan and the free tier data files.
+ * The end of onboarding for a seeker without a plan: the subscriptions at
+ * the visitor's local price, each one tap to checkout, and what stays free
+ * as a plain line below. No countdowns, no invented numbers: the lines come
+ * from the plan and the free tier data files.
  */
 export function PlanComparison({
-  plan,
-  price,
-  submitting,
+  busyPlan,
   error,
   onSubscribe,
 }: {
-  plan: PlanId;
-  price: ProductPrice;
-  submitting: boolean;
+  busyPlan: PlanId | null;
   error?: ReactNode;
-  onSubscribe: () => void;
+  onSubscribe: (plan: PlanId, currency?: 'USD') => void;
 }) {
-  const p = planById(plan);
-  const free = freeTierLines();
+  const price = productPriceFrom(useBillingPlans(), OFFERED_PLANS[0]!.id);
   const freeMissing = freeTierMissing();
   return (
     <div className="flex flex-col gap-5" data-testid="plan-comparison">
-      <div className="grid gap-4 sm:grid-cols-2">
-        <section
-          aria-labelledby="plan-paid-title"
-          className="relative flex flex-col gap-3 rounded-2xl border-2 border-brand bg-brand-soft p-5 sm:order-2"
-          data-plan={p.id}
-        >
-          <p className="absolute -top-3 left-5 rounded-full bg-brand px-3 py-0.5 text-xs font-bold text-brand-on">
-            Best for finding work fast
-          </p>
-          <div className="flex items-baseline justify-between gap-3">
-            <h2 id="plan-paid-title" className="text-xl font-bold text-main">
-              {p.name}
-            </h2>
-            <p className="text-right">
-              <span className="text-2xl font-bold text-main" data-testid="plan-price">
-                {price.display}
-              </span>
-              <span className="block text-xs font-medium text-secondary">a month</span>
-            </p>
-          </div>
-          <p className="text-sm text-secondary">{p.tagline}</p>
-          <ul className="flex flex-col gap-2" aria-label={`${p.name} includes`}>
-            {p.features.map((f) => (
-              <li key={f} className="flex gap-2 text-sm text-main">
-                <Tick on />
-                <span>{f}</span>
-              </li>
-            ))}
-          </ul>
-        </section>
-
-        <section
-          aria-labelledby="plan-free-title"
-          className="flex flex-col gap-3 rounded-2xl border-[1.5px] border-muted bg-surface p-5 sm:order-1"
-          data-plan="free"
-        >
-          <div className="flex items-baseline justify-between gap-3">
-            <h2 id="plan-free-title" className="text-xl font-bold text-main">
-              Free
-            </h2>
-          </div>
-          <p className="text-sm text-secondary">Look for jobs yourself.</p>
-          <ul className="flex flex-col gap-2" aria-label="Free includes">
-            {free.map((f) => (
-              <li key={f} className="flex gap-2 text-sm text-main">
-                <Tick on />
-                <span>{f}</span>
-              </li>
-            ))}
-            {freeMissing && (
-              <li className="flex gap-2 text-sm text-secondary">
-                <Tick on={false} />
-                <span>{freeMissing}</span>
-              </li>
-            )}
-          </ul>
-        </section>
-      </div>
-
-      <div className="flex flex-col gap-3">
-        <Button
-          size="lg"
-          block
-          onClick={() => onSubscribe()}
-          disabled={submitting}
-          loading={submitting}
-          data-testid="confirm-payment"
-        >
-          {submitting ? 'Opening checkout…' : `Subscribe: ${price.display} a month`}
-        </Button>
-        {error}
-        <p className="text-center text-sm text-secondary">
-          Renews every month until you cancel. You are only charged after you confirm on the payment
-          page. {paymentMethodsSentence(price.methods)}{' '}
-          <a href="/terms/" className="link">
-            Terms
-          </a>{' '}
-          ·{' '}
-          <a href="/privacy/" className="link">
-            Privacy
-          </a>
-        </p>
-      </div>
+      <PlanOptions busyPlan={busyPlan} onSubscribe={onSubscribe} />
+      {error}
+      <p className="text-center text-sm text-secondary">
+        Renews every month until you cancel. You are only charged after you confirm on the payment
+        page. {paymentMethodsSentence(price.methods)}{' '}
+        <a href="/terms/" className="link">
+          Terms
+        </a>{' '}
+        ·{' '}
+        <a href="/privacy/" className="link">
+          Privacy
+        </a>
+      </p>
+      <p className="text-center text-sm text-secondary" data-testid="plan-free">
+        <strong className="text-main">Without a plan:</strong> {freeTierLines().join(' · ')}
+        {freeMissing && ` · ${freeMissing}`}
+      </p>
     </div>
   );
 }

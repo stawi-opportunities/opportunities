@@ -166,8 +166,8 @@ func (e *localEnv) ledger(prompt string) (int64, string, string) {
 // A Kenyan seeker sees, is charged and is receipted KES 1,300 for Starter:
 // billing starts the subscription on the KES catalog with mobile money, the
 // ledger records KES and the seeker is paid once however often activation
-// fires. Card in USD opens a USD, card-only subscription; Nigeria (NGN by
-// mobile money or card) is not offered USD.
+// fires. Card in USD opens a USD, card-only subscription; Nigeria, where
+// mobile money does not collect here, is charged by card in USD.
 func TestLocalPricing_SubscriptionInTheSeekersCurrency(t *testing.T) {
 	e := newLocalEnv(t)
 
@@ -248,24 +248,26 @@ func TestLocalPricing_SubscriptionInTheSeekersCurrency(t *testing.T) {
 	require.Contains(t, raw, "payment_in_progress")
 	require.Len(t, e.bill.cancels, 1, "the paid subscription is not cancelled")
 
-	// Nigeria pays in NGN: USD is refused before anything is started.
+	// A currency the country is not offered is refused before anything is
+	// started.
 	code, _, raw = e.call(http.MethodPost, "/billing/checkout", "prof_ng", "NG",
-		map[string]string{"plan_id": "starter", "currency": "USD"})
+		map[string]string{"plan_id": "starter", "currency": "KES"})
 	require.Equal(t, http.StatusBadRequest, code, raw)
 	require.Contains(t, raw, "currency_not_offered")
 	require.Len(t, e.bill.starts, 5)
-	// NGN is not published in this test's billing: unavailable, nothing recorded.
-	code, _, raw = e.call(http.MethodPost, "/billing/checkout", "prof_ng", "NG", map[string]string{"plan_id": "starter"})
-	require.Equal(t, http.StatusServiceUnavailable, code, raw)
+	// Nigeria: card in USD, never an NGN page with no way to pay.
+	code, body, raw = e.call(http.MethodPost, "/billing/checkout", "prof_ng", "NG", map[string]string{"plan_id": "starter"})
+	require.Equal(t, http.StatusOK, code, raw)
+	require.Equal(t, "USD", body["currency"])
+	require.Equal(t, "bp_usd", e.bill.starts[5].PlanID)
 	var n int
 	require.NoError(t, e.db.QueryRowContext(e.ctx, `SELECT count(*) FROM candidate_checkouts`).Scan(&n))
-	require.Equal(t, 5, n)
+	require.Equal(t, 6, n)
 }
 
 // The CV report is a one-time hosted checkout in the local currency (KES
-// 260 on mobile money, in the product partition; NGN 3,000 by mobile money
-// or card) or by card in USD; the
-// paid one is activated once with the charged amount on its ledger row.
+// 911 on mobile money, in the product partition)
+// or by card in USD; the paid one is activated once with the charged amount on its ledger row.
 func TestLocalPricing_OneTimeReportInLocalCurrency(t *testing.T) {
 	e := newLocalEnv(t)
 	cand, err := e.repo.EnsureByProfileID(e.ctx, "prof_rep")
@@ -277,37 +279,35 @@ func TestLocalPricing_OneTimeReportInLocalCurrency(t *testing.T) {
 	code, body, raw := e.call(http.MethodPost, "/me/tools/ats-report", cand.ID, "KE", nil)
 	require.Equal(t, http.StatusOK, code, raw)
 	ref := body["prompt_id"].(string)
-	require.Equal(t, "KES 260", body["display"])
+	require.Equal(t, "KES 911", body["display"])
 	s := e.sessions.last()
-	require.Equal(t, "260.00", s.Amount)
+	require.Equal(t, "911.00", s.Amount)
 	require.Equal(t, "KES", s.Currency)
 	require.Equal(t, []string{"mobile_money"}, s.Methods)
 	require.Equal(t, "ten_cv", s.TenantID)
 	require.Equal(t, "part_cv", s.PartitionID)
 	amount, currency, _ := e.ledger(ref)
-	require.Equal(t, int64(26000), amount)
+	require.Equal(t, int64(91100), amount)
 	require.Equal(t, "KES", currency)
 
 	code, body, raw = e.call(http.MethodPost, "/me/tools/ats-report", cand.ID, "KE", map[string]string{"currency": "USD"})
 	require.Equal(t, http.StatusOK, code, raw)
-	require.Equal(t, "US$2", body["display"])
+	require.Equal(t, "US$7", body["display"])
 	require.Equal(t, []string{"card"}, e.sessions.last().Methods)
 	amount, currency, _ = e.ledger(body["prompt_id"].(string))
-	require.Equal(t, int64(200), amount)
+	require.Equal(t, int64(700), amount)
 	require.Equal(t, "USD", currency)
 
-	// Nigeria: NGN 3,000; the session asks for mobile money and card
-	// (checkout offers mobile money only where pawaPay's capability allows).
+	// Nigeria: mobile money does not collect here, so card in USD.
 	code, body, raw = e.call(http.MethodPost, "/me/tools/ats-report", cand.ID, "NG", nil)
 	require.Equal(t, http.StatusOK, code, raw)
-	require.Equal(t, "NGN 3,000", body["display"])
-	require.Equal(t, "NGN", e.sessions.last().Currency)
-	require.Equal(t, []string{"mobile_money", "card"}, e.sessions.last().Methods)
+	require.Equal(t, "US$7", body["display"])
+	require.Equal(t, []string{"card"}, e.sessions.last().Methods)
 	amount, currency, _ = e.ledger(body["prompt_id"].(string))
-	require.Equal(t, int64(300000), amount)
-	require.Equal(t, "NGN", currency)
+	require.Equal(t, int64(700), amount)
+	require.Equal(t, "USD", currency)
 
-	code, _, raw = e.call(http.MethodPost, "/me/tools/ats-report", cand.ID, "ZA", map[string]string{"currency": "USD"})
+	code, _, raw = e.call(http.MethodPost, "/me/tools/ats-report", cand.ID, "ZA", map[string]string{"currency": "ZAR"})
 	require.Equal(t, http.StatusBadRequest, code, raw)
 
 	// The KES session is paid: the reconciler activates it, twice is once.
@@ -323,7 +323,7 @@ func TestLocalPricing_OneTimeReportInLocalCurrency(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, billing.StatusPaid, row.Status)
 	require.NotNil(t, row.ActivatedAt)
-	require.Equal(t, int64(26000), row.AmountCents)
+	require.Equal(t, int64(91100), row.AmountCents)
 	require.Equal(t, "KES", row.Currency)
 }
 

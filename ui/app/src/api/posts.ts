@@ -380,10 +380,14 @@ export const postsApi = {
   getPostingConfig: async (): Promise<PostingConfig> =>
     toConfig(await rpc<Wire<PostingConfig>>('GetPostingConfig', {})),
 
-  /** draftToken: the WhatsApp/SMS draft the post came from, if any. */
+  /**
+   * posts: how many jobs to pay for at once (this one uses the first).
+   * draftToken: the WhatsApp/SMS draft the post came from, if any.
+   */
   createPost: async (
     post: PostInput,
     durationDays: number,
+    posts: number,
     idempotencyKey: string,
     draftToken?: string | null
   ): Promise<PostResult> =>
@@ -393,6 +397,7 @@ export const postsApi = {
         {
           post,
           duration_days: durationDays,
+          ...(posts > 1 ? { posts } : {}),
           ...(draftToken ? { draft_token: draftToken } : {}),
         },
         { idempotencyKey }
@@ -425,23 +430,14 @@ export const postsApi = {
   closeMyPost: async (id: string): Promise<Post> =>
     toPost((await rpc<PostRes>('CloseMyPost', { id })).post),
 
-  /** More days on a post: a paid post of that length at once, else a checkout (currency as createPost). */
-  renewMyPost: async (id: string, durationDays: number): Promise<PostResult> =>
+  /** More days on a post: a paid post of that length at once, else a checkout (posts as createPost). */
+  renewMyPost: async (id: string, durationDays: number, posts = 1): Promise<PostResult> =>
     toResult(
       await rpc<PaidRes>('RenewMyPost', {
         id,
         duration_days: durationDays,
+        ...(posts > 1 ? { posts } : {}),
       })
-    ),
-
-  /** A checkout for posts bought on their own (post_<days>d[_x<n>]; currency as createPost). */
-  buyPostPack: async (productId: string): Promise<PostPayment | null> =>
-    toPayment(
-      (
-        await rpc<{ payment?: unknown }>('BuyPostPack', {
-          product_id: productId,
-        })
-      ).payment
     ),
 
   getPostPayment: async (paymentId: string): Promise<PostPaymentState> => {

@@ -282,6 +282,7 @@ X-Partition-Id, which service-billing adopts for an internal service account.
 
 ```yaml
 BILLING_SUBSCRIPTIONS_URI: http://service-billing.finance.svc:80   # empty = passes
+BILLING_PLAN_PRODUCTS: starter:USD=dodo/<product>,managed:USD=dodo/<product>
 BILLING_TENANT_ID: <stawi cv tenant>        # default NOTIFICATION_SENDER_TENANT_ID
 BILLING_PARTITION_ID: <stawi cv partition>  # default NOTIFICATION_SENDER_PARTITION_ID
 BILLING_LIFECYCLE_QUEUE_URI: nats://…        # billing's lifecycle topic/route for this product; empty = reconciler only
@@ -291,6 +292,13 @@ BILLING_LIFECYCLE_QUEUE_NAME: billing.subscription.lifecycle
 The refund watch uses the existing `CHECKOUT_SERVICE_URI` /
 `CHECKOUT_INTERNAL_TOKEN`. The setup Job needs `BILLING_SUBSCRIPTIONS_URI`
 and the partition too (it publishes the catalog); a failed sync fails the Job.
+
+`BILLING_PLAN_PRODUCTS` names the card provider's product for each plan sold in
+USD. The ids differ between test and live, so they are configuration, never
+code. With `BILLING_SUBSCRIPTIONS_URI` set, the setup Job fails and publishes
+nothing while it is missing, malformed or lacks a plan on sale: a USD plan
+without a product could not be paid for. Changing an id publishes a new catalog
+version; existing subscribers stay on the plan and product they bought.
 
 ### Grants (service-authentication tenancy, opportunities-matching SA)
 

@@ -9,8 +9,7 @@ cta:
   text: "The {brand} ATS report scores your CV the way screening software reads it, lists what to fix first and why, and checks your keywords against the jobs you are matched to. {atsReport}, once."
   label: "Get my ATS report"
   href: "/login/?next=%2Fdashboard%2F%23cv"
-  secondaryLabel: "See plans"
-  secondaryHref: "/pricing/"
+product: atsReport
 ---
 
 Many employers in Africa now receive hundreds of applications for one

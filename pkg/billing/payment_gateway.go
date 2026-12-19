@@ -139,10 +139,14 @@ func (g *paymentGateway) createHostedCheckout(ctx context.Context, req CheckoutR
 		"prompt_id":    sessionID,
 	}
 	if IsOneTimeProduct(req.Plan.ID) {
-		// plan_id names the item. Never "product_id": checkout reads that
-		// key as the card processor's catalog product, and the processor
-		// charges the session amount when the session names none.
 		meta["product"] = "one_time"
+		// product_id is the kind of item (cv_report, job_post), not a
+		// price: the card checkout charges the session's amount for it.
+		// Card is in USD everywhere, so a local session names none and
+		// never offers a card it cannot charge.
+		if price.Currency == CurrencyUSD {
+			_, meta["product_id"] = invoiceSource(req.Plan.ID)
+		}
 	}
 	if req.Email != "" {
 		meta["email"] = req.Email

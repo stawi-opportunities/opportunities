@@ -3,7 +3,7 @@
        {alertDelayHours}, {alertDelayDays}, {savedJobsLimit}) and the job posting prices from
        data/plans.json ({freePostDays}, {maxPosts}, and {post14}, {post30},
        {post60}, ... for one post of that many days, every length sold;
-       {atsReport} and {starter} for those prices), so copy never drifts
+       {atsReport}, {starter} and {managed} for those prices), so copy never drifts
        from them. */ -}}
 {{- define "partials/inline/brandify-usd.html" -}}
 {{- if eq (mod . 100) 0 }}US${{ div . 100 }}{{ else }}US${{ printf "%.2f" (div (float .) 100) }}{{ end -}}

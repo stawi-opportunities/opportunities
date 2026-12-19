@@ -6102,7 +6102,11 @@ type CreatePostRequest struct {
 	// if any: a post that needs paying is also sent its checkout link there.
 	DraftToken string `protobuf:"bytes,3,opt,name=draft_token,json=draftToken,proto3" json:"draft_token,omitempty"`
 	// "USD" pays by card in USD where usd_card is offered; "" the local price.
-	Currency      string `protobuf:"bytes,4,opt,name=currency,proto3" json:"currency,omitempty"`
+	Currency string `protobuf:"bytes,4,opt,name=currency,proto3" json:"currency,omitempty"`
+	// How many jobs to pay for at once (0 or 1: this one only; at most
+	// max_posts_per_purchase). More than one always opens a checkout for all
+	// of them: this post uses one and the rest are kept as credits.
+	Posts         int32 `protobuf:"varint,5,opt,name=posts,proto3" json:"posts,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6163,6 +6167,13 @@ func (x *CreatePostRequest) GetCurrency() string {
 		return x.Currency
 	}
 	return ""
+}
+
+func (x *CreatePostRequest) GetPosts() int32 {
+	if x != nil {
+		return x.Posts
+	}
+	return 0
 }
 
 type CreatePostResponse struct {
@@ -6600,7 +6611,9 @@ type RenewMyPostRequest struct {
 	Id           string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	DurationDays int32                  `protobuf:"varint,2,opt,name=duration_days,json=durationDays,proto3" json:"duration_days,omitempty"`
 	// "USD" pays by card in USD where usd_card is offered; "" the local price.
-	Currency      string `protobuf:"bytes,3,opt,name=currency,proto3" json:"currency,omitempty"`
+	Currency string `protobuf:"bytes,3,opt,name=currency,proto3" json:"currency,omitempty"`
+	// How many jobs to pay for at once, as in CreatePostRequest.
+	Posts         int32 `protobuf:"varint,4,opt,name=posts,proto3" json:"posts,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6654,6 +6667,13 @@ func (x *RenewMyPostRequest) GetCurrency() string {
 		return x.Currency
 	}
 	return ""
+}
+
+func (x *RenewMyPostRequest) GetPosts() int32 {
+	if x != nil {
+		return x.Posts
+	}
+	return 0
 }
 
 type RenewMyPostResponse struct {
@@ -7470,13 +7490,14 @@ const file_ats_v1_ats_proto_rawDesc = "" +
 	"\bcurrency\x18\x0f \x01(\tR\bcurrency\x12\x19\n" +
 	"\busd_card\x18\x10 \x01(\bR\ausdCard\x12%\n" +
 	"\x0epaid_available\x18\x11 \x01(\bR\rpaidAvailable\x123\n" +
-	"\x16max_posts_per_purchase\x18\x12 \x01(\x05R\x13maxPostsPerPurchaseJ\x04\b\x03\x10\x04R\x0fverified_phones\"\x9c\x01\n" +
+	"\x16max_posts_per_purchase\x18\x12 \x01(\x05R\x13maxPostsPerPurchaseJ\x04\b\x03\x10\x04R\x0fverified_phones\"\xb2\x01\n" +
 	"\x11CreatePostRequest\x12%\n" +
 	"\x04post\x18\x01 \x01(\v2\x11.ats.v1.PostInputR\x04post\x12#\n" +
 	"\rduration_days\x18\x02 \x01(\x05R\fdurationDays\x12\x1f\n" +
 	"\vdraft_token\x18\x03 \x01(\tR\n" +
 	"draftToken\x12\x1a\n" +
-	"\bcurrency\x18\x04 \x01(\tR\bcurrency\"e\n" +
+	"\bcurrency\x18\x04 \x01(\tR\bcurrency\x12\x14\n" +
+	"\x05posts\x18\x05 \x01(\x05R\x05posts\"e\n" +
 	"\x12CreatePostResponse\x12 \n" +
 	"\x04post\x18\x01 \x01(\v2\f.ats.v1.PostR\x04post\x12-\n" +
 	"\apayment\x18\x02 \x01(\v2\x13.ats.v1.PostPaymentR\apayment\"P\n" +
@@ -7499,11 +7520,12 @@ const file_ats_v1_ats_proto_rawDesc = "" +
 	"\x12CloseMyPostRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"7\n" +
 	"\x13CloseMyPostResponse\x12 \n" +
-	"\x04post\x18\x01 \x01(\v2\f.ats.v1.PostR\x04post\"e\n" +
+	"\x04post\x18\x01 \x01(\v2\f.ats.v1.PostR\x04post\"{\n" +
 	"\x12RenewMyPostRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12#\n" +
 	"\rduration_days\x18\x02 \x01(\x05R\fdurationDays\x12\x1a\n" +
-	"\bcurrency\x18\x03 \x01(\tR\bcurrency\"f\n" +
+	"\bcurrency\x18\x03 \x01(\tR\bcurrency\x12\x14\n" +
+	"\x05posts\x18\x04 \x01(\x05R\x05posts\"f\n" +
 	"\x13RenewMyPostResponse\x12 \n" +
 	"\x04post\x18\x01 \x01(\v2\f.ats.v1.PostR\x04post\x12-\n" +
 	"\apayment\x18\x02 \x01(\v2\x13.ats.v1.PostPaymentR\apayment\"O\n" +

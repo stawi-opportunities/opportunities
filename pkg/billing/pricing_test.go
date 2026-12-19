@@ -3,6 +3,7 @@ package billing_test
 import (
 	"context"
 	"math"
+	"math/big"
 	"testing"
 
 	"github.com/pitabwire/frame/v3/security"
@@ -37,16 +38,16 @@ func TestPriceFor_ChargesTheCountrysCurrency(t *testing.T) {
 		wantATS      int64
 		wantMethods  []string
 	}{
-		{"KE", "KES", 130000, 26000, []string{"mobile_money"}},
-		{"ke", "KES", 130000, 26000, []string{"mobile_money"}},
-		{" NG ", "NGN", 1500000, 300000, []string{"mobile_money"}},
-		{"GH", "GHS", 15000, 3000, []string{"mobile_money"}},
-		{"UG", "UGX", 3700000, 750000, []string{"mobile_money"}},
+		{"KE", "KES", 142900, 91100, []string{"mobile_money"}},
+		{"ke", "KES", 142900, 91100, []string{"mobile_money"}},
+		{" NG ", "NGN", 1649300, 1049900, []string{"mobile_money"}},
+		{"GH", "GHS", 16300, 10300, []string{"mobile_money"}},
+		{"UG", "UGX", 4069900, 2624900, []string{"mobile_money"}},
 		// Card is charged in USD only: no rand price the card rail cannot take.
-		{"ZA", "USD", 1000, 200, []string{"card"}},
-		{"FR", "USD", 1000, 200, []string{"card"}},
-		{"", "USD", 1000, 200, []string{"card"}},
-		{"T1", "USD", 1000, 200, []string{"card"}},
+		{"ZA", "USD", 1100, 700, []string{"card"}},
+		{"FR", "USD", 1100, 700, []string{"card"}},
+		{"", "USD", 1100, 700, []string{"card"}},
+		{"T1", "USD", 1100, 700, []string{"card"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.country, func(t *testing.T) {
@@ -71,7 +72,7 @@ func TestPriceOptions_USDCardWhereNoLocalCard(t *testing.T) {
 		opts := billing.PriceOptions(starter, country)
 		require.Len(t, opts, 2, country)
 		require.NotEqual(t, billing.CurrencyUSD, opts[0].Currency, "%s: local price first", country)
-		require.Equal(t, billing.Price{AmountMinor: 1000, Currency: "USD", Methods: []string{"card"}}, opts[1], country)
+		require.Equal(t, billing.Price{AmountMinor: 1100, Currency: "USD", Methods: []string{"card"}}, opts[1], country)
 	}
 	for _, country := range []string{"ZA", "US", ""} {
 		require.Len(t, billing.PriceOptions(starter, country), 1, country)
@@ -114,16 +115,12 @@ func TestPriceInCurrency_AndMethods(t *testing.T) {
 	starter := starterPlan(t)
 	p, ok := billing.PriceInCurrency(starter, "kes")
 	require.True(t, ok)
-	require.Equal(t, int64(130000), p.AmountMinor)
+	require.Equal(t, int64(142900), p.AmountMinor)
 	p, ok = billing.PriceInCurrency(starter, "USD")
 	require.True(t, ok)
-	require.Equal(t, int64(1000), p.AmountMinor)
+	require.Equal(t, int64(1100), p.AmountMinor)
 	_, ok = billing.PriceInCurrency(starter, "EUR")
 	require.False(t, ok)
-	managed, _ := billing.PlanByID(billing.PlanManaged)
-	_, ok = billing.PriceInCurrency(managed, "KES")
-	require.False(t, ok, "Managed is not sold locally")
-
 	require.Equal(t, []string{"mobile_money"}, billing.MethodsFor("KES"))
 	require.Equal(t, []string{"mobile_money"}, billing.MethodsFor("NGN"))
 	require.Equal(t, billing.CheckoutMethods(), billing.MethodsFor("USD"))
@@ -200,7 +197,9 @@ func TestLocalPrices_PlansJSON(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, lp.Localities, 4)
 
-	products := []billing.Plan{starterPlan(t), billing.ATSReportProduct()}
+	managed, ok := billing.PlanByID(billing.PlanManaged)
+	require.True(t, ok)
+	products := []billing.Plan{starterPlan(t), managed, billing.ATSReportProduct()}
 	for _, days := range []int{14, 30} {
 		products = append(products, postingPlan(t, billing.PostingProductID(days, 1)))
 	}
@@ -289,21 +288,21 @@ func TestPaymentGateway_ChargesTheLocalPrice(t *testing.T) {
 		wantMinor               int64
 		wantMethods             []string
 	}{
-		{"KE starter", "KE", "", starterPlan(t), "1300.00", "KES", 130000, []string{"mobile_money"}},
-		{"KE starter card in USD", "KE", "USD", starterPlan(t), "10.00", "USD", 1000, []string{"card"}},
-		{"KE report", "KE", "", billing.ATSReportProduct(), "260.00", "KES", 26000, []string{"mobile_money"}},
-		{"KE 14-day post", "KE", "", postingPlan(t, "post_14d"), "1050.00", "KES", 105000, []string{"mobile_money"}},
-		{"KE 1 job × 3 months", "KE", "", postingPlan(t, "post_90d"), "4650.00", "KES", 465000, []string{"mobile_money"}},
-		{"KE 3 jobs × 1 month", "KE", "", postingPlan(t, "post_30d_x3"), "4650.00", "KES", 465000, []string{"mobile_money"}},
-		{"KE 4 jobs × 14 days", "KE", "", postingPlan(t, "post_14d_x4"), "4200.00", "KES", 420000, []string{"mobile_money"}},
-		{"KE 3 jobs × 1 month card in USD", "KE", "USD", postingPlan(t, "post_30d_x3"), "36.00", "USD", 3600, []string{"card"}},
-		{"UG 2 jobs × 2 months", "UG", "", postingPlan(t, "post_60d_x2"), "178000.00", "UGX", 17800000, []string{"mobile_money"}},
-		{"NG 3 jobs × 1 month", "NG", "", postingPlan(t, "post_30d_x3"), "54000.00", "NGN", 5400000, []string{"mobile_money"}},
-		{"NG starter", "NG", "", starterPlan(t), "15000.00", "NGN", 1500000, []string{"mobile_money"}},
-		{"NG report", "NG", "", billing.ATSReportProduct(), "3000.00", "NGN", 300000, []string{"mobile_money"}},
-		{"NG report card in USD", "NG", "USD", billing.ATSReportProduct(), "2.00", "USD", 200, []string{"card"}},
-		{"ZA 1 job × 1 month", "ZA", "", postingPlan(t, "post_30d"), "12.00", "USD", 1200, []string{"card"}},
-		{"FR report", "FR", "", billing.ATSReportProduct(), "2.00", "USD", 200, []string{"card"}},
+		{"KE starter", "KE", "", starterPlan(t), "1429.00", "KES", 142900, []string{"mobile_money"}},
+		{"KE starter card in USD", "KE", "USD", starterPlan(t), "11.00", "USD", 1100, []string{"card"}},
+		{"KE report", "KE", "", billing.ATSReportProduct(), "911.00", "KES", 91100, []string{"mobile_money"}},
+		{"KE 14-day post", "KE", "", postingPlan(t, "post_14d"), "919.00", "KES", 91900, []string{"mobile_money"}},
+		{"KE 1 job × 3 months", "KE", "", postingPlan(t, "post_90d"), "5007.00", "KES", 500700, []string{"mobile_money"}},
+		{"KE 3 jobs × 1 month", "KE", "", postingPlan(t, "post_30d_x3"), "5007.00", "KES", 500700, []string{"mobile_money"}},
+		{"KE 4 jobs × 14 days", "KE", "", postingPlan(t, "post_14d_x4"), "3676.00", "KES", 367600, []string{"mobile_money"}},
+		{"KE 3 jobs × 1 month card in USD", "KE", "USD", postingPlan(t, "post_30d_x3"), "39.00", "USD", 3900, []string{"card"}},
+		{"UG 2 jobs × 2 months", "UG", "", postingPlan(t, "post_60d_x2"), "192788.00", "UGX", 19278800, []string{"mobile_money"}},
+		{"NG 3 jobs × 1 month", "NG", "", postingPlan(t, "post_30d_x3"), "58503.00", "NGN", 5850300, []string{"mobile_money"}},
+		{"NG starter", "NG", "", starterPlan(t), "16493.00", "NGN", 1649300, []string{"mobile_money"}},
+		{"NG report", "NG", "", billing.ATSReportProduct(), "10499.00", "NGN", 1049900, []string{"mobile_money"}},
+		{"NG report card in USD", "NG", "USD", billing.ATSReportProduct(), "7.00", "USD", 700, []string{"card"}},
+		{"ZA 1 job × 1 month", "ZA", "", postingPlan(t, "post_30d"), "13.00", "USD", 1300, []string{"card"}},
+		{"FR report", "FR", "", billing.ATSReportProduct(), "7.00", "USD", 700, []string{"card"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -323,6 +322,15 @@ func TestPaymentGateway_ChargesTheLocalPrice(t *testing.T) {
 			require.Equal(t, "part_cv", fc.last.PartitionID)
 			require.Equal(t, tc.wantMinor, res.AmountMinor)
 			require.Equal(t, tc.wantCur, res.Currency)
+			wantItem := ""
+			if tc.wantCur == "USD" && billing.IsOneTimeProduct(tc.plan.ID) {
+				wantItem = "cv_report"
+				if billing.IsPostingProduct(tc.plan.ID) {
+					wantItem = "job_post"
+				}
+			}
+			require.Equal(t, wantItem, fc.last.Metadata["product_id"],
+				"the item the card checkout charges by amount, on USD sessions only")
 		})
 	}
 
@@ -365,5 +373,26 @@ func TestCurrencyFor_AndUSDCardOffered(t *testing.T) {
 	for _, tc := range cases {
 		require.Equal(t, tc.currency, billing.CurrencyFor(tc.country), tc.country)
 		require.Equal(t, tc.usdCard, billing.USDCardOffered(tc.country), tc.country)
+	}
+}
+
+// Local prices are the owner's prime whole numbers (2026-12-19): the earlier
+// price scaled by its USD change, to the nearest prime.
+func TestLocalPrices_AreTheOwnersPrimes(t *testing.T) {
+	t.Parallel()
+	want := map[string][5]int64{ // Starter, Managed, CV report, 14 days, a month
+		"KE": {1429, 12601, 911, 919, 1669},
+		"NG": {16493, 145441, 10499, 10499, 19501},
+		"GH": {163, 1439, 103, 103, 193},
+		"UG": {40699, 358901, 26249, 25819, 48197},
+	}
+	for country, prices := range want {
+		for i, id := range []billing.PlanID{"starter", "managed", "ats_report", "post_14d", "post_30d"} {
+			p, ok := billing.ProductByID(id)
+			require.True(t, ok)
+			got := billing.PriceFor(p, country)
+			require.Equal(t, prices[i]*100, got.AmountMinor, "%s %s", country, id)
+			require.True(t, big.NewInt(prices[i]).ProbablyPrime(0), "%s %s: %d", country, id, prices[i])
+		}
 	}
 }

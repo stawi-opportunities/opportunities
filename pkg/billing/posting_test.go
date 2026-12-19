@@ -32,14 +32,14 @@ func TestPostingCatalog_PostPrice(t *testing.T) {
 		days, posts, cents int
 		periods            int
 	}{
-		{"1 job × 1 month", 30, 1, 1200, 1},
-		{"1 job × 3 months", 90, 1, 3600, 3},
-		{"3 jobs × 1 month", 30, 3, 3600, 1},
-		{"3 jobs × 3 months", 90, 3, 10800, 3},
-		{"2 jobs × 2 months", 60, 2, 4800, 2},
-		{"1 job × 14 days", 14, 1, 800, 1},
-		{"4 jobs × 14 days", 14, 4, 3200, 1},
-		{"10 jobs × 14 days", 14, 10, 8000, 1},
+		{"1 job × 1 month", 30, 1, 1300, 1},
+		{"1 job × 3 months", 90, 1, 3900, 3},
+		{"3 jobs × 1 month", 30, 3, 3900, 1},
+		{"3 jobs × 3 months", 90, 3, 11700, 3},
+		{"2 jobs × 2 months", 60, 2, 5200, 2},
+		{"1 job × 14 days", 14, 1, 700, 1},
+		{"4 jobs × 14 days", 14, 4, 2800, 1},
+		{"10 jobs × 14 days", 14, 10, 7000, 1},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -113,7 +113,7 @@ func TestPostingProducts_AreOnePostPerLength(t *testing.T) {
 	t.Parallel()
 	products := billing.Posting().Products()
 	require.Len(t, products, 4)
-	want := map[billing.PlanID]int{"post_14d": 800, "post_30d": 1200, "post_60d": 2400, "post_90d": 3600}
+	want := map[billing.PlanID]int{"post_14d": 700, "post_30d": 1300, "post_60d": 2600, "post_90d": 3900}
 	for _, p := range products {
 		require.Equal(t, 1, p.Posts)
 		require.Equal(t, want[p.ID], p.USDCents, p.ID)

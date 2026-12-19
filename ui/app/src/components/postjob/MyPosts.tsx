@@ -5,15 +5,17 @@ import { postCopy as c } from '@/postjob/copy';
 import {
   STATE_COPY,
   applicantsHref,
-  costLabel,
+  cartPrice,
   costOf,
   displayState,
   expiryLabel,
-  offeredDays,
+  lengthOptions,
   offeredOr,
+  priceFor,
+  priceText,
   type DisplayState,
 } from '@/postjob/form';
-import { Choices, DaysLabel } from './PostForm';
+import { LengthPicker } from './LengthPicker';
 
 const BADGE: Record<DisplayState, string> = {
   awaiting_payment: 'tag-warn',
@@ -49,7 +51,7 @@ export function MyPosts({
   extendId?: string | null;
   onEdit: (p: Post) => void;
   onClose: (p: Post) => void;
-  onRenew: (p: Post, days: number) => void;
+  onRenew: (p: Post, days: number, posts: number) => void;
 }) {
   if (!posts.length) {
     return <p className="text-secondary">{c('mine.empty')}</p>;
@@ -66,7 +68,7 @@ export function MyPosts({
           extend={extendId === p.id}
           onEdit={() => onEdit(p)}
           onClose={() => onClose(p)}
-          onRenew={(d) => onRenew(p, d)}
+          onRenew={(d, n) => onRenew(p, d, n)}
         />
       ))}
     </ul>
@@ -90,24 +92,28 @@ function PostRow({
   extend?: boolean;
   onEdit: () => void;
   onClose: () => void;
-  onRenew: (days: number) => void;
+  onRenew: (days: number, posts: number) => void;
 }) {
   const state = displayState(post, status?.state);
   const awaiting = state === 'awaiting_payment';
   // Paid posting off: only lengths that cost no money now (the free post
   // for one awaiting its first payment, an unused paid post) are offered.
-  const renewDays = offeredDays(config, { newPost: awaiting });
+  const renewDays = lengthOptions(config, { newPost: awaiting }).flatMap((o) => o.days);
   const canAdd =
     post.renewable && state !== 'removed' && state !== 'refunded' && renewDays.length > 0;
   const [panel, setPanel] = useState<'none' | 'close' | 'renew'>(
     extend && canAdd ? 'renew' : 'none'
   );
-  const [days, setDays] = useState(String(offeredOr(config.defaultDurationDays, renewDays)));
+  const [pick, setPick] = useState({
+    days: offeredOr(config.defaultDurationDays, renewDays),
+    posts: 1,
+  });
   const rowRef = useRef<HTMLLIElement | null>(null);
   useEffect(() => {
     if (extend) rowRef.current?.scrollIntoView({ block: 'start' });
   }, [extend]);
-  const cost = costOf(config, Number(days), { newPost: awaiting });
+  const cost = costOf(config, pick.days, { newPost: awaiting });
+  const one = priceFor(config, pick.days);
   const open = post.status === 'open' && state !== 'removed';
   const title = post.title || post.occupation;
   const place = [post.town, post.country].filter(Boolean).join(', ');
@@ -168,23 +174,21 @@ function PostRow({
           aria-label={awaiting ? c('run.title') : c('mine.renewTitle')}
           data-testid="renew-panel"
         >
-          <Choices
+          <LengthPicker
+            config={config}
+            newPost={awaiting}
+            jobs={awaiting}
             label={awaiting ? c('run.title') : c('mine.renewTitle')}
-            value={days}
-            options={renewDays.map((d) => ({
-              value: String(d),
-              label: (
-                <DaysLabel days={d} tag={costLabel(costOf(config, d, { newPost: awaiting }))} />
-              ),
-            }))}
-            onChange={setDays}
             name="renew"
-            big
+            value={pick}
+            onChange={setPick}
           />
           <div className="flex flex-wrap gap-2">
-            <Button size="lg" loading={busy} onClick={() => onRenew(Number(days))}>
+            <Button size="lg" loading={busy} onClick={() => onRenew(pick.days, pick.posts)}>
               {cost.kind === 'price'
-                ? c('mine.renewPay', { price: cost.price })
+                ? c('mine.renewPay', {
+                    price: one ? priceText(cartPrice(one, pick.posts)) : cost.price,
+                  })
                 : awaiting
                   ? c('mine.postNow')
                   : c('mine.renewYes')}

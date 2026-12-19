@@ -26,6 +26,8 @@ export interface PostForm {
   startDate: string;
   startMode: 'asap' | 'date';
   durationDays: number;
+  /** How many jobs to pay for at once (1: just this one). */
+  posts: number;
   businessName: string;
 }
 
@@ -60,6 +62,7 @@ export function emptyForm(config: Pick<PostingConfig, 'defaultDurationDays'>): P
     startDate: '',
     startMode: 'asap',
     durationDays: config.defaultDurationDays,
+    posts: 1,
     businessName: '',
   };
 }
@@ -83,6 +86,7 @@ export function formFromPost(
     startDate: p.startDate,
     startMode: p.startDate ? 'date' : 'asap',
     durationDays: config.defaultDurationDays,
+    posts: 1,
     businessName: p.businessName,
   };
 }
@@ -349,7 +353,7 @@ export function needsVerification(cfg: Pick<PostingConfig, 'blocker'>): boolean 
 
 // --- Paying for posts ---
 
-/** US$5, US$21.25 (prices come in US cents). */
+/** US$7, US$2.50 (prices come in US cents). */
 export function formatUsd(cents: number): string {
   return formatMoney(cents, 'USD');
 }
@@ -375,11 +379,6 @@ export function priceFor(
 /** Unused paid posts of a length. */
 export function creditsFor(cfg: Pick<PostingConfig, 'credits'>, days: number): number {
   return cfg.credits.find((c) => c.days === days)?.count ?? 0;
-}
-
-/** The lengths the server sells, one post each, shortest first. */
-export function lengthPrices(cfg: Pick<PostingConfig, 'prices'>): PostPrice[] {
-  return cfg.prices.filter((p) => p.posts === 1).sort((a, b) => a.days - b.days);
 }
 
 /** The product id of `posts` posts of `days` days (billing.PostingProductID). */
@@ -452,7 +451,7 @@ export function costOf(
   return p ? { kind: 'price', price: priceText(p) } : { kind: 'unknown' };
 }
 
-/** The short tag under a length choice: Free / Uses 1 of your paid posts / US$5. */
+/** The short tag under a length choice: Free / Uses 1 of your paid posts / US$7. */
 export function costLabel(cost: PostCost): string {
   switch (cost.kind) {
     case 'free':
@@ -474,7 +473,7 @@ export function costNote(cost: PostCost, days: number): string {
     case 'credit':
       return c('cost.creditNote', { n: cost.left, length: lengthLabel(days) });
     case 'price':
-      return c('cost.priceNote', { price: cost.price });
+      return c('cost.priceNote');
     default:
       return '';
   }
@@ -501,6 +500,37 @@ export function offeredDays(cfg: OfferConfig, opts: { newPost: boolean }): numbe
     if (cost.kind === 'unknown') return false;
     return cfg.paidAvailable || !isPaid(cost);
   });
+}
+
+/** One choice of length: a fixed number of days, or by the month. */
+export interface LengthOption {
+  key: string;
+  /** The lengths it covers, shortest first: one, or 30, 60, 90 days for months. */
+  days: number[];
+  monthly: boolean;
+}
+
+/** The most options a buyer is shown at a time (billing.MaxChoices). */
+export const MAX_OPTIONS = 2;
+
+/**
+ * The lengths as at most two choices. Every month length is one choice
+ * ("Monthly", with a stepper for how many). When more than two are left (the
+ * free post, 14 days and monthly) what costs no money now comes first, then
+ * the month: 14 days is offered once the free post is used.
+ */
+export function lengthOptions(cfg: OfferConfig, opts: { newPost: boolean }): LengthOption[] {
+  const days = offeredDays(cfg, opts).sort((a, b) => a - b);
+  const months = days.filter((d) => d % 30 === 0);
+  const all: LengthOption[] = days
+    .filter((d) => d % 30 !== 0)
+    .map((d) => ({ key: `${d}d`, days: [d], monthly: false }));
+  if (months.length) all.push({ key: 'month', days: months, monthly: true });
+  if (all.length <= MAX_OPTIONS) return all;
+  const rank = (o: LengthOption) =>
+    o.days.some((d) => !isPaid(costOf(cfg, d, opts))) ? 0 : o.monthly ? 1 : 2;
+  const kept = [...all].sort((a, b) => rank(a) - rank(b)).slice(0, MAX_OPTIONS);
+  return all.filter((o) => kept.includes(o));
 }
 
 /** days when it is offered, else the first length that is (days if none). */

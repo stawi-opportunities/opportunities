@@ -76,6 +76,11 @@ const EN = {
   'start.pick': 'Start date',
   'start.error': 'Choose a start date from today to 90 days from now.',
   'run.title': 'Show the job for',
+  'run.monthly': 'Monthly',
+  'run.howManyMonths': 'How many months',
+  'run.howManyJobs': 'How many jobs',
+  'step.less': 'Fewer: {label}',
+  'step.more': 'More: {label}',
   'run.days': '{n} days',
   'run.month': '1 month',
   'run.months': '{n} months',
@@ -101,17 +106,14 @@ const EN = {
   'cost.credit': 'Uses 1 of your paid posts',
   'cost.freeNote': 'Your first job post is free for {n} days.',
   'cost.creditNote': 'You have paid for {n} posts of {length}. This uses one.',
-  'cost.priceNote': 'You pay {price} once, after you post, on our secure checkout.',
+  'cost.priceNote': 'You pay once, on our secure checkout. Nothing renews.',
+  'cost.aMonth': '{price} a month',
+  'cost.cart': 'Total: {posts} jobs × {length}',
+  'cost.cartOne': 'Total: 1 job × {length}',
+  'cost.rest': 'Post this job now; the other {n} wait for you.',
+  'cost.restOne': 'Post this job now; the other one waits for you.',
 
-  // Buying several posts at once
-  'packs.title': 'Posting more than one job?',
-  'packs.lead':
-    'Choose how many jobs and how long each stays up, and pay once. Use them whenever you post.',
-  'packs.count': 'How many jobs',
-  'packs.length': 'How long each stays up',
-  'packs.item': '{posts} jobs × {length}',
-  'packs.itemOne': '1 job × {length}',
-  'packs.buy': 'Pay {price}',
+  // Posts already paid for
   'packs.have': 'Posts you have paid for:',
   'packs.haveItem': '{n} of {length}',
 
