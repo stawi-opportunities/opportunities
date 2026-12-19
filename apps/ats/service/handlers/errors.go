@@ -24,6 +24,8 @@ func mapConnectErr(ctx context.Context, err error) error {
 		return connect.NewError(connect.CodeNotFound, err.Error()).WithCause(err)
 	case errors.Is(err, models.ErrConflict):
 		return connect.NewError(connect.CodeAlreadyExists, err.Error()).WithCause(err)
+	case errors.Is(err, models.ErrAborted):
+		return connect.NewError(connect.CodeAborted, err.Error()).WithCause(err)
 	case data.ErrorIsDuplicateKey(err):
 		// A unique index caught a race the domain checks missed (23505).
 		return connect.NewError(connect.CodeAlreadyExists, "ats: already exists").WithCause(err)

@@ -43,6 +43,15 @@ var idempotentProcedures = map[string]struct{}{
 	"BuyPostPack":        {},
 }
 
+// settlingProcedures store their response in the transaction that makes
+// their effect (repository.KeyClaim), so an unfinished claim of theirs had
+// no effect and a retry may take it over within seconds. The others keep an
+// abandoned claim until it is stale.
+var settlingProcedures = map[string]struct{}{
+	"CreatePost":  {},
+	"RenewMyPost": {},
+}
+
 // maxIdempotencyKey bounds the header (the column is varchar(160)).
 const maxIdempotencyKey = 160
 
@@ -55,6 +64,12 @@ const maxIdempotencyKey = 160
 //   - a retry while the first is still running gets ABORTED (retry later);
 //   - reusing the key for a different request gets INVALID_ARGUMENT;
 //   - a failed first request releases the key, so the client can retry.
+//
+// When the caller disconnects, their cancelled request can neither release
+// nor complete its key. A settling procedure (settlingProcedures) does not
+// need to: its response is stored with its effect, and without one a retry
+// takes the claim over, after which the first execution can no longer
+// commit.
 //
 // The key is scoped by the caller (tenant, partition and profile), so two
 // callers can never see each other's responses.
@@ -128,7 +143,8 @@ func (i IdempotencyInterceptor) serve(
 	rec := &models.IdempotencyRecord{Key: key, Route: route, RequestHash: hash}
 	rec.TenantID = scope
 	rec.PartitionID = claims.GetPartitionID()
-	existing, err := i.Store.Claim(ctx, rec)
+	_, settling := settlingProcedures[route]
+	existing, err := i.Store.Claim(ctx, rec, settling)
 	if err != nil {
 		util.Log(ctx).WithError(err).Error("ats: idempotency claim")
 		return connect.NewError(connect.CodeUnavailable, "ats: idempotency store unavailable")
@@ -138,12 +154,22 @@ func (i IdempotencyInterceptor) serve(
 	}
 
 	rs := &replayStream{ServerStream: stream, req: req}
-	if err := next(ctx, spec, rs); err != nil {
+	runCtx := ctx
+	if settling {
+		runCtx = repository.WithKeyClaim(ctx, repository.KeyClaim{ID: rec.ID, Token: rec.ClaimToken})
+	}
+	runErr := next(runCtx, spec, rs)
+	// A handler that answered did its work, also when the answer could not
+	// be delivered: its key is completed, never released.
+	if runErr != nil && rs.sent == nil {
 		if relErr := i.Store.Release(ctx, rec); relErr != nil {
 			util.Log(ctx).WithError(relErr).WithField("idempotency_key", key).
 				Warn("ats: idempotency key not released after a failed request")
 		}
-		return err
+		return runErr
+	}
+	if settling && runErr == nil && rs.sent != nil {
+		return nil // stored with its effect
 	}
 	if msg, ok := rs.sent.(proto.Message); ok {
 		if out, mErr := protojson.Marshal(msg); mErr == nil {
@@ -154,7 +180,7 @@ func (i IdempotencyInterceptor) serve(
 			}
 		}
 	}
-	return nil
+	return runErr
 }
 
 // replay answers a repeated key from its stored record.

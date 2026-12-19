@@ -343,7 +343,7 @@ type fakeStore struct {
 	released   int
 	stuck      int64
 	superseded int64
-	duplicates int64
+	unrefunded map[string]int64
 	outcomes   map[string]string
 }
 
@@ -442,8 +442,8 @@ func (s *fakeStore) CountSupersededSince(context.Context, time.Time) (int64, err
 	return s.superseded, nil
 }
 
-func (s *fakeStore) CountDuplicateSubscriptionsUnrefunded(context.Context) (int64, error) {
-	return s.duplicates, nil
+func (s *fakeStore) CountUnrefunded(_ context.Context, outcome string) (int64, error) {
+	return s.unrefunded[outcome], nil
 }
 
 func (s *fakeStore) ListPending(_ context.Context, limit int) ([]billing.Checkout, error) {
@@ -708,13 +708,14 @@ func TestReconciler_ReportsStuckAndSupersededActivations(t *testing.T) {
 	store := newFakeStore()
 	store.stuck = 2
 	store.superseded = 1
-	store.duplicates = 3
+	store.unrefunded = map[string]int64{billing.OutcomeDuplicateSubscription: 3, billing.OutcomeRefundDue: 4}
 	rec := billing.NewReconciler(store, &fakeGateway{}, billing.NewActivator(store, &fakeActivator{}), 10)
 	res, err := rec.Run(context.Background())
 	require.NoError(t, err)
 	require.EqualValues(t, 2, res.StuckActivations)
 	require.EqualValues(t, 1, res.SupersededLast24h)
 	require.EqualValues(t, 3, res.DuplicateSubscriptionsUnrefunded)
+	require.EqualValues(t, 4, res.RefundsDue)
 }
 
 type countingFulfiller struct{ calls int }

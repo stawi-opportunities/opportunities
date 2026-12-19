@@ -13,6 +13,12 @@ export const PLAN_PAUSED =
   'Your plan is paused. Renew it to get it back, or to choose another plan, cancel it first ' +
   'in Settings → Subscription.';
 
+/**
+ * After a failure that does not say whether a payment started (no answer, a
+ * gateway error): the payer may have been asked to pay, so say where to look.
+ */
+export const CHECK_BEFORE_RETRY = 'Check your phone or your dashboard before trying again.';
+
 /** What the payer reads when a checkout did not open for a known reason; null for any other failure. */
 export function checkoutRefusal(e: unknown): string | null {
   if (e instanceof PriceChangedError) return e.message;

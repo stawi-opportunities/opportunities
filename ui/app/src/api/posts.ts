@@ -465,18 +465,23 @@ export const postsApi = {
   renewMyPost: async (
     id: string,
     durationDays: number,
-    posts = 1,
-    currency?: 'USD',
+    posts: number,
+    currency: 'USD' | undefined,
+    idempotencyKey: string,
     rateId?: string
   ): Promise<PostResult> =>
     toResult(
-      await rpc<PaidRes>('RenewMyPost', {
-        id,
-        duration_days: durationDays,
-        ...(posts > 1 ? { posts } : {}),
-        ...(currency ? { currency } : {}),
-        ...(rateId ? { rate_id: rateId } : {}),
-      })
+      await rpc<PaidRes>(
+        'RenewMyPost',
+        {
+          id,
+          duration_days: durationDays,
+          ...(posts > 1 ? { posts } : {}),
+          ...(currency ? { currency } : {}),
+          ...(rateId ? { rate_id: rateId } : {}),
+        },
+        { idempotencyKey }
+      )
     ),
 
   getPostPayment: async (paymentId: string): Promise<PostPaymentState> => {

@@ -141,7 +141,7 @@ describe('onboarding paywall', () => {
     await paywall();
     fireEvent.click(confirm());
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      "We couldn't start checkout (gateway timeout). You have not been charged."
+      "We couldn't start checkout (gateway timeout). Check your phone or your dashboard before trying again."
     );
     fireEvent.click(confirm());
     await waitFor(() => expect(startCheckout).toHaveBeenCalledTimes(2));

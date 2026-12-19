@@ -35,7 +35,7 @@ type CheckoutStore interface {
 	TouchChecked(ctx context.Context, promptID string) error
 	CountStuckActivations(ctx context.Context) (int64, error)
 	CountSupersededSince(ctx context.Context, t time.Time) (int64, error)
-	CountDuplicateSubscriptionsUnrefunded(ctx context.Context) (int64, error)
+	CountUnrefunded(ctx context.Context, outcome string) (int64, error)
 }
 
 // OneTimeFulfiller runs post-payment work for non-subscription products

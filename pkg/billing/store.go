@@ -426,16 +426,16 @@ WHERE status = 'paid' AND activation_outcome = 'superseded' AND activated_at >= 
 	return n, nil
 }
 
-// CountDuplicateSubscriptionsUnrefunded counts paid duplicate subscription
-// checkouts (OutcomeDuplicateSubscription) not refunded yet: each is money
-// taken for nothing until support refunds it.
-func (s *Store) CountDuplicateSubscriptionsUnrefunded(ctx context.Context) (int64, error) {
+// CountUnrefunded counts paid checkouts with activation outcome outcome
+// (OutcomeDuplicateSubscription, OutcomeRefundDue) not refunded yet: each
+// is money taken for nothing until support refunds it.
+func (s *Store) CountUnrefunded(ctx context.Context, outcome string) (int64, error) {
 	const q = `
 SELECT count(*) FROM candidate_checkouts
 WHERE activation_outcome = $1 AND status = 'paid' AND refund_applied_at IS NULL`
 	var n int64
-	if err := s.db.QueryRowContext(ctx, q, OutcomeDuplicateSubscription).Scan(&n); err != nil {
-		return 0, fmt.Errorf("billing: count duplicate subscriptions: %w", err)
+	if err := s.db.QueryRowContext(ctx, q, outcome).Scan(&n); err != nil {
+		return 0, fmt.Errorf("billing: count unrefunded %s: %w", outcome, err)
 	}
 	return n, nil
 }

@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"connectrpc.com/connect/v2"
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
 
 	atsv1 "github.com/stawi-opportunities/opportunities/apps/ats/gen/ats/v1"
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/business"
@@ -77,11 +79,15 @@ func (s *ConnectServer) GetPostingConfig(ctx context.Context, _ *atsv1.GetPostin
 
 func (s *ConnectServer) CreatePost(ctx context.Context, req *atsv1.CreatePostRequest) (*atsv1.CreatePostResponse, error) {
 	ctx = withPayer(ctx, req.GetCurrency(), req.GetRateId())
+	reply := func(pj *repository.PostedJob, payment *business.PostPayment) *atsv1.CreatePostResponse {
+		return &atsv1.CreatePostResponse{Post: postProto(*pj, time.Now().UTC()), Payment: paymentProto(payment)}
+	}
+	ctx = business.WithPostReply(ctx, storedReply(reply))
 	pj, payment, err := s.svc.CreatePost(ctx, postInput(req.GetPost()), req.GetDurationDays(), req.GetPosts(), req.GetDraftToken())
 	if err != nil {
 		return nil, mapConnectErr(ctx, err)
 	}
-	return &atsv1.CreatePostResponse{Post: postProto(*pj, time.Now().UTC()), Payment: paymentProto(payment)}, nil
+	return reply(pj, payment), nil
 }
 
 func (s *ConnectServer) ListMyPosts(ctx context.Context, req *atsv1.ListMyPostsRequest) (*atsv1.ListMyPostsResponse, error) {
@@ -123,11 +129,23 @@ func (s *ConnectServer) CloseMyPost(ctx context.Context, req *atsv1.CloseMyPostR
 
 func (s *ConnectServer) RenewMyPost(ctx context.Context, req *atsv1.RenewMyPostRequest) (*atsv1.RenewMyPostResponse, error) {
 	ctx = withPayer(ctx, req.GetCurrency(), req.GetRateId())
+	reply := func(pj *repository.PostedJob, payment *business.PostPayment) *atsv1.RenewMyPostResponse {
+		return &atsv1.RenewMyPostResponse{Post: postProto(*pj, time.Now().UTC()), Payment: paymentProto(payment)}
+	}
+	ctx = business.WithPostReply(ctx, storedReply(reply))
 	pj, payment, err := s.svc.RenewMyPost(ctx, req.GetId(), req.GetDurationDays(), req.GetPosts())
 	if err != nil {
 		return nil, mapConnectErr(ctx, err)
 	}
-	return &atsv1.RenewMyPostResponse{Post: postProto(*pj, time.Now().UTC()), Payment: paymentProto(payment)}, nil
+	return reply(pj, payment), nil
+}
+
+// storedReply is reply in the form the idempotency store replays.
+func storedReply[M proto.Message](reply func(*repository.PostedJob, *business.PostPayment) M) business.PostReply {
+	return func(pj *repository.PostedJob, payment *business.PostPayment) (string, error) {
+		out, err := protojson.Marshal(reply(pj, payment))
+		return string(out), err
+	}
 }
 
 func (s *ConnectServer) BuyPostPack(ctx context.Context, req *atsv1.BuyPostPackRequest) (*atsv1.BuyPostPackResponse, error) {
