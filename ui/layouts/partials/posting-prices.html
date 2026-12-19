@@ -4,9 +4,7 @@
   pay for one, 14 days or by the month. Both are per job; a month can be
   bought up to maxPeriods times. N jobs × M months is N × M × the month's
   price (billing.PostPrice), paid once.
-  The paid part (data-post-paid-only) stays hidden until GetPostingConfig
-  says paid posts can be bought (html[data-post-paid], postjob/probe.ts);
-  the free first post is always shown.
+  Everyone sees them, signed in or not.
 */}}
 {{- $p := hugo.Data.plans.posting -}}
 {{- $offers := hugo.Data.plans.offers.employers -}}
@@ -15,8 +13,7 @@
 {{- if eq (mod . 100) 0 }}US${{ div . 100 }}{{ else }}US${{ printf "%.2f" (div (float .) 100) }}{{ end -}}
 {{- end -}}
 <div class="mx-auto mt-8 max-w-3xl" data-testid="posting-prices">
-  <p class="callout text-center">Your <strong class="text-main">first post is free for {{ $p.freePostDays }} days</strong>.<span data-post-paid-only> After that, pick one of these and pay once. Nothing renews on its own.</span></p>
-  <div data-post-paid-only>
+  <p class="callout text-center">Your <strong class="text-main">first post is free for {{ $p.freePostDays }} days</strong>. After that, pick one of these and pay once. Nothing renews on its own.</p>
   <div class="mt-6 grid gap-5 sm:grid-cols-2" data-options="posting">
     {{- range $p.durations }}
     {{- $id := printf "post_%dd" (int .days) }}
@@ -36,7 +33,6 @@
   </div>
   <p class="mt-4 text-center text-sm text-secondary">Hiring for several jobs? Set how many, up to {{ $p.maxPosts }}, and see the total before you pay. Jobs you have not posted yet wait for you. You can add days to a live post at the same prices.</p>
   <p class="mt-2 text-center text-sm text-secondary">Card is charged in US dollars. Where mobile money is available you pay in your own currency, at the day's rate. You see the total before you pay.</p>
-  </div>
   <p class="mt-6 text-center"><a href="/post-job/" class="btn-primary">Post a job</a></p>
 </div>
 {{ partial "local-prices.html" . }}
