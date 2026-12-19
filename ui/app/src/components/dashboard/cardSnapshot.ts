@@ -1,7 +1,7 @@
 // Card data for dashboard panels. The /me opportunities feed already joins
 // the listing (title, company, place, dates, slug), so cards are built from
 // the feed row; the public snapshot is only a fallback for rows without one.
-import type { FeedItem } from '@/api/candidates';
+import { fetchOpportunities, type FeedItem } from '@/api/candidates';
 import type { OpportunitySnapshot as ApiSnapshot } from '@/types/snapshot';
 import type { OpportunitySnapshot } from '@/components/OpportunityCard';
 
@@ -45,4 +45,28 @@ export function feedItemToSnapshot(it: FeedItem): OpportunitySnapshot | null {
     has_how_to_apply: it.has_how_to_apply,
     apply_url: it.apply_url,
   };
+}
+
+/** Upper bound on pages read, so a broken cursor can never loop forever. */
+const MAX_FEED_PAGES = 20;
+
+/**
+ * Every saved or applied job, across pages: the counts shown beside these
+ * lists (and the free-plan cap) are about all of them, not the first page.
+ */
+export async function fetchWholeFeed(filter: 'starred' | 'applied'): Promise<FeedItem[]> {
+  const out: FeedItem[] = [];
+  const seen = new Set<string>();
+  let cursor: string | undefined;
+  for (let i = 0; i < MAX_FEED_PAGES; i++) {
+    const page = await fetchOpportunities({ filter, limit: 50, cursor });
+    for (const it of page.items) {
+      if (seen.has(it.opportunity_id)) continue;
+      seen.add(it.opportunity_id);
+      out.push(it);
+    }
+    if (!page.next_cursor || page.next_cursor === cursor || page.items.length === 0) break;
+    cursor = page.next_cursor;
+  }
+  return out;
 }
