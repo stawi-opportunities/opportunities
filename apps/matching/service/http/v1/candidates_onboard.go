@@ -13,6 +13,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/billing"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
+	"github.com/stawi-opportunities/opportunities/pkg/phonenumber"
 	"github.com/stawi-opportunities/opportunities/pkg/profilecontacts"
 )
 
@@ -78,6 +79,10 @@ type onboardPayload struct {
 	Town string `json:"town,omitempty"`
 	// Phone is optional; it goes to ProfileService contacts, never the row.
 	Phone string `json:"phone,omitempty"`
+	// PhoneCountry is the country (ISO 3166-1 alpha-2) the seeker said the
+	// number is from. Country is where they want to work and says nothing
+	// about it.
+	PhoneCountry string `json:"phone_country,omitempty"`
 	// WhatsAppAlerts opts the seeker in to match alerts on WhatsApp.
 	WhatsAppAlerts bool `json:"whatsapp_alerts,omitempty"`
 	// WorkDetails are the occupation answers of the simple (no-CV) path
@@ -146,7 +151,7 @@ func CandidatesOnboardHandler(deps CandidatesOnboardDeps) http.HandlerFunc {
 			return
 		}
 
-		contactIDs := onboardPhoneContact(ctx, deps.Contacts, in.Phone)
+		contactIDs := onboardPhoneContact(ctx, deps.Contacts, in.Phone, in.PhoneCountry)
 
 		candidateID, err := deps.Store.OnboardAtomically(ctx, profileID, func(c *domain.CandidateProfile) {
 			c.ProfileID = profileID
@@ -306,10 +311,15 @@ func setIf(dst *string, v string) {
 // onboardPhoneContact stores the optional phone number as a ProfileService
 // contact and returns its ids. Best-effort: a missing directory, a blank or
 // oversized number, or a ProfileService error returns nil.
-func onboardPhoneContact(ctx context.Context, contacts OnboardContacts, phone string) []string {
+func onboardPhoneContact(ctx context.Context, contacts OnboardContacts, phone, phoneCountry string) []string {
 	phone = strings.TrimSpace(phone)
 	if contacts == nil || phone == "" || len(phone) > maxOnboardPhone {
 		return nil
+	}
+	// The profile service reads international numbers only; one whose country
+	// is not known goes as it was typed.
+	if e164, ok := phonenumber.Normalize(phone, phoneCountry); ok {
+		phone = e164
 	}
 	refs, err := contacts.EnsureDetails(ctx, []string{phone}, nil)
 	if err != nil {
