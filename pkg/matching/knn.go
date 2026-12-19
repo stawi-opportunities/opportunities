@@ -118,6 +118,14 @@ func (k *KNN) iterativeScan(ctx context.Context) bool {
 	return ok
 }
 
+// fanOutKNNCostSQL tells the planner what comparing two embeddings costs. It
+// prices an operator at 0.0025 and leaves out the out-of-line pages each 4 KB
+// vector is read from, so every new job was compared with every seeker. At
+// this price a job open to many seekers uses the HNSW index, and one only a
+// few seekers want stays an exact comparison of those few. It holds for this
+// transaction only.
+const fanOutKNNCostSQL = `SET LOCAL cpu_operator_cost = 0.2`
+
 func (k *KNN) FanOutKNN(ctx context.Context, p FanOutKNNParams) ([]CandidateHit, error) {
 	limit := p.Limit
 	if limit <= 0 {
@@ -132,6 +140,9 @@ func (k *KNN) FanOutKNN(ctx context.Context, p FanOutKNNParams) ([]CandidateHit,
 		return nil, fmt.Errorf("matching: fan-out knn: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, fanOutKNNCostSQL); err != nil {
+		return nil, fmt.Errorf("matching: fan-out knn cost: %w", err)
+	}
 	rows, err := tx.QueryContext(ctx, fanOutKNNSQL,
 		vectorLiteral(p.OppEmbedding), p.OppKind, p.OppCountry, salaryMax, limit)
 	if err != nil {
