@@ -489,6 +489,9 @@ func startDirect(ctx context.Context, deps CheckoutDeps, res billing.CheckoutRes
 	}
 	log = log.WithField("session_ref", ref)
 	started, err := deps.Starter.StartSession(ctx, ref)
+	if errors.Is(err, billing.ErrStartNotConfigured) {
+		return // StartSession logged it once
+	}
 	if err != nil {
 		log.WithError(err).Warn("billing/checkout: could not start the payment; the pay page starts it")
 		return

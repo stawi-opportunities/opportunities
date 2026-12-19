@@ -4,12 +4,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/pitabwire/util"
 
 	"github.com/stawi-opportunities/opportunities/pkg/outbound"
 )
@@ -42,6 +45,11 @@ const (
 	StartOutcomePaid    = "paid"    // already paid (no-op)
 	StartOutcomeGone    = "gone"    // expired or closed (no-op)
 )
+
+// ErrStartNotConfigured is StartSession's answer when the client has no
+// internal token: nothing is sent and the payer's pay page starts the
+// payment instead.
+var ErrStartNotConfigured = errors.New("checkout start not configured: CHECKOUT_INTERNAL_TOKEN is not set")
 
 // StartSessionResult is checkout's answer to a start.
 type StartSessionResult struct {
@@ -100,6 +108,11 @@ type HostedSessionStatus struct {
 // checkoutTimeout bounds one call to the internal checkout sessions API.
 const checkoutTimeout = 30 * time.Second
 
+// startTimeout bounds the start call. The payer is waiting on the Upgrade
+// tap, and the start is best effort (the pay page starts the payment when
+// it is slow), so it gets a shorter client of its own.
+const startTimeout = 8 * time.Second
+
 // HTTPCheckoutClient talks to checkout's cluster-internal session API.
 //
 // Uses POST /internal/v1/sessions with X-Checkout-Internal-Token rather than
@@ -111,6 +124,9 @@ type HTTPCheckoutClient struct {
 	InternalToken string
 	PublicBaseURL string // fallback page URL builder
 	HTTPClient    *http.Client
+	// StartHTTPClient carries the start call (StartSession) with the
+	// shorter startTimeout.
+	StartHTTPClient *http.Client
 }
 
 // NewHTTPCheckoutClient builds a client for the internal sessions API.
@@ -121,7 +137,8 @@ func NewHTTPCheckoutClient(baseURL, internalToken, publicBaseURL string) *HTTPCh
 		PublicBaseURL: strings.TrimRight(strings.TrimSpace(publicBaseURL), "/"),
 		// Shared-token auth (X-Checkout-Internal-Token), not OAuth, and no
 		// transport retry: replaying a create-session POST could open two.
-		HTTPClient: outbound.NewClient(checkoutTimeout),
+		HTTPClient:      outbound.NewClient(checkoutTimeout),
+		StartHTTPClient: outbound.NewClient(startTimeout),
 	}
 }
 
@@ -194,6 +211,11 @@ func (c *HTTPCheckoutClient) StartSession(ctx context.Context, ref string) (Star
 	if ref == "" {
 		return StartSessionResult{}, fmt.Errorf("checkout: empty session ref")
 	}
+	if c.InternalToken == "" {
+		util.Log(ctx).WithField("session_ref", ref).
+			Warn("billing/checkout: CHECKOUT_INTERNAL_TOKEN is not set; payment not started on the tap, the pay page starts it")
+		return StartSessionResult{}, ErrStartNotConfigured
+	}
 	var resp struct {
 		Ref     string `json:"ref"`
 		Outcome string `json:"outcome"`
@@ -201,7 +223,11 @@ func (c *HTTPCheckoutClient) StartSession(ctx context.Context, ref string) (Star
 		Error   string `json:"error"`
 	}
 	path := "/internal/v1/sessions/" + url.PathEscape(ref) + "/start"
-	if err := c.doJSON(ctx, http.MethodPost, path, map[string]any{}, &resp); err != nil {
+	client := c.StartHTTPClient
+	if client == nil {
+		client = outbound.NewClient(startTimeout)
+	}
+	if err := c.doJSONWith(ctx, client, http.MethodPost, path, map[string]any{}, &resp); err != nil {
 		return StartSessionResult{}, err
 	}
 	if resp.Error != "" {
@@ -297,6 +323,20 @@ func (c *HTTPCheckoutClient) publicStatus(ctx context.Context, ref string) (Host
 }
 
 func (c *HTTPCheckoutClient) doJSON(ctx context.Context, method, path string, body any, out any) error {
+	client := c.HTTPClient
+	if client == nil {
+		client = outbound.NewClient(checkoutTimeout)
+	}
+	return c.doJSONWith(ctx, client, method, path, body, out)
+}
+
+func (c *HTTPCheckoutClient) doJSONWith(
+	ctx context.Context,
+	client *http.Client,
+	method, path string,
+	body any,
+	out any,
+) error {
 	var rdr io.Reader
 	if body != nil {
 		raw, err := json.Marshal(body)
@@ -317,10 +357,6 @@ func (c *HTTPCheckoutClient) doJSON(ctx context.Context, method, path string, bo
 		httpReq.Header.Set("X-Checkout-Internal-Token", c.InternalToken)
 	}
 
-	client := c.HTTPClient
-	if client == nil {
-		client = outbound.NewClient(checkoutTimeout)
-	}
 	resp, err := client.Do(httpReq)
 	if err != nil {
 		return fmt.Errorf("checkout request: %w", err)

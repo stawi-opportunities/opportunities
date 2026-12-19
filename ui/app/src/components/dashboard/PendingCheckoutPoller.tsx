@@ -13,6 +13,18 @@ import { normalizePlan } from '@/utils/plans';
 
 type Phase = 'idle' | 'polling' | 'resume' | 'paid' | 'failed' | 'success';
 
+/** Recovery poll: every FAST_POLL_MS for the first FAST_POLL_WINDOW_MS. */
+export const FAST_POLL_MS = 4_000;
+export const FAST_POLL_WINDOW_MS = 3 * 60 * 1000;
+/**
+ * Once the "finish payment" banner is up and the fast window is over, a
+ * slow poll (and a check whenever the tab comes back into view) keeps going
+ * until SLOW_POLL_WINDOW_MS, so a late approval on the phone still opens
+ * the dashboard without a manual refresh.
+ */
+export const SLOW_POLL_MS = 30_000;
+export const SLOW_POLL_WINDOW_MS = 30 * 60 * 1000;
+
 const ONBOARDING_PATH = '/onboarding/';
 
 /**
@@ -139,12 +151,19 @@ export function PendingCheckoutPoller() {
 
     let cancelled = false;
     let offered = false;
+    let inFlight = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     setPhase('polling');
     const start = Date.now();
-    const MAX_MS = 3 * 60 * 1000;
+
+    const schedule = (ms: number) => {
+      clearTimeout(timer);
+      timer = setTimeout(() => void tick(), ms);
+    };
 
     const tick = async () => {
-      if (cancelled || dismissed.current) return;
+      if (cancelled || dismissed.current || inFlight) return;
+      inFlight = true;
       try {
         const res = await pollCheckoutStatus(promptId);
         if (cancelled || dismissed.current) return;
@@ -186,20 +205,45 @@ export function PendingCheckoutPoller() {
         }
       } catch {
         /* transient */
+      } finally {
+        inFlight = false;
       }
-      if (Date.now() - start > MAX_MS) {
-        // The offer stays as it is; only the poll ends.
-        if (offered) return;
+      if (cancelled || dismissed.current) return;
+      const elapsed = Date.now() - start;
+      if (elapsed <= FAST_POLL_WINDOW_MS) {
+        schedule(FAST_POLL_MS);
+        return;
+      }
+      if (!offered) {
         setError("We're still waiting for your payment provider. Try again below.");
         setPhase('failed');
         clearPendingPrompt();
         return;
       }
-      setTimeout(tick, 4_000);
+      // The offer stays; the poll slows down (and pauses while the tab is
+      // hidden: the visibility listener checks again on return).
+      if (elapsed <= SLOW_POLL_WINDOW_MS && document.visibilityState !== 'hidden') {
+        schedule(SLOW_POLL_MS);
+      }
     };
+
+    // A payer who approved on their phone and comes back to this tab sees
+    // the result at once.
+    const onVisible = () => {
+      if (document.visibilityState !== 'visible' || !offered) return;
+      if (Date.now() - start > SLOW_POLL_WINDOW_MS) return;
+      clearTimeout(timer);
+      void tick();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', onVisible);
+
     void tick();
     return () => {
       cancelled = true;
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', onVisible);
     };
   }, [qc, opened]);
 

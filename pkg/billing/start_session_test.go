@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -66,6 +67,51 @@ func TestHTTPCheckoutClient_StartSessionRefusesEmptyRef(t *testing.T) {
 	c := billing.NewHTTPCheckoutClient("http://checkout.invalid", "tok", "")
 	_, err := c.StartSession(context.Background(), "  ")
 	require.Error(t, err)
+}
+
+// Without the internal token nothing is sent: checkout would refuse it,
+// and the pay page starts the payment.
+func TestHTTPCheckoutClient_StartSessionWithoutTokenSendsNothing(t *testing.T) {
+	t.Parallel()
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(srv.Close)
+	c := billing.NewHTTPCheckoutClient(srv.URL, "  ", "")
+
+	_, err := c.StartSession(context.Background(), "s1")
+	require.ErrorIs(t, err, billing.ErrStartNotConfigured)
+	require.Zero(t, calls.Load())
+}
+
+// The start call has its own client with a short timeout: a slow checkout
+// never holds the payer's Upgrade tap for the 30 s create-session budget.
+func TestHTTPCheckoutClient_StartSessionHasItsOwnShortTimeout(t *testing.T) {
+	t.Parallel()
+	c := billing.NewHTTPCheckoutClient("http://checkout.invalid", "tok", "")
+	require.NotNil(t, c.StartHTTPClient)
+	require.NotSame(t, c.HTTPClient, c.StartHTTPClient)
+	require.Positive(t, c.StartHTTPClient.Timeout)
+	require.LessOrEqual(t, c.StartHTTPClient.Timeout, 10*time.Second)
+	require.Less(t, c.StartHTTPClient.Timeout, c.HTTPClient.Timeout)
+
+	// And it is the client the start uses.
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	t.Cleanup(func() { close(release); srv.Close() })
+	c = billing.NewHTTPCheckoutClient(srv.URL, "tok", "")
+	c.StartHTTPClient = &http.Client{Timeout: 50 * time.Millisecond}
+	started := time.Now()
+	_, err := c.StartSession(context.Background(), "s1")
+	require.Error(t, err)
+	require.Less(t, time.Since(started), 5*time.Second)
 }
 
 func TestHostedSessionRef(t *testing.T) {
