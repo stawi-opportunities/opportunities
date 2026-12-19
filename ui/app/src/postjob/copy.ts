@@ -143,6 +143,14 @@ const EN = {
 
   // WhatsApp / SMS draft
   'draft.note': 'Filled in from your WhatsApp message — check it and post.',
+  'resend.note':
+    'We got no answer when you sent this job. Check it and send it again: it will not be posted twice.',
+  'resend.drop': 'Start with an empty form',
+  'existing.title': 'You already have this job here',
+  'existing.lead': '{job}, {town}. {state}.',
+  'existing.continue': 'Continue with that one',
+  'existing.edit': 'Edit that one',
+  'existing.separate': 'Post a separate job',
   'draft.loading': 'Opening your message…',
   'draft.phone':
     'Sign in with the phone number you sent the message from to open it. You can also fill in the form below.',
@@ -206,6 +214,8 @@ const EN = {
   'mine.close': 'Close',
   'mine.renew': 'Add days',
   'mine.closeConfirm': 'Close this job? People will no longer see it. You cannot open it again.',
+  'mine.closeUnpaidConfirm':
+    'Close this job? You have not paid for it. If a payment is still going through, it is kept for your next job.',
   'mine.closeYes': 'Yes, close it',
   'mine.keep': 'Keep it',
   'mine.closed': 'Job closed',

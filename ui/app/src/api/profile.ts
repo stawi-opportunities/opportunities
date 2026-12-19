@@ -36,6 +36,8 @@ export interface OnboardingPayload {
   town?: string;
   /** Optional phone; stored as a ProfileService contact, never on the row. */
   phone?: string;
+  /** The country the seeker said the number is from (ISO-2). */
+  phone_country?: string;
   /** Opt in to match alerts on WhatsApp. */
   whatsapp_alerts?: boolean;
   /**

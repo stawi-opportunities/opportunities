@@ -31,13 +31,20 @@ export interface ATSReportCheckoutResponse {
 /**
  * POST /matching/me/tools/ats-report — start the checkout for the match-aware
  * ATS report at the caller's local price, or by card in USD (currency "USD")
- * where offered. After payment, the report is emailed as an HTML attachment.
+ * where offered. rateId: the rate of the local price on screen (that amount is
+ * charged, or the answer is 409 price_changed). After payment, the report is emailed as an HTML attachment.
  */
-export async function purchaseATSReport(currency?: string): Promise<ATSReportCheckoutResponse> {
+export async function purchaseATSReport(
+  currency?: string,
+  rateId?: string
+): Promise<ATSReportCheckoutResponse> {
   return authRuntime().fetch('/matching/me/tools/ats-report', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(currency ? { currency } : {}),
+    body: JSON.stringify({
+      ...(currency ? { currency } : {}),
+      ...(rateId ? { rate_id: rateId } : {}),
+    }),
     timeoutMs: 60_000,
   });
 }

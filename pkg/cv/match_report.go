@@ -46,6 +46,9 @@ func (r *MatchAwareReport) LimitToFreeTier(locked int) {
 	}
 }
 
+// noMatchedJobs replaces the job list when there is nothing to compare with.
+const noMatchedJobs = "No matched jobs yet, so this report scores your CV on its own. Add the work you want and where under your preferences, and we keep checking new jobs for you."
+
 // JobFitLine is one row in the match-aware report.
 type JobFitLine struct {
 	Title      string   `json:"title"`
@@ -237,7 +240,9 @@ h2{font-size:1.1rem;margin:1.5rem 0 .5rem;border-bottom:1px solid #e2e8f0;paddin
 	}
 
 	b.WriteString("<h2>Fit vs your matched jobs</h2>")
-	if r.Limited {
+	if len(r.MatchedJobs) == 0 && r.LockedCount == 0 {
+		b.WriteString(`<p class="meta">` + noMatchedJobs + `</p>`)
+	} else if r.Limited {
 		for _, j := range r.MatchedJobs {
 			title := j.Title
 			if title == "" {
@@ -252,8 +257,6 @@ h2{font-size:1.1rem;margin:1.5rem 0 .5rem;border-bottom:1px solid #e2e8f0;paddin
 		if r.LockedCount > 0 {
 			fmt.Fprintf(&b, `<p><strong>%d more matches are locked on the free plan.</strong> Upgrade to see them and how well each suits your CV.</p>`, r.LockedCount)
 		}
-	} else if r.JobsScored == 0 {
-		b.WriteString(`<p class="meta">No matched jobs yet — overall CV score only. Complete preferences and wait for matches for a fuller report.</p>`)
 	} else {
 		fmt.Fprintf(&b, `<p class="meta">Average CV↔job fit: <strong>%d</strong>/100 across %d matches</p>`, r.AvgMatchFit, r.JobsScored)
 		for _, j := range r.MatchedJobs {

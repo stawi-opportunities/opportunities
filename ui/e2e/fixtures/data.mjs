@@ -73,6 +73,29 @@ export const JOBS = [
   }),
 ];
 
+/**
+ * A fresh job in each of a few countries. The default listing shows one only
+ * to a visitor from its country (near=), first, as the API's local-first
+ * order does (apps/api/cmd/local_first.go).
+ */
+export const HOME_JOBS = [
+  ['US', 'Chicago, United States'],
+  ['IN', 'Pune, India'],
+  ['BR', 'Recife, Brazil'],
+  ['DE', 'Leipzig, Germany'],
+].map(([country, location_text]) =>
+  job({
+    slug: `cook-in-${country.toLowerCase()}-0c00c${country.toLowerCase()}0`,
+    title: `Cook, ${location_text.split(',')[0]}`,
+    company: 'Corner Kitchen',
+    category: 'hospitality',
+    country,
+    location_text,
+    posted_at: iso(NOW - 3 * DAY),
+    apply_url: `https://jobs.example.com/${country.toLowerCase()}/cook`,
+  })
+);
+
 /** One listing of each non-job type (list pages and detail pages). */
 export const OTHER_KINDS = [
   job({ slug: 'daad-masters-scholarship-2027-abcdef01', title: 'DAAD Masters Scholarship 2027', company: 'DAAD', kind: 'scholarship', category: 'education', country: 'DE', location_text: 'Bonn, Germany' }),
@@ -124,7 +147,7 @@ export function opportunity(slug) {
   // Like the API, a canonical id resolves too (GetBySlug matches either).
   const byId = JOBS.find((j) => `canon-${j.slug.slice(-8)}` === slug);
   if (byId) return opportunity(byId.slug);
-  const j = JOBS.find((x) => x.slug === slug);
+  const j = [...JOBS, ...HOME_JOBS].find((x) => x.slug === slug);
   if (j) {
     return {
       schema_version: 1,
@@ -225,6 +248,9 @@ export function opportunity(slug) {
       },
     };
   }
+  // The home page's fresh jobs (freshFeed) open like any other.
+  const fresh = freshSlugs().get(slug);
+  if (fresh) return { ...opportunity(JOBS[0].slug), slug, id: `canon-${slug}`, title: fresh.title, issuing_entity: fresh.company };
   if (slug === MALFORMED_SLUG) {
     return { ...opportunity(JOBS[0].slug), slug, id: 'canon-bad', title: { en: 'Not a string' }, posted_at: 12345 };
   }
@@ -318,6 +344,76 @@ function matches(j, q) {
     .every((w) => hay.includes(w));
 }
 
+const FRESH_WORK = [
+  ['Site Electrician', 'construction'], ['Registered Nurse', 'healthcare'], ['Accounts Clerk', 'finance'],
+  ['Shop Attendant', 'retail'], ['Primary School Teacher', 'education'], ['Delivery Driver', 'logistics'],
+  ['Cook', 'hospitality'], ['Software Developer', 'programming'], ['Farm Worker', 'agriculture'],
+  ['Security Guard', 'security'], ['Housekeeper', 'hospitality'], ['Sales Representative', 'sales'],
+];
+const FRESH_PLACES = {
+  US: ['Columbus, Ohio', ['Maple Street Bakery', 'Lakeside Clinic', 'Ohio Valley Freight', 'Northgate Schools', 'Pine & Sons']],
+  DE: ['Leipzig, Germany', ['Backhaus Lindner', 'Klinik am Park', 'Elbe Logistik', 'Grundschule Nord', 'Werk Drei']],
+  IN: ['Pune, India', ['Sahyadri Foods', 'Deccan Hospital', 'Western Freight', 'Green Valley School', 'Nila Textiles']],
+  BR: ['Recife, Brazil', ['Padaria Boa Vista', 'Clínica do Porto', 'Nordeste Cargas', 'Escola Sol', 'Casa Verde']],
+  KE: ['Nakuru, Kenya', ['Rift Valley Bakers', 'Lakeview Hospital', 'Savanna Freight', 'Hilltop School', 'Baraka Farms']],
+  PH: ['Cebu City, Philippines', ['Isla Kitchen', 'Cebu Care', 'Visayas Couriers', 'Mactan Academy', 'Coral Hotels']],
+};
+/** A remote job that names no country. */
+const FRESH_REMOTE = job({
+  slug: 'community-moderator-remote0', title: 'Community Moderator', category: 'support', company: 'Open Forum',
+  country: '', location_text: '', remote_type: 'remote', posted_at: iso(NOW - DAY), deadline: null,
+});
+
+/** A pool of `n` recent jobs in one country, each employer two of them at most. */
+function freshJobs(cc, n, work = 0) {
+  const [where, employers] = FRESH_PLACES[cc];
+  return Array.from({ length: n }, (_, i) => {
+    const [title, category] = FRESH_WORK[(i + work) % FRESH_WORK.length];
+    const branch = Math.floor(i / (employers.length * 2));
+    const company = employers[i % employers.length] + (branch ? ` ${branch + 1}` : '');
+    return job({
+      slug: `${title.toLowerCase().replace(/ /g, '-')}-${cc.toLowerCase()}f${String(i).padStart(6, '0')}`,
+      title, category, company, country: cc, location_text: where,
+      posted_at: iso(NOW - (1 + i * 7) * 3600_000),
+      deadline: i % 3 ? null : iso(NOW + 20 * DAY),
+    });
+  });
+}
+
+/** Every job a fresh pool can hold, by slug. */
+function freshSlugs() {
+  const all = Object.keys(FRESH_PLACES).flatMap((c, i, every) => [
+    ...freshJobs(c, 40),
+    ...every.flatMap((_, k) => freshJobs(c, 3, k * 2)),
+  ]);
+  return new Map([FRESH_REMOTE, ...all].map((j) => [j.slug, j]));
+}
+
+/**
+ * GET /api/feed?fresh=1 (apps/api/cmd/fresh.go): pools of recent jobs. The US,
+ * India and Kenya have plenty; Germany and Brazil have three and fill up from
+ * the world; anywhere else has none of its own. An unknown
+ * country gets the world.
+ */
+export function freshFeed(params) {
+  const country = /^[A-Z]{2}$/.test(params.get('country') ?? '') ? params.get('country') : '';
+  const enough = ['US', 'IN', 'KE'].includes(country);
+  const local = enough ? freshJobs(country, 40) : ['DE', 'BR'].includes(country) ? freshJobs(country, 3) : [];
+  const tiers = [];
+  if (country) tiers.push({ id: 'local', label: '', cursor: '', has_more: false, country, jobs: local });
+  if (!enough) {
+    const world = Object.keys(FRESH_PLACES).filter((c) => c !== country);
+    tiers.push({
+      id: 'global', label: 'Around the world', cursor: '', has_more: false,
+      jobs: [
+        ...world.flatMap((c, i) => freshJobs(c, 3, i * 2)),
+        FRESH_REMOTE,
+      ],
+    });
+  }
+  return { context: { country, languages: [], region: '' }, sort: 'recent', facets: {}, tiers };
+}
+
 /** GET /api/feed: local tier for the requested country, then the rest of the world. */
 export function feed(params) {
   const q = params.get('q') ?? '';
@@ -371,7 +467,9 @@ export function search(params) {
   const limit = Math.min(Number(params.get('limit') ?? 20), FIXTURE_PAGE);
   const start = decodeCursor(params.get('cursor') ?? '');
   const kind = params.get('kind');
-  const all = [...JOBS, ...OTHER_KINDS].filter(
+  // A visitor whose country has a job of its own here sees it first.
+  const home = HOME_JOBS.filter((j) => j.country === params.get('near'));
+  const all = [...home, ...JOBS, ...OTHER_KINDS].filter(
     (j) =>
       matches(j, params.get('q') ?? '') &&
       (!kind || (j.kind ?? 'job') === kind) &&
@@ -468,13 +566,22 @@ export function latest() {
 }
 
 /**
+ * How long (ms) the fixture API server waits before it answers: the fresh
+ * jobs of Fiji are slow, and those of Tonga slower than the page waits.
+ */
+export function delay(pathname, params) {
+  if (!params.get('fresh')) return 0;
+  return { FJ: 2000, TO: 5000 }[params.get('country')] ?? 0;
+}
+
+/**
  * Route a discovery-API path (after the /opportunities prefix) to a fixture.
  * Returns { status, body }.
  */
 export function route(pathname, params) {
   const p = pathname.replace(/^\/opportunities/, '');
   let m;
-  if (p === '/api/feed') return { status: 200, body: feed(params) };
+  if (p === '/api/feed') return { status: 200, body: params.get('fresh') ? freshFeed(params) : feed(params) };
   if (p === '/api/feed/tier') return { status: 200, body: { jobs: [], cursor_next: '', has_more: false } };
   if (p === '/api/search') {
     try {

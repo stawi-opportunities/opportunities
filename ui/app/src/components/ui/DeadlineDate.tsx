@@ -5,7 +5,7 @@
  * only (shown muted under the full variant when a deadline exists).
  */
 
-import { primaryDate, type PrimaryDateLabels } from '@/utils/deadline';
+import { isDateOnly, primaryDate, type PrimaryDateLabels } from '@/utils/deadline';
 import { timeAgo } from '@/utils/format';
 import { useI18n } from '@/i18n/I18nProvider';
 import clsx from 'clsx';
@@ -98,7 +98,7 @@ export function DeadlineDate({
 
   const text = variant === 'full' ? d.label : d.shortLabel;
   const Tag = as;
-  const datetime = d.iso.slice(0, 10);
+  const datetime = isDateOnly(d.iso) ? d.iso.slice(0, 10) : d.iso;
   const secondary =
     (showPostedSecondary ?? variant === 'full') &&
     d.source === 'deadline' &&

@@ -7,6 +7,7 @@
 // same code serves both.
 //
 // Routing mirrors the Pages file layout:
+//   /                        -> functions/index.ts
 //   /jobs/<path...>          -> functions/jobs/[[path]].ts
 //   /categories/<path...>    -> functions/categories/[[path]].ts
 //   /deals/<path...>         -> functions/deals/[[path]].ts
@@ -17,6 +18,7 @@
 //   /search, /search/        -> functions/search/index.ts
 //   /sitemap.xml             -> functions/sitemap.xml.ts
 //   /sitemaps/jobs/<n>.xml   -> functions/sitemaps/jobs/[page].ts
+//   /visitor.json            -> functions/visitor.json.ts
 // Everything else is served from ASSETS, after the _middleware canonical
 // redirect (www -> apex). Paths _routes.json excludes (hashed build output,
 // static media) skip the middleware and go straight to ASSETS, as on Pages. ASSETS answers go through cacheSafe (cache.ts): a
@@ -26,6 +28,7 @@ import { onRequest as middleware } from '../functions/_middleware';
 import { onRequest as categories } from '../functions/categories/[[path]]';
 import { onRequest as deals } from '../functions/deals/[[path]]';
 import { onRequest as funding } from '../functions/funding/[[path]]';
+import { onRequest as home } from '../functions/index';
 import { onRequest as jobs } from '../functions/jobs/[[path]]';
 import { onRequest as l } from '../functions/l/[[path]]';
 import { onRequest as scholarships } from '../functions/scholarships/[[path]]';
@@ -33,6 +36,7 @@ import { onRequest as search } from '../functions/search/index';
 import { onRequest as tenders } from '../functions/tenders/[[path]]';
 import { onRequestGet as sitemapChunk } from '../functions/sitemaps/jobs/[page]';
 import { onRequestGet as sitemapIndex } from '../functions/sitemap.xml';
+import { onRequestGet as visitor } from '../functions/visitor.json';
 import type { Env } from '../functions/_lib/env';
 import { cacheSafe, permanentSlashRedirect } from './cache';
 import { excludedFromFunctions } from './routes';
@@ -105,6 +109,8 @@ async function route(
   // Every static answer, whether a Function passes through to it or not.
   const asset = () => fromAssets(request, env);
 
+  if (url.pathname === '/') return (await (home as unknown as Handler)(makeCtx({}, asset))) ?? asset();
+
   for (const [re, handler] of CATCH_ALL) {
     const m = url.pathname.match(re);
     if (!m) continue;
@@ -119,6 +125,8 @@ async function route(
   if (url.pathname === '/sitemap.xml') {
     return (await (sitemapIndex as unknown as Handler)(makeCtx({}, asset))) ?? asset();
   }
+
+  if (url.pathname === '/visitor.json') return (visitor as unknown as Handler)(makeCtx({}, asset));
 
   const chunk = url.pathname.match(SITEMAP_CHUNK);
   if (chunk) {

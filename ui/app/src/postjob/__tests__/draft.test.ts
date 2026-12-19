@@ -87,10 +87,10 @@ describe('formFromDraft', () => {
     expect(Object.keys(f).filter((k) => /contact|phone/i.test(k))).toEqual([]);
   });
 
-  it('matches a grid occupation case-insensitively and defaults the country', () => {
+  it('matches a grid occupation case-insensitively and leaves an unknown country to the poster', () => {
     const f = formFromDraft(toPost({ occupation: 'house help' }), CONFIG);
     expect(f.occupation).toBe('House help');
-    expect(f.country).toBe('KE');
+    expect(f.country).toBe('');
   });
 });
 

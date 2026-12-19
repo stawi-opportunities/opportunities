@@ -1,6 +1,7 @@
-import { useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Button } from '@/components/ui/Button';
 import { CountryPicker } from '@/components/onboarding/CountryPicker';
+import { useVisitorCountry } from '@/utils/visitorCountry';
 import { OccupationPicker } from '@/components/onboarding/OccupationPicker';
 import type { PostingConfig } from '@/api/posts';
 import { postCopy as c } from '@/postjob/copy';
@@ -85,6 +86,12 @@ export function PostForm({
   const errorRef = useRef<HTMLParagraphElement | null>(null);
   const bounds = useMemo(() => startBounds(new Date()), []);
 
+  // A post starts in the country the poster is in, until they choose one.
+  const visitor = useVisitorCountry(!initial.country);
+  useEffect(() => {
+    if (visitor) setF((prev) => (prev.country ? prev : { ...prev, country: visitor }));
+  }, [visitor]);
+
   const shown: FormErrors = { ...serverErrors, ...errors };
   const set = (patch: Partial<Form>, clear?: FieldName) => {
     setF((prev) => ({ ...prev, ...patch }));
@@ -94,7 +101,7 @@ export function PostForm({
   const descLen = f.description.trim().length;
   const cost = costOf(config, f.durationDays, { newPost: true });
   const one = priceFor(config, f.durationDays);
-  const total = one ? priceText(cartPrice(one, f.posts)) : '';
+  const total = one ? priceText(cartPrice(one, f.posts, config.rate)) : '';
 
   const cardUsd =
     mode === 'create' && cost.kind === 'price' ? cardUsdPrice(config, f.durationDays, f.posts) : '';

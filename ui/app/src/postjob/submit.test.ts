@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { RpcError, type PostInput, type PostResult, type RpcCode } from '@/api/posts';
+import { PENDING_KEY, pendingStore } from './pending';
 import { createPostSubmitter, type PostAttempt } from './submit';
 
 const input = (town: string) => ({ occupation: 'Cook', town }) as unknown as PostInput;
@@ -19,13 +20,18 @@ const REFUSALS: RpcCode[] = [
   'failed_precondition',
 ];
 
-const api = { createPost: vi.fn(), renewMyPost: vi.fn() };
+const api = { createPost: vi.fn(), renewMyPost: vi.fn(), getMyPost: vi.fn() };
 let submit: ReturnType<typeof createPostSubmitter>;
 beforeEach(() => {
   Object.values(api).forEach((f) => f.mockReset());
-  let n = 0;
-  submit = createPostSubmitter(api, () => `key_${++n}`);
+  sessionStorage.clear();
+  keyNo = 0;
+  submit = open();
 });
+let keyNo = 0;
+/** The page opened (or reloaded) by account in this tab. */
+const open = (account = 'ann') =>
+  createPostSubmitter(pendingStore(account), api, () => `key_${++keyNo}`);
 const createKeys = () => api.createPost.mock.calls.map((c) => c[3]);
 const renewKeys = () => api.renewMyPost.mock.calls.map((c) => c[4]);
 
@@ -35,6 +41,11 @@ function server() {
   const down: (RpcError | 'lose')[] = [];
   let posts = 0;
   let pays = 0;
+  const status = new Map<string, string>();
+  api.getMyPost.mockImplementation(async (id: string) => ({
+    id,
+    status: status.get(id) ?? 'awaiting_payment',
+  }));
   const serve = (key: string, effect: () => PostResult) => {
     const fault = down.shift();
     if (fault && fault !== 'lose') throw fault;
@@ -48,14 +59,77 @@ function server() {
   api.renewMyPost.mockImplementation(async (id: string, _d, _p, _c, key: string) =>
     serve(key, () => result(id, `pay${++pays}`))
   );
-  return { fail: (...f: (RpcError | 'lose')[]) => down.push(...f), posts: () => posts };
+  return {
+    fail: (...f: (RpcError | 'lose')[]) => down.push(...f),
+    posts: () => posts,
+    set: (id: string, st: string) => status.set(id, st),
+  };
 }
 
 describe('posting a job', () => {
   it('uses a new key for each post', async () => {
-    server();
+    const s = server();
     await submit.post(local);
+    s.set('p1', 'open');
     await submit.post(local);
+    expect(createKeys()).toEqual(['key_1', 'key_2']);
+  });
+
+  it('goes on with the post while it is not paid for, also after a reload', async () => {
+    const s = server();
+    await submit.post(local);
+    expect((await submit.post(local)).post.id).toBe('p1');
+    submit = open();
+    expect((await submit.post(card)).post.id).toBe('p1');
+    expect(s.posts()).toBe(1);
+    expect(api.renewMyPost).toHaveBeenCalledTimes(2);
+  });
+
+  it('posts a separate opening each time the poster asks for one', async () => {
+    const s = server();
+    await submit.post(local);
+    await submit.post({ ...local, separate: true });
+    await submit.post({ ...local, separate: true });
+    expect(s.posts()).toBe(3);
+    expect(api.createPost.mock.calls.map((c) => c[7])).toEqual([false, true, true]);
+  });
+
+  it('repeats a lost request after a reload, whichever way it is paid', async () => {
+    const s = server();
+    s.fail('lose');
+    await expect(submit.post(local)).rejects.toThrow('network');
+    submit = open();
+    expect(submit.unanswered()).toMatchObject({ input: local.input, days: 30, posts: 2 });
+    // The draft link is used up by now: the request is repeated as it was.
+    expect((await submit.post({ ...card, draftToken: null })).post.id).toBe('p1');
+    expect(api.createPost.mock.calls[1]).toEqual(api.createPost.mock.calls[0]);
+    expect(s.posts()).toBe(1);
+    expect(submit.unanswered()).toBeNull();
+  });
+
+  it('a page closed while sending repeats the request', async () => {
+    const s = server();
+    s.fail('lose');
+    const sent = submit.post(local).catch(() => 'cut off');
+    await vi.waitFor(() => expect(api.createPost).toHaveBeenCalled());
+    submit = open(); // reloaded before any answer
+    expect(await sent).toBe('cut off');
+    await submit.post(local);
+    expect(createKeys()).toEqual(['key_1', 'key_1']);
+    expect(s.posts()).toBe(1);
+  });
+
+  it('offers a lost job again until the poster moves on, and never to another account', async () => {
+    const s = server();
+    s.fail('lose');
+    await expect(submit.post(local)).rejects.toThrow();
+    expect(open().unanswered()).not.toBeNull();
+    open().settle();
+    expect(open().unanswered()).toBeNull();
+    expect(sessionStorage.getItem(PENDING_KEY)).toContain('Kisumu');
+    expect(open('ben').unanswered()).toBeNull();
+    expect(sessionStorage.getItem(PENDING_KEY)).toBeNull();
+    await open('ben').post(local);
     expect(createKeys()).toEqual(['key_1', 'key_2']);
   });
 
@@ -102,7 +176,26 @@ describe('posting a job', () => {
     await expect(submit.post(local)).rejects.toThrow('unavailable');
     await submit.post(card);
     expect(createKeys()).toEqual(['key_1', 'key_2']);
-    expect(api.createPost).toHaveBeenLastCalledWith(card.input, 30, 2, 'key_2', 'dr_1', 'USD');
+    expect(api.createPost).toHaveBeenLastCalledWith(
+      card.input,
+      30,
+      2,
+      'key_2',
+      'dr_1',
+      'USD',
+      undefined,
+      false
+    );
+    expect(s.posts()).toBe(1);
+  });
+
+  it('a rate changed after a lost answer: the lost request keeps its own, the next payment has the new one', async () => {
+    const s = server();
+    s.fail('lose');
+    await expect(submit.post({ ...local, rateId: 'r1' })).rejects.toThrow('network');
+    expect(await submit.post({ ...local, rateId: 'r2' })).toEqual(result('p1', 'pay2'));
+    expect(api.createPost.mock.calls.map((c) => c[6])).toEqual(['r1', 'r1']);
+    expect(api.renewMyPost.mock.calls.map((c) => c[5])).toEqual(['r2']);
     expect(s.posts()).toBe(1);
   });
 
@@ -113,7 +206,7 @@ describe('posting a job', () => {
     expect(await submit.post(card)).toEqual(result('p1', 'pay2'));
     // The lost request is repeated exactly: same key, same body.
     expect(api.createPost.mock.calls[1]).toEqual(api.createPost.mock.calls[0]);
-    expect(api.renewMyPost).toHaveBeenCalledExactlyOnceWith('p1', 30, 2, 'USD', 'key_2');
+    expect(api.renewMyPost).toHaveBeenCalledExactlyOnceWith('p1', 30, 2, 'USD', 'key_2', undefined);
   });
 
   it('keeps the post and the key when that payment is lost too', async () => {
@@ -142,7 +235,7 @@ describe('posting a job', () => {
       expect(s.posts()).toBe(1);
       expect(api.createPost).toHaveBeenCalledTimes(2);
       expect(renewKeys()).toEqual(['key_2', 'key_3', 'key_4']);
-      expect(api.renewMyPost).toHaveBeenLastCalledWith('p1', 30, 2, undefined, 'key_4');
+      expect(api.renewMyPost).toHaveBeenLastCalledWith('p1', 30, 2, undefined, 'key_4', undefined);
     }
   );
 

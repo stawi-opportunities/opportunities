@@ -110,8 +110,8 @@ func (d *dualDB) countCrawl(t *testing.T, q string) int64 {
 }
 
 // A source a seed retirement paused is not coming back: its listings stay
-// up until they age out by MaxAge. A source an operator paused keeps its
-// listings (its staleness is the source's state, not the listings').
+// up until they age out by MaxAge. A source an operator paused recently keeps
+// its listings (its staleness is the source's state, not the listings').
 func TestExpireStale_RetiredSourcesAgeOut(t *testing.T) {
 	d := newDualDB(t)
 	now := time.Now().UTC()
@@ -121,6 +121,7 @@ func TestExpireStale_RetiredSourcesAgeOut(t *testing.T) {
 		d.observe(t, id, "new-"+id, "c-new-"+id, now.Add(-2*day))
 	}
 	d.retire(t, "retired")
+	d.crawlRun(t, "operator", domain.CrawlRunFailed, now.Add(-2*day), 0)
 	require.NoError(t, d.sources().PauseSource(d.ctx, "operator"))
 	d.expire(t, jobqueue.ExpiryPolicy{MaxAge: 30 * day})
 	h, _ := d.hidden(t, "c-old-retired")
@@ -178,7 +179,7 @@ func (d *dualDB) retire(t *testing.T, id string) {
 
 // The reviewer's case: a retired source an operator brought back, then
 // paused again (or a health pause), is no longer retired: its listings are
-// kept, not drained. Any status change clears the retirement's marker.
+// kept, not drained, until that pause has lasted for MaxAge. Any status change clears the retirement's marker.
 func TestExpireStale_ReEnabledThenPausedSourceKeepsItsListings(t *testing.T) {
 	d := newDualDB(t)
 	now := time.Now().UTC()
@@ -187,6 +188,7 @@ func TestExpireStale_ReEnabledThenPausedSourceKeepsItsListings(t *testing.T) {
 		d.observe(t, id, "old-"+id, "c-old-"+id, now.Add(-40*day))
 		d.retire(t, id)
 		require.NoError(t, d.sources().EnableSource(d.ctx, id))
+		d.crawlRun(t, id, domain.CrawlRunFailed, now.Add(-day), 0)
 	}
 	require.NoError(t, d.sources().PauseSource(d.ctx, "op-pause"))
 	require.NoError(t, recordBreakerFailure(d.ctx, d.sources(), "health-pause", 0, 5))

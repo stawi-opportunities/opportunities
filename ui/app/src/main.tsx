@@ -15,7 +15,6 @@ const islands: Island[] = [
   { id: 'mount-account', component: () => import('@/components/AccountIsland') },
   { id: 'mount-home-redirect', component: () => import('@/components/HomeRedirect') },
   { id: 'mount-home-live-jobs', component: () => import('@/components/HomeLiveJobs') },
-  { id: 'mount-home-countries', component: () => import('@/components/HomeCountries') },
   { id: 'mount-pricing-login', component: () => import('@/components/PricingLoginCta') },
   // All five opportunity kinds share the same React island; the kind is
   // derived from window.location.pathname inside OpportunityDetail.

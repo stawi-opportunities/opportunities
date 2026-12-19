@@ -62,19 +62,20 @@ Weekly summary toggle and email channel also gate delivery. Optional body
 
 ### Billing
 
-Opportunities sells **one-month passes**, bought through hosted checkout. A
-pass never renews on its own and nothing is charged again. Holders can buy
-the next month in the last 7 days of a pass (it starts when the current one
-ends); `billing-pass-reminders.json` emails them 3 days before the end and
+Plans by card are monthly subscriptions in service-billing. Plans by mobile
+money are paid **one month at a time** through hosted checkout: nothing renews
+on its own. Holders can buy the next month in the last 7 days (it starts when
+the current one ends); `billing-pass-reminders.json` emails them 3 days before the end and
 once it has ended. Cancelling only turns those reminders off.
 
 | Static definition | Schedule | Target |
 |-------------------|----------|--------|
 | `billing-reconcile.json` | `*/2 * * * *` | Pending checkout activation; failed checkouts re-polled for 24h (late payments); expired passes ended |
 | `billing-pass-reminders.json` | `17 * * * *` | Pass "ends in 3 days" and "has ended" emails, once per pass period |
+| `fx-rates-refresh.json` | `23 16 * * *` | The day's exchange rates fetched, checked against a second source and stored (matching `POST /_admin/billing/rates/refresh`). Local prices stop 72 hours after the last good rate |
 
 The rest of this section describes service-billing's recurring
-subscriptions, which opportunities does not use today.
+subscriptions (plans paid by card).
 
 **Per-entity Trustage one-shots** created by service-billing — **no bulk scans**.
 

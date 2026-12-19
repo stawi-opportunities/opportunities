@@ -467,3 +467,132 @@ func TestReconcileSource_ForceKeepsGraceAndMissedPasses(t *testing.T) {
 		require.False(t, h, "%s: observed, or inside the grace period, even when forced", c)
 	}
 }
+
+// pastPass records an earlier complete pass of s1 with the given outcome.
+func (d *dualDB) pastPass(t *testing.T, id string, cutoff time.Time, status string, outcome jobqueue.CommandOutcome) {
+	t.Helper()
+	require.NoError(t, d.crawl.Exec(`INSERT INTO catalog_commands (id, kind, source_id, cutoff_at, status, outcome, created_at)
+		VALUES (?, 'reconcile_source', 's1', ?, ?, ?, ?)`, id, cutoff, status, string(outcome), cutoff).Error)
+}
+
+// A clean-up the breaker holds back goes through for the listings missed by
+// complete passes on 7 separate days; nothing less counts.
+func TestReconcileSource_ConfirmedMissingPassesTheBreaker(t *testing.T) {
+	now := time.Now().UTC()
+	cases := []struct {
+		name    string
+		passes  func(d *dualDB, t *testing.T)
+		goneFor time.Duration
+		outcome jobqueue.CommandOutcome
+	}{
+		{"complete passes on 7 days", func(d *dualDB, t *testing.T) {
+			for i := 1; i <= 8; i++ {
+				d.pastPass(t, fmt.Sprintf("p%d", i), now.Add(-time.Duration(i)*day), "superseded", jobqueue.CommandParked)
+			}
+		}, 20 * day, jobqueue.CommandApplied},
+		{"gone for less than 7 days", func(d *dualDB, t *testing.T) {
+			for i := 1; i <= 8; i++ {
+				d.pastPass(t, fmt.Sprintf("p%d", i), now.Add(-time.Duration(i)*day), "superseded", jobqueue.CommandParked)
+			}
+		}, 5 * day, jobqueue.CommandParked},
+		{"many passes on few days", func(d *dualDB, t *testing.T) {
+			for i := 1; i <= 5; i++ {
+				for j := 0; j < 3; j++ {
+					d.pastPass(t, fmt.Sprintf("p%d-%d", i, j), now.Add(-time.Duration(i)*day-time.Duration(j)*time.Second), "superseded", jobqueue.CommandParked)
+				}
+			}
+		}, 20 * day, jobqueue.CommandParked},
+		{"an outage between two passes", func(d *dualDB, t *testing.T) {
+			d.pastPass(t, "p1", now.Add(-day), "superseded", jobqueue.CommandParked)
+			d.pastPass(t, "p12", now.Add(-12*day), "done", jobqueue.CommandApplied)
+		}, 20 * day, jobqueue.CommandParked},
+		{"aborted passes and failed, empty or cut-short crawls", func(d *dualDB, t *testing.T) {
+			d.pastPass(t, "p1", now.Add(-day), "superseded", jobqueue.CommandParked)
+			for i := 2; i <= 10; i++ {
+				at := now.Add(-time.Duration(i) * day)
+				d.pastPass(t, fmt.Sprintf("p%d", i), at, "superseded", jobqueue.CommandAborted)
+				d.crawlRun(t, "s1", domain.CrawlRunFailed, at, 5)
+				d.crawlRun(t, "s1", domain.CrawlRunCompleted, at, 0)
+				d.crawlRunTruncated(t, "s1", at, 5, "page_cap")
+			}
+		}, 20 * day, jobqueue.CommandParked},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			d := newDualDB(t)
+			d.addSource(t, "s1", domain.SourceActive)
+			d.enforce(jobqueue.ReconcilePolicy{Grace: 48 * time.Hour})
+			d.fleet(t, 10, now.Add(-tc.goneFor))
+			tc.passes(d, t)
+			d.ingest(t, "r1", "seen", "hk-0", "c-0", time.Now().UTC())
+			d.requestReconcile(t, "r1", now, 1, 1)
+			require.Equal(t, tc.outcome, d.runNextCommand(t))
+			h, _ := d.hidden(t, "c-9")
+			require.Equal(t, tc.outcome == jobqueue.CommandApplied, h)
+			h, _ = d.hidden(t, "c-0")
+			require.False(t, h, "still on the board")
+		})
+	}
+}
+
+// Only the listings missing for the whole 7 days go: the ones that left later
+// stay held back, and so does anything past the row limit.
+func TestReconcileSource_ConfirmedMissingKeepsTheRestParked(t *testing.T) {
+	d := newDualDB(t)
+	d.addSource(t, "s1", domain.SourceActive)
+	d.enforce(jobqueue.ReconcilePolicy{Grace: 48 * time.Hour, MaxRows: 3})
+	now := time.Now().UTC()
+	for i := 0; i < 5; i++ {
+		d.ingest(t, "r0", fmt.Sprintf("old-%d", i), fmt.Sprintf("hk-old-%d", i), fmt.Sprintf("c-old-%d", i), now.Add(-time.Duration(30-i)*day))
+		d.ingest(t, "r0", fmt.Sprintf("new-%d", i), fmt.Sprintf("hk-new-%d", i), fmt.Sprintf("c-new-%d", i), now.Add(-4*day))
+	}
+	for i := 1; i <= 8; i++ {
+		d.pastPass(t, fmt.Sprintf("p%d", i), now.Add(-time.Duration(i)*day), "superseded", jobqueue.CommandParked)
+	}
+	d.requestReconcile(t, "r1", now, 1, 1)
+	require.Equal(t, jobqueue.CommandParked, d.runNextCommand(t))
+	require.Contains(t, d.commandError(t), "would deactivate 10 of 10 active listings; hid the 3 missing for 7 days")
+	for i, want := range []bool{true, true, true, false, false} {
+		h, _ := d.hidden(t, fmt.Sprintf("c-old-%d", i))
+		require.Equal(t, want, h, "c-old-%d: at most the row limit per pass, oldest first", i)
+		h, _ = d.hidden(t, fmt.Sprintf("c-new-%d", i))
+		require.False(t, h, "c-new-%d left only 4 days ago", i)
+	}
+}
+
+// A pass that settles the board closes the park an earlier pass left; a dead
+// command of another kind, source or outcome stays for the operator.
+func TestReconcileSource_SuccessClearsOlderPark(t *testing.T) {
+	d := newDualDB(t)
+	d.addSource(t, "s1", domain.SourceActive)
+	d.enforce(jobqueue.ReconcilePolicy{Grace: 48 * time.Hour})
+	now := time.Now().UTC()
+	d.pastPass(t, "parked", now.Add(-3*day), "dead", jobqueue.CommandParked)
+	d.pastPass(t, "failed", now.Add(-3*day), "dead", "")
+	d.pastPass(t, "newer", now.Add(time.Hour), "dead", jobqueue.CommandParked)
+	require.NoError(t, d.crawl.Exec(`INSERT INTO catalog_commands (id, kind, source_id, cutoff_at, status, outcome)
+		VALUES ('other', 'reconcile_source', 's2', ?, 'dead', 'parked')`, now.Add(-3*day)).Error)
+	d.ingest(t, "r1", "live", "hk-live", "c-live", time.Now().UTC())
+	d.requestReconcile(t, "r1", now, 1, 1)
+	require.Equal(t, jobqueue.CommandApplied, d.runNextCommand(t))
+	require.Equal(t, "superseded", d.statusOf(t, "parked"))
+	for _, id := range []string{"failed", "newer", "other"} {
+		require.Equal(t, "dead", d.statusOf(t, id), id)
+	}
+}
+
+// A listing a parked pass saw but could not store counts as seen that day:
+// it is not missing in the passes after it.
+func TestReconcileSource_ParkedPassKeepsWhatItSaw(t *testing.T) {
+	d := newDualDB(t)
+	d.addSource(t, "s1", domain.SourceActive)
+	d.enforce(jobqueue.ReconcilePolicy{Grace: 48 * time.Hour})
+	now := time.Now().UTC()
+	d.fleet(t, 10, now.Add(-20*day))
+	d.previousPass(t, now.Add(-3*day))
+	require.NoError(t, d.crawlStore().RecordUnobserved(d.ctx, "r1", "s1", []jobqueue.UnobservedListing{{ExternalID: "old-3"}}))
+	d.requestReconcile(t, "r1", now, 1, 1)
+	require.Equal(t, jobqueue.CommandParked, d.runNextCommand(t))
+	require.WithinDuration(t, now, d.lastSeen(t, "old-3"), time.Second)
+	require.WithinDuration(t, now.Add(-20*day), d.lastSeen(t, "old-4"), time.Second)
+}

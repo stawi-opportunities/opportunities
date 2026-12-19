@@ -1,20 +1,19 @@
-import { postsApi, toRpcError, type PostInput, type PostResult } from '@/api/posts';
+import { postsApi, toRpcError, type PostResult } from '@/api/posts';
 import { newIdempotencyKey } from '@/postjob/form';
+import {
+  pendingStore,
+  type PendingRequest,
+  type PendingStore,
+  type PostChoice,
+  type PostJobRequest,
+} from '@/postjob/pending';
 
-/** How a post is paid for: one tap on a pay (or post) button. */
-export interface PostChoice {
-  days: number;
-  posts: number;
-  /** "USD" pays by card in US dollars; omitted is the local price. */
-  currency?: 'USD';
+export interface PostAttempt extends PostChoice, Omit<PostJobRequest, 'separate'> {
+  /** Another opening of a job the poster already has. */
+  separate?: boolean;
 }
 
-export interface PostAttempt extends PostChoice {
-  input: PostInput;
-  draftToken: string | null;
-}
-
-type Api = Pick<typeof postsApi, 'createPost' | 'renewMyPost'>;
+type Api = Pick<typeof postsApi, 'createPost' | 'renewMyPost' | 'getMyPost'>;
 
 /** An answer, and the choice it is for: an earlier one when that took effect. */
 export interface RenewResult extends PostResult {
@@ -49,14 +48,13 @@ function refused(e: unknown, lost: boolean): boolean {
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
-/** A request whose answer has not arrived: repeated only exactly, under its key. */
-interface Request {
-  key: string;
-  choice: PostChoice;
-  /** The post to add days to; null creates it. */
-  postId: string | null;
-  /** A send of it got no answer, so it may have taken effect. */
-  lost: boolean;
+export interface PostSubmitter {
+  post: (attempt: PostAttempt) => Promise<PostResult>;
+  renew: (postId: string, choice: PostChoice) => Promise<RenewResult>;
+  /** The last job whose request got no answer, to offer it again after a reload. */
+  unanswered: () => (PostJobRequest & PostChoice) | null;
+  /** The poster moved on: no job is offered again. */
+  settle: () => void;
 }
 
 /**
@@ -64,77 +62,116 @@ interface Request {
  * after an answer was lost.
  *
  * A request key names one exact request. When its answer is lost the same
- * tap sends the same key again. Another choice for the same job first
- * repeats the lost request under its key, which returns what it made (or
- * makes it now), and then pays for that post the way just chosen. Another
- * job (any change to the form) is a post of its own, with its own key: an
- * earlier post is never overwritten.
+ * tap sends the same key again, also after a reload (store). Another choice
+ * for the same job first repeats the lost request under its key, which
+ * returns what it made (or makes it now), and then pays for that post the
+ * way just chosen. A job whose post still waits for payment is paid for,
+ * not posted again.
+ *
+ * Any change to the form is another request with its own key. The server
+ * refuses it when the poster already has such a job (similarPostId), unless
+ * they said it is a separate opening.
  */
 export function createPostSubmitter(
+  store: PendingStore = pendingStore(''),
   api: Api = postsApi,
   newKey: () => string = newIdempotencyKey
-): {
-  post: (attempt: PostAttempt) => Promise<PostResult>;
-  renew: (postId: string, choice: PostChoice) => Promise<RenewResult>;
-} {
-  /** Unanswered requests, by the job (or the post) they are for. */
-  const open = new Map<string, Request>();
-  /** The post a job already has while it is not paid for: never made again. */
-  const made = new Map<string, string>();
+): PostSubmitter {
+  const { open, made } = store.load();
+  const save = () => store.save({ open, made });
+
+  /** The post of job when it still waits for payment, else null. */
+  const unpaidPost = async (job: string): Promise<string | null> => {
+    const id = made[job];
+    if (!id) return null;
+    try {
+      if ((await api.getMyPost(id)).status === 'awaiting_payment') return id;
+    } catch (e) {
+      if (toRpcError(e).code !== 'not_found') throw e;
+    }
+    delete made[job];
+    return null;
+  };
+
+  const send = ({ key, choice, postId, job }: PendingRequest): Promise<PostResult> => {
+    const { days, posts, currency, rateId } = choice;
+    if (postId) return api.renewMyPost(postId, days, posts, currency, key, rateId);
+    const { input, draftToken, separate } = job!;
+    return api.createPost(input, days, posts, key, draftToken, currency, rateId, separate);
+  };
 
   const run = async (
-    job: string,
+    id: string,
     postId: string | null,
     choice: PostChoice,
-    create: ((r: Request) => Promise<PostResult>) | null
+    job: PostJobRequest | null
   ): Promise<RenewResult> => {
+    let current: string | null = postId;
     for (;;) {
-      let req = open.get(job);
+      let req = open[id];
       if (!req) {
-        req = { key: newKey(), choice, postId: postId ?? made.get(job) ?? null, lost: false };
-        open.set(job, req);
+        const to = current ?? (await unpaidPost(id));
+        req = open[id] = { key: newKey(), choice, postId: to, lost: false, job };
+        save();
       }
       let res: PostResult;
       try {
-        const { days, posts, currency } = req.choice;
-        res = req.postId
-          ? await api.renewMyPost(req.postId, days, posts, currency, req.key)
-          : await create!(req);
+        res = await send(req);
       } catch (e) {
         if (!refused(e, req.lost)) {
           req.lost = true;
+          save();
           throw e;
         }
-        open.delete(job);
+        delete open[id];
         // The post was closed or removed meanwhile: this is a new one.
         const gone =
-          create && req.postId && ['not_found', 'failed_precondition'].includes(toRpcError(e).code);
-        if (gone) made.delete(job);
+          job && req.postId && ['not_found', 'failed_precondition'].includes(toRpcError(e).code);
+        if (gone) {
+          delete made[id];
+          current = null;
+        }
+        save();
         // An earlier choice was refused: try the one just made.
         if (gone || !same(req.choice, choice)) continue;
         throw e;
       }
-      open.delete(job);
+      delete open[id];
       // Already up (the free post, or one paid for earlier): nothing to pay.
-      if (same(req.choice, choice) || !res.payment) {
-        made.delete(job);
-        return { ...res, applied: req.choice };
-      }
-      made.set(job, res.post.id);
+      const done = same(req.choice, choice) || !res.payment;
+      // Not paid yet: the same job goes on with this post.
+      if (job && res.payment && !(done && job.separate)) made[id] = res.post.id;
+      else delete made[id];
+      save();
+      if (done) return { ...res, applied: req.choice };
+      current = res.post.id;
     }
   };
 
+  const settle = () => {
+    for (const r of Object.values(open)) r.quiet = true;
+    save();
+  };
+
   return {
-    post: async ({ input, draftToken, days, posts, currency }) => {
+    post: async ({ input, draftToken, separate = false, days, posts, currency, rateId }) => {
       const { post, payment } = await run(
-        JSON.stringify([input, draftToken]),
+        JSON.stringify([input, separate]),
         null,
-        { days, posts, currency },
-        ({ key, choice: c }) => api.createPost(input, c.days, c.posts, key, draftToken, c.currency)
+        { days, posts, currency, rateId },
+        { input, draftToken, separate }
       );
+      settle();
       return { post, payment };
     },
-    renew: (postId, { days, posts, currency }) =>
-      run(`post:${postId}`, postId, { days, posts, currency }, null),
+    renew: (postId, { days, posts, currency, rateId }) =>
+      run(`post:${postId}`, postId, { days, posts, currency, rateId }, null),
+    unanswered: () => {
+      const last = Object.values(open)
+        .filter((r) => r.job && r.lost && !r.quiet)
+        .at(-1);
+      return last ? { ...last.job!, ...last.choice } : null;
+    },
+    settle,
   };
 }

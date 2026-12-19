@@ -1,4 +1,5 @@
 // Display helpers shared by every listing row and the detail header.
+import { daysFromToday, formatDay } from './day';
 import { daysUntil, isClosed, resolveDeadlineIso } from './deadline';
 
 const regionNames = (() => {
@@ -41,6 +42,7 @@ const GEO_BUCKETS = new Set([
   'south_asia',
   'southeast_asia',
   'east_asia',
+  'central_asia',
   'oceania',
   'europe',
   'americas',
@@ -135,7 +137,7 @@ export function rowDate(
     }
   }
   if (postedAt) {
-    const d = daysUntil(postedAt, now);
+    const d = daysFromToday(postedAt, now);
     if (d !== null) {
       const ago = -d;
       if (ago <= 0) return { label: 'Posted today', tone: 'posted' };
@@ -147,16 +149,34 @@ export function rowDate(
   return null;
 }
 
+/**
+ * How long ago a job was posted, whatever its deadline ("Posted today",
+ * "Posted 3 days ago"). `added` is for a listing whose source gave no date:
+ * the day we first saw it, so "Added", not "Posted".
+ */
+export function postedAge(
+  postedAt: string | null | undefined,
+  added = false,
+  now = Date.now()
+): string {
+  const label = rowDate(null, postedAt, now)?.label ?? '';
+  return added ? label.replace(/^Posted/, 'Added') : label;
+}
+
+const THE = new Set(['AE', 'BS', 'CF', 'DO', 'GB', 'GM', 'KM', 'MV', 'NL', 'PH', 'US']);
+
+/** A country as it reads in a sentence: "the United States", "Kenya". */
+export function countryInSentence(code: string): string {
+  return `${THE.has(code.toUpperCase()) ? 'the ' : ''}${countryName(code)}`;
+}
+
 /** "29 Dec" (adds the year when it is not this year). */
 export function shortDate(iso: string, now = Date.now()): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
-  const sameYear = d.getUTCFullYear() === new Date(now).getUTCFullYear();
-  return d.toLocaleDateString('en-GB', {
+  const year = formatDay(iso, 'en-GB', { year: 'numeric' });
+  return formatDay(iso, 'en-GB', {
     day: 'numeric',
     month: 'short',
-    ...(sameYear ? {} : { year: 'numeric' }),
-    timeZone: 'UTC',
+    ...(year === String(new Date(now).getFullYear()) ? {} : { year: 'numeric' }),
   });
 }
 

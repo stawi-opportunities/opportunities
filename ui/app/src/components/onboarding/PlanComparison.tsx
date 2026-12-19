@@ -2,8 +2,7 @@ import type { ReactNode } from 'react';
 import { PlanOptions } from '@/components/billing/PlanOptions';
 import { FREE_TIER } from '@design/brand';
 import { OFFERED_PLANS, type PlanId } from '@/utils/plans';
-import { paymentMethodsSentence } from '@/utils/paymentMethods';
-import { productPriceFrom, useBillingPlans } from '@/utils/localPrice';
+import { cardInUsdFrom, planTerms, productPriceFrom, useBillingPlans } from '@/utils/localPrice';
 
 /**
  * What a free account gets, in plain words, from ui/data/free_tier.json (so
@@ -55,15 +54,15 @@ export function PlanComparison({
   error?: ReactNode;
   onSubscribe: (plan: PlanId, currency?: 'USD') => void;
 }) {
-  const price = productPriceFrom(useBillingPlans(), OFFERED_PLANS[0]!.id);
+  const prices = useBillingPlans();
+  const first = OFFERED_PLANS[0]!.id;
   const freeMissing = freeTierMissing();
   return (
     <div className="flex flex-col gap-5" data-testid="plan-comparison">
       <PlanOptions busyPlan={busyPlan} onSubscribe={onSubscribe} />
       {error}
       <p className="text-center text-sm text-secondary">
-        Renews every month until you cancel. You are only charged after you confirm on the payment
-        page. {paymentMethodsSentence(price.methods)}{' '}
+        {planTerms(productPriceFrom(prices, first), cardInUsdFrom(prices, first))}{' '}
         <a href="/terms/" className="link">
           Terms
         </a>{' '}

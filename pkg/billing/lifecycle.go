@@ -25,6 +25,9 @@ type RenewalNotice struct {
 	PlanCode    string
 	// PeriodEnd is the end of the period the renewal pays for the start of.
 	PeriodEnd time.Time
+	// Price is the renewal's amount as people read it ("KES 1,429"), ""
+	// when unknown.
+	Price string
 	// PayURL is the hosted checkout page of the renewal invoice.
 	PayURL string
 	// CheckoutRef is the checkout session's reference: PayURL is
@@ -427,7 +430,12 @@ func (h *LifecycleHandler) paymentFailed(ctx context.Context, evt LifecycleEvent
 			log.WithError(err).Error("billing lifecycle: renewal checkout row rejected; sending the reminder without it")
 		}
 	}
+	price := ""
+	if amount > 0 {
+		price = FormatPrice(amount, currency)
+	}
 	if err := h.Remind(ctx, RenewalNotice{
+		Price:       price,
 		CandidateID: evt.ExternalEntityID,
 		ProfileID:   evt.ProfileID,
 		PlanCode:    plan,
@@ -468,7 +476,8 @@ func permanentLedgerError(err error) bool {
 // renewalPrice is the monthly price and currency a renewal is paid in:
 // the binding of the billing plan the subscription is on (the catalog
 // version it started on, so its own currency and price), else the event's
-// currency, else USD, priced from the seeker plan (0 when unknown). A
+// currency, with the seeker plan's price when that is USD (0 when unknown:
+// never worked out from today's rate). A
 // binding lookup failure other than "not bound" is returned, so the event
 // is retried rather than priced in a guessed currency.
 func renewalPrice(ctx context.Context, plans PlanBindings, billingPlanID, planCode, eventCurrency string) (int64, string, error) {
@@ -483,8 +492,8 @@ func renewalPrice(ctx context.Context, plans PlanBindings, billingPlanID, planCo
 	}
 	currency := normCurrency(eventCurrency)
 	if p, ok := PlanByID(PlanID(planCode)); ok {
-		if price, ok := PriceInCurrency(p, currency); ok {
-			return price.AmountMinor, currency, nil
+		if currency == CurrencyUSD {
+			return int64(p.USDCents), currency, nil
 		}
 	}
 	return 0, currency, nil

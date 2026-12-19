@@ -769,8 +769,7 @@ func deactivateStaleLineage(tx *gorm.DB, sourceID string, inactiveAfter, staleBe
 }
 
 // deactivateStaleLineageOf is deactivateStaleLineage limited, when only is
-// non-nil, to the lineage of those canonicals (a retired source's drain
-// chunk).
+// non-nil, to the lineage of those canonicals (a chunk from oldestStale).
 func deactivateStaleLineageOf(tx *gorm.DB, sourceID string, inactiveAfter, staleBefore time.Time, reason string, only []string) (int64, error) {
 	// Only the canonicals whose lineage was just deactivated are candidates:
 	// the hide count then equals what measureStaleLineage measured, and the

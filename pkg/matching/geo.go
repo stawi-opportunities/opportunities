@@ -254,7 +254,7 @@ func parsePlace(text string, isoSegments bool) (p Place) {
 	var named []namedPlace
 	for name, cc := range countryNames {
 		if len(name) > 3 || name == "uae" {
-			if i := phraseIndex(lower, name); i >= 0 {
+			if i := phraseIndex(lower, name); i >= 0 && !reStreet.MatchString(lower[i+len(name):]) {
 				named = append(named, namedPlace{i, i + len(name), cc})
 			}
 		}
@@ -323,35 +323,54 @@ func parsePlace(text string, isoSegments bool) (p Place) {
 	return p
 }
 
-// usTownNames are towns of the United States that carry a country's name.
+// usTownNames are towns of the United States that carry the name of a country
+// or of a city abroad.
 var usTownNames = map[string]bool{
-	"angola": true, "brazil": true, "china": true, "cuba": true, "denmark": true, "egypt": true, "finland": true,
-	"greece": true, "italy": true, "jamaica": true, "lebanon": true, "malta": true, "mexico": true, "monaco": true,
-	"morocco": true, "norway": true, "palestine": true, "panama": true, "peru": true, "poland": true, "sudan": true,
+	"angola": true, "brazil": true, "china": true, "cuba": true, "denmark": true, "dublin": true, "egypt": true,
+	"finland": true, "greece": true, "holland": true, "italy": true, "jamaica": true, "lebanon": true, "malta": true,
+	"mexico": true, "monaco": true, "monrovia": true, "morocco": true, "norway": true, "palestine": true,
+	"panama": true, "panama city": true, "peru": true, "poland": true, "san marino": true, "sudan": true,
 	"sweden": true, "turkey": true,
 }
 
-// withoutTownNames replaces a country's name that the state after it shows to
+// reTownState is a town and what follows its comma ("Remote - Lebanon, TN
+// 37087, USA") in one of the places reEachPlace finds.
+var (
+	reEachPlace = regexp.MustCompile(`[^;/|]+`)
+	reTownState = regexp.MustCompile(`^([^,]*[(:\-–—]\s*)?([\pL ]+),([\pL\d .]+)(.*)$`)
+)
+
+// withoutTownNames replaces a place's name that the state after it shows to
 // be a town's: "Lebanon, PA" and "Cuba, Missouri" are in the United States.
-// "Israel, IL" is not: the code is the country's own.
+// "Israel, IL" is not: the code is the country's own; nor is "Monrovia, MO,
+// Liberia", which goes on to name the country.
 func withoutTownNames(text string) string {
 	if !strings.Contains(text, ",") {
 		return text
 	}
-	places := strings.Split(text, ";")
-	for i, place := range places {
-		town, rest, ok := strings.Cut(place, ",")
-		name := strings.ToLower(strings.TrimSpace(town))
-		if !ok || !usTownNames[name] {
-			continue
+	return reEachPlace.ReplaceAllStringFunc(text, func(place string) string {
+		m := reTownState.FindStringSubmatch(place)
+		if m == nil {
+			return place
 		}
-		state, _, _ := strings.Cut(rest, ",")
-		if state = strings.TrimSpace(state); locale.IsUSState(state) && !strings.EqualFold(state, countryNames[name]) {
-			places[i] = "US," + rest
+		before, name, state, rest := m[1], strings.ToLower(strings.TrimSpace(m[2])), strings.TrimSpace(m[3]), m[4]
+		if !usTownNames[name] || !locale.IsUSState(state) ||
+			strings.EqualFold(state, countryNames[strings.TrimSuffix(name, " city")]) {
+			return place
 		}
-	}
-	return strings.Join(places, ";")
+		if next, found := strings.CutPrefix(rest, ","); found {
+			next, _, _ = strings.Cut(next, ",")
+			if cc := countryNames[strings.ToLower(strings.TrimSpace(next))]; cc != "" && cc != "US" {
+				return place
+			}
+		}
+		return before + "US" + rest
+	})
 }
+
+// reStreet is what follows a place's name in a street's or a district's:
+// "Guinea Street, Leeds", "Jamaica Plain, MA".
+var reStreet = regexp.MustCompile(`^\s+(?:street|st|road|rd|avenue|ave|lane|drive|close|crescent|terrace|wharf|plain)\b`)
 
 // namedPlace is one place name found in a text.
 type namedPlace struct {

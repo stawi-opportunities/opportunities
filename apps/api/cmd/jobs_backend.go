@@ -131,6 +131,9 @@ type JobsBackend interface {
 	// pages (after "" starts at the beginning).
 	SitemapPage(ctx context.Context, after string, limit int, withTotal bool) (sitemapPage, error)
 
+	// FreshJobs returns a pool of recent jobs, newest first (fresh.go).
+	FreshJobs(ctx context.Context, f freshPool) ([]searchResult, error)
+
 	// SearchPage is Search one keyset page at a time.
 	SearchPage(ctx context.Context, r searchRequest) (searchPage, error)
 

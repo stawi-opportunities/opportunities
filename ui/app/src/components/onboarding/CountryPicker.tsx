@@ -1,20 +1,19 @@
-import { useId, useMemo, useState } from 'react';
-import { EAST_AFRICA, REMOTE_ONLY, REST_OF_AFRICA, otherCountries } from '@/constants/countries';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import {
+  REMOTE_ONLY,
+  allCountries,
+  onboardingCountryName,
+  searchCountries,
+} from '@/constants/countries';
+import { useVisitorCountry } from '@/utils/visitorCountry';
 
-const OTHER = '__other__';
-const AFRICA = new Set([...EAST_AFRICA, ...REST_OF_AFRICA].map((c) => c.code));
+const SEARCH = '__search__';
 const MAX_RESULTS = 8;
-
-function norm(s: string): string {
-  return s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
-}
 
 /**
  * Country choice built for a cheap phone: a native select (the phone's own
- * full-screen list) with East Africa first, the rest of Africa, "Remote
- * only", and "Other country…" which opens a search over every other
- * country. A country outside Africa shows as the selected "other" with a
- * Change link.
+ * full-screen list) with the country the visitor is in first, then "Remote",
+ * a search, and every country in alphabetical order.
  */
 export function CountryPicker({
   id,
@@ -24,11 +23,14 @@ export function CountryPicker({
   describedBy,
   chooseLabel,
   onSearchingChange,
+  startSearching = false,
   allowRemote = true,
 }: {
   /** Offer "Remote (anywhere)" (a seeker's choice; a job post has a place). */
   allowRemote?: boolean;
-  /** The "other country" search is open (no country picked from it yet). */
+  /** Open on the search field (while no country is chosen). */
+  startSearching?: boolean;
+  /** The search is open (no country picked from it yet). */
   onSearchingChange?: (open: boolean) => void;
   id: string;
   value: string;
@@ -38,78 +40,60 @@ export function CountryPicker({
   chooseLabel: string;
 }) {
   const searchId = useId();
-  const isOther = Boolean(value) && value !== REMOTE_ONLY && !AFRICA.has(value);
-  const [searching, setSearchingState] = useState(false);
-  const setSearching = (open: boolean) => {
-    setSearchingState(open);
-    onSearchingChange?.(open);
-  };
+  const visitor = useVisitorCountry();
+  const [searching, setSearching] = useState(startSearching && !value);
+  const notify = useRef(onSearchingChange);
+  notify.current = onSearchingChange;
+  useEffect(() => {
+    notify.current?.(searching);
+    return () => notify.current?.(false);
+  }, [searching]);
   const [q, setQ] = useState('');
-  const others = useMemo(() => otherCountries(), []);
+  const selectRef = useRef<HTMLSelectElement | null>(null);
+  const countries = allCountries();
   const results = useMemo(() => {
-    const n = norm(q.trim());
-    if (!n) return others.slice(0, MAX_RESULTS);
-    return others
-      .filter((c) => norm(c.name).includes(n) || c.code.toLowerCase() === n)
-      .slice(0, MAX_RESULTS);
-  }, [q, others]);
-  const otherName = isOther ? (others.find((c) => c.code === value)?.name ?? value) : '';
-  const selectValue = searching || isOther ? OTHER : value;
+    if (q.trim()) return searchCountries(q).slice(0, MAX_RESULTS);
+    const here = countries.filter((c) => c.code === visitor);
+    return [...here, ...countries.filter((c) => c.code !== visitor)].slice(0, MAX_RESULTS);
+  }, [q, countries, visitor]);
+
+  /** Close the search; the country field says what was chosen. */
+  function close(code?: string) {
+    if (code) onChange(code);
+    setSearching(false);
+    selectRef.current?.focus();
+  }
 
   return (
     <div className="flex flex-col gap-2">
       <select
+        ref={selectRef}
         id={id}
         className="input-field"
-        value={selectValue}
+        value={searching ? SEARCH : value}
         onChange={(e) => {
           const v = e.target.value;
-          if (v === OTHER) {
-            setSearching(true);
-            setQ('');
-            return;
-          }
-          setSearching(false);
-          onChange(v);
+          setQ('');
+          setSearching(v === SEARCH);
+          if (v !== SEARCH) onChange(v);
         }}
         aria-invalid={invalid ? true : undefined}
         aria-describedby={describedBy}
       >
         <option value="">{chooseLabel}</option>
-        <optgroup label="East Africa">
-          {EAST_AFRICA.map((c) => (
-            <option key={c.code} value={c.code}>
-              {c.name}
-            </option>
-          ))}
-        </optgroup>
-        <optgroup label="Rest of Africa">
-          {REST_OF_AFRICA.map((c) => (
-            <option key={c.code} value={c.code}>
-              {c.name}
-            </option>
-          ))}
-        </optgroup>
-        <optgroup label="More">
-          {allowRemote && <option value={REMOTE_ONLY}>Remote (anywhere)</option>}
-          <option value={OTHER}>
-            {isOther ? `Other country: ${otherName}` : 'Other country…'}
-          </option>
+        {visitor && <option value={visitor}>{onboardingCountryName(visitor)}</option>}
+        {allowRemote && <option value={REMOTE_ONLY}>Remote (anywhere)</option>}
+        <option value={SEARCH}>Search countries…</option>
+        <optgroup label="All countries">
+          {countries
+            .filter((c) => c.code !== visitor)
+            .map((c) => (
+              <option key={c.code} value={c.code}>
+                {c.name}
+              </option>
+            ))}
         </optgroup>
       </select>
-
-      {isOther && !searching && (
-        <button
-          type="button"
-          className="link self-start text-sm"
-          onClick={() => {
-            setSearching(true);
-            setQ('');
-          }}
-        >
-          Change country
-        </button>
-      )}
 
       {searching && (
         <div className="rounded-xl border border-muted bg-surface p-3">
@@ -127,13 +111,10 @@ export function CountryPicker({
             enterKeyHint="search"
             autoFocus
             onKeyDown={(e) => {
-              if (e.key === 'Escape') setSearching(false);
+              if (e.key === 'Escape') close();
               if (e.key === 'Enter') {
                 e.preventDefault();
-                if (results[0]) {
-                  onChange(results[0].code);
-                  setSearching(false);
-                }
+                if (results[0]) close(results[0].code);
               }
             }}
           />
@@ -146,10 +127,7 @@ export function CountryPicker({
                   className={`flex min-h-[2.75rem] w-full items-center rounded-lg px-3 text-left ${
                     c.code === value ? 'bg-brand-soft font-semibold' : 'active:bg-surface-muted'
                   }`}
-                  onClick={() => {
-                    onChange(c.code);
-                    setSearching(false);
-                  }}
+                  onClick={() => close(c.code)}
                 >
                   {c.name}
                 </button>

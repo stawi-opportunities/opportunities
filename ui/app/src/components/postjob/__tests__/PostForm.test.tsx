@@ -59,6 +59,7 @@ const CONFIG: PostingConfig = {
   currency: 'USD',
   usdCard: false,
   paidAvailable: true,
+  rate: null,
 };
 
 function setup(over: Partial<Parameters<typeof PostForm>[0]> = {}) {
@@ -76,6 +77,8 @@ function setup(over: Partial<Parameters<typeof PostForm>[0]> = {}) {
   return onSubmit;
 }
 
+// The visitor is in Kenya in these tests.
+vi.mock('@/utils/visitorCountry', () => ({ useVisitorCountry: () => 'KE' }));
 describe('PostForm', () => {
   it('shows what is missing and focuses the first problem', () => {
     const onSubmit = setup();

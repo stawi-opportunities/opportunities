@@ -144,3 +144,11 @@ func TestSeekerProfileFromFields_CVLessOccupations(t *testing.T) {
 	require.Equal(t, "KE", p.HomeCountry)
 	require.Contains(t, p.Languages, "sw")
 }
+
+func TestSeekerProfile_LanguagesUnstated(t *testing.T) {
+	t.Parallel()
+	require.True(t, candidatestore.SeekerProfileFromFields(&candidatestore.ProfileFields{}).LanguagesUnstated)
+	p := candidatestore.SeekerProfileFromFields(&candidatestore.ProfileFields{Languages: []string{"Tagalog", "Kinyarwanda", "Dholuo"}})
+	require.False(t, p.LanguagesUnstated)
+	require.Equal(t, []string{"tl", "rw", "en"}, p.Languages)
+}

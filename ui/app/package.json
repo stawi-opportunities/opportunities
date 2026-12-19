@@ -19,6 +19,7 @@
     "@stawi/profile": "1.10.3",
     "@tanstack/react-query": "^5.60.0",
     "clsx": "^2.1.1",
+    "libphonenumber-js": "^1.13.19",
     "posthog-js": "^1.404.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",

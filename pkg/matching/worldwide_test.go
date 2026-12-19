@@ -47,6 +47,34 @@ func TestLocationFit_SeekersEverywhere(t *testing.T) {
 		{"JM", matching.JobFacts{LocationText: "Jamaica", Country: "US"}, matching.LocationBlocked},
 		{"MX", matching.JobFacts{LocationText: "Mexico, MO"}, matching.LocationBlocked},
 		{"JM", matching.JobFacts{LocationText: "Jamaica"}, matching.LocationMatch},
+		{"US", matching.JobFacts{LocationText: "San Marino, CA"}, matching.LocationMatch},
+		{"SM", matching.JobFacts{LocationText: "San Marino, CA"}, matching.LocationBlocked},
+		{"SM", matching.JobFacts{LocationText: "San Marino"}, matching.LocationMatch},
+		{"US", matching.JobFacts{LocationText: "Lebanon, TN"}, matching.LocationMatch},
+		{"TN", matching.JobFacts{LocationText: "Lebanon, TN"}, matching.LocationBlocked},
+		{"LB", matching.JobFacts{LocationText: "Remote - Lebanon, TN 37087"}, matching.LocationBlocked},
+		{"US", matching.JobFacts{LocationText: "Panama City, FL"}, matching.LocationMatch},
+		{"PA", matching.JobFacts{LocationText: "Panama City, FL"}, matching.LocationBlocked},
+		{"PA", matching.JobFacts{LocationText: "Panama City, PA"}, matching.LocationMatch},
+		{"PA", matching.JobFacts{LocationText: "Panama City, Panama"}, matching.LocationMatch},
+		{"US", matching.JobFacts{LocationText: "Monrovia, CA"}, matching.LocationMatch},
+		{"LR", matching.JobFacts{LocationText: "Monrovia, CA"}, matching.LocationBlocked},
+		{"LR", matching.JobFacts{LocationText: "Monrovia, MO, Liberia"}, matching.LocationMatch},
+		{"US", matching.JobFacts{LocationText: "Dublin, CA"}, matching.LocationMatch},
+		{"IE", matching.JobFacts{LocationText: "Dublin, CA"}, matching.LocationBlocked},
+		{"CA", matching.JobFacts{LocationText: "Dublin, CA"}, matching.LocationBlocked},
+		{"IE", matching.JobFacts{LocationText: "Dublin"}, matching.LocationMatch},
+		{"IE", matching.JobFacts{LocationText: "Dublin, Leinster, Ireland"}, matching.LocationMatch},
+		{"KE", matching.JobFacts{LocationText: "Nairobi, Kenya / Lebanon, TN"}, matching.LocationMatch},
+		{"US", matching.JobFacts{LocationText: "Lebanon, TN / Nairobi, Kenya"}, matching.LocationMatch},
+		{"KE", matching.JobFacts{LocationText: "Lebanon, TN / Nairobi, Kenya"}, matching.LocationMatch},
+		{"US", matching.JobFacts{LocationText: "Lebanon, TN - Remote, US"}, matching.LocationMatch},
+		{"LB", matching.JobFacts{LocationText: "Lebanon, TN - Remote, US"}, matching.LocationBlocked},
+		// A street or district named like a country.
+		{"GN", matching.JobFacts{LocationText: "Guinea Street, Leeds"}, matching.LocationBlocked},
+		{"GB", matching.JobFacts{LocationText: "Guinea Street, Leeds"}, matching.LocationMatch},
+		{"JM", matching.JobFacts{LocationText: "Jamaica Plain, MA"}, matching.LocationBlocked},
+		{"KE", matching.JobFacts{LocationText: "Mombasa Road"}, matching.LocationMatch},
 		{"LB", matching.JobFacts{LocationText: "Beirut, Lebanon"}, matching.LocationMatch},
 		{"PA", matching.JobFacts{LocationText: "Panama, PA"}, matching.LocationMatch},
 		{"MA", matching.JobFacts{LocationText: "Morocco, MA"}, matching.LocationMatch},
@@ -99,4 +127,28 @@ func TestLanguageFit_TitleAsksForALanguage(t *testing.T) {
 	require.True(t, matching.LanguageFit(p, title))
 	p = &matching.SeekerProfile{HomeCountry: "AE", Languages: []string{"en"}}
 	require.False(t, matching.LanguageFit(p, matching.JobFacts{Title: "Arabic Customer Service"}))
+}
+
+// Skipping the language question says nothing: postings in the main
+// languages of the seeker's country stay open to them, others do not.
+func TestLanguageFit_LanguagesNeverStated(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		home, lang string
+		unstated   bool
+		want       bool
+	}{
+		{"BR", "pt", true, true},
+		{"PH", "tl", true, true},
+		{"NO", "nb", true, true},
+		{"BR", "de", true, false},
+		{"", "pt", true, false},
+		{"BR", "pt", false, false},
+	} {
+		p := &matching.SeekerProfile{HomeCountry: tc.home, Languages: []string{"en"}, LanguagesUnstated: tc.unstated}
+		require.Equal(t, tc.want, matching.LanguageFit(p, matching.JobFacts{Title: "Cook", Language: tc.lang}), "%+v", tc)
+	}
+	p := &matching.SeekerProfile{HomeCountry: "DE", LanguagesUnstated: true}
+	require.False(t, matching.LanguageFit(p, matching.JobFacts{Title: "German-Speaking Support Agent"}), "a title that asks for one needs it stated")
+	require.True(t, matching.LanguageFit(&matching.SeekerProfile{Languages: []string{"no"}}, matching.JobFacts{Title: "Kokk", Language: "nb"}))
 }

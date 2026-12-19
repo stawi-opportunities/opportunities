@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -31,6 +32,7 @@ type billingFake struct {
 	subs      map[string]billing.BillingSubscription
 	confirms  map[string]int
 	paid      map[string]bool // session ref -> settled
+	voided    map[string]bool // session ref of an invoice ("bsess_*") -> voided
 	cancels   []string
 	collects  []string
 	refunds   map[string]billing.RefundStatus
@@ -45,7 +47,7 @@ type billingFake struct {
 
 func newBillingFake() *billingFake {
 	return &billingFake{subs: map[string]billing.BillingSubscription{}, confirms: map[string]int{},
-		paid: map[string]bool{}, refunds: map[string]billing.RefundStatus{}, sessionOf: map[string]string{}}
+		paid: map[string]bool{}, voided: map[string]bool{}, refunds: map[string]billing.RefundStatus{}, sessionOf: map[string]string{}}
 }
 
 func (f *billingFake) StartSubscription(_ context.Context, in billing.StartSubscriptionRequest) (billing.StartSubscriptionResult, error) {
@@ -65,6 +67,15 @@ func (f *billingFake) ConfirmPayment(_ context.Context, ref string) (billing.Con
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.confirms[ref]++
+	if strings.HasPrefix(ref, "bsess_") { // a purchase's invoice, no subscription
+		switch {
+		case !f.paid[ref]:
+			return billing.ConfirmPaymentResult{}, connect.NewError(connect.CodeFailedPrecondition, "checkout session is not completed")
+		case f.voided[ref]:
+			return billing.ConfirmPaymentResult{InvoiceState: "VOIDED"}, nil
+		}
+		return billing.ConfirmPaymentResult{InvoiceState: "PAID", Paid: true}, nil
+	}
 	sub := f.sessionOf[ref]
 	if !f.paid[ref] {
 		return billing.ConfirmPaymentResult{SubscriptionID: sub, InvoiceState: "ISSUED"}, nil

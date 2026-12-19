@@ -85,3 +85,19 @@ func TestLoadMatchedJobs_LeavesOutClosed(t *testing.T) {
 		require.Equal(t, "a_keep", got[0].OpportunityID, name)
 	}
 }
+
+// The report scores the jobs on the CV page: a CV with dated work history is
+// never told to add some.
+func TestLoadCVForScore_ReadsWorkHistory(t *testing.T) {
+	ctx := context.Background()
+	db := testhelpers.PostgresContainerNoMigrate(t, ctx)
+	testhelpers.ApplyGreenfieldSchema(t, ctx, db)
+	_, err := db.ExecContext(ctx, `INSERT INTO candidate_profiles (id, profile_id, current_title, work_history)
+		VALUES ('c', 'c', 'Nurse', '[{"company":"Test Hospital","title":"Nurse","start_date":"2021-01","summary":"- Led 12 nurses"}]')`)
+	require.NoError(t, err)
+
+	_, fields := loadCVForScore(ctx, db, "c")
+	require.Len(t, fields.WorkHistory, 1)
+	require.Equal(t, "Test Hospital", fields.WorkHistory[0].Company)
+	require.Equal(t, "2021-01", fields.WorkHistory[0].StartDate)
+}

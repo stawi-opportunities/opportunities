@@ -17,6 +17,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/models"
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/repository"
 	"github.com/stawi-opportunities/opportunities/pkg/billing"
+	"github.com/stawi-opportunities/opportunities/pkg/fx"
 	"github.com/stawi-opportunities/opportunities/pkg/notify"
 )
 
@@ -155,48 +156,67 @@ func (s *Service) freePostAvailable(ctx context.Context, profileID string) (bool
 	return !used, keys, nil
 }
 
-// postPrice is what poster profileID in country is charged for plan in
-// the currency they asked for ("" for the default). With the mobile money
-// capability known it is billing.ChoosePayerPrice, as for the seeker
-// products: a poster with an email and no phone mobile money serves is
-// charged by card in USD in one tap, not sent to a mobile money page they
-// cannot pay on. Without it, the local price of the country.
-func (s *Service) postPrice(ctx context.Context, profileID string, plan billing.Plan, country, requested string) (billing.Price, error) {
-	if s.MobileMoney == nil {
-		return billing.PriceIn(plan, country, requested)
+// payerReach is what poster profileID can be charged where they are: the
+// day's rates, where mobile money collects, and the phones it could charge.
+// A poster with an email and no phone mobile money serves is charged by card
+// in USD in one tap, not sent to a mobile money page they cannot pay on.
+func (s *Service) payerReach(ctx context.Context, profileID, country, rateID string) (billing.PayerReach, error) {
+	reach := billing.PayerReach{Market: s.Markets.For(ctx, country, rateID), Anonymous: profileID == ""}
+	if _, ok := reach.LocalRate(country); !ok || s.Emails == nil || profileID == "" {
+		return reach, nil
 	}
-	reach := billing.PayerReach{}
-	if billing.CurrencyFor(country) != billing.CurrencyUSD {
-		reach.MobileMoney = s.MobileMoney.Localities(ctx)
-		if len(reach.MobileMoney) > 0 && s.Emails != nil && profileID != "" {
-			v, err := s.Emails.VerifiedContacts(ctx, profileID)
-			if err != nil {
-				return billing.Price{}, err
-			}
-			for _, ph := range v.Phones {
-				if n, ok := NormalizePhone(ph, country); ok {
-					reach.Phones = append(reach.Phones, n)
-				}
-			}
+	v, err := s.Emails.VerifiedContacts(ctx, profileID)
+	if err != nil {
+		return reach, err
+	}
+	for _, ph := range v.Phones {
+		if n, ok := NormalizePhone(ph, country); ok {
+			reach.Phones = append(reach.Phones, n)
 		}
 	}
-	choice, err := billing.ChoosePayerPrice(plan, country, requested, "", reach)
+	return reach, nil
+}
+
+// postPrice is what poster profileID is charged for plan (the payer on ctx,
+// billing.ChoosePayerPrice). The rate of the amount they were shown is
+// honoured while it may be; otherwise the new amount comes back with the
+// payment, and the page shows it for one more tap before they pay.
+func (s *Service) postPrice(ctx context.Context, profileID string, plan billing.Plan) (billing.Price, error) {
+	payer := billing.PayerFromContext(ctx)
+	reach, err := s.payerReach(ctx, profileID, payer.Country, payer.RateID)
+	if err != nil {
+		return billing.Price{}, err
+	}
+	choice, err := billing.ChoosePayerPrice(plan, payer.Country,
+		billing.PriceAsk{Currency: payer.Currency, RateID: payer.RateID}, reach)
+	if errors.Is(err, billing.ErrPriceChanged) {
+		err = nil
+	}
 	return choice.Price, err
 }
 
 // PostingPrices are the caller's prices for the posting products on sale
-// (what startPostCheckout would charge them), keyed by product id.
-func (s *Service) PostingPrices(ctx context.Context, country string) map[billing.PlanID]billing.Price {
+// (what startPostCheckout would charge them), keyed by product id, and
+// the day's rate of their own currency (zero without a usable one): what a
+// purchase's total is charged at when those prices are local, and what its
+// US dollar price is roughly worth to them when they are not.
+func (s *Service) PostingPrices(ctx context.Context, country string) (map[billing.PlanID]billing.Price, fx.Quote) {
 	profileID, _ := callerProfile(ctx)
-	out := map[billing.PlanID]billing.Price{}
-	for _, p := range billing.Posting().Products() {
-		price, err := s.postPrice(ctx, profileID, p.Plan, country, "")
-		if err != nil {
-			price = billing.PriceFor(p.Plan, country)
-		}
-		out[p.ID] = price
+	reach, err := s.payerReach(ctx, profileID, country, "")
+	if err != nil {
+		util.Log(ctx).WithError(err).Warn("ats: poster's phones unread; prices shown in USD")
+		reach.MobileMoney = nil
 	}
-	return out
+	out := map[billing.PlanID]billing.Price{}
+	rate, _ := reach.Rates.Rate(fx.CurrencyOf(country))
+	for _, p := range billing.Posting().Products() {
+		choice, _ := billing.ChoosePayerPrice(p.Plan, country, billing.PriceAsk{}, reach)
+		out[p.ID] = choice.Price
+		if choice.Rate.RateID != "" {
+			rate = choice.Rate
+		}
+	}
+	return out, rate
 }
 
 // startPostCheckout opens a hosted checkout for product and records it in
@@ -207,13 +227,13 @@ func (s *Service) startPostCheckout(ctx context.Context, profileID string, produ
 		return nil, fmt.Errorf("%w: paid posts are not available yet", models.ErrUnavailable)
 	}
 	payer := billing.PayerFromContext(ctx)
-	price, err := s.postPrice(ctx, profileID, product.Plan, payer.Country, payer.Currency)
+	price, err := s.postPrice(ctx, profileID, product.Plan)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", models.ErrInvalid, err)
 	}
 	res, err := s.PostCheckout.CreateCheckout(ctx, billing.CheckoutRequest{
 		CandidateID: profileID, ProfileID: profileID, Plan: product.Plan,
-		Country: payer.Country, Currency: price.Currency,
+		Country: payer.Country, Price: price,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("%w: could not start checkout: %w", models.ErrUnavailable, err)
@@ -231,7 +251,7 @@ func (s *Service) startPostCheckout(ctx context.Context, profileID string, produ
 		Country:     payer.Country,
 		RedirectURL: res.RedirectURL,
 		Kind:        res.Kind, BillingInvoiceID: res.BillingInvoiceID, BillingSessionRef: res.BillingSessionRef,
-	}); err != nil {
+	}.PricedAt(price)); err != nil {
 		return nil, err
 	}
 	return &PostPayment{
@@ -759,7 +779,8 @@ func postExpiringMessage(siteBaseURL string, pj repository.PostedJob) (*models.O
 	raw, err := json.Marshal(map[string]any{
 		"profile_id": pj.Post.PosterProfileID,
 		"job_title":  title,
-		"expires_at": pj.Post.ExpiresAt.UTC().Format("2 January 2006"),
+		// With its time and zone: the day alone is wrong for part of the world.
+		"expires_at": pj.Post.ExpiresAt.UTC().Format("2 January 2006, 15:04 MST"),
 		"extend_url": ExtendPostURL(siteBaseURL, pj.Job.ID),
 	})
 	if err != nil {

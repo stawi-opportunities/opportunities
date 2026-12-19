@@ -331,8 +331,9 @@ func TestExpireStale_GlobalSweepCap(t *testing.T) {
 }
 
 // S4: MaxAge is a rolling window, so only a healthy source ages out by it:
-// a paused, blocked, degraded, tuning-flagged or failing source keeps its
-// listings (its staleness is not evidence they are gone).
+// a blocked, degraded, tuning-flagged or failing source keeps its listings
+// (its staleness is not evidence they are gone), and a paused one keeps them
+// until it has been paused for MaxAge.
 func TestExpireStale_MaxAgeSkipsUnhealthySources(t *testing.T) {
 	now := time.Now().UTC()
 	cases := []struct {
@@ -341,7 +342,14 @@ func TestExpireStale_MaxAgeSkipsUnhealthySources(t *testing.T) {
 		expired int64
 	}{
 		{"healthy", func(*dualDB, *testing.T) {}, 1},
-		{"paused", func(d *dualDB, t *testing.T) { d.setStatus(t, "s1", domain.SourcePaused) }, 0},
+		{"paused, last crawled within MaxAge", func(d *dualDB, t *testing.T) {
+			d.crawlRun(t, "s1", domain.CrawlRunFailed, now.Add(-29*day), 0)
+			d.setStatus(t, "s1", domain.SourcePaused)
+		}, 0},
+		{"paused for MaxAge", func(d *dualDB, t *testing.T) {
+			d.crawlRun(t, "s1", domain.CrawlRunCompleted, now.Add(-31*day), 9)
+			d.setStatus(t, "s1", domain.SourcePaused)
+		}, 1},
 		{"blocked", func(d *dualDB, t *testing.T) { d.setStatus(t, "s1", domain.SourceBlocked) }, 0},
 		{"degraded", func(d *dualDB, t *testing.T) { d.setStatus(t, "s1", domain.SourceDegraded) }, 0},
 		{"needs tuning", func(d *dualDB, t *testing.T) {

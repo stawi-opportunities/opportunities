@@ -3,81 +3,48 @@
 {{/* Signed-in visitors go straight to their shortlist. */}}
 <div id="mount-home-redirect"></div>
 
-<section id="home-hero" class="block-inset block-brand mt-1.5" aria-labelledby="hero-h">
-  <div class="container-page grid gap-10 py-8 sm:py-10 lg:grid-cols-[1.25fr_1fr] lg:items-end lg:gap-16 lg:py-12">
-    <div>
-      <h1 id="hero-h" class="text-5xl text-white sm:text-6xl"><span class="tone-light tone-mint">Jobs near you</span><br>and around the world.</h1>
-      <p class="mt-5 max-w-xl text-lg text-white sm:text-xl">{{ $brand.name }} gathers jobs from job boards and employers around the world, removes the duplicates and closed adverts, so you search them all in one place. On Starter, your best matches come to you.</p>
-      <form action="/search/" method="get" role="search" aria-label="Find jobs" class="search-bar search-bar-on-brand mt-8 max-w-2xl">
-        <div class="search-field"><label for="home-q">What work?</label><input id="home-q" type="search" name="q" placeholder="Accountant, nurse, driver" autocomplete="off" enterkeyhint="search"></div>
-        <div class="search-field"><label for="home-l">Where?</label><input id="home-l" type="text" name="l" placeholder="Town or country"></div>
-        <button type="submit" class="btn-primary search-submit">Search jobs</button>
-      </form>
-      <div class="mt-4" data-auth="out">
-        <a href="/onboarding/" class="btn-light">Upload your CV</a>
-      </div>
+<section id="home-hero" class="block-inset block-brand mt-1.5 lg:grid lg:grid-cols-2" aria-labelledby="hero-h">
+  <div class="px-gutter pb-9 pt-10 sm:pb-12 sm:pt-14 lg:py-20 lg:pl-[max(var(--sw-gutter),calc((100vw-var(--sw-container))/2+0.5rem))] lg:pr-14">
+    <h1 id="hero-h" class="text-5xl text-white sm:text-6xl"><span class="tone-light tone-mint">Find your next job,</span> anywhere in the world.</h1>
+    <p class="mt-5 max-w-xl text-lg text-white sm:text-xl">{{ $brand.name }} brings together jobs from employers and job boards around the world, without the duplicates and closed adverts. Tell us the work you want, with or without a CV.</p>
+    <div class="mt-8 flex flex-wrap items-center gap-x-5 gap-y-3" data-auth="out">
+      <a href="/login/?next=/onboarding/" class="btn-light btn-lg max-sm:w-full">Get Started</a>
+      <p class="text-white">Joining and applying are free.</p>
     </div>
-    <aside class="rounded-leaf bg-inverse p-6 sm:p-7" aria-labelledby="countries-h">
-      <h2 id="countries-h" class="text-2xl text-inverse-on">Open jobs by country</h2>
-      <div id="mount-home-countries" class="mt-1">
-        <p class="text-sm text-inverse-on-2">Open jobs, checked every morning.</p>
-        <ul class="mt-5 grid gap-3.5">
-          {{- /* Same countries, order and widths as HOME_COUNTRIES in
-                 ui/app/src/components/HomeCountries.tsx, which fills in the
-                 live counts without swapping any country. */ -}}
-          {{- $hubs := slice
-            (dict "code" "ke" "name" "Kenya" "w" "100%")
-            (dict "code" "ng" "name" "Nigeria" "w" "82%")
-            (dict "code" "za" "name" "South Africa" "w" "74%")
-            (dict "code" "ug" "name" "Uganda" "w" "64%")
-            (dict "code" "gh" "name" "Ghana" "w" "42%")
-          -}}
-          {{- range $hubs }}
-          <li class="grid min-h-[2.25rem] grid-cols-[6.5rem_minmax(0,1fr)_3.5rem] items-center gap-3 text-sm">
-            <a href="/l/{{ .code }}/" class="truncate font-semibold text-inverse-on underline-offset-[3px] hover:underline">{{ .name }}</a>
-            <span class="h-3 rounded-full bg-white/10" aria-hidden="true"><span class="block h-full rounded-full bg-mint" style="width: {{ .w }}"></span></span>
-            <span class="text-right text-xs text-inverse-on-2">Explore</span>
-          </li>
-          {{- end }}
-        </ul>
-      </div>
-    </aside>
   </div>
+  {{/* Source and licence: ui/design/PHOTOS.md. The page's largest paint:
+       fetched first, with its box reserved. */}}
+  {{- $photo := "/images/home/cafe-counter" }}
+  {{- $sizes := "(min-width: 1024px) 65vw, 100vw" }}
+  <picture class="block lg:relative">
+    <source type="image/avif" sizes="{{ $sizes }}" srcset="{{ $photo }}-480.avif 480w, {{ $photo }}-800.avif 800w, {{ $photo }}-1200.avif 1200w, {{ $photo }}-1600.avif 1600w">
+    <source type="image/webp" sizes="{{ $sizes }}" srcset="{{ $photo }}-480.webp 480w, {{ $photo }}-800.webp 800w, {{ $photo }}-1200.webp 1200w, {{ $photo }}-1600.webp 1600w">
+    <img src="{{ $photo }}-800.jpg" width="1200" height="800" fetchpriority="high" decoding="async" alt="A woman in an apron smiles as she serves a customer at a cafe counter." class="h-auto w-full object-cover lg:absolute lg:inset-0 lg:h-full">
+  </picture>
 </section>
 
+{{/* The visitor's own jobs: functions/_lib/home.ts renders them into this
+     mount, a different pick every visit. Until then (the API is slow or
+     down) this loading state shows: the same markup as Loading in
+     ui/app/src/components/HomeLiveJobs.tsx, so nothing moves. */}}
 <div id="mount-home-live-jobs">
-  <section class="container-page py-14 sm:py-20" aria-labelledby="fresh-h-ssr">
-    <div class="flex flex-wrap items-end justify-between gap-4">
-      <h2 id="fresh-h-ssr" class="text-4xl">Fresh this morning</h2>
+  <section class="container-page py-14 sm:py-20" aria-labelledby="fresh-h">
+    <div class="flex flex-wrap items-end justify-between gap-x-8 gap-y-3">
+      <h2 id="fresh-h" class="text-4xl">Fresh jobs</h2>
       <a href="/jobs/" class="link">Browse all jobs</a>
     </div>
-    <ul class="mt-6 grid lg:grid-cols-2 lg:gap-x-12 [&>li:last-child]:border-b [&>li]:border-t [&>li]:border-b-0">
-      {{- $roles := slice
-        (dict "mono" "S" "title" "Software & IT Engineering" "org" "Tech & Remote Roles" "loc" "Remote, hybrid and on-site" "q" "software")
-        (dict "mono" "A" "title" "Accounting, Finance & Audit" "org" "Banking & Corporate" "loc" "Hybrid and on-site" "q" "accountant")
-        (dict "mono" "H" "title" "Healthcare, Nursing & Medical" "org" "Hospitals & Health NGOs" "loc" "Full-time and shifts" "q" "nurse")
-        (dict "mono" "P" "title" "Project Management & NGOs" "org" "Development & UN Agencies" "loc" "Office and field" "q" "project+manager")
-        (dict "mono" "M" "title" "Sales, Marketing & Growth" "org" "Commercial & B2B" "loc" "Remote and field" "q" "sales")
-        (dict "mono" "L" "title" "Drivers, Logistics & Supply Chain" "org" "Transport & Operations" "loc" "Local and long distance" "q" "driver")
-        (dict "mono" "C" "title" "Customer Support & Admin" "org" "Operations & Office" "loc" "Remote and on-site" "q" "customer+support")
-        (dict "mono" "E" "title" "Education, Teaching & Training" "org" "Schools & Universities" "loc" "Full-time and part-time" "q" "teacher")
-      -}}
-      {{- range $roles }}
-      <li class="border-b border-muted last:border-b-0">
-        <a href="/search/?q={{ .q }}" class="group grid grid-cols-[3rem_minmax(0,1fr)] items-start gap-x-4 gap-y-1 rounded-lg py-5 outline-offset-[-3px] sm:grid-cols-[3rem_minmax(0,1fr)_auto]">
-          <span class="grid h-12 w-12 shrink-0 place-items-center rounded-leaf-sm bg-surface-muted text-lg font-bold text-brand-ink" aria-hidden="true">{{ .mono }}</span>
-          <span class="min-w-0">
-            <span class="block break-words text-[1.0625rem] font-semibold leading-snug text-main [overflow-wrap:anywhere] group-hover:text-brand-ink group-hover:underline group-hover:underline-offset-[3px] sm:text-lg">{{ .title }}</span>
-            <span class="mt-0.5 block break-words text-sm text-secondary [overflow-wrap:anywhere]">{{ .org }}</span>
-          </span>
-          <span class="col-start-2 flex flex-wrap gap-x-3 text-sm text-secondary sm:col-start-3 sm:block sm:text-right">
-            <span class="block font-semibold text-main sm:whitespace-nowrap">{{ .loc }}</span>
-            <span class="block sm:whitespace-nowrap">Explore</span>
-          </span>
-        </a>
-      </li>
-      {{- end }}
-    </ul>
+    <noscript>
+      <p class="callout mt-6">The newest jobs need JavaScript to load right now. You can still <a href="/jobs/">browse all jobs</a>.</p>
+    </noscript>
+    <div role="status">
+      <span class="sr-only">Loading new jobs</span>
+      <div class="mt-2 h-12 pt-1 sm:h-6" aria-hidden="true"><span class="skeleton block h-4 w-72 max-w-full"></span></div>
+      <ul class="mt-6 grid lg:grid-cols-2 lg:gap-x-12 [&>li]:border-b-0 [&>li]:border-t" aria-hidden="true">
+        {{- range seq 8 }}
+        <li class="grid min-h-[137px] grid-cols-[3rem_minmax(0,1fr)] gap-x-4 border-muted py-5 sm:min-h-[93px]"><span class="skeleton h-12 w-12 rounded-leaf-sm"></span><span><span class="skeleton mt-1 block h-5 w-4/5"></span><span class="skeleton mt-3 block h-4 w-2/5"></span><span class="skeleton mt-3 block h-4 w-3/5 sm:hidden"></span></span></li>
+        {{- end }}
+      </ul>
+    </div>
   </section>
 </div>
 
@@ -97,7 +64,7 @@
     <div>
       <h2 id="how-h" class="text-4xl"><span class="tone-light">Let the jobs</span> come to you.</h2>
       <p class="lead mt-4">Tell us once the work you want, with or without a CV. {{ $brand.name }} scores every open job against it and, on Starter, sends you your best 2 matches the moment they appear. Searching and applying are free.</p>
-      <a href="/login/?next=/onboarding/" class="btn-primary btn-lg mt-8" data-auth="out">Create my free account</a>
+      <a href="/login/?next=/onboarding/" class="btn-primary btn-lg mt-8" data-auth="out">Get Started</a>
     </div>
     <ol class="stages">
       <li>

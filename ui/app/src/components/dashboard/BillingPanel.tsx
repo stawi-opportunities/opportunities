@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { OFFERED_PLANS, planById, type Plan, type PlanId } from '@/utils/plans';
-import { useProductPrice } from '@/utils/localPrice';
+import { priceNote, useProductPrice } from '@/utils/localPrice';
 import { Button } from '@/components/ui/Button';
 import { Panel } from './Panel';
 import { InvoiceHistory } from './InvoiceHistory';
@@ -258,8 +258,9 @@ export function BillingPanel({
         </div>
 
         <p className="mt-3 text-sm text-secondary">
-          Passes do not renew on their own and you are never charged again. You can buy the next
-          month in the last week of this one; it starts when this pass ends.
+          You pay one month at a time: nothing renews by itself. You can pay for the next month in
+          the last week of this one, and it starts when this month ends, so you lose no days. If
+          this month ends first, you are on the free plan until you pay again.
           {cancelAtPeriodEnd && ' Reminders are off.'}
         </p>
 
@@ -275,6 +276,11 @@ export function BillingPanel({
           </p>
         )}
 
+        {canRenew && priceNote(listed) && (
+          <p className="mt-4 text-sm text-secondary" data-testid="price-note">
+            {priceNote(listed)}
+          </p>
+        )}
         <div className="mt-4 flex flex-wrap gap-2">
           {canRenew && (
             <Button
@@ -285,7 +291,7 @@ export function BillingPanel({
               disabled={starting}
               data-testid="buy-next-month"
             >
-              {starting ? 'Opening checkout…' : t('dash.buyNextMonth')}
+              {starting ? 'Opening checkout…' : `${t('dash.buyNextMonth')} · ${listed.display}`}
             </Button>
           )}
           {!cancelAtPeriodEnd && (

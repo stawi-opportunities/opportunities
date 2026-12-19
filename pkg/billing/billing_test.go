@@ -939,7 +939,7 @@ func TestPaymentGateway_HostedCheckout_CardAlternative(t *testing.T) {
 			fc := &fakeCheckout{create: billing.CreateHostedSessionResult{Ref: "sess_a", PageURL: "https://pay.stawi.org/c/sess_a"}}
 			g := billing.NewPaymentGatewayWithCheckout(nil, fc, billing.GatewayOptions{PublicSiteURL: "https://stawicv.com"})
 			res, err := g.CreateCheckout(context.Background(), billing.CheckoutRequest{
-				CandidateID: "cand_1", Plan: tt.plan, Country: tt.country, Currency: tt.currency,
+				CandidateID: "cand_1", Plan: tt.plan, Country: tt.country, Price: priceIn(t, tt.plan, tt.country, tt.currency),
 			})
 			require.NoError(t, err)
 			if !tt.want {

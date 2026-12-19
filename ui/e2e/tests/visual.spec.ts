@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { mockBackends } from '../support/mock';
+import { mockBackends, visitFrom } from '../support/mock';
 // @ts-ignore -- plain ESM fixture module
 import { JOBS, MISSING_SLUG, NOW, SCHOLARSHIP_SLUG } from '../fixtures/data.mjs';
 
@@ -9,7 +9,8 @@ import { JOBS, MISSING_SLUG, NOW, SCHOLARSHIP_SLUG } from '../fixtures/data.mjs'
 // everywhere; update baselines with `make ui-visual-update` and review the
 // diff images in the PR.
 export const VISUAL_PAGES: Record<string, string> = {
-  home: '/?force=1',
+  // The country is fixed: the page is the visitor's own (and E2E_SEED its pick).
+  home: '/?force=1&country=US',
   jobs: '/jobs/',
   'job-detail': `/jobs/${JOBS[0].slug}/`,
   'job-missing': `/jobs/${MISSING_SLUG}/`,
@@ -25,6 +26,7 @@ export const VISUAL_PAGES: Record<string, string> = {
   'pricing-employers': '/pricing/employers/',
   faq: '/faq/',
   'not-found': '/no-such-page/',
+  'jobs-unknown-country': '/jobs/',
 };
 
 test.skip(!process.env.VISUAL, 'visual regression runs in the pinned image: make ui-visual');
@@ -36,6 +38,8 @@ for (const scheme of ['light', 'dark'] as const) {
       test(`${name}`, async ({ page }) => {
         await page.clock.setFixedTime(new Date(NOW));
         await mockBackends(page);
+        // Not wherever this machine is. XX is Cloudflare's "unknown".
+        await visitFrom(page, name.endsWith('unknown-country') ? 'XX' : 'KE');
         await page.goto(path);
         await page.waitForLoadState('networkidle');
         await page.evaluate(() => document.fonts.ready);

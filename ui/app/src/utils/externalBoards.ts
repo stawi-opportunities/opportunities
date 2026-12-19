@@ -11,6 +11,8 @@
 // board's search (or jobs page). Never add these links to sitemaps or
 // JobPosting structured data.
 
+import { countryName } from './countryName';
+
 /** One external board, or one country site of a board. */
 export interface ExternalBoard {
   /** Stable id, used in analytics. */
@@ -402,25 +404,12 @@ function norm(s: string): string {
     .trim();
 }
 
-const COUNTRY_NAMES: Record<string, string> = {
-  KE: 'Kenya',
-  UG: 'Uganda',
-  TZ: 'Tanzania',
-  RW: 'Rwanda',
-  ET: 'Ethiopia',
-  NG: 'Nigeria',
-  GH: 'Ghana',
-  ZA: 'South Africa',
-  BI: 'Burundi',
-  MW: 'Malawi',
-  ZM: 'Zambia',
-};
-
 function countryLabelFor(cc: string): string {
-  return COUNTRY_NAMES[cc] ?? '';
+  const name = countryName(cc);
+  return name === cc ? '' : name;
 }
 
-// Main towns for the countries above.
+// Main towns of the countries with boards of their own.
 // prettier-ignore
 const TOWNS: Record<string, string> = {
   nairobi: 'KE', mombasa: 'KE', kisumu: 'KE', nakuru: 'KE', eldoret: 'KE', thika: 'KE',

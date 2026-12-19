@@ -259,6 +259,9 @@ type PassNotice struct {
 	ProfileID   string    `gorm:"column:profile_id"`
 	PlanID      string    `gorm:"column:plan_id"`
 	PeriodEnd   time.Time `gorm:"column:current_period_end"`
+	// Country is where the pass was paid from ("" unknown), which decides
+	// whether the next month's price is also stated in mobile money.
+	Country string `gorm:"column:country"`
 }
 
 // MatchKey is the key the candidate's match index, matches and receipts

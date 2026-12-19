@@ -45,6 +45,7 @@ test.describe('sign-up → onboarding → free dashboard', () => {
     await page.getByRole('button', { name: /More than 5 years/ }).click();
     await page.getByRole('button', { name: /Kenya/ }).click();
     await page.getByTestId('simple-skip').click();
+    await page.getByTestId('simple-skip').click();
     await page.getByTestId('simple-finish').click();
 
     // The profile was saved with the answers, then the first match pass ran.
@@ -52,7 +53,7 @@ test.describe('sign-up → onboarding → free dashboard', () => {
     expect(state.posts['/candidates/onboard']?.at(-1)).toMatchObject({
       target_job_title: 'Registered nurse',
       country: 'KE',
-      preferred_languages: ['en', 'sw'],
+      preferred_languages: [],
       work_details: { years: 'gt5' },
     });
     expect(state.posts['/me/matches/refresh']?.length).toBeGreaterThanOrEqual(1);

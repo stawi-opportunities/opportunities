@@ -58,7 +58,7 @@
     ]
   },
   "posting": {
-    "_comment": "Job posting prices: the one source of truth. pkg/billing parses this section and charges it; the pricing page, the post-a-job page and the FAQ render it. A poster's first post is free for freePostDays. Every other post is bought once (never renews): the buyer picks how many posts (1 to maxPosts) and one length, and pays once. A length is 1 to maxPeriods back-to-back periods of a duration, and a purchase costs posts x periods x usdCents: 1 post for 1 month USD 13, 1 post for 3 months USD 39, 3 posts for 1 month USD 39, 2 posts of 14 days USD 14. No volume discount (owner, 2026-12-19). Local prices are each locality's post_14d / post_30d unit price times the same count. Card is always charged in USD.",
+    "_comment": "Job posting prices: the one source of truth. pkg/billing parses this section and charges it; the pricing page, the post-a-job page and the FAQ render it. A poster's first post is free for freePostDays. Every other post is bought once (never renews): the buyer picks how many posts (1 to maxPosts) and one length, and pays once. A length is 1 to maxPeriods back-to-back periods of a duration, and a purchase costs posts x periods x usdCents: 1 post for 1 month USD 13, 1 post for 3 months USD 39, 3 posts for 1 month USD 39, 2 posts of 14 days USD 14. No volume discount (owner, 2026-12-19). A payer by mobile money pays the purchase's total converted at the day's rate.",
     "freePostDays": 7,
     "maxPosts": 10,
     "durations": [
@@ -74,62 +74,9 @@
       }
     ]
   },
-  "localPrices": {
-    "_comment": "Prices by the payer's country (the edge's CF-IPCountry). A country listed here is charged in its currency, in whole units, at these prices; any other country, or a product missing from prices, is charged the USD price above by card. usdCard adds 'Pay by card in USD instead': card is charged in USD everywhere (the card processor takes one-time payments in USD), so every locality offers it. paymentMethods are the hosted checkout methods a local-currency payment asks for, in checkout's default order (checkout reorders by the payer's contact). liveMethods lists those checkout offers only where the provider's live capability says (channels enabled and allowed on our account; e.g. pawaPay mobile money in Nigeria): sessions ask for them but the pages never name them, so the copy promises only what checkout always offers. Job posts are priced per unit (post_14d: one post of 14 days, post_30d: one post-month) and a purchase is the unit price times posts x periods, like the USD price. Every price is the earlier local price scaled by its USD change (Starter x1.1, CV report x3.5, 14 days x7/8, month x13/12; owner, 2026-12-19; Managed is 97/11 of the new Starter price) and rounded to the nearest prime whole number (the lower one when two are as near). PRICES AWAIT OWNER CONFIRMATION. Changing a Starter price makes the matching setup Job publish a new billing catalog version for that currency; existing subscribers keep renewing at the price they subscribed at.",
-    "localities": [
-      {
-        "country": "KE",
-        "currency": "KES",
-        "paymentMethods": ["mobile_money"],
-        "usdCard": true,
-        "prices": {
-          "starter": 1429,
-          "managed": 12601,
-          "ats_report": 911,
-          "post_14d": 919,
-          "post_30d": 1669
-        }
-      },
-      {
-        "country": "NG",
-        "currency": "NGN",
-        "paymentMethods": ["mobile_money"],
-        "liveMethods": ["mobile_money"],
-        "usdCard": true,
-        "prices": {
-          "starter": 16493,
-          "managed": 145441,
-          "ats_report": 10499,
-          "post_14d": 10499,
-          "post_30d": 19501
-        }
-      },
-      {
-        "country": "GH",
-        "currency": "GHS",
-        "paymentMethods": ["mobile_money"],
-        "usdCard": true,
-        "prices": {
-          "starter": 163,
-          "managed": 1439,
-          "ats_report": 103,
-          "post_14d": 103,
-          "post_30d": 193
-        }
-      },
-      {
-        "country": "UG",
-        "currency": "UGX",
-        "paymentMethods": ["mobile_money"],
-        "usdCard": true,
-        "prices": {
-          "starter": 40699,
-          "managed": 358901,
-          "ats_report": 26249,
-          "post_14d": 25819,
-          "post_30d": 48197
-        }
-      }
-    ]
+  "mobileMoney": {
+    "_comment": "Paying by mobile money. Every price above is in US dollars and is the only price kept: a payer in a listed country pays its value in their own currency at the day's exchange rate (pkg/fx), rounded to the nearest whole unit, and only while the provider's live capability says mobile money collects there. To enable a country, add it here once the provider serves it. marginPercent is added to the rate before charging: 0 charges the rate as it is, and this is the only place to set one. Card is always charged in US dollars.",
+    "countries": ["KE", "NG", "GH", "UG"],
+    "marginPercent": 0
   }
 }

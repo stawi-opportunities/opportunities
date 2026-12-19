@@ -2,7 +2,7 @@ import type { Page } from '@playwright/test';
 import { expect, test } from '../support/test';
 import { islandReady, mockBackends } from '../support/mock';
 // @ts-ignore -- plain ESM fixture module
-import { JOBS, NOW, SCHOLARSHIP_SLUG } from '../fixtures/data.mjs';
+import { JOBS, LAST_DAY_SLUG, NOW, SCHOLARSHIP_SLUG } from '../fixtures/data.mjs';
 
 // The island must take over the server's markup without repainting it
 // (ui/app/src/ssr/mount.tsx). createRoot over server HTML replaces every
@@ -48,16 +48,21 @@ async function stillTagged(page: Page, selector: string): Promise<boolean> {
     .evaluate((el) => (el as unknown as { __server?: boolean }).__server === true);
 }
 
-for (const path of ['/jobs/', '/l/ke/', '/categories/healthcare/']) {
+for (const [path, mount] of [
+  ['/?country=IN', 'mount-home-live-jobs'],
+  ['/jobs/', 'mount-listing'],
+  ['/l/ke/', 'mount-listing'],
+  ['/categories/healthcare/', 'mount-listing'],
+] as const) {
   test(`${path}: the island hydrates the server rows in place`, async ({ page }) => {
     const errors = collectErrors(page);
     await mockBackends(page);
     const release = await holdBundle(page);
     await page.goto(path, { waitUntil: 'commit' });
-    const row = '#mount-listing [data-testid="job-row-title"]';
+    const row = `#${mount} [data-testid="job-row-title"]`;
     await tag(page, row);
     release();
-    await islandReady(page, 'mount-listing');
+    await islandReady(page, mount);
     expect(await stillTagged(page, row)).toBe(true);
     expect(errors.filter((e) => MISMATCH.test(e))).toEqual([]);
   });
@@ -106,4 +111,24 @@ test('another listing type: the island replaces the server article with its rich
   await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('DAAD Masters Scholarship 2027');
   await expect(page.locator('[data-ssr="job"]')).toBeHidden();
+});
+
+// Pages are drawn once for everyone, with the days counted in UTC. The
+// fixture clock is 09:00 UTC, which is still the day before in Honolulu.
+test.describe('a reader on another calendar day than the server', () => {
+  test.use({ timezoneId: 'Pacific/Honolulu' });
+
+  test('job page: the closing date is the same, the days left are theirs', async ({ page }) => {
+    await page.clock.setFixedTime(new Date(NOW));
+    const errors = collectErrors(page);
+    await mockBackends(page);
+    const release = await holdBundle(page);
+    await page.goto(`/jobs/${LAST_DAY_SLUG}/`, { waitUntil: 'commit' });
+    const timeline = page.locator('#mount-job-detail [data-slot="timeline"] [role="group"]');
+    await expect(timeline).toHaveAttribute('aria-label', /Closes today, closes 29 Nov$/);
+    release();
+    await islandReady(page, 'mount-job-detail');
+    await expect(timeline).toHaveAttribute('aria-label', /1 day left, closes 29 Nov$/);
+    expect(errors.filter((e) => MISMATCH.test(e))).toEqual([]);
+  });
 });
