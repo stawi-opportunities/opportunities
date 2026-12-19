@@ -13,7 +13,7 @@ import (
 
 type countsFake struct{ queued, delivered int }
 
-func (c countsFake) SubscriptionSummary(context.Context, string, float64) (int, int, error) {
+func (c countsFake) SubscriptionSummary(context.Context, string, matching.ReadyFilter) (int, int, error) {
 	return c.queued, c.delivered, nil
 }
 
@@ -36,31 +36,43 @@ func TestFreeTierSummaries_CapsUnpaidCounts(t *testing.T) {
 		Inner: countsFake{queued: most + 40, delivered: most + 7},
 		Gate:  &freetier.Gate{Limits: limits, Tier: paidSet{"paid": true}, Shortlist: noShortlist{}},
 	}
-	q, d, err := s.SubscriptionSummary(context.Background(), "free", 0)
+	q, d, err := s.SubscriptionSummary(context.Background(), "free", matching.ReadyFilter{})
 	require.NoError(t, err)
 	require.Equal(t, most, q)
 	require.Equal(t, most, d)
-	q, d, err = s.SubscriptionSummary(context.Background(), "paid", 0)
+	q, d, err = s.SubscriptionSummary(context.Background(), "paid", matching.ReadyFilter{})
 	require.NoError(t, err)
 	require.Equal(t, most+40, q)
 	require.Equal(t, most+7, d)
 }
 
-type floorFake struct{ got float64 }
+type floorFake struct{ got matching.ReadyFilter }
 
-func (f *floorFake) SubscriptionSummary(_ context.Context, _ string, minScore float64) (int, int, error) {
-	f.got = minScore
+func (f *floorFake) SubscriptionSummary(_ context.Context, _ string, ready matching.ReadyFilter) (int, int, error) {
+	f.got = ready
 	return 0, 0, nil
 }
 
-// An unpaid candidate's count uses the floor their shortlist is built with.
+// An unpaid candidate's count uses the floor and freshness of their shortlist.
 func TestFreeTierSummaries_CountsFromTheListFloor(t *testing.T) {
 	inner := &floorFake{}
 	s := v1.FreeTierSummaries{Inner: inner, Gate: &freetier.Gate{
 		Limits: freetier.Default(), Tier: paidSet{"paid": true}, Shortlist: noShortlist{}, MinScore: 0.8}}
-	for who, want := range map[string]float64{"free": 0.8, "paid": 0} {
-		_, _, err := s.SubscriptionSummary(context.Background(), who, 0)
+	for who, want := range map[string]matching.ReadyFilter{
+		"free": {MinScore: 0.8, CurrentProfile: true}, "paid": {},
+	} {
+		_, _, err := s.SubscriptionSummary(context.Background(), who, matching.ReadyFilter{})
 		require.NoError(t, err)
 		require.Equal(t, want, inner.got, who)
 	}
+}
+
+// A nil gate is not paid: capped at the default limits, no panic.
+func TestFreeTierSummaries_NilGateIsFree(t *testing.T) {
+	limits := freetier.Default()
+	most := limits.VisibleMatches + limits.LockedPreview
+	q, d, err := v1.FreeTierSummaries{Inner: countsFake{queued: most + 1, delivered: most + 1}}.
+		SubscriptionSummary(context.Background(), "c", matching.ReadyFilter{})
+	require.NoError(t, err)
+	require.Equal(t, []int{most, most}, []int{q, d})
 }

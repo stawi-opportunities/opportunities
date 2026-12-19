@@ -15,6 +15,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/billing"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
+	"github.com/stawi-opportunities/opportunities/pkg/matching"
 	"github.com/stawi-opportunities/opportunities/pkg/repository"
 )
 
@@ -474,7 +475,7 @@ func UsageHistoryHandler(matches MatchSummarizer) http.HandlerFunc {
 		}
 		out := []week{}
 		if matches != nil {
-			queued, delivered, err := matches.SubscriptionSummary(ctx, candidateID, 0)
+			queued, delivered, err := matches.SubscriptionSummary(ctx, candidateID, matching.ReadyFilter{})
 			if err == nil {
 				// Single current-week snapshot until we store weekly history.
 				out = append(out, week{

@@ -416,7 +416,7 @@ func TestRetired_ExcludedFromCandidateReads(t *testing.T) {
 		require.Equal(t, 1, n, "a retired match must not use the weekly budget")
 	})
 	t.Run("subscription summary", func(t *testing.T) {
-		q, d, err := s.SubscriptionSummary(ctx, cand, 0)
+		q, d, err := s.SubscriptionSummary(ctx, cand, matching.ReadyFilter{})
 		require.NoError(t, err)
 		require.Equal(t, 1, q)
 		require.Zero(t, d)

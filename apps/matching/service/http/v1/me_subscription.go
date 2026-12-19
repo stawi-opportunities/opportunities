@@ -15,6 +15,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/freetier"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
+	"github.com/stawi-opportunities/opportunities/pkg/matching"
 )
 
 // MeSubscription is the JSON shape the candidate dashboard expects from
@@ -92,7 +93,7 @@ type CandidateProfileReader interface {
 // tests substitute a deterministic stub.
 type MatchSummarizer interface {
 	// minScore is the match list's floor; 0 means its default.
-	SubscriptionSummary(ctx context.Context, candidateID string, minScore float64) (queued, deliveredThisWeek int, err error)
+	SubscriptionSummary(ctx context.Context, candidateID string, ready matching.ReadyFilter) (queued, deliveredThisWeek int, err error)
 }
 
 // SubscriptionDeps bundles the inputs SubscriptionHandler needs. A
@@ -148,7 +149,7 @@ func SubscriptionHandler(deps SubscriptionDeps) http.HandlerFunc {
 			resp.PausedSince = resp.AccessUntil
 		}
 		if deps.Matches != nil {
-			queued, delivered, sumErr := deps.Matches.SubscriptionSummary(ctx, matchKeyOf(cand, profileID), 0)
+			queued, delivered, sumErr := deps.Matches.SubscriptionSummary(ctx, matchKeyOf(cand, profileID), matching.ReadyFilter{})
 			if sumErr != nil {
 				// Degrade to zeroes rather than 5xx. The dashboard
 				// already renders a graceful state when counts are 0
@@ -268,21 +269,26 @@ func statusFromCandidate(c *domain.CandidateProfile) string {
 // FreeTierSummaries caps an unpaid candidate's match counters at what the
 // free tier shows (visible + locked preview), so GET /me/subscription and
 // GET /billing/usage-history never reveal how many matches lie beyond it.
+// A nil Gate is not paid, as everywhere.
 type FreeTierSummaries struct {
 	Inner MatchSummarizer
 	Gate  *freetier.Gate
 }
 
 // SubscriptionSummary implements MatchSummarizer.
-func (f FreeTierSummaries) SubscriptionSummary(ctx context.Context, candidateID string, minScore float64) (queued, deliveredThisWeek int, err error) {
+func (f FreeTierSummaries) SubscriptionSummary(ctx context.Context, candidateID string, ready matching.ReadyFilter) (queued, deliveredThisWeek int, err error) {
 	paid, err := f.Gate.Paid(ctx, candidateID)
 	if err != nil {
 		return 0, 0, err
 	}
 	if !paid {
-		minScore = f.Gate.MinScore // the free shortlist's floor
+		// The free shortlist's own floor and freshness.
+		ready = matching.ReadyFilter{MinScore: matching.DefaultFreeShortlistMinScore, CurrentProfile: true}
+		if f.Gate != nil {
+			ready.MinScore = f.Gate.MinScore
+		}
 	}
-	queued, deliveredThisWeek, err = f.Inner.SubscriptionSummary(ctx, candidateID, minScore)
+	queued, deliveredThisWeek, err = f.Inner.SubscriptionSummary(ctx, candidateID, ready)
 	if err != nil {
 		return 0, 0, err
 	}

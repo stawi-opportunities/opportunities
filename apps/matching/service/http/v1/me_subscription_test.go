@@ -14,6 +14,7 @@ import (
 	v1 "github.com/stawi-opportunities/opportunities/apps/matching/service/http/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
+	"github.com/stawi-opportunities/opportunities/pkg/matching"
 )
 
 type fakeCandidateReader struct {
@@ -34,7 +35,7 @@ type fakeMatchSummarizer struct {
 	calledID  string
 }
 
-func (f *fakeMatchSummarizer) SubscriptionSummary(_ context.Context, candidateID string, _ float64) (int, int, error) {
+func (f *fakeMatchSummarizer) SubscriptionSummary(_ context.Context, candidateID string, _ matching.ReadyFilter) (int, int, error) {
 	f.calledID = candidateID
 	return f.queued, f.delivered, f.err
 }

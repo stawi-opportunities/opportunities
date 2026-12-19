@@ -60,16 +60,26 @@ ORDER BY embedding <=> $1::vector
 LIMIT $5
 `
 
-// maxEFSearch is pgvector's hnsw.ef_search ceiling.
-const maxEFSearch = 1000
+// efSearch is how many neighbours an HNSW scan considers: pgvector's ceiling.
+// Searching only as deep as the limit (250) can miss one of the best matches;
+// this depth takes about 5 ms over 85,000 listings.
+const efSearch = 1000
 
-// knnTx opens a read-only transaction whose HNSW scans can return limit
-// neighbours: hnsw.ef_search (default 40) caps how many rows an index scan
-// yields, so a LIMIT of 250 or 1000 would otherwise get ~40, fewer still
-// after the WHERE filters. Iterative scans (pgvector >= 0.8) keep searching
-// until the filtered LIMIT is met. set_config with is_local=true scopes both
-// to this transaction (safe behind a transaction-mode pooler).
-func (k *KNN) knnTx(ctx context.Context, limit int) (*sql.Tx, error) {
+// vectorCompareCost tells the planner what comparing two embeddings costs. It
+// prices an operator at 0.0025 and leaves out the out-of-line pages each 4 KB
+// vector is read from, so it compared every listing, or every seeker, rather
+// than use the HNSW index. At this price a wide search uses the index, and one
+// that a rare kind, a country or a recent date has already narrowed stays an
+// exact comparison of those few rows; forcing the index there would lose many
+// of them (hnsw.max_scan_tuples).
+const vectorCompareCost = "0.2"
+
+// knnTx opens a read-only transaction for vector searches. hnsw.ef_search
+// (default 40) also caps how many rows an index scan yields, fewer still
+// after the WHERE filters; iterative scans (pgvector >= 0.8) keep searching
+// until the filtered LIMIT is met. set_config with is_local=true scopes all of
+// it to this transaction (safe behind a transaction-mode pooler).
+func (k *KNN) knnTx(ctx context.Context) (*sql.Tx, error) {
 	// Probe before taking the transaction's connection: the probe needs a
 	// connection of its own.
 	iterative := k.iterativeScan(ctx)
@@ -77,14 +87,13 @@ func (k *KNN) knnTx(ctx context.Context, limit int) (*sql.Tx, error) {
 	if err != nil {
 		return nil, fmt.Errorf("begin: %w", err)
 	}
-	ef := min(max(limit, 40), maxEFSearch)
-	q := `SELECT set_config('hnsw.ef_search', $1, true)`
+	q := `SELECT set_config('hnsw.ef_search', $1, true), set_config('cpu_operator_cost', $2, true)`
 	if iterative {
 		q += `, set_config('hnsw.iterative_scan', 'relaxed_order', true)`
 	}
-	if _, err := tx.ExecContext(ctx, q, strconv.Itoa(ef)); err != nil {
+	if _, err := tx.ExecContext(ctx, q, strconv.Itoa(efSearch), vectorCompareCost); err != nil {
 		_ = tx.Rollback()
-		return nil, fmt.Errorf("hnsw settings: %w", err)
+		return nil, fmt.Errorf("vector search settings: %w", err)
 	}
 	return tx, nil
 }
@@ -118,14 +127,6 @@ func (k *KNN) iterativeScan(ctx context.Context) bool {
 	return ok
 }
 
-// fanOutKNNCostSQL tells the planner what comparing two embeddings costs. It
-// prices an operator at 0.0025 and leaves out the out-of-line pages each 4 KB
-// vector is read from, so every new job was compared with every seeker. At
-// this price a job open to many seekers uses the HNSW index, and one only a
-// few seekers want stays an exact comparison of those few. It holds for this
-// transaction only.
-const fanOutKNNCostSQL = `SET LOCAL cpu_operator_cost = 0.2`
-
 func (k *KNN) FanOutKNN(ctx context.Context, p FanOutKNNParams) ([]CandidateHit, error) {
 	limit := p.Limit
 	if limit <= 0 {
@@ -135,14 +136,11 @@ func (k *KNN) FanOutKNN(ctx context.Context, p FanOutKNNParams) ([]CandidateHit,
 	if p.OppSalaryMax != nil {
 		salaryMax = *p.OppSalaryMax
 	}
-	tx, err := k.knnTx(ctx, limit)
+	tx, err := k.knnTx(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("matching: fan-out knn: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, fanOutKNNCostSQL); err != nil {
-		return nil, fmt.Errorf("matching: fan-out knn cost: %w", err)
-	}
 	rows, err := tx.QueryContext(ctx, fanOutKNNSQL,
 		vectorLiteral(p.OppEmbedding), p.OppKind, p.OppCountry, salaryMax, limit)
 	if err != nil {
@@ -255,16 +253,6 @@ ORDER BY embedding <=> $1::vector
 LIMIT $8
 `
 
-// reverseKNNCostSQL tells the planner what comparing two embeddings costs.
-// It prices an operator at 0.0025 and does not count the out-of-line pages
-// each 4 KB vector is read from, so it compared every open listing (over a
-// second at 85,000) rather than use the HNSW index. At this price a wide
-// search uses the index, and one that a rare kind, a country or a recent date
-// has already narrowed stays an exact comparison of those few rows; forcing
-// the index there would lose many of them (hnsw.max_scan_tuples). It holds
-// for this transaction only.
-const reverseKNNCostSQL = `SET LOCAL cpu_operator_cost = 0.2`
-
 // DefaultReverseKNNLimit is the default semantic recall size for MatchInvoke /
 // GapFill (larger than the old 100 so HNSW surfaces more true neighbours).
 const DefaultReverseKNNLimit = 250
@@ -284,14 +272,11 @@ func (k *KNN) ReverseKNN(ctx context.Context, p ReverseKNNParams) ([]OppHit, err
 	hardKinds := len(p.Kinds) > 0 && !p.SoftKinds
 	hardCountries := p.HardCountries
 
-	tx, err := k.knnTx(ctx, limit)
+	tx, err := k.knnTx(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("matching: reverse knn: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, reverseKNNCostSQL); err != nil {
-		return nil, fmt.Errorf("matching: reverse knn cost: %w", err)
-	}
 	rows, err := tx.QueryContext(ctx, reverseKNNSQL,
 		vectorLiteral(p.CandidateEmbedding), p.Since,
 		hardKinds, pq.Array(textArray(p.Kinds)),

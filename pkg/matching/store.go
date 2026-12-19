@@ -459,12 +459,23 @@ WHERE candidate_id = $1`, candidateID, dailyCap, weeklyCap)
 	return nil
 }
 
+// ReadyFilter is which new matches count as ready: those the candidate's own
+// match list shows.
+type ReadyFilter struct {
+	// MinScore is the list's score floor (0: the default floor).
+	MinScore float64
+	// CurrentProfile leaves out matches found before the candidate's CV or
+	// preferences last changed, as the free shortlist does.
+	CurrentProfile bool
+}
+
 // SubscriptionSummary returns the two match-volume counts the
 // candidate dashboard surfaces alongside subscription state:
 //
 //   - queued: rows still in `new` (matched but the candidate hasn't
-//     viewed yet) that the match list shows: at or above minScore (0: the
-//     list's own floor), the listing open and not marked "not for me".
+//     viewed yet) that the match list shows: at or above ready.MinScore,
+//     the listing there and open, not marked "not for me" and, with
+//     ready.CurrentProfile, found since the profile last changed.
 //   - deliveredThisWeek: rows created in the last seven days that
 //     reached the candidate, i.e. anything that isn't still `new`
 //     (viewed/applying/applied/dismissed) and isn't suppressed by
@@ -472,11 +483,13 @@ WHERE candidate_id = $1`, candidateID, dailyCap, weeklyCap)
 //
 // One round-trip — the dashboard /me/subscription handler calls this
 // per request and the two scalars are tiny.
-func (s *Store) SubscriptionSummary(ctx context.Context, candidateID string, minScore float64) (queued, deliveredThisWeek int, err error) {
+func (s *Store) SubscriptionSummary(ctx context.Context, candidateID string, ready ReadyFilter) (queued, deliveredThisWeek int, err error) {
 	q := `
 SELECT
   COUNT(*) FILTER (WHERE status = 'new' AND COALESCE(rerank_score, score) >= $2
-    AND NOT ` + ListingClosedSQL("candidate_matches.opportunity_id") +
+    AND (NOT $3 OR last_matched_at >= COALESCE((SELECT ci.embedded_at FROM candidate_match_indexes ci
+          WHERE ci.candidate_id = $1), '-infinity'))
+    AND ` + ListingOpenSQL("candidate_matches.opportunity_id") +
 		notForMeFilter("$1", "candidate_matches.opportunity_id") + `) AS queued,
   COUNT(*) FILTER (
     WHERE status IN ('viewed','applying','applied','dismissed')
@@ -487,7 +500,7 @@ WHERE candidate_id = $1
 `
 	// The not-for-me filter reads candidate_match_feedback (candidate RLS).
 	if err := inCandidateTx(ctx, s.db, candidateID, true, func(tx *sql.Tx) error {
-		return tx.QueryRowContext(ctx, q, candidateID, ShortlistFloor(minScore)).Scan(&queued, &deliveredThisWeek)
+		return tx.QueryRowContext(ctx, q, candidateID, ShortlistFloor(ready.MinScore), ready.CurrentProfile).Scan(&queued, &deliveredThisWeek)
 	}); err != nil {
 		return 0, 0, fmt.Errorf("matching: subscription summary: %w", err)
 	}

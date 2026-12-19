@@ -18,6 +18,14 @@ func ListingClosedSQL(col string) string {
   WHERE oc.canonical_id = ` + col + `), false)`
 }
 
+// ListingOpenSQL is "the listing with the id in column col takes
+// applications"; one that does not exist does not. A scalar subquery for the
+// same reason as ListingClosedSQL.
+func ListingOpenSQL(col string) string {
+	return `COALESCE((SELECT ` + OpenListingSQL("oc") + ` FROM opportunities oc
+  WHERE oc.canonical_id = ` + col + `), false)`
+}
+
 // KeepableSQL is "a seeker who saved or applied to this listing still sees
 // it": every visible listing, open or not, and one hidden only because it
 // ended. One a moderator removed or holds, or a merged duplicate, is not.

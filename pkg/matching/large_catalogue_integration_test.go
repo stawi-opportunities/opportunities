@@ -80,7 +80,7 @@ func TestLargeCatalogue_Plans(t *testing.T) {
 	read = stat(rowsScanned)
 	page, err := s.ListByCandidate(ctx, matching.ListByCandidateParams{CandidateID: "c1", Limit: 200})
 	require.NoError(t, err)
-	queued, _, err := s.SubscriptionSummary(ctx, "c1", 0)
+	queued, _, err := s.SubscriptionSummary(ctx, "c1", matching.ReadyFilter{})
 	require.NoError(t, err)
 	require.Len(t, page.Items, 200)
 	require.Equal(t, 2000, queued, "3000 matches, a third of them closed")
