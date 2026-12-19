@@ -1,7 +1,7 @@
 ---
 title: "Design"
-seoTitle: "Design and UX jobs in Africa and remote · {brand}"
-description: "Graphic, product, UI/UX and brand design jobs in Africa and remote, newest first, with duplicates and closed adverts removed."
+seoTitle: "Design and UX jobs, local and remote · {brand}"
+description: "Graphic, product, UI/UX and brand design jobs, on-site and remote, newest first, with duplicates and closed adverts removed."
 params:
   slug: "design"
 ---

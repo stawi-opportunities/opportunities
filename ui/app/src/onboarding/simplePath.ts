@@ -155,7 +155,7 @@ export const SIMPLE_COPY = {
   townTitle: 'Which town or area?',
   townLead: 'Jobs near you show first.',
   townLabel: 'Town or area',
-  townHint: 'For example: Kisumu, Westlands',
+  townHint: 'Your town or neighbourhood',
   phoneTitle: 'Can we reach you on your phone?',
   phoneLead: 'Employers and we use it to call you. It is not shown to the public.',
   phoneLabel: 'Phone number',

@@ -1,4 +1,3 @@
-import { BRAND } from '@design/brand';
 // UI string catalog. English is the canonical and only shipped language.
 // Keep this flat so missing-key fallbacks are a single lookup.
 
@@ -312,10 +311,6 @@ export interface Strings {
   'dash.openingPayment': string;
   'dash.payPerMonth': string;
   'dash.perMonth': string;
-  'dash.welcomeTitle': string;
-  'dash.welcomeBody': string;
-  'dash.welcomeDismiss': string;
-  'dash.welcomeTour': string;
   'dash.statusActive': string;
   'dash.statusPastDue': string;
   'dash.statusCancelled': string;
@@ -438,7 +433,6 @@ export interface Strings {
 
   'onboard.regions': string;
   'onboard.anywhere': string;
-  'onboard.africa': string;
   'onboard.europe': string;
   'onboard.northAmerica': string;
   'onboard.southAmerica': string;
@@ -453,7 +447,6 @@ export interface Strings {
   'onboard.freelance': string;
   'onboard.internship': string;
   'onboard.country': string;
-  'onboard.countryPlaceholder': string;
   'onboard.planUpgradeHint': string;
   'onboard.matchesPerWeek': string;
   'onboard.agreeTermsLabel': string;
@@ -974,7 +967,6 @@ const en: Strings = {
     "Your CV is used to match you with relevant jobs. It's never shared with employers without your action.",
   'onboard.regions': "Regions you're able to work in",
   'onboard.anywhere': 'Anywhere',
-  'onboard.africa': 'Africa',
   'onboard.europe': 'Europe',
   'onboard.northAmerica': 'North America',
   'onboard.southAmerica': 'South America',
@@ -989,7 +981,6 @@ const en: Strings = {
   'onboard.freelance': 'Freelance',
   'onboard.internship': 'Internship',
   'onboard.country': 'Country',
-  'onboard.countryPlaceholder': 'e.g. Kenya',
   'onboard.planUpgradeHint':
     'Renews every month until you cancel. Every plan unlocks all your matches above 70% fit, instant alerts and how to apply.',
   'onboard.matchesPerWeek': 'Up to {count} matches per week',
@@ -1087,11 +1078,6 @@ const en: Strings = {
   'dash.openingPayment': 'Opening payment…',
   'dash.payPerMonth': 'Pay',
   'dash.perMonth': 'for one month',
-  'dash.welcomeTitle': `Welcome to ${BRAND.name}`,
-  'dash.welcomeBody':
-    'We match you with the best opportunities across Africa. Start by completing your profile and setting your preferences.',
-  'dash.welcomeDismiss': 'Dismiss',
-  'dash.welcomeTour': 'Take a quick tour →',
   'dash.statusActive': 'Active',
   'dash.statusPastDue': 'Past due',
   'dash.statusCancelled': 'Cancelled',

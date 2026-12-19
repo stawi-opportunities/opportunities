@@ -93,12 +93,12 @@ var FieldGuide = map[string]struct {
 	"salary_expectation": {
 		Label: "Salary",
 		Why:   "Salary filters avoid poor-fit listings and improve ranking.",
-		Ask:   "What are your salary expectations? (e.g. USD 80k–120k, or KES 200000+)",
+		Ask:   "What are your salary expectations? (e.g. USD 80k–120k a year, or EUR 2500+ a month)",
 	},
 	"preferred_countries": {
 		Label: "Opportunity countries",
 		Why:   "We source and rank opportunities from the markets you choose.",
-		Ask:   "Which countries should we source opportunities from? (e.g. Kenya, Nigeria, remote US)",
+		Ask:   "Which countries should we source opportunities from? (e.g. Germany, India, or remote anywhere)",
 	},
 	"experience_level": {
 		Label: "Experience level",
