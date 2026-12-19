@@ -22,7 +22,7 @@ type PreferenceStore interface {
 }
 
 // currencyOption is one currency the caller's country may pay in.
-// Display is the monthly plan in it ("KES 1,300", "US$10").
+// Display is the monthly plan in it ("KES 1,429", "US$11").
 type currencyOption struct {
 	Currency string   `json:"currency"`
 	Methods  []string `json:"methods"`

@@ -26,7 +26,7 @@ const methodCard = "card"
 const CurrencyUSD = "USD"
 
 // minorPerMajor is the ledger unit: hundredths of the currency unit for
-// every currency (amount_cents; KES 1,300 is 130000, UGX 37,000 is 3700000).
+// every currency (amount_cents; KES 1,429 is 142900, UGX 40,699 is 4069900).
 const minorPerMajor = 100
 
 // ErrCurrencyNotOffered means the payer asked to pay in a currency their
@@ -313,7 +313,7 @@ func FormatAmount(minor int64) string {
 	return out
 }
 
-// FormatPrice renders a price for people: "US$10", "KES 1,300".
+// FormatPrice renders a price for people: "US$11", "KES 1,429".
 func FormatPrice(minor int64, currency string) string {
 	currency = strings.ToUpper(strings.TrimSpace(currency))
 	if currency == CurrencyUSD {

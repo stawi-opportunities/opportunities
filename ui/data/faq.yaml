@@ -42,7 +42,7 @@ categories:
       - q: "Why pay when I can browse for free?"
         a: "Browsing shows you everything, but you have to search. Starter does the searching: your best 2 matches the moment they appear instead of one match {alertDelayDays} days later, a fit score on every match, and the exact steps to apply."
       - q: "How do I pay?"
-        a: "On a secure hosted checkout that shows the amount before you pay. In Kenya, Ghana and Uganda you pay in your local currency by mobile money, or by card in US dollars. In Nigeria you see the price in naira and can pay by card in US dollars. Everywhere else you pay by card in US dollars, and your bank converts them."
+        a: "On a secure hosted checkout that shows the amount before you pay. Where mobile money is available (for example in Kenya, Ghana and Uganda) you can pay in your local currency with it. By card you pay in US dollars, and your bank converts them."
       - q: "Can I get a refund?"
         a: "Yes. Every payment has a 14-day money-back guarantee: ask within 14 days and we refund it in full, no questions asked, whether or not you found a job. Card refunds go back to the original card, usually within 5 to 10 business days. Read the [refund policy](/refunds/)."
       - q: "Will I be charged again automatically?"

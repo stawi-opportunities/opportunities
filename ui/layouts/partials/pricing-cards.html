@@ -45,7 +45,7 @@
 
 <p id="pricing-provider-hint" class="mt-6 text-center text-sm text-secondary">Pay by card on a secure hosted checkout. Renews every month until you cancel.</p>
 {{- with hugo.Data.plans.localPrices }}
-<p class="mt-2 text-center text-sm text-secondary" data-testid="local-price-note">Prices shown in your local currency where available: in {{ partial "local-price-countries.html" . }} you pay in your local currency, elsewhere in US dollars. Checkout shows the amount before you pay.</p>
+<p class="mt-2 text-center text-sm text-secondary" data-testid="local-price-note">Where mobile money is available you pay in your local currency; by card you pay in US dollars. Checkout shows the amount before you pay.</p>
 {{- end }}
 
 <script>

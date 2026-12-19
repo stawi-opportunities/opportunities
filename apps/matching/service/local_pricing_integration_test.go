@@ -90,9 +90,9 @@ func newLocalEnv(t *testing.T) *localEnv {
 	store := billing.NewStore(db)
 	bindings := billing.NewBindingStore(dbFn)
 	require.NoError(t, bindings.ReplaceCurrent(ctx, "USD", []billing.PlanBinding{{BillingPlanID: "bp_usd", PlanCode: "starter",
-		CatalogID: billing.CatalogIDFor("USD"), CatalogVersionID: "cv_usd", SpecHash: "h1", AmountCents: 1000, Currency: "USD"}}))
+		CatalogID: billing.CatalogIDFor("USD"), CatalogVersionID: "cv_usd", SpecHash: "h1", AmountCents: 1100, Currency: "USD"}}))
 	require.NoError(t, bindings.ReplaceCurrent(ctx, "KES", []billing.PlanBinding{{BillingPlanID: "bp_kes", PlanCode: "starter",
-		CatalogID: billing.CatalogIDFor("KES"), CatalogVersionID: "cv_kes", SpecHash: "h2", AmountCents: 130000, Currency: "KES"}}))
+		CatalogID: billing.CatalogIDFor("KES"), CatalogVersionID: "cv_kes", SpecHash: "h2", AmountCents: 142900, Currency: "KES"}}))
 
 	e := &localEnv{t: t, ctx: ctx, db: db, repo: repo, bill: newBillingFake(), sessions: &hostedSessions{done: map[string]bool{}},
 		phoneNumbers: []string{"+254700000001"}}
@@ -357,7 +357,7 @@ func TestLocalPricing_CurrencyFollowsTheMethodThatCanCharge(t *testing.T) {
 		require.Equal(t, http.StatusOK, code, "%s: %s", tc.name, raw)
 		require.Equal(t, "USD", body["currency"], tc.name)
 		amount, currency, _ := e.ledger(body["prompt_id"].(string))
-		require.Equal(t, int64(1000), amount, tc.name)
+		require.Equal(t, int64(1100), amount, tc.name)
 		require.Equal(t, "USD", currency, tc.name)
 		require.Equal(t, "bp_usd", e.bill.starts[i].PlanID, tc.name)
 		require.Equal(t, []string{"card"}, e.bill.starts[i].Methods, tc.name)

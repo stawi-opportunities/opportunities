@@ -8,13 +8,13 @@ const plan = (over: Partial<BillingPlan>): BillingPlan => ({
   name: 'Starter',
   description: '',
   interval: 'month',
-  amount: 10,
+  amount: 11,
   currency: 'USD',
-  usd_cents: 1000,
+  usd_cents: 1100,
   ...over,
 });
 
-const USD10 = { amount_minor: 1000, currency: 'USD', display: 'US$10', methods: ['card'] };
+const USD11 = { amount_minor: 1100, currency: 'USD', display: 'US$11', methods: ['card'] };
 const USD8 = { amount_minor: 800, currency: 'USD', display: 'US$8', methods: ['card'] };
 
 const kenya: BillingPlansResponse = {
@@ -24,14 +24,14 @@ const kenya: BillingPlansResponse = {
   plans: [
     plan({
       price: {
-        amount_minor: 130000,
+        amount_minor: 142900,
         currency: 'KES',
-        display: 'KES 1,300',
+        display: 'KES 1,429',
         methods: ['mobile_money'],
       },
       prices: [
-        { amount_minor: 130000, currency: 'KES', display: 'KES 1,300', methods: ['mobile_money'] },
-        USD10,
+        { amount_minor: 142900, currency: 'KES', display: 'KES 1,429', methods: ['mobile_money'] },
+        USD11,
       ],
     }),
   ],
@@ -54,17 +54,17 @@ const france: BillingPlansResponse = {
   country: 'FR',
   currency: 'USD',
   route: 'CHECKOUT',
-  plans: [plan({ price: USD10, prices: [USD10] })],
+  plans: [plan({ price: USD11, prices: [USD11] })],
   ats_report: plan({ price: USD8, prices: [USD8] }),
 };
 
 describe('formatMoney', () => {
   it.each([
-    [1000, 'USD', 'US$10'],
+    [1100, 'USD', 'US$11'],
     [250, 'USD', 'US$2.50'],
-    [130000, 'KES', 'KES 1,300'],
-    [3700000, 'UGX', 'UGX 37,000'],
-    [1500000, 'ngn', 'NGN 15,000'],
+    [142900, 'KES', 'KES 1,429'],
+    [4069900, 'UGX', 'UGX 40,699'],
+    [1649300, 'ngn', 'NGN 16,493'],
     [19000, 'ZAR', 'ZAR 190'],
     [0, '', 'US$0'],
   ])('%d %s → %s', (minor, currency, text) => {
@@ -75,7 +75,7 @@ describe('formatMoney', () => {
 describe('productPriceFrom', () => {
   it('charges a Kenyan visitor KES by mobile money', () => {
     expect(productPriceFrom(kenya, 'starter')).toEqual({
-      display: 'KES 1,300',
+      display: 'KES 1,429',
       currency: 'KES',
       methods: ['mobile_money'],
     });
@@ -86,7 +86,7 @@ describe('productPriceFrom', () => {
 
   it('charges a French visitor USD by card', () => {
     expect(productPriceFrom(france, 'starter')).toEqual({
-      display: 'US$10',
+      display: 'US$11',
       currency: 'USD',
       methods: ['card'],
     });
@@ -99,21 +99,21 @@ describe('productPriceFrom', () => {
       preferred_currency: 'USD',
       plans: [
         plan({
-          price: { ...USD10, preferred: true },
+          price: { ...USD11, preferred: true },
           prices: [
             {
-              amount_minor: 130000,
+              amount_minor: 142900,
               currency: 'KES',
-              display: 'KES 1,300',
+              display: 'KES 1,429',
               methods: ['mobile_money'],
             },
-            { ...USD10, preferred: true },
+            { ...USD11, preferred: true },
           ],
         }),
       ],
     };
     expect(productPriceFrom(preferUSD, 'starter')).toEqual({
-      display: 'US$10',
+      display: 'US$11',
       currency: 'USD',
       methods: ['card'],
     });
@@ -125,25 +125,25 @@ describe('productPriceFrom', () => {
       plans: [
         plan({
           price: {
-            amount_minor: 130000,
+            amount_minor: 142900,
             currency: 'KES',
-            display: 'KES 1,300',
+            display: 'KES 1,429',
             methods: ['mobile_money'],
           },
           prices: [
             {
-              amount_minor: 130000,
+              amount_minor: 142900,
               currency: 'KES',
-              display: 'KES 1,300',
+              display: 'KES 1,429',
               methods: ['mobile_money'],
             },
-            { ...USD10, preferred: true },
+            { ...USD11, preferred: true },
           ],
         }),
       ],
     };
     expect(productPriceFrom(marked, 'starter')).toMatchObject({
-      display: 'US$10',
+      display: 'US$11',
       currency: 'USD',
     });
   });
@@ -152,11 +152,11 @@ describe('productPriceFrom', () => {
     const noDisplay: BillingPlansResponse = {
       ...france,
       plans: [
-        plan({ price: { amount_minor: 3700000, currency: 'UGX', display: '', methods: [] } }),
+        plan({ price: { amount_minor: 4069900, currency: 'UGX', display: '', methods: [] } }),
       ],
     };
     expect(productPriceFrom(noDisplay, 'starter')).toMatchObject({
-      display: 'UGX 37,000',
+      display: 'UGX 40,699',
       methods: ['card'],
     });
   });
@@ -172,7 +172,7 @@ describe('productPriceFrom', () => {
 
 describe('cardInUsdFrom', () => {
   it('offers card in USD beside a local default', () => {
-    expect(cardInUsdFrom(kenya, 'starter')).toBe('US$10');
+    expect(cardInUsdFrom(kenya, 'starter')).toBe('US$11');
     expect(cardInUsdFrom(kenya, 'ats_report')).toBe('US$8');
   });
 
@@ -181,7 +181,7 @@ describe('cardInUsdFrom', () => {
     const kenyanOnCard: BillingPlansResponse = {
       ...kenya,
       currency: 'USD',
-      plans: [plan({ price: USD10, prices: kenya.plans[0]!.prices })],
+      plans: [plan({ price: USD11, prices: kenya.plans[0]!.prices })],
     };
     expect(cardInUsdFrom(kenyanOnCard, 'starter')).toBeNull();
     expect(cardInUsdFrom(null, 'starter')).toBeNull();

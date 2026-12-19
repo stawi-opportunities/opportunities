@@ -122,3 +122,28 @@ func TestHTTPMobileMoneyCapability(t *testing.T) {
 	down := billing.NewHTTPMobileMoneyCapability(srv.URL)
 	require.Empty(t, down.Localities(ctx), "unread with no earlier answer: mobile money unavailable")
 }
+
+// A buyer in any country, with no phone mobile money serves, can always pay:
+// every product is priced in USD, by card.
+func TestChoosePayerPrice_EveryCountryCanPayByCard(t *testing.T) {
+	t.Parallel()
+	plans := append(billing.Catalog(), billing.ATSReportProduct())
+	for _, p := range billing.Posting().Products() {
+		plans = append(plans, p.Plan)
+	}
+	mobileMoney := billing.StaticMobileMoney{{Country: "KE", Prefix: "254", Currencies: []string{"KES"}}}.Localities(t.Context())
+	countries := []string{""}
+	for a := 'A'; a <= 'Z'; a++ {
+		for b := 'A'; b <= 'Z'; b++ {
+			countries = append(countries, string([]rune{a, b}))
+		}
+	}
+	for _, plan := range plans {
+		for _, country := range countries {
+			got, err := billing.ChoosePayerPrice(plan, country, "", "", billing.PayerReach{MobileMoney: mobileMoney})
+			require.NoError(t, err)
+			require.Equal(t, billing.CurrencyUSD, got.Currency, "%s in %q", plan.ID, country)
+			require.Contains(t, got.Methods, "card", "%s in %q", plan.ID, country)
+		}
+	}
+}

@@ -471,7 +471,7 @@ func starterPlan() billing.Plan {
 }
 
 // StarterPrice is the monthly Starter price a payer in country is charged
-// by default, as people read it ("KES 1,300", "US$10").
+// by default, as people read it ("KES 1,429", "US$11").
 func StarterPrice(country string) string {
 	p := billing.PriceFor(starterPlan(), strings.ToUpper(strings.TrimSpace(country)))
 	return billing.FormatPrice(p.AmountMinor, p.Currency)

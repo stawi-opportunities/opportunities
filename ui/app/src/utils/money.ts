@@ -1,6 +1,6 @@
 /**
  * Hundredths of a currency unit as people read them, matching the server's
- * billing.FormatPrice: "US$10", "US$2.50", "KES 1,300", "UGX 37,000".
+ * billing.FormatPrice: "US$11", "US$2.50", "KES 1,429", "UGX 40,699".
  */
 export function formatMoney(minor: number, currency: string): string {
   const code = currency.trim().toUpperCase() || 'USD';

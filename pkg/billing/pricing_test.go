@@ -174,10 +174,10 @@ func TestFormatPrice_WholeAmountsHaveNoDecimals(t *testing.T) {
 		currency string
 		want     string
 	}{
-		{130000, "KES", "KES 1,300"},
+		{142900, "KES", "KES 1,429"},
 		{3700000, "ugx", "UGX 37,000"},
 		{33400000, "UGX", "UGX 334,000"},
-		{1000, "USD", "US$10"},
+		{1100, "USD", "US$11"},
 		{2125, "USD", "US$21.25"},
 		{250, "USD", "US$2.50"},
 		{0, "KES", "KES 0"},
