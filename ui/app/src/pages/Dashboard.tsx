@@ -13,6 +13,7 @@ import { BillingPanel } from '@/components/dashboard/BillingPanel';
 import { SavedJobsPanel } from '@/components/dashboard/SavedJobsPanel';
 import { ApplicationsPanel } from '@/components/dashboard/ApplicationsPanel';
 import { CompletePaymentPanel } from '@/components/dashboard/CompletePaymentPanel';
+import { OnHoldPanel } from '@/components/dashboard/OnHoldPanel';
 import { PendingCheckoutPoller } from '@/components/dashboard/PendingCheckoutPoller';
 import {
   CardAlternativeHandoff,
@@ -47,7 +48,11 @@ import { WhatsAppCard } from '@/components/whatsapp/WhatsAppJoin';
 import { UserStageBanner } from '@/components/UserStageBanner';
 import { BRAND } from '@design/brand';
 import { onboardingComplete } from '@/utils/onboardingGate';
-import { isPaidSubscriptionStatus, isPausedSubscriptionStatus } from '@/utils/userStage';
+import {
+  isPaidSubscriptionStatus,
+  isPausedSubscriptionStatus,
+  isSuspendedSubscriptionStatus,
+} from '@/utils/userStage';
 
 /**
  * Map legacy hashes and query to canonical section + optional settings tab.
@@ -206,27 +211,35 @@ export default function Dashboard() {
   // shortlist is the free one until it is renewed.
   const isPausedPlan = isPausedSubscriptionStatus(sub?.status) && sub?.kind === 'subscription';
   const subscription = sub?.status ?? 'none';
-  const subscriptionPanel =
-    (isActive || isPausedPlan) && plan ? (
-      <BillingPanel
-        plan={plan}
-        accessUntil={sub?.access_until}
-        cancelAtPeriodEnd={sub?.cancel_at_period_end}
-        kind={sub?.kind}
-        renews={sub?.renews}
-        nextChargeAt={sub?.next_charge_at}
-        pausedSince={sub?.paused_since}
-        status={sub?.status}
-        renewState={renewal.state}
-        onRenew={(p) => void renewal.renew(p)}
-        onRestored={() => void subQ.refetch()}
-        onOpenPlanChange={() => setShowPlanChange(true)}
-        onOpenCancel={() => setShowCancel(true)}
-        t={t}
-      />
-    ) : (
-      <CompletePaymentPanel plan={plan} status={subscription} />
-    );
+  // A plan on hold during a card dispute: no checkout (it would be
+  // refused), only the explanation and "Cancel renewal".
+  const isOnHold = isSuspendedSubscriptionStatus(sub?.status);
+  const subscriptionPanel = isOnHold ? (
+    <OnHoldPanel
+      renews={sub?.renews}
+      nextChargeAt={sub?.next_charge_at}
+      onOpenCancel={() => setShowCancel(true)}
+    />
+  ) : (isActive || isPausedPlan) && plan ? (
+    <BillingPanel
+      plan={plan}
+      accessUntil={sub?.access_until}
+      cancelAtPeriodEnd={sub?.cancel_at_period_end}
+      kind={sub?.kind}
+      renews={sub?.renews}
+      nextChargeAt={sub?.next_charge_at}
+      pausedSince={sub?.paused_since}
+      status={sub?.status}
+      renewState={renewal.state}
+      onRenew={(p) => void renewal.renew(p)}
+      onRestored={() => void subQ.refetch()}
+      onOpenPlanChange={() => setShowPlanChange(true)}
+      onOpenCancel={() => setShowCancel(true)}
+      t={t}
+    />
+  ) : (
+    <CompletePaymentPanel plan={plan} status={subscription} />
+  );
 
   const tier = tierAccess(sub?.status);
   const welcome =

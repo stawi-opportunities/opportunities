@@ -374,15 +374,21 @@ func applySuspended(tx *gorm.DB, cand *domain.CandidateProfile, ch billing.Subsc
 // makes of an ended period (cancelled when opted out, else paused for the
 // renewal), never paid.
 func applyReinstated(tx *gorm.DB, cand *domain.CandidateProfile, ch billing.SubscriptionChange) (bool, error) {
-	if cand.BillingSubscriptionID != ch.SubscriptionID || !billing.Suspended(string(cand.Subscription)) {
+	return restoreSuspended(tx, cand, ch.SubscriptionID)
+}
+
+// restoreSuspended restores a row suspended on subscriptionID when no
+// dispute on it is open (see applyReinstated).
+func restoreSuspended(tx *gorm.DB, cand *domain.CandidateProfile, subscriptionID string) (bool, error) {
+	if cand.BillingSubscriptionID != subscriptionID || !billing.Suspended(string(cand.Subscription)) {
 		return false, nil
 	}
-	open, err := openDisputes(tx, ch.SubscriptionID)
+	open, err := openDisputes(tx, subscriptionID)
 	if err != nil || open > 0 {
 		return false, err
 	}
 	q := tx.Model(&domain.CandidateProfile{}).
-		Where("id = ? AND billing_subscription_id = ? AND subscription = ?", cand.ID, ch.SubscriptionID, domain.SubscriptionSuspended)
+		Where("id = ? AND billing_subscription_id = ? AND subscription = ?", cand.ID, subscriptionID, domain.SubscriptionSuspended)
 	if cand.CurrentPeriodEnd != nil && cand.CurrentPeriodEnd.After(time.Now()) {
 		res := q.Where("current_period_end > now()").Updates(map[string]any{"subscription": domain.SubscriptionPaid})
 		if res.Error != nil {
@@ -706,12 +712,49 @@ UPDATE candidate_checkouts
 			return fmt.Errorf("repository: reload candidate %s: %w", cand.ID, err)
 		}
 		out.EndedAccess, err = refundBillingSubscription(tx, &cur, sub, inv, rf.PeriodEnd)
-		return err
+		if err != nil {
+			return err
+		}
+		return settleLostDisputes(tx, cand.ID, sub, inv)
 	})
 	if err != nil {
 		return billing.RefundOutcome{}, err
 	}
 	return out, nil
+}
+
+// settleLostDisputes closes the disputes on invoice inv of subscription
+// sub, which its full refund settles (a lost dispute is published as the
+// refund of the disputed payment). When the refund did not end access (it
+// was for an older period than the one held: a renewal paid during the
+// dispute) and no other dispute is open, the row suspended for it is
+// restored the way a won dispute restores it: paid while the held period
+// runs (the refund receipt still stops every later renewal grant), else
+// what the period-end sweep makes of it.
+func settleLostDisputes(tx *gorm.DB, candidateID, sub, inv string) error {
+	var rows []billing.LifecycleReceipt
+	if err := tx.Where("subscription_id = ? AND event = ? AND invoice_id = ?", sub, billing.LifecycleSuspended, inv).
+		Find(&rows).Error; err != nil {
+		return fmt.Errorf("repository: read disputes of invoice %s: %w", inv, err)
+	}
+	if len(rows) == 0 {
+		return nil
+	}
+	prefix := billing.DisputeOpenedKey(sub, "")
+	for _, r := range rows {
+		if _, err := insertReceipt(tx, billing.Receipt{
+			Key:   billing.DisputeClosedKey(sub, strings.TrimPrefix(r.Key, prefix)),
+			Event: billing.LifecycleRefunded, SubscriptionID: sub, InvoiceID: inv, CandidateID: candidateID,
+		}); err != nil {
+			return err
+		}
+	}
+	var cur domain.CandidateProfile
+	if err := tx.Where("id = ?", candidateID).First(&cur).Error; err != nil {
+		return fmt.Errorf("repository: reload candidate %s: %w", candidateID, err)
+	}
+	_, err := restoreSuspended(tx, &cur, sub)
+	return err
 }
 
 // refundBillingSubscription records a full refund of a billing

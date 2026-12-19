@@ -14,9 +14,9 @@ import (
 func disputeEvent(t *testing.T, name, disputeID string, data map[string]any) []byte {
 	t.Helper()
 	if data == nil {
-		data = map[string]any{"reason": "dispute", "dispute_id": disputeID, "invoice_id": "pay_1"}
+		data = map[string]any{"reason": "dispute", "dispute_id": disputeID}
 	}
-	return event(t, billing.LifecycleEvent{Event: name, Data: data})
+	return event(t, billing.LifecycleEvent{Event: name, InvoiceID: "pay_1", Data: data})
 }
 
 func TestLifecycleHandler_Disputes(t *testing.T) {
