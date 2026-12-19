@@ -597,10 +597,6 @@ func agentMapToFields(m map[string]any) onboardingChatFields {
 			f.SalaryExpectation = s
 		}
 	}
-	// If AI only filled numeric min/max, mirror a short expectation string.
-	if strings.TrimSpace(f.SalaryExpectation) == "" && hasSalaryExpectation(f) {
-		f.SalaryExpectation = formatSalary(f)
-	}
 	return f
 }
 
