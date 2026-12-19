@@ -12,8 +12,7 @@ cta:
 product: atsReport
 ---
 
-Many employers in Africa now receive hundreds of applications for one
-advert, so banks, telcos, NGOs, multinationals and the bigger local firms use
+Many employers now receive hundreds of applications for one advert, so banks, telcos, NGOs, multinationals and the bigger local firms use
 an applicant tracking system (ATS). The ATS reads your CV, pulls out your
 details and ranks you against the job description. Recruiters often look at
 the top of that ranking first.
@@ -60,9 +59,9 @@ person who reads it next.
 
 ## 7. Spell out abbreviations once
 
-Write "Certified Public Accountant (CPA)", "Kenya Certificate of Secondary
-Education (KCSE)" or "West African Senior School Certificate Examination
-(WASSCE)" the first time, so a search for either form finds you.
+Write "Certified Public Accountant (CPA)", "General Educational Development
+(GED)" or "Kenya Certificate of Secondary Education (KCSE)" the first time,
+so a search for either form finds you.
 
 ## 8. Dates the same way everywhere
 

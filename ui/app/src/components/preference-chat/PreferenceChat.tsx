@@ -81,7 +81,7 @@ const STARTERS: Record<
   intake: [
     {
       label: 'Describe the role I want',
-      text: "I'm a senior software engineer looking for full-time remote roles. Salary USD 90k–120k. Opportunities from Kenya and Nigeria.",
+      text: "I'm a senior software engineer looking for full-time remote roles. Salary USD 90k–120k. Opportunities from Germany and India.",
       icon: 'brief',
     },
     {

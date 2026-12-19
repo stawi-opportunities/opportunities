@@ -1,7 +1,7 @@
 ---
 title: "Jobs by country"
-seoTitle: "Jobs in Africa by country · {brand}"
-description: "Open jobs in Kenya, Nigeria, Ghana, Uganda, South Africa, Tanzania, Rwanda, Ethiopia, Egypt and Morocco, checked for duplicates and closed adverts."
+seoTitle: "Jobs by country: find work where you are · {brand}"
+description: "Pick a country to see its open jobs, newest first, with duplicates and closed adverts removed."
 type: locale
-layout: index
+layout: country-index
 ---

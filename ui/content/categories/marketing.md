@@ -1,7 +1,7 @@
 ---
 title: "Marketing"
-seoTitle: "Marketing and communications jobs in Africa · {brand}"
-description: "Marketing, digital marketing, communications, PR and brand jobs in Africa and remote, newest first, with closed adverts removed."
+seoTitle: "Marketing and communications jobs · {brand}"
+description: "Marketing, digital marketing, communications, PR and brand jobs, on-site and remote, newest first, with closed adverts removed."
 params:
   slug: "marketing"
 ---

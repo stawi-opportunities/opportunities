@@ -10,9 +10,11 @@ config. Never hard-code the name or the host.
 
 ## 1. Who it is for
 
-Job seekers in Kenya, Nigeria, Ghana, Uganda, South Africa and the rest of
-Africa: mostly graduates and early- to mid-career people, searching on a
-phone, often on a data budget, applying to many adverts a week. Secondary:
+Job seekers everywhere, at every level: from cooks, drivers, farm workers and
+house helps to graduates and senior professionals. Many search on a phone,
+often on a data budget, and apply to many adverts a week. We never present the
+product as being for one country or continent; a page that names countries
+names them because the jobs, or the ways to pay, are there. Secondary:
 students looking for scholarships, and small firms and founders looking for
 tenders and funding.
 
@@ -104,12 +106,12 @@ only once `ui/data/brand.json` has a `supportPhone`.
 
 **Headline (home, H1):** Jobs that fit your CV, without the search.
 
-**Subhead:** Stawi CV gathers jobs from job boards and employers across
-Kenya, Nigeria, Ghana, Uganda, South Africa and beyond, removes the duplicates
-and closed adverts, and shows you the ones that fit.
+**Subhead:** Stawi CV gathers jobs from job boards and employers around
+the world, removes the duplicates and closed adverts, and shows you the ones
+that fit.
 
-**Brand line (kept for OG image and footer):** Jobs across Africa, checked
-every morning. / Good work, close to home.
+**Brand line (OG image and footer):** Jobs around the world, checked every
+morning. / Good work, close to home.
 
 **Value props (home "minus the worst parts"):**
 1. One list, not fifty groups.
@@ -121,7 +123,8 @@ every morning. / Good work, close to home.
 employer, US$, renews monthly until you cancel.
 **Words to avoid:** AI (as a selling word), curated, verified, guaranteed,
 unlimited discovery, priority, agent, mobile money, rewrites, "every job in
-Africa".
+the world", any wording that makes the product about one region (checked by
+`ui/e2e/unit/worldwide-copy.test.ts`).
 
 ## 6. Objection handling
 
@@ -175,20 +178,19 @@ descriptions ≤ 155. Job pages build theirs in `functions/_lib/job-page.ts`
 
 | Page | Title |
 |---|---|
-| Home | Jobs in Africa matched to your CV · Stawi CV |
-| /jobs/ | Latest jobs in Africa, checked daily · Stawi CV |
-| /l/ke/ (and ng, gh, ug, za, tz, rw, et, eg, ma) | Jobs in Kenya matched to your CV · Stawi CV |
-| /l/us/ etc. (outside Africa) | Jobs in the United States · Stawi CV |
-| /categories/<slug>/ | e.g. Data and analytics jobs in Africa and remote · Stawi CV |
-| /scholarships/ | Scholarships for African students, open now · Stawi CV |
-| /tenders/ | Tenders and RFPs in Africa, open now · Stawi CV |
-| /funding/ | Grants and funding calls in Africa · Stawi CV |
+| Home | Find jobs near you, matched to your CV · Stawi CV |
+| /jobs/ | Latest jobs, checked daily · Stawi CV |
+| /l/<country>/ | e.g. Jobs in Germany · Stawi CV (the older pages add "matched to your CV") |
+| /categories/<slug>/ | e.g. Data and analytics jobs, local and remote · Stawi CV |
+| /scholarships/ | Scholarships and fellowships, open now · Stawi CV |
+| /tenders/ | Tenders and RFPs, open now · Stawi CV |
+| /funding/ | Grants and funding calls, open now · Stawi CV |
 | /deals/ | Deals for job seekers and small businesses · Stawi CV |
 | Job page | {Title} at {Company} · Stawi CV |
 | /pricing/ | Pricing: see every job that fits your CV · Stawi CV |
 | /faq/ | FAQ: matches, plans, payment and safety · Stawi CV |
 | /about/ | About us: how we find and check jobs · Stawi CV |
-| /guides/fake-job-scams/ | How to spot a fake job offer in Africa · Stawi CV |
+| /guides/fake-job-scams/ | How to spot a fake job offer · Stawi CV |
 | /guides/ats-friendly-cv/ | How to write a CV that passes ATS · Stawi CV |
 
 Indexing rules: canonical = the page on `baseURL` (https://stawicv.com/);

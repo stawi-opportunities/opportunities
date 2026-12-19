@@ -97,9 +97,9 @@ function questionForMissing(key: string): string {
     case 'job_types':
       return 'What kinds of jobs should we notify you about? (Full-time, Part-time, Contract, Freelance, Internship)';
     case 'salary_expectation':
-      return 'What are your salary expectations? (e.g. USD 80k–120k, or KES 200000+)';
+      return 'What are your salary expectations? (e.g. USD 80k–120k a year, or EUR 2500+ a month)';
     case 'preferred_countries':
-      return 'Which countries should we source opportunities from? (e.g. Kenya, Nigeria, remote US)';
+      return 'Which countries should we source opportunities from? (e.g. Germany, India, or remote anywhere)';
     case 'experience_level':
       return "What's your experience level — entry, junior, mid, senior, lead, or executive?";
     default:
