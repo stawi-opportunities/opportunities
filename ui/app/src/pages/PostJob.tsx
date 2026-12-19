@@ -335,6 +335,12 @@ function Poster({
     },
   });
 
+  // The notice's own buttons are far above the form's error line, so what
+  // goes wrong with them is said next to them.
+  const { go: wentOn, separate } = create.variables ?? {};
+  const noticeFailed = view.kind === 'form' && existing !== null && Boolean(wentOn || separate);
+  const noticeError = noticeFailed ? (Object.values(serverErrors)[0] ?? formError) : '';
+
   const initial = useMemo(
     () =>
       view.kind === 'edit'
@@ -439,6 +445,11 @@ function Poster({
                     ),
                   })}
                 </p>
+                {noticeError && (
+                  <p className="field-error mt-2" data-testid="existing-error">
+                    {noticeError}
+                  </p>
+                )}
                 <div className="mt-3 flex flex-wrap gap-2">
                   <Button
                     size="lg"
@@ -516,7 +527,7 @@ function Poster({
                 busy={create.isPending || update.isPending}
                 redirecting={redirecting}
                 serverErrors={serverErrors}
-                formError={formError}
+                formError={noticeFailed ? '' : formError}
                 onSubmit={(f, currency) =>
                   view.kind === 'edit'
                     ? update.mutate({ id: view.post.id, f })

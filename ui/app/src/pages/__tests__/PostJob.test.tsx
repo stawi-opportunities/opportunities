@@ -673,6 +673,48 @@ describe('PostJob: local prices', () => {
     expect(calls.filter((c) => c.method === 'CreatePost')).toHaveLength(1);
   });
 
+  it('says what went wrong next to the button that was pressed', async () => {
+    handlers.GetPostingConfig = () => kenya({ freePostAvailable: false });
+    const have = { id: 'p5', occupation: 'Cook', town: 'Kisumu', status: 'awaiting_payment' };
+    handlers.CreatePost = (b) => {
+      if (b.check_similar) {
+        throw new Error('API 409: {"code":"already_exists","message":"ats: similar_post: p5"}');
+      }
+      throw new Error('API 503: {"code":"unavailable","message":"down"}');
+    };
+    handlers.GetMyPost = () => ({ post: have });
+    handlers.UpdateMyPost = () => ({ post: have });
+    handlers.RenewMyPost = () => {
+      throw new Error('API 412: {"code":"failed_precondition","message":"not now"}');
+    };
+    renderAt('/post-job/');
+    const form = await fillForm();
+    const submit = within(form).getByRole('button', { name: /^Post the job/ });
+    fireEvent.click(submit);
+    const notice = await screen.findByTestId('existing-post');
+    expect(within(notice).queryByTestId('existing-error')).toBeNull();
+
+    for (const name of ['Continue with that one', 'Post a separate job']) {
+      fireEvent.click(within(notice).getByRole('button', { name }));
+      await waitFor(() =>
+        expect(within(notice).getByTestId('existing-error')).not.toBeEmptyDOMElement()
+      );
+      expect(screen.queryByTestId('post-form-error')).toBeNull();
+      await waitFor(() =>
+        expect(within(notice).getByRole('button', { name: 'Post a separate job' })).toBeEnabled()
+      );
+    }
+    expect(go).not.toHaveBeenCalled();
+
+    // The form's own button still answers next to itself.
+    handlers.CreatePost = () => {
+      throw new Error('API 503: {"code":"unavailable","message":"down"}');
+    };
+    fireEvent.click(submit);
+    expect(await screen.findByTestId('post-form-error')).toBeInTheDocument();
+    expect(within(notice).queryByTestId('existing-error')).toBeNull();
+  });
+
   it('a job already up can be edited with the new text, or posted separately', async () => {
     const have = { id: 'p5', occupation: 'Cook', town: 'Kisumu', country: 'KE', status: 'open' };
     handlers.CreatePost = (b) => {
