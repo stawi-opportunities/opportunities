@@ -7,14 +7,20 @@ import {
 } from '@/utils/localPrice';
 import { formatMoney } from '@/utils/money';
 
-/** The checkout would charge something other than the price on screen. */
+/**
+ * The checkout would charge something other than the price on screen. A
+ * monthly plan's payment may already be waiting on the buyer's phone, unless
+ * the server started nothing (price_changed).
+ */
 export class PriceChangedError extends Error {
-  constructor(charged: string, shown: string) {
+  constructor(charged: string, shown: string, started: boolean) {
     super(
       (shown === charged
-        ? `The price is now ${charged}. You have not been charged. `
-        : `The price is ${charged}, not the ${shown} shown here. You have not been charged. `) +
-        `To pay ${charged}, tap again.`
+        ? `The price is now ${charged}. `
+        : `The price is ${charged}, not the ${shown} shown here. `) +
+        (started
+          ? `To pay ${charged}, approve the request on your phone if there is one, or tap again.`
+          : `You have not been charged. To pay ${charged}, tap again.`)
     );
     this.name = 'PriceChangedError';
   }
@@ -59,7 +65,7 @@ export async function atShownPrice<T>(product: PricedProduct, start: () => Promi
     const answered = /the price is now ((?:US\$|[A-Z]{3} )[\d,.]*\d)/.exec(msg)?.[1];
     const now = answered ?? productPriceFrom(fresh, product).display;
     told.set(product, now);
-    throw new PriceChangedError(now, before);
+    throw new PriceChangedError(now, before, false);
   }
 }
 
@@ -82,5 +88,5 @@ export async function assertShownPrice(
   const charged = formatMoney(res.amount_minor, currency);
   if (shown === charged || told.get(product) === charged) return;
   told.set(product, charged);
-  throw new PriceChangedError(charged, shown);
+  throw new PriceChangedError(charged, shown, true);
 }

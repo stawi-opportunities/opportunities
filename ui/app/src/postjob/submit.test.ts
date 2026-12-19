@@ -145,6 +145,25 @@ describe('posting a job', () => {
     expect(renewKeys()).toEqual(['key_2', 'key_2']);
   });
 
+  it.each<RpcCode>(['unavailable', 'unauthenticated', 'resource_exhausted', 'invalid_argument'])(
+    'keeps the post when its payment is refused with "%s"',
+    async (code) => {
+      const s = server();
+      s.fail('lose');
+      await expect(submit.post(local)).rejects.toThrow('network');
+      api.renewMyPost.mockRejectedValueOnce(answer(code)).mockRejectedValueOnce(answer(code));
+      await expect(submit.post(card)).rejects.toThrow(code);
+      await expect(submit.post(card)).rejects.toThrow(code);
+      const { post, payment } = await submit.post(local);
+      expect(post.id).toBe('p1');
+      expect(payment).not.toBeNull();
+      expect(s.posts()).toBe(1);
+      expect(api.createPost).toHaveBeenCalledTimes(2);
+      expect(renewKeys()).toEqual(['key_2', 'key_3', 'key_4']);
+      expect(api.renewMyPost).toHaveBeenLastCalledWith('p1', 30, 2, undefined, 'key_4', undefined);
+    }
+  );
+
   it('posts another job as a new one after a lost answer, and leaves the first alone', async () => {
     const s = server();
     s.fail('lose');
@@ -198,6 +217,18 @@ describe('adding days to a post', () => {
     // Answered: more days are a new request.
     await submit.renew('p1', month);
     expect(renewKeys()[3]).toBe('key_2');
+  });
+
+  it('says which request took effect, and lets the poster add the rest', async () => {
+    api.renewMyPost
+      .mockRejectedValueOnce(lost())
+      .mockResolvedValueOnce(result('p1', null))
+      .mockResolvedValueOnce(result('p1', null));
+    const two = { days: 60, posts: 1 };
+    await expect(submit.renew('p1', month)).rejects.toThrow();
+    expect((await submit.renew('p1', two)).applied.days).toBe(30);
+    expect((await submit.renew('p1', two)).applied.days).toBe(60);
+    expect(renewKeys()).toEqual(['key_1', 'key_1', 'key_2']);
   });
 
   it('keeps posts apart, and never creates one', async () => {

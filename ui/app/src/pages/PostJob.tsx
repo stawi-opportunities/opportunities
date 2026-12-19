@@ -241,10 +241,10 @@ function Poster({ config, draftToken }: { config: PostingConfig; draftToken: str
       days?: number;
       posts?: number;
       currency?: 'USD';
-    }): Promise<PostPayment | null> => {
+    }): Promise<{ payment: PostPayment | null; added?: number; asked?: number }> => {
       if (a.kind === 'close') {
         await postsApi.closeMyPost(a.post.id);
-        return null;
+        return { payment: null };
       }
       const days = a.days ?? config.defaultDurationDays;
       const choice = {
@@ -253,13 +253,18 @@ function Poster({ config, draftToken }: { config: PostingConfig; draftToken: str
         currency: a.currency,
         rateId: shownRateId(config, a.currency),
       };
-      return (await submitter.renew(a.post.id, choice)).payment;
+      const { payment, applied } = await submitter.renew(a.post.id, choice);
+      return { payment, added: applied.days, asked: days };
     },
     onMutate: (a) => setBusyId(a.post.id),
     onSettled: () => setBusyId(null),
-    onSuccess: (payment, a) => {
+    onSuccess: ({ payment, added, asked }, a) => {
       refresh();
       if (payment) return pay(payment, a.currency);
+      // An earlier request, whose answer was lost, went through instead.
+      if (added !== undefined && asked !== undefined && added !== asked) {
+        return toast(c('mine.renewedEarlier', { added, asked }), 'info', { durationMs: 10_000 });
+      }
       toast(a.kind === 'close' ? c('mine.closed') : c('mine.renewed'), 'success');
     },
     onError: (e, a) => {

@@ -214,6 +214,8 @@ const EN = {
   'mine.renewPay': 'Pay {price}',
   'mine.postNow': 'Put the job up',
   'mine.renewed': 'Days added',
+  'mine.renewedEarlier':
+    'Your earlier request went through: {added} days were added, not {asked}. To add more, choose again.',
   'mine.saved': 'Changes saved. Changed jobs are checked again before they go live.',
 } as const;
 

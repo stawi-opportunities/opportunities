@@ -55,7 +55,7 @@ describe('startCheckoutAndNavigate charges what the page shows', () => {
     fetchBillingPlans.mockRejectedValue(new Error('down'));
     createCheckout.mockResolvedValue(started(1000, 'USD'));
     await expect(start({ plan_id: 'starter' })).rejects.toThrow(
-      'The price is US$10, not the US$11 shown here. You have not been charged. To pay US$10, tap again.'
+      'The price is US$10, not the US$11 shown here. To pay US$10, approve the request on your phone if there is one, or tap again.'
     );
     expect(assign).not.toHaveBeenCalled();
     await start({ plan_id: 'starter' });

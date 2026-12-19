@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import PostJob, { paymentNav, paymentPoll } from '../PostJob';
 import { DRAFT_KEY } from '@/postjob/draft';
+import { ToastProvider } from '@/providers/ToastProvider';
 
 vi.mock('@/providers/AuthProvider', () => ({
   useAuth: () => ({
@@ -74,7 +75,9 @@ function renderAt(url: string) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={qc}>
-      <PostJob />
+      <ToastProvider>
+        <PostJob />
+      </ToastProvider>
     </QueryClientProvider>
   );
 }
@@ -297,6 +300,44 @@ describe('PostJob: paying for posts', () => {
     fireEvent.click(within(row).getByRole('button', { name: 'Add days' }));
     await waitFor(() => expect(calls.some((c) => c.method === 'RenewMyPost')).toBe(true));
     expect(go).not.toHaveBeenCalled();
+  });
+
+  it('tells the poster when an earlier lost request added other days', async () => {
+    handlers.GetPostingConfig = () =>
+      config({
+        credits: [
+          { days: 14, count: 1 },
+          { days: 30, count: 1 },
+        ],
+      });
+    handlers.ListMyPosts = () => ({
+      posts: [{ id: 'p1', occupation: 'Cook', status: 'expired', renewable: true }],
+    });
+    let n = 0;
+    handlers.RenewMyPost = () => {
+      if (++n === 1) throw new TypeError('Failed to fetch');
+      return { post: { id: 'p1', status: 'open' } };
+    };
+    renderAt('/post-job/');
+    const row = (await screen.findByTestId('my-posts')).querySelector('li')!;
+    fireEvent.click(within(row).getByRole('button', { name: 'Add days' }));
+    fireEvent.click(within(row).getByRole('radio', { name: /^14 days/ }));
+    fireEvent.click(within(row).getByRole('button', { name: 'Add days' }));
+    await waitFor(() => expect(n).toBe(1));
+    const monthly = within(row).getByRole('radio', { name: /^Monthly/ });
+    await waitFor(() => expect(monthly).toBeEnabled());
+    fireEvent.click(monthly);
+    fireEvent.click(within(row).getByRole('button', { name: 'Add days' }));
+    expect(
+      await screen.findByText(
+        'Your earlier request went through: 14 days were added, not 30. To add more, choose again.'
+      )
+    ).toBeInTheDocument();
+    const sent = calls.filter((c) => c.method === 'RenewMyPost').map((c) => c.body);
+    expect(sent).toEqual([
+      { id: 'p1', duration_days: 14 },
+      { id: 'p1', duration_days: 14 },
+    ]);
   });
 
   it('shows a post waiting for payment, refunded posts and the free badge', async () => {
