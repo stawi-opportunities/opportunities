@@ -207,4 +207,41 @@ describe('OpportunityCard', () => {
     expect(screen.queryByRole('link', { name: /view listing/i })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /save opportunity/i })).toBeInTheDocument();
   });
+
+  it.each([
+    ['closed early, deadline still to come', true, new Date(Date.now() + 5 * 86_400_000)],
+    ['deadline passed since the list loaded', undefined, new Date(Date.now() - 1000)],
+  ])('an ended job is labelled and cannot be opened or applied to: %s', (_, ended, deadline) => {
+    const onUnstar = vi.fn();
+    const props = {
+      snapshot: {
+        ...listingSnapshot,
+        has_how_to_apply: true,
+        posted_at: new Date().toISOString(),
+        deadline: deadline.toISOString(),
+      },
+      onStar: vi.fn(),
+      onUnstar,
+      onApply: vi.fn(),
+    };
+    const item: FeedItem = { ...baseItem, starred: true, reason: 'Matches you', ended };
+    const { rerender } = render(<OpportunityCard item={item} {...props} />);
+    const bare = () => {
+      expect(screen.getByText('Ended')).toBeInTheDocument();
+      expect(screen.queryByRole('link')).toBeNull();
+      expect(screen.queryByRole('button', { name: /apply/i })).toBeNull();
+      expect(
+        screen.queryByText(/apply by(?!.*expired)|closing soon|% match|matches you|^new$/i)
+      ).toBeNull();
+    };
+    bare();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove from saved' }));
+    expect(onUnstar).toHaveBeenCalledWith('opp_1');
+
+    rerender(
+      <OpportunityCard item={{ ...item, starred: false }} {...props} actionsMode="triage" />
+    );
+    bare();
+    expect(screen.queryByRole('button', { name: 'Save opportunity' })).toBeNull();
+  });
 });

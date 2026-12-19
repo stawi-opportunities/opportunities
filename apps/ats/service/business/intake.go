@@ -14,6 +14,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/models"
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/repository"
 	"github.com/stawi-opportunities/opportunities/pkg/notify"
+	"github.com/stawi-opportunities/opportunities/pkg/phonenumber"
 	"github.com/stawi-opportunities/opportunities/pkg/postintake"
 )
 
@@ -76,13 +77,12 @@ func (s *Service) HandleInbound(ctx context.Context, m InboundMessage) error {
 		return fmt.Errorf("%w: message id required", models.ErrInvalid)
 	}
 	// A sender is a profile-service contact (WhatsApp), or a number in
-	// international form ("+254712345678"; a bare national form is read as
-	// Kenyan).
+	// international form ("+254712345678", with or without the plus).
 	contactID := strings.TrimSpace(m.ContactID)
 	phone := ""
 	if contactID == "" {
 		var ok bool
-		if phone, ok = NormalizePhone(m.From, "KE"); !ok {
+		if phone, ok = NormalizePhone(m.From, ""); !ok {
 			return fmt.Errorf("%w: sender is not a phone number", models.ErrInvalid)
 		}
 	}
@@ -219,7 +219,8 @@ func (s *Service) ClaimPostDraft(ctx context.Context, token string) (PostInput, 
 	}, d.ExpiresAt, nil
 }
 
-// draftOwner checks the caller may open d and returns the post's country.
+// draftOwner checks the caller may open d and returns the post's country
+// ("" when their number does not tell).
 // A draft from a number needs that number among the caller's verified
 // phones; one from a contact needs the caller signed in with that contact
 // (the token's contact_id: the number they proved with a code at sign-in).
@@ -239,25 +240,16 @@ func (s *Service) draftOwner(ctx context.Context, profileID string, d *models.Po
 	if claims == nil || strings.TrimSpace(claims.GetContactID()) != d.ContactID {
 		return "", denied
 	}
-	country := "KE"
+	country := ""
 	if phones, err := s.verifiedPhones(ctx, profileID, ""); err == nil && len(phones) > 0 {
 		country = CountryOfPhone(phones[0])
 	}
 	return country, nil
 }
 
-// CountryOfPhone is the country of an E.164 number among the countries
-// posters are in (longest calling code first), "KE" when none matches.
-func CountryOfPhone(phone string) string {
-	digits := strings.TrimPrefix(phone, "+")
-	best, bestLen := "KE", 0
-	for country, code := range countryDialing {
-		if strings.HasPrefix(digits, code) && len(code) > bestLen {
-			best, bestLen = country, len(code)
-		}
-	}
-	return best
-}
+// CountryOfPhone is the country of an E.164 number, "" when it is none's:
+// the poster then picks the country on the form.
+func CountryOfPhone(phone string) string { return phonenumber.Country(phone) }
 
 // intakeReplyMessage is the reply to a message post, on the channel the
 // message came in on, in the language it was written in.

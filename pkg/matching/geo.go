@@ -2,9 +2,12 @@ package matching
 
 import (
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
+
+	"github.com/stawi-opportunities/opportunities/pkg/locale"
 )
 
 // Place resolution for listings and job seekers. Most of the catalogue has no
@@ -52,6 +55,21 @@ var countryNames = map[string]string{
 	"hong kong": "HK", "philippines": "PH", "indonesia": "ID", "malaysia": "MY", "vietnam": "VN",
 	"thailand": "TH", "pakistan": "PK", "bangladesh": "BD", "south korea": "KR", "korea": "KR",
 	"israel": "IL", "united arab emirates": "AE", "uae": "AE", "saudi arabia": "SA", "qatar": "QA",
+}
+
+// ambiguousNames are country names that are more often something else in a
+// listing's place or title: Georgia is also a US state, Jordan and Chad also
+// people, Jersey also New Jersey.
+var ambiguousNames = map[string]bool{"georgia": true, "jersey": true, "jordan": true, "heard and mcdonald islands": true}
+
+func init() {
+	// Every other country, by the names the crawl reads (pkg/locale), so a
+	// seeker in Nepal or Ecuador is matched like one in Kenya or Germany.
+	for name, cc := range locale.Names() {
+		if _, known := countryNames[name]; !known && !ambiguousNames[name] {
+			countryNames[name] = cc
+		}
+	}
 }
 
 // cityCountries maps cities (and regions) listings name on their own.
@@ -102,7 +120,9 @@ var cityCountries = map[string]string{
 	"warsaw": "PL", "krakow": "PL", "kraków": "PL", "wroclaw": "PL", "prague": "CZ", "budapest": "HU",
 	"bucharest": "RO", "sofia": "BG", "athens": "GR", "stockholm": "SE", "oslo": "NO", "copenhagen": "DK",
 	"helsinki": "FI", "tallinn": "EE", "riga": "LV", "vilnius": "LT", "istanbul": "TR",
+	"brazzaville": "CG", "kinshasa": "CD",
 	// Americas, Asia-Pacific, Middle East
+	"new mexico": "US", "new jersey": "US", "new hampshire": "US",
 	"new york": "US", "san francisco": "US", "seattle": "US", "austin": "US", "boston": "US", "chicago": "US",
 	"los angeles": "US", "denver": "US", "atlanta": "US", "miami": "US", "washington": "US",
 	"toronto": "CA", "vancouver": "CA", "montreal": "CA", "ottawa": "CA", "calgary": "CA",
@@ -127,48 +147,47 @@ var regionNames = map[string]string{
 // worldwideWords mark a remote listing open to everyone.
 var worldwideWords = []string{"worldwide", "anywhere", "global", "globally", "international", "any location", "all countries", "remote only", "fully remote", "work from anywhere"}
 
-var africanCountries = map[string]bool{
-	"KE": true, "NG": true, "GH": true, "UG": true, "ZA": true, "TZ": true, "RW": true, "ET": true, "ZM": true,
-	"ZW": true, "BW": true, "NA": true, "MW": true, "MZ": true, "CM": true, "SN": true, "CI": true, "EG": true,
-	"MA": true, "TN": true, "DZ": true, "SL": true, "LR": true, "GM": true, "SO": true, "SD": true, "SS": true,
-	"BI": true, "CD": true, "MU": true, "AO": true, "BJ": true, "TG": true, "ML": true, "BF": true, "NE": true,
-	"TD": true, "MG": true, "LS": true, "SZ": true,
-}
-
-var europeanCountries = map[string]bool{
-	"GB": true, "IE": true, "DE": true, "FR": true, "ES": true, "PT": true, "IT": true, "NL": true, "BE": true,
-	"CH": true, "AT": true, "PL": true, "CZ": true, "SK": true, "HU": true, "RO": true, "BG": true, "HR": true,
-	"SI": true, "RS": true, "GR": true, "CY": true, "MT": true, "SE": true, "NO": true, "DK": true, "FI": true,
-	"IS": true, "EE": true, "LV": true, "LT": true, "LU": true, "UA": true,
-}
-
 // regionHas reports whether country cc lies in region r.
 func regionHas(r, cc string) bool {
-	switch r {
+	switch region := locale.RegionOf(cc); r {
 	case RegionAfrica:
-		return africanCountries[cc]
+		return africaRegions[region]
 	case RegionEurope:
-		return europeanCountries[cc]
+		return inEurope(cc)
 	case RegionEMEA:
-		return africanCountries[cc] || europeanCountries[cc] || middleEastCountries[cc]
+		return africaRegions[region] || inEurope(cc) || region == locale.RegionMiddleEast
 	case RegionMiddleEast:
-		return middleEastCountries[cc]
+		return region == locale.RegionMiddleEast || cc == "EG"
 	case RegionNorthAmerica:
-		return cc == "US" || cc == "CA" || cc == "MX"
+		return region == locale.RegionNorthAmerica || cc == "MX"
 	case RegionLatAm:
-		return cc == "MX" || cc == "BR" || cc == "AR" || cc == "CL" || cc == "CO" || cc == "PE"
+		return region == locale.RegionLatinAmerica || cc == "MX"
 	case RegionAsiaPacific:
-		return asiaPacificCountries[cc]
+		return asiaPacificRegions[region]
 	}
 	return false
 }
 
-var middleEastCountries = map[string]bool{"IL": true, "AE": true, "SA": true, "QA": true, "TR": true, "EG": true}
-
-var asiaPacificCountries = map[string]bool{
-	"AU": true, "NZ": true, "IN": true, "SG": true, "JP": true, "CN": true, "HK": true, "PH": true, "ID": true,
-	"MY": true, "VN": true, "TH": true, "PK": true, "BD": true, "KR": true,
+// inEurope reports whether a listing open to "Europe" is open to residents of
+// cc. Employers that say so do not hire in Russia or Belarus.
+func inEurope(cc string) bool {
+	return europeRegions[locale.RegionOf(cc)] && cc != "RU" && cc != "BY"
 }
+
+var (
+	africaRegions = map[locale.Region]bool{
+		locale.RegionEastAfrica: true, locale.RegionWestAfrica: true, locale.RegionSouthernAfrica: true,
+		locale.RegionNorthAfrica: true, locale.RegionCentralAfrica: true,
+	}
+	europeRegions = map[locale.Region]bool{
+		locale.RegionWesternEurope: true, locale.RegionNorthernEurope: true,
+		locale.RegionSouthernEurope: true, locale.RegionEasternEurope: true,
+	}
+	asiaPacificRegions = map[locale.Region]bool{
+		locale.RegionSouthAsia: true, locale.RegionSoutheastAsia: true,
+		locale.RegionEastAsia: true, locale.RegionOceania: true,
+	}
+)
 
 // Place is what a free-text location says about where someone may work.
 type Place struct {
@@ -204,6 +223,9 @@ func parsePlace(text string, isoSegments bool) (p Place) {
 	if reRemoteCue.MatchString(text) {
 		p.RemoteWord = true
 	}
+	if isoSegments {
+		text = withoutTownNames(text)
+	}
 	lower := strings.ToLower(text)
 	worldwide := false
 	for _, w := range worldwideWords {
@@ -227,16 +249,24 @@ func parsePlace(text string, isoSegments bool) (p Place) {
 			p.Regions = append(p.Regions, r)
 		}
 	}
+	// A name inside a longer one is not the place ("Guinea" in "Papua New
+	// Guinea", "Mexico" in "New Mexico").
+	var named []namedPlace
 	for name, cc := range countryNames {
-		if len(name) > 3 {
+		if len(name) > 3 || name == "uae" {
 			if i := phraseIndex(lower, name); i >= 0 {
-				add(cc, i)
+				named = append(named, namedPlace{i, i + len(name), cc})
 			}
 		}
 	}
 	for name, cc := range cityCountries {
 		if i := phraseIndex(lower, name); i >= 0 {
-			add(cc, i)
+			named = append(named, namedPlace{i, i + len(name), cc})
+		}
+	}
+	for _, n := range named {
+		if !slices.ContainsFunc(named, n.within) {
+			add(n.cc, n.start)
 		}
 	}
 	for name, r := range regionNames {
@@ -272,8 +302,8 @@ func parsePlace(text string, isoSegments bool) (p Place) {
 				continue
 			}
 			// A bare upper-case ISO code segment ("Nigeria, NG", "Darmstadt, DE").
-			if m := reISOPair.FindStringSubmatch(seg); m != nil && len(seg) == 2 && knownISO(m[1]) {
-				add(m[1], pos)
+			if m := reISOPair.FindStringSubmatch(seg); m != nil && len(seg) == 2 {
+				add(segmentCode(text, m[1]), pos)
 			}
 		}
 	}
@@ -293,16 +323,73 @@ func parsePlace(text string, isoSegments bool) (p Place) {
 	return p
 }
 
-func knownISO(cc string) bool {
-	if cc == "GB" {
-		return true
+// usTownNames are towns of the United States that carry a country's name.
+var usTownNames = map[string]bool{
+	"angola": true, "brazil": true, "china": true, "cuba": true, "denmark": true, "egypt": true, "finland": true,
+	"greece": true, "italy": true, "jamaica": true, "lebanon": true, "malta": true, "mexico": true, "monaco": true,
+	"morocco": true, "norway": true, "palestine": true, "panama": true, "peru": true, "poland": true, "sudan": true,
+	"sweden": true, "turkey": true,
+}
+
+// withoutTownNames replaces a country's name that the state after it shows to
+// be a town's: "Lebanon, PA" and "Cuba, Missouri" are in the United States.
+// "Israel, IL" is not: the code is the country's own.
+func withoutTownNames(text string) string {
+	if !strings.Contains(text, ",") {
+		return text
 	}
-	for _, v := range countryNames {
-		if v == cc {
-			return true
+	places := strings.Split(text, ";")
+	for i, place := range places {
+		town, rest, ok := strings.Cut(place, ",")
+		name := strings.ToLower(strings.TrimSpace(town))
+		if !ok || !usTownNames[name] {
+			continue
+		}
+		state, _, _ := strings.Cut(rest, ",")
+		if state = strings.TrimSpace(state); locale.IsUSState(state) && !strings.EqualFold(state, countryNames[name]) {
+			places[i] = "US," + rest
 		}
 	}
-	return false
+	return strings.Join(places, ";")
+}
+
+// namedPlace is one place name found in a text.
+type namedPlace struct {
+	start, end int
+	cc         string
+}
+
+// within reports whether n lies inside the longer name o.
+func (n namedPlace) within(o namedPlace) bool {
+	return o.start <= n.start && n.end <= o.end && o.end-o.start > n.end-n.start
+}
+
+// postalCountries are ISO codes that are also a US state's or a Canadian
+// province's, and that boards write after a town of that country they do not
+// name otherwise ("Leonberg, DE", "Pune, IN").
+var postalCountries = map[string]bool{"DE": true, "IN": true, "CO": true, "MA": true, "AR": true, "IL": true, "ID": true, "TN": true}
+
+// segmentCode is the country of a two-letter part of a location ("Nigeria,
+// NG"): "" when it is not one. One that is also a state or province is read
+// with the town beside it ("San Diego, CA" is the United States); alone, or
+// with a town nobody knows, only postalCountries count.
+func segmentCode(text, code string) string {
+	if code == "UK" {
+		return "GB"
+	}
+	if !locale.IsSubdivisionCode(code) || len(strings.TrimSpace(text)) == 2 {
+		if locale.IsCountry(code) {
+			return code
+		}
+		return ""
+	}
+	if cc := locale.LocationCountry(text); cc != "" {
+		return cc
+	}
+	if postalCountries[code] {
+		return code
+	}
+	return ""
 }
 
 // containsPhrase reports whether phrase occurs in s on word boundaries.
@@ -362,18 +449,8 @@ func CountryCode(s string) string {
 	if cc, ok := countryNames[strings.ToLower(s)]; ok {
 		return cc
 	}
-	return ""
-}
-
-// countryDisplay is the name shown for an ISO-2 code.
-var countryDisplay = map[string]string{
-	"KE": "Kenya", "NG": "Nigeria", "GH": "Ghana", "UG": "Uganda", "ZA": "South Africa", "TZ": "Tanzania",
-	"RW": "Rwanda", "ET": "Ethiopia", "ZM": "Zambia", "ZW": "Zimbabwe", "BW": "Botswana", "NA": "Namibia",
-	"MW": "Malawi", "MZ": "Mozambique", "CM": "Cameroon", "SN": "Senegal", "CI": "Côte d'Ivoire",
-	"EG": "Egypt", "MA": "Morocco", "SS": "South Sudan", "GB": "the United Kingdom", "US": "the United States",
-	"DE": "Germany", "FR": "France", "NL": "the Netherlands", "IE": "Ireland", "CA": "Canada", "AE": "the UAE",
-	"LS": "Lesotho", "SZ": "Eswatini",
+	return locale.CountryCode(s)
 }
 
 // CountryName is the display name of an ISO-2 code ("" when unknown).
-func CountryName(cc string) string { return countryDisplay[strings.ToUpper(cc)] }
+func CountryName(cc string) string { return locale.CountryName(cc) }

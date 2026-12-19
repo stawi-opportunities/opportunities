@@ -8,51 +8,37 @@ import (
 	"strings"
 	"time"
 
-	"github.com/stawi-opportunities/opportunities/pkg/market"
+	"github.com/stawi-opportunities/opportunities/pkg/locale"
 )
 
 // Local-first default listing. The unfiltered listing (no query, no filter
 // but the listing kind, the default newest-first sort) puts listings in the
-// visitor's country first, then the rest of Africa, then everywhere else,
-// among listings posted in the last localFirstWindow. Older listings follow
-// in plain recency order whatever their country, so a stale local listing
-// never buries a fresh one for long. Any query, filter or other sort keeps
-// its exact order.
+// visitor's country first, whichever country that is, among listings posted
+// in the last localFirstWindow. Everything else follows newest first,
+// wherever it is, so a stale local listing never buries a fresh one for
+// long. A visitor whose country is unknown gets the plain newest-first
+// order. Any query, filter or other sort keeps its exact order.
 //
 // The visitor's country comes from the near URL parameter, never from a
 // request header: Cloudflare keys its cache on the URL and ignores Vary, so
 // a header-dependent public response would serve one visitor's order to
-// everyone. The site's list Function sets near from CF-IPCountry, bucketed
-// by nearBucket so the edge keeps one entry per African country plus one
-// for everyone else.
+// everyone. The site's list Function sets near from CF-IPCountry. nearBucket
+// accepts ISO country codes only, so one listing page has at most one entry
+// per country (about 250) plus one for unknown visitors, and an edge
+// location holds just the few countries it serves.
 
 // localFirstWindow is how far back the geographic tiers reach. A week keeps
 // a visitor's first page local on any day with local postings, and lets
 // nothing older than a week outrank a listing posted today.
 const localFirstWindow = 7 * 24 * time.Hour
 
-// africanSQLList is the SQL IN list of every African country code
-// (market.AfricaCountries, the one list of African countries).
-var africanSQLList = func() string {
-	codes := market.AfricaCountries()
-	quoted := make([]string, len(codes))
-	for i, c := range codes {
-		quoted[i] = "'" + c + "'"
-	}
-	return strings.Join(quoted, ",")
-}()
-
 // nearBucket is the visitor-country bucket of a raw ISO-3166 alpha-2 code
-// (the CF-IPCountry value or the near parameter): the code itself for an
-// African country, "" for anything else (another country, Cloudflare's XX
-// unknown and T1 Tor, malformed input), which gets the generic Africa-first
-// order.
+// (the CF-IPCountry value or the near parameter): the code itself for a
+// country, "" for anything else (Cloudflare's XX unknown and T1 Tor,
+// malformed input), which gets the plain newest-first order.
 func nearBucket(raw string) string {
 	cc := strings.ToUpper(strings.TrimSpace(raw))
-	if len(cc) != 2 || cc[0] < 'A' || cc[0] > 'Z' || cc[1] < 'A' || cc[1] > 'Z' {
-		return ""
-	}
-	if !market.IsAfrica(cc) {
+	if len(cc) != 2 || locale.CountryCode(cc) != cc {
 		return ""
 	}
 	return cc
@@ -93,14 +79,17 @@ func newLocalFirst(near string, now time.Time) localFirst {
 
 const localFirstDate = "2006-01-02"
 
-// String is the cursor form, "KE|2026-12-03" ("|2026-12-03" generic).
+// String is the cursor form, "KE|2026-12-03"; "" for the plain order.
 func (o localFirst) String() string {
+	if o.near == "" {
+		return ""
+	}
 	return o.near + "|" + o.since.Format(localFirstDate)
 }
 
 func parseLocalFirst(s string) (localFirst, bool) {
 	near, day, ok := strings.Cut(s, "|")
-	if !ok || (near != "" && nearBucket(near) != near) {
+	if !ok || near == "" || nearBucket(near) != near {
 		return localFirst{}, false
 	}
 	since, err := time.Parse(localFirstDate, day)
@@ -110,36 +99,76 @@ func parseLocalFirst(s string) (localFirst, bool) {
 	return localFirst{near: near, since: since.UTC()}, true
 }
 
+// cursorOrder is the order context a cursor was cut from; "" for a plain
+// order or a malformed cursor.
+func cursorOrder(cursor string) string {
+	raw, err := base64.RawURLEncoding.DecodeString(cursor)
+	if err != nil {
+		return ""
+	}
+	var c cursorWire
+	if err := json.Unmarshal(raw, &c); err != nil {
+		return ""
+	}
+	return c.Order
+}
+
 // cursorLocalFirst is the local-first order a cursor was cut from; false
 // for a malformed cursor or one of another order.
 func cursorLocalFirst(cursor string) (localFirst, bool) {
+	return parseLocalFirst(cursorOrder(cursor))
+}
+
+// plainCursor is the plain recency cursor that resumes where cursor stopped,
+// for a cursor not cut from an order the listings have today: a plain one, or
+// one of an earlier release whose leading tier means something else now. False
+// for a cursor of a current order and for a malformed one.
+func plainCursor(cursor string) (string, bool) {
 	raw, err := base64.RawURLEncoding.DecodeString(cursor)
 	if err != nil {
-		return localFirst{}, false
+		return "", false
 	}
 	var c cursorWire
-	if err := json.Unmarshal(raw, &c); err != nil || c.Order == "" {
-		return localFirst{}, false
+	if err := json.Unmarshal(raw, &c); err != nil {
+		return "", false
 	}
-	return parseLocalFirst(c.Order)
+	recent := browseKeys("recent")
+	sig := orderSignature(recent, "", "")
+	if c.Sig == sig {
+		return cursor, true
+	}
+	current := []sortKey(nil)
+	if lf, ok := parseLocalFirst(c.Order); ok {
+		current = lf.keys()
+	} else if v, ok := cursorVariedOrder(cursor); ok {
+		current = v.keys()
+	}
+	if c.Order == "" || len(c.Values) != len(recent)+1 || c.Sig == orderSignature(current, "", "") {
+		return "", false
+	}
+	out, err := json.Marshal(cursorWire{Sig: sig, Values: c.Values[1:]})
+	if err != nil {
+		return "", false
+	}
+	return base64.RawURLEncoding.EncodeToString(out), true
 }
 
 // keys is the order: the tier, then the plain recency order. The tier is
-// 0 for the visitor's country, 1 for the rest of Africa, 2 elsewhere, for
-// listings posted inside the window; 3 for everything older (and undated).
-// near is a validated African code and since a formatted date, so they are
-// safe as literals; literals put them in the order signature.
+// 0 for listings in the visitor's country posted inside the window and 1
+// for everything else. near is a validated country code and since a
+// formatted date, so they are safe as literals; literals put them in the
+// order signature.
 func (o localFirst) keys() []sortKey {
-	geo := "CASE "
-	if o.near != "" {
-		geo += "WHEN country = '" + o.near + "' THEN 0 "
+	recent := browseKeys("recent")
+	if o.near == "" {
+		return recent
 	}
-	geo += "WHEN country IN (" + africanSQLList + ") THEN 1 ELSE 2 END"
 	tier := sortKey{
-		expr: "(CASE WHEN posted_at >= '" + o.since.Format(time.RFC3339) + "'::timestamptz THEN " + geo + " ELSE 3 END)",
-		typ:  "int",
+		expr: "(CASE WHEN country = '" + o.near + "' AND posted_at >= '" + o.since.Format(time.RFC3339) +
+			"'::timestamptz THEN 0 ELSE 1 END)",
+		typ: "int",
 	}
-	return append([]sortKey{tier}, browseKeys("recent")...)
+	return append([]sortKey{tier}, recent...)
 }
 
 // offsetPaged reports whether a request pages by number (offset=N, or a

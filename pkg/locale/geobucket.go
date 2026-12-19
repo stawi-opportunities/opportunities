@@ -12,7 +12,7 @@ var geoBuckets = func() map[string]bool {
 		RegionEastAfrica, RegionWestAfrica, RegionSouthernAfrica, RegionNorthAfrica, RegionCentralAfrica,
 		RegionNorthAmerica, RegionLatinAmerica, RegionWesternEurope, RegionNorthernEurope, RegionSouthernEurope,
 		RegionEasternEurope, RegionMiddleEast, RegionSouthAsia, RegionSoutheastAsia, RegionEastAsia,
-		RegionOceania, RegionUnknown,
+		RegionCentralAsia, RegionOceania, RegionUnknown,
 	} {
 		m[string(r)] = true
 	}
