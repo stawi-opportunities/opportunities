@@ -266,3 +266,22 @@ func TestSources_LeaveOutUnusableRates(t *testing.T) {
 	_, err = fx.NewCurrencyAPI(serve(404, ""), serve(200, `{"usd":{"kes":1}}`)).Rates(ctx)
 	require.Error(t, err)
 }
+
+func TestTable_About(t *testing.T) {
+	q := func(currency string, perDollar float64) fx.Quote {
+		return quote(currency, "r", int64(perDollar*1_000_000), noon)
+	}
+	table := fx.NewTable([]fx.Quote{q("EUR", 0.93367), q("INR", 92.21), q("BRL", 5.7049), q("JPY", 161.66), q("KES", 130.23),
+		q("IDR", 16204), q("KWD", 0.305), q("CAD", 1.37)}, noon)
+	for _, c := range []struct {
+		country  string
+		usdCents int64
+		want     string
+	}{
+		{"DE", 1100, "€10"}, {"DE", 9700, "€91"}, {"IN", 1100, "₹1,010"}, {"BR", 700, "R$40"}, {"JP", 1100, "¥1,780"},
+		{"KE", 1100, "KES 1,430"}, {"ID", 1100, "IDR 178,000"}, {"KW", 1100, "KWD 3.4"}, {"KW", 100, "KWD 0.31"}, {"CA", 700, "CA$9.6"},
+		{"US", 1100, ""}, {"EC", 1100, ""}, {"", 1100, ""}, {"XX", 1100, ""}, {"NG", 1100, ""}, {"DE", 0, ""},
+	} {
+		require.Equal(t, c.want, table.About(c.country, c.usdCents), "%s %d", c.country, c.usdCents)
+	}
+}

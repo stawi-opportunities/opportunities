@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -38,10 +39,10 @@ type ATSReportDeps struct {
 	// FreeTier limits an unpaid buyer's report to their free shortlist
 	// unless free_tier.json atsReportFullMatches is true (nil fails closed).
 	FreeTier *freetier.Gate
-	// Phones and MobileMoney pick a currency a method can collect from the
+	// Phones and Markets pick a currency a method can collect from the
 	// buyer (billing.ChoosePayerPrice); see CheckoutDeps.
-	Phones      PayerPhones
-	MobileMoney billing.MobileMoneyCapability
+	Phones  PayerPhones
+	Markets billing.Markets
 }
 
 // DefaultTemplateATSReport is the notification template id for the paid report.
@@ -75,10 +76,12 @@ func ATSReportCheckoutHandler(deps ATSReportDeps) http.HandlerFunc {
 			return
 		}
 
-		// Optional body {"currency":"USD"}: card in USD where the caller's
-		// country offers it; empty pays the local price.
+		// Optional body {"currency":"USD"}: card in USD; empty pays the local
+		// price where mobile money can charge the caller, and rate_id is the
+		// rate of the local price they were shown.
 		var in struct {
 			Currency string `json:"currency"`
+			RateID   string `json:"rate_id"`
 		}
 		if body, rerr := io.ReadAll(io.LimitReader(r.Body, 4*1024)); rerr == nil && len(strings.TrimSpace(string(body))) > 0 {
 			if jerr := json.Unmarshal(body, &in); jerr != nil {
@@ -88,12 +91,16 @@ func ATSReportCheckoutHandler(deps ATSReportDeps) http.HandlerFunc {
 		}
 		product := billing.ATSReportProduct()
 		country := EdgeCountry(r)
-		reach := payerReach(ctx, country, candidateID, deps.Phones, deps.MobileMoney)
-		choice, perr := billing.ChoosePayerPrice(product, country, in.Currency, "", reach)
+		rateID := strings.TrimSpace(in.RateID)
+		reach := payerReach(ctx, country, candidateID, rateID, deps.Phones, deps.Markets)
+		choice, perr := billing.ChoosePayerPrice(product, country, billing.PriceAsk{Currency: in.Currency, RateID: rateID}, reach)
 		price := choice.Price
+		if errors.Is(perr, billing.ErrPriceChanged) {
+			writePriceChanged(w, price)
+			return
+		}
 		if perr != nil {
-			httpmw.ProblemJSON(w, http.StatusBadRequest, "currency_not_offered",
-				"pay in "+billing.PriceFor(product, country).Currency+" or, where offered, by card in USD")
+			httpmw.ProblemJSON(w, http.StatusBadRequest, "currency_not_offered", currencyNotOffered(country))
 			return
 		}
 		res, err := deps.Gateway.CreateCheckout(ctx, billing.CheckoutRequest{
@@ -101,7 +108,7 @@ func ATSReportCheckoutHandler(deps ATSReportDeps) http.HandlerFunc {
 			ProfileID:   candidateID,
 			Plan:        product,
 			Country:     country,
-			Currency:    price.Currency,
+			Price:       price,
 		})
 		if err != nil {
 			log.WithError(err).Error("ats-report: create checkout failed")
@@ -134,7 +141,7 @@ func ATSReportCheckoutHandler(deps ATSReportDeps) http.HandlerFunc {
 			Kind:              res.Kind,
 			BillingInvoiceID:  res.BillingInvoiceID,
 			BillingSessionRef: res.BillingSessionRef,
-		}); perr != nil {
+		}.PricedAt(price)); perr != nil {
 			log.WithError(perr).Error("ats-report: persist checkout failed")
 			httpmw.ProblemJSON(w, http.StatusBadGateway, "checkout_persist_failed",
 				"could not record checkout")

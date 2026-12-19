@@ -17,7 +17,8 @@ var ErrNotFound = errors.New("billing: checkout not found")
 const checkoutColumns = `prompt_id, candidate_id, plan_id, route, status, subscription_id,
        amount_cents, currency, country, redirect_url, error, created_at, updated_at,
        activated_at, paid_at, kind, billing_subscription_id, billing_invoice_id,
-       refund_state, refund_applied_at, billing_session_ref, paid_period_end`
+       refund_state, refund_applied_at, billing_session_ref, paid_period_end,
+       usd_cents, fx_rate_micros, fx_rate_id, fx_rate_at`
 
 // KindSubscription marks a checkout that started a service-billing
 // subscription: its prompt id is the billing checkout session ref, and
@@ -67,6 +68,25 @@ type Checkout struct {
 	// payment opened, recorded from billing's activated / billed events of
 	// its invoice (nil: not recorded).
 	PaidPeriodEnd *time.Time
+	// USDCents is the product's price in US cents; 0 on rows from before it
+	// was recorded. RateMicros (units per US dollar, in millionths), RateID
+	// and RateAt are the exchange rate AmountCents was worked out at; empty
+	// for a charge in US dollars.
+	USDCents   int64
+	RateMicros int64
+	RateID     string
+	RateAt     *time.Time
+}
+
+// PricedAt records what price the checkout charges: its US dollar amount
+// and the rate it was worked out at.
+func (c Checkout) PricedAt(p Price) Checkout {
+	c.USDCents = p.USDCents
+	if p.Rate.RateID != "" {
+		at := p.Rate.At.UTC()
+		c.RateMicros, c.RateID, c.RateAt = p.Rate.Micros, p.Rate.RateID, &at
+	}
+	return c
 }
 
 // IsSubscription reports whether the checkout started a billing subscription.
@@ -107,14 +127,16 @@ func (s *Store) Create(ctx context.Context, c Checkout) error {
 INSERT INTO candidate_checkouts
     (prompt_id, candidate_id, plan_id, route, status, subscription_id,
      amount_cents, currency, country, redirect_url, error,
-     kind, billing_subscription_id, billing_invoice_id, billing_session_ref)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+     kind, billing_subscription_id, billing_invoice_id, billing_session_ref,
+     usd_cents, fx_rate_micros, fx_rate_id, fx_rate_at)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
 ON CONFLICT (prompt_id) DO NOTHING
 `
 	if _, err := s.db.ExecContext(ctx, q,
 		c.PromptID, c.CandidateID, c.PlanID, c.Route, string(c.Status), c.SubscriptionID,
 		c.AmountCents, c.Currency, c.Country, c.RedirectURL, c.Error,
 		c.Kind, c.BillingSubscriptionID, c.BillingInvoiceID, c.BillingSessionRef,
+		c.USDCents, c.RateMicros, c.RateID, c.RateAt,
 	); err != nil {
 		return fmt.Errorf("billing: create checkout: %w", err)
 	}
@@ -431,23 +453,26 @@ const SubscriptionPayableWindow = 25 * time.Hour
 // replacedPrefix starts the error of a checkout closed for a newer one.
 const replacedPrefix = "replaced by "
 
-// OpenSubscriptionCheckouts returns the candidate's subscription checkouts,
-// of any plan, created at or after since, that may still be paid or whose
-// payment is still being applied, newest first: pending ones; failed ones
+// OpenPlanCheckouts returns the candidate's checkouts of monthly plans
+// (subscriptions, and single months bought by mobile money), of any plan,
+// created at or after since, that may still be paid or whose payment is
+// still being applied, newest first: pending ones; failed ones
 // not closed by us (the session expired or an attempt failed, while the
 // card provider's page stays open); paid ones not activated yet.
-func (s *Store) OpenSubscriptionCheckouts(ctx context.Context, candidateID string, since time.Time) ([]Checkout, error) {
+func (s *Store) OpenPlanCheckouts(ctx context.Context, candidateID string, since time.Time) ([]Checkout, error) {
 	const q = `
 SELECT ` + checkoutColumns + `
 FROM candidate_checkouts
-WHERE candidate_id = $1 AND kind = $2 AND redirect_url <> '' AND created_at >= $3
+WHERE candidate_id = $1 AND redirect_url <> '' AND created_at >= $3
+  AND (kind = $2 OR (kind = $5 AND plan_id = ANY($6)))
   AND (status = 'pending'
        OR (status = 'failed' AND error NOT LIKE $4)
        OR (status = 'paid' AND activated_at IS NULL))
 ORDER BY created_at DESC`
-	rows, err := s.db.QueryContext(ctx, q, candidateID, KindSubscription, since, replacedPrefix+"%")
+	rows, err := s.db.QueryContext(ctx, q, candidateID, KindSubscription, since, replacedPrefix+"%",
+		KindInvoice, pq.Array(recurringPlanIDs()))
 	if err != nil {
-		return nil, fmt.Errorf("billing: open subscription checkouts: %w", err)
+		return nil, fmt.Errorf("billing: open plan checkouts: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	var out []Checkout
@@ -459,9 +484,31 @@ ORDER BY created_at DESC`
 		out = append(out, c)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("billing: open subscription checkouts rows: %w", err)
+		return nil, fmt.Errorf("billing: open plan checkouts rows: %w", err)
 	}
 	return out, nil
+}
+
+// recurringPlanIDs lists the monthly plans a month can be bought of.
+func recurringPlanIDs() []string {
+	plans := RecurringPlans()
+	out := make([]string, len(plans))
+	for i, p := range plans {
+		out[i] = string(p.ID)
+	}
+	return out
+}
+
+// LastCheckoutID is the prompt id of the candidate's newest checkout, ""
+// when there is none.
+func (s *Store) LastCheckoutID(ctx context.Context, candidateID string) (string, error) {
+	const q = `SELECT prompt_id FROM candidate_checkouts WHERE candidate_id = $1 ORDER BY created_at DESC, prompt_id LIMIT 1`
+	var id string
+	err := s.db.QueryRowContext(ctx, q, candidateID).Scan(&id)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", fmt.Errorf("billing: last checkout: %w", err)
+	}
+	return id, nil
 }
 
 // LatestPendingRenewalInvoice implements PendingRenewals: the billing
@@ -655,15 +702,17 @@ func (s *Store) scanOne(row rowScanner) (Checkout, error) {
 	return c, nil
 }
 
-func scanRow(row rowScanner) (Checkout, error) {
+// scanRow scans checkoutColumns, then any columns selected after them.
+func scanRow(row rowScanner, extra ...any) (Checkout, error) {
 	var c Checkout
 	var status string
-	err := row.Scan(
+	err := row.Scan(append([]any{
 		&c.PromptID, &c.CandidateID, &c.PlanID, &c.Route, &status, &c.SubscriptionID,
 		&c.AmountCents, &c.Currency, &c.Country, &c.RedirectURL, &c.Error, &c.CreatedAt, &c.UpdatedAt,
 		&c.ActivatedAt, &c.PaidAt, &c.Kind, &c.BillingSubscriptionID, &c.BillingInvoiceID,
 		&c.RefundState, &c.RefundAppliedAt, &c.BillingSessionRef, &c.PaidPeriodEnd,
-	)
+		&c.USDCents, &c.RateMicros, &c.RateID, &c.RateAt,
+	}, extra...)...)
 	c.Status = Status(status)
 	return c, err
 }

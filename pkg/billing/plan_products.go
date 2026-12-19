@@ -23,7 +23,7 @@ func planProductKey(plan PlanID, currency string) string {
 }
 
 // For is the product charging plan in currency, if one is configured.
-// Without one, billing collects the plan itself (mobile money).
+// Without one, billing collects the plan itself.
 func (p PlanProducts) For(plan PlanID, currency string) (PlanProduct, bool) {
 	product, ok := p[planProductKey(plan, currency)]
 	return product, ok
@@ -50,8 +50,8 @@ func ParsePlanProducts(raw string) (PlanProducts, error) {
 		if !known || !plan.Recurring() {
 			return nil, fmt.Errorf("billing: plan product %q: unknown monthly plan", entry)
 		}
-		if _, priced := PriceInCurrency(plan, currency); !priced {
-			return nil, fmt.Errorf("billing: plan product %q: %s has no price in %q", entry, plan.ID, strings.TrimSpace(currency))
+		if normCurrency(currency) != CurrencyUSD || strings.TrimSpace(currency) == "" {
+			return nil, fmt.Errorf("billing: plan product %q: plans are published in USD, not %q", entry, strings.TrimSpace(currency))
 		}
 		k := planProductKey(plan.ID, currency)
 		if _, dup := out[k]; dup {

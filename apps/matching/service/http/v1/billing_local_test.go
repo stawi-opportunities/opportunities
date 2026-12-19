@@ -28,10 +28,7 @@ type pricedPlan struct {
 }
 
 // /billing/plans prices every plan and the CV report for the caller's edge
-// country, the default first; the USD fields stay for older clients. The
-// methods are those the pages may name: Nigeria's mobile money is live-only
-// (offered on the checkout page where pawaPay allows), so NGN names none and
-// card is offered in USD beside it.
+// country, the default first; the USD fields stay for older clients.
 func TestPlansHandler_PricesForTheCallersCountry(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -39,9 +36,9 @@ func TestPlansHandler_PricesForTheCallersCountry(t *testing.T) {
 		wantOptions                                 int
 		wantMethods                                 []string
 	}{
-		{"KE", "KES", "KES 1,429", "KES 911", 2, []string{"mobile_money"}},
-		{"UG", "UGX", "UGX 40,699", "UGX 26,249", 2, []string{"mobile_money"}},
-		{"NG", "NGN", "NGN 16,493", "NGN 10,499", 2, []string{}},
+		{"KE", "KES", "KES 1,433", "KES 912", 2, []string{"mobile_money"}},
+		{"UG", "UGX", "UGX 47,770", "UGX 30,399", 2, []string{"mobile_money"}},
+		{"NG", "NGN", "NGN 15,324", "NGN 9,752", 2, []string{"mobile_money"}},
 		{"FR", "USD", "US$11", "US$7", 1, []string{"card"}},
 		{"", "USD", "US$11", "US$7", 1, []string{"card"}},
 	}
@@ -51,7 +48,7 @@ func TestPlansHandler_PricesForTheCallersCountry(t *testing.T) {
 			req := httptest.NewRequest(http.MethodGet, "/billing/plans", nil)
 			req.Header.Set("CF-IPCountry", tc.country)
 			rec := httptest.NewRecorder()
-			v1.PlansHandler(v1.PlansDeps{MobileMoney: everywhereMobileMoney}).ServeHTTP(rec, req)
+			v1.PlansHandler(v1.PlansDeps{Markets: marketsOf(everywhereMobileMoney)}).ServeHTTP(rec, req)
 			require.Equal(t, http.StatusOK, rec.Code)
 			require.Equal(t, "private", rec.Header().Get("Cache-Control"), "priced per country: never shared")
 			var body struct {
@@ -106,7 +103,7 @@ func TestCheckoutHandler_Currency(t *testing.T) {
 	h.ServeHTTP(rec, req)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	require.Equal(t, "KE", gw.lastReq.Country)
-	require.Equal(t, "USD", gw.lastReq.Currency)
+	require.Equal(t, "USD", gw.lastReq.Price.Currency)
 	var out map[string]any
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &out))
 	require.Equal(t, "USD", out["currency"])

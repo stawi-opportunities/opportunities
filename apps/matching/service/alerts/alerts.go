@@ -108,6 +108,8 @@ type Dispatcher struct {
 	// Country is the candidate's country (ISO alpha-2, "" unknown), which
 	// prices the teaser's Starter offer (nil or "": the USD price).
 	Country func(ctx context.Context, candidateID string) string
+	// Markets adds what mobile money charges today to the teaser's price.
+	Markets billing.Markets
 	// FreeTier decides who has paid and the teaser delay (nil fails closed:
 	// every candidate is unpaid).
 	FreeTier *freetier.Gate
@@ -410,7 +412,7 @@ func (d *Dispatcher) deliverTeaser(ctx context.Context, a Alert, id string, foun
 		"more_plural":   more > 1,
 		"delay_text":    DelayText(d.FreeTier.Lim().AlertDelay()),
 		"plan_name":     starterPlan().Name,
-		"price":         StarterPrice(country),
+		"price":         d.Markets.For(ctx, country, "").PriceToday(starterPlan(), country),
 		"subscribe_url": subscribe,
 	}
 	if err := d.send(ctx, id, d.Templates.Free(), a.CandidateID, vars); err != nil {
@@ -468,13 +470,6 @@ func starterPlan() billing.Plan {
 		return p
 	}
 	return billing.Plan{ID: billing.PlanStarter, Name: "Starter"}
-}
-
-// StarterPrice is the monthly Starter price a payer in country is charged
-// by default, as people read it ("KES 1,429", "US$11").
-func StarterPrice(country string) string {
-	p := billing.PriceFor(starterPlan(), strings.ToUpper(strings.TrimSpace(country)))
-	return billing.FormatPrice(p.AmountMinor, p.Currency)
 }
 
 // DeliverDue sends up to limit queued alerts whose delay has passed and

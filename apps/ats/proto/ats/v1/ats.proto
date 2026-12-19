@@ -1043,6 +1043,20 @@ message GetPostingConfigResponse {
   bool paid_available = 17;
   // The most posts one purchase (BuyPostPack) holds.
   int32 max_posts_per_purchase = 18;
+  // The day's rate of the caller's own currency; unset when there is none
+  // to use or they use the US dollar. When currency is this rate's, a
+  // purchase is charged its total in US cents x micros / 1e8, rounded to
+  // the nearest whole unit (send id as rate_id with it). Otherwise card is
+  // charged in US dollars and the rate only tells roughly what that is.
+  ExchangeRate rate = 19;
+}
+
+// ExchangeRate is one currency's rate against the US dollar.
+message ExchangeRate {
+  string currency = 1;
+  // Units of the currency per US dollar, in millionths (a whole number).
+  double micros = 2;
+  string id = 3;
 }
 
 message CreatePostRequest {
@@ -1058,6 +1072,11 @@ message CreatePostRequest {
   // max_posts_per_purchase). More than one always opens a checkout for all
   // of them: this post uses one and the rest are kept as credits.
   int32 posts = 5;
+  // The id of the rate (GetPostingConfigResponse.rate) the local amount the
+  // poster saw was worked out at. It is charged at that rate while it is
+  // honoured (a day after it was replaced); otherwise the payment comes back
+  // with another amount, to be shown before the poster is sent to pay.
+  string rate_id = 6;
 }
 message CreatePostResponse {
   Post post = 1;
@@ -1104,6 +1123,8 @@ message RenewMyPostRequest {
   string currency = 3;
   // How many jobs to pay for at once, as in CreatePostRequest.
   int32 posts = 4;
+  // As in CreatePostRequest.
+  string rate_id = 5;
 }
 message RenewMyPostResponse {
   Post post = 1;
@@ -1115,6 +1136,8 @@ message BuyPostPackRequest {
   string product_id = 1;
   // "USD" pays by card in USD where usd_card is offered; "" the local price.
   string currency = 2;
+  // As in CreatePostRequest.
+  string rate_id = 3;
 }
 message BuyPostPackResponse {
   PostPayment payment = 1;

@@ -196,8 +196,12 @@ func (a *Activator) grant(ctx context.Context, row Checkout, retry bool) (string
 		return a.grantSubscription(ctx, row)
 	}
 	if row.IsInvoice() {
-		if err := a.confirmInvoice(ctx, row); err != nil {
+		refundDue, err := a.confirmInvoice(ctx, row)
+		if err != nil {
 			return "", err
+		}
+		if refundDue {
+			return OutcomeRefundDue, nil
 		}
 	}
 
@@ -270,19 +274,30 @@ var ErrPaymentNotSettled = errors.New("billing: payment not settled yet")
 
 // confirmInvoice confirms a one-time purchase's payment with billing:
 // ConfirmPayment settles the invoice from billing's checkout session and
-// issues the receipt billing delivers to the customer. Idempotent.
-func (a *Activator) confirmInvoice(ctx context.Context, row Checkout) error {
+// issues the receipt billing delivers to the customer. Idempotent. It
+// reports true when the invoice was voided before the payment landed (a
+// month replaced by another checkout, then paid on its old page): billing
+// receipts the money and holds it for a refund, and nothing is granted.
+func (a *Activator) confirmInvoice(ctx context.Context, row Checkout) (bool, error) {
 	if a.collection == nil {
-		return fmt.Errorf("%w: billing invoices not wired", ErrGatewayUnavailable)
+		return false, fmt.Errorf("%w: billing invoices not wired", ErrGatewayUnavailable)
 	}
 	res, err := a.collection.ConfirmPayment(ctx, row.SessionRef())
 	if err != nil {
-		return err
+		return false, err
+	}
+	if !res.Paid && res.InvoiceVoided() {
+		util.Log(ctx).WithField("prompt_id", row.PromptID).WithField("candidate_id", row.CandidateID).
+			WithField("invoice_id", firstNonEmpty(res.InvoiceID, row.BillingInvoiceID)).
+			WithField("amount_minor", row.AmountCents).WithField("currency", row.Currency).
+			Error("billing: a closed checkout was paid; nothing granted, refund due " +
+				"(candidate_checkouts.activation_outcome='refund_due')")
+		return true, nil
 	}
 	if !res.Paid {
-		return fmt.Errorf("%w (invoice %s %s)", ErrPaymentNotSettled, firstNonEmpty(res.InvoiceID, row.BillingInvoiceID), res.InvoiceState)
+		return false, fmt.Errorf("%w (invoice %s %s)", ErrPaymentNotSettled, firstNonEmpty(res.InvoiceID, row.BillingInvoiceID), res.InvoiceState)
 	}
-	return nil
+	return false, nil
 }
 
 // grantSubscription confirms a completed subscription checkout with

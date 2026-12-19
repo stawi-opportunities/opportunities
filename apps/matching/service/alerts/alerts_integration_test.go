@@ -23,6 +23,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/stawi-opportunities/opportunities/apps/matching/service/alerts"
+	"github.com/stawi-opportunities/opportunities/pkg/billing/billingtest"
 	"github.com/stawi-opportunities/opportunities/pkg/candidatestore"
 	"github.com/stawi-opportunities/opportunities/pkg/freetier"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
@@ -137,6 +138,7 @@ func newDispatcher(t *testing.T, db *sql.DB, limits freetier.Limits) (*captureNo
 		FreeTier: &freetier.Gate{Limits: limits, Tier: freetier.SQLTier{DB: db}, Shortlist: store},
 		DB:       func(context.Context, bool) *gorm.DB { return g },
 		Country:  func(context.Context, string) string { return "KE" },
+		Markets:  billingtest.Markets(),
 		WantsAlerts: func(ctx context.Context, cand string) bool {
 			on, err := candidatestore.WantsMatchAlerts(ctx, db, cand)
 			return err == nil && on
@@ -276,7 +278,7 @@ func TestDispatcher_FreeTeaser(t *testing.T) {
 	require.NotContains(t, fmt.Sprint(vars), "x.test", "no apply link")
 	require.EqualValues(t, 1, vars["count"])
 	require.EqualValues(t, 4, vars["more_count"])
-	require.Equal(t, "KES 1,429", vars["price"])
+	require.Equal(t, "US$11 (KES 1,433 today)", vars["price"])
 	require.Equal(t, "2 days", vars["delay_text"])
 	require.Equal(t, "https://site.test/dashboard/?renew=starter#billing", vars["subscribe_url"])
 	require.Equal(t, "https://site.test/jobs/free-1-o01/", vars["job_url"])
@@ -285,11 +287,11 @@ func TestDispatcher_FreeTeaser(t *testing.T) {
 		require.Contains(t, parts[part], "Title free-1-o01", part)
 		require.Contains(t, parts[part], "2 days ago", part)
 		require.Contains(t, parts[part], "4 more strong matches", part)
-		require.Contains(t, parts[part], "KES 1,429", part)
+		require.Contains(t, parts[part], "US$11 (KES 1,433 today)", part)
 		require.Contains(t, parts[part], "https://site.test/dashboard/?renew=starter#billing", part)
 	}
 	require.Contains(t, parts["whatsapp"], "Title free-1-o01")
-	require.Contains(t, parts["whatsapp"], "KES 1,429")
+	require.Contains(t, parts["whatsapp"], "US$11 (KES 1,433 today)")
 
 	// The next window's teaser names the next best; a match is never named twice.
 	_, err = db.ExecContext(ctx, `UPDATE match_alert_outbox SET created_at = now() - interval '3 days' WHERE candidate_id = 'free-1'`)

@@ -164,7 +164,7 @@ func catalog(cfg Templates) []Definition {
 		{
 			Name:         cfg.Free(),
 			LanguageCode: "en",
-			Description:  "Free teaser (once per free-tier delay): one strong match subscribers got that long ago, how many more strong matches the seeker has, the local Starter price and a one-tap subscribe link (variables title, company, job_url, more_count, more_plural, delay_text, plan_name, price, subscribe_url).",
+			Description:  "Free teaser (once per free-tier delay): one strong match subscribers got that long ago, how many more strong matches the seeker has, the Starter price, with what mobile money charges today and a one-tap subscribe link (variables title, company, job_url, more_count, more_plural, delay_text, plan_name, price, subscribe_url).",
 			Extra:        freeTeaserWhatsApp(cfg),
 			Data: map[string]string{
 				"subject": "A strong match for you: {{.title}}",
@@ -175,7 +175,7 @@ func catalog(cfg Templates) []Definition {
   {{if .company}}<p style="color:#64748b;margin-top:0">{{.company}}</p>{{end}}
   <p><a href="{{.job_url}}">See the job</a></p>
   <p>Subscribers got this match {{.delay_text}} ago.{{if .more_count}} You have {{printf "%.0f" .more_count}} more strong {{if .more_plural}}matches{{else}}match{{end}} waiting.{{end}}</p>
-  <p>With {{.plan_name}} you get your best 2 matches the moment they appear, each with its fit score and the link to apply. {{.plan_name}} is {{.price}} a month and renews monthly until you cancel.</p>
+  <p>With {{.plan_name}} you get your best 2 matches the moment they appear, each with its fit score and the link to apply. {{.plan_name}} is {{.price}} a month. Cancel any time.</p>
   <p><a href="{{.subscribe_url}}" style="display:inline-block;padding:10px 16px;background:#219c3f;color:#fff;text-decoration:none;border-radius:8px">Subscribe for {{.price}} a month</a></p>
   <p style="font-size:12px;color:#94a3b8">` + brand.Name + ` · On the free plan you get one match like this every {{.delay_text}} at most.</p>
 </body></html>`,
@@ -333,52 +333,53 @@ func catalog(cfg Templates) []Definition {
 		{
 			Name:         cfg.PassEndingSoonTemplate(),
 			LanguageCode: "en",
-			Description:  "A one-month pass ends in 3 days (passes do not renew). Variables plan_name, access_until, renew_url, dashboard_url.",
+			Description:  "A month paid by mobile money ends in 3 days (nothing renews by itself). Variables plan_name, access_until, price, renew_url, dashboard_url.",
 			Extra:        whatsAppTemplate(cfg.WhatsAppPassEnding, []string{WAKeyPlanName, WAKeyAccessUntil}),
 			Data: map[string]string{
-				"subject": "Your {{if .plan_name}}{{.plan_name}} {{end}}pass ends on {{.access_until}}",
+				"subject": "Your {{if .plan_name}}{{.plan_name}} {{end}}month ends on {{.access_until}}",
 				"html": `<!DOCTYPE html>
 <html><body style="font-family:system-ui,sans-serif;line-height:1.5;color:#0f172a">
-  <p>Your {{if .plan_name}}<strong>{{.plan_name}}</strong> {{end}}pass ends on <strong>{{.access_until}}</strong>.</p>
-  <p>Passes do not renew automatically and you will not be charged. To keep your matches and apply details after that date, buy another month — it starts when this one ends.</p>
-  <p><a href="{{.renew_url}}" style="display:inline-block;padding:10px 16px;background:#219c3f;color:#fff;text-decoration:none;border-radius:8px">Renew for another month</a></p>
+  <p>Your {{if .plan_name}}<strong>{{.plan_name}}</strong> {{end}}month ends on <strong>{{.access_until}}</strong>.</p>
+  <p>Nothing is taken from your phone automatically.{{if .price}} The next month costs {{.price}}; you see the exact amount before you pay.{{end}} Pay early and it is added after the month you have, so you lose no days.</p>
+  <p>If you do not pay, your plan stops on {{.access_until}} and you keep the free plan. You can pay for a new month at any time.</p>
+  <p><a href="{{.renew_url}}" style="display:inline-block;padding:10px 16px;background:#219c3f;color:#fff;text-decoration:none;border-radius:8px">Pay for the next month</a></p>
   <p style="font-size:12px;color:#94a3b8">` + brand.Name + ` · Turn these reminders off under Billing on your <a href="{{.dashboard_url}}">dashboard</a>.</p>
 </body></html>`,
-				"text": "Your {{if .plan_name}}{{.plan_name}} {{end}}pass ends on {{.access_until}}. Passes do not renew automatically and you will not be charged.\nRenew for another month: {{.renew_url}}\n",
+				"text": "Your {{if .plan_name}}{{.plan_name}} {{end}}month ends on {{.access_until}}. Nothing is taken from your phone automatically.{{if .price}} The next month costs {{.price}}; you see the exact amount before you pay.{{end}} Pay early and it is added after the month you have.\nPay for the next month: {{.renew_url}}\nIf you do not pay, your plan stops on {{.access_until}} and you keep the free plan.\n",
 			},
 		},
 		{
 			Name:         cfg.RenewalDueTemplate(),
 			LanguageCode: "en",
-			Description:  "A monthly subscription's renewal is due and could not be charged automatically: pay link. Variables plan_name, access_until, pay_url, checkout_ref, dashboard_url.",
+			Description:  "A monthly subscription's renewal is due and could not be charged automatically: pay link. Variables plan_name, access_until, price, pay_url, checkout_ref, dashboard_url.",
 			Extra:        whatsAppTemplate(cfg.WhatsAppRenewalDue, []string{WAKeyPlanName, WAKeyAccessUntil}, WAKeyCheckoutRef),
 			Data: map[string]string{
 				"subject": "Your {{if .plan_name}}{{.plan_name}} {{end}}renewal is due",
 				"html": `<!DOCTYPE html>
 <html><body style="font-family:system-ui,sans-serif;line-height:1.5;color:#0f172a">
   <p>Your {{if .plan_name}}<strong>{{.plan_name}}</strong> {{end}}plan renews every month{{if .access_until}}, and the next month starts on <strong>{{.access_until}}</strong>{{end}}.</p>
-  <p>We could not take this month's payment automatically. Pay it to keep your matches and apply details.</p>
+  <p>We could not take this month's payment{{if .price}} of {{.price}}{{end}} automatically. Pay it to keep your matches and apply details.</p>
   <p><a href="{{.pay_url}}" style="display:inline-block;padding:10px 16px;background:#219c3f;color:#fff;text-decoration:none;border-radius:8px">Pay for this month</a></p>
   <p style="font-size:12px;color:#94a3b8">` + brand.Name + ` · Don't want to renew? Cancel the renewal under Billing on your <a href="{{.dashboard_url}}">dashboard</a>.</p>
 </body></html>`,
-				"text": "Your {{if .plan_name}}{{.plan_name}} {{end}}plan renews every month. We could not take this month's payment automatically.\nPay for this month: {{.pay_url}}\nCancel the renewal under Billing on your dashboard: {{.dashboard_url}}\n",
+				"text": "Your {{if .plan_name}}{{.plan_name}} {{end}}plan renews every month. We could not take this month's payment{{if .price}} of {{.price}}{{end}} automatically.\nPay for this month: {{.pay_url}}\nCancel the renewal under Billing on your dashboard: {{.dashboard_url}}\n",
 			},
 		},
 		{
 			Name:         cfg.PassEndedTemplate(),
 			LanguageCode: "en",
-			Description:  "Paid pass has ended; variables plan_name, access_until, renew_url, dashboard_url.",
+			Description:  "A month paid by mobile money has ended; variables plan_name, access_until, price, renew_url, dashboard_url.",
 			Extra:        whatsAppTemplate(cfg.WhatsAppPassEnded, []string{WAKeyPlanName, WAKeyAccessUntil}),
 			Data: map[string]string{
-				"subject": "Your {{if .plan_name}}{{.plan_name}} {{end}}pass has ended",
+				"subject": "Your {{if .plan_name}}{{.plan_name}} {{end}}month has ended",
 				"html": `<!DOCTYPE html>
 <html><body style="font-family:system-ui,sans-serif;line-height:1.5;color:#0f172a">
-  <p>Your {{if .plan_name}}<strong>{{.plan_name}}</strong> {{end}}pass ended on <strong>{{.access_until}}</strong>, and your account is back on the free plan.</p>
-  <p>Buy another month to get your full matches and apply details back.</p>
-  <p><a href="{{.renew_url}}" style="display:inline-block;padding:10px 16px;background:#219c3f;color:#fff;text-decoration:none;border-radius:8px">Renew for another month</a></p>
+  <p>Your {{if .plan_name}}<strong>{{.plan_name}}</strong> {{end}}month ended on <strong>{{.access_until}}</strong>, and your account is back on the free plan.</p>
+  <p>Pay for another month to get your full matches and apply details back{{if .price}}: {{.price}}{{end}}. A full month starts when you pay.</p>
+  <p><a href="{{.renew_url}}" style="display:inline-block;padding:10px 16px;background:#219c3f;color:#fff;text-decoration:none;border-radius:8px">Pay for another month</a></p>
   <p style="font-size:12px;color:#94a3b8">` + brand.Name + `</p>
 </body></html>`,
-				"text": "Your {{if .plan_name}}{{.plan_name}} {{end}}pass ended on {{.access_until}}; your account is back on the free plan.\nRenew for another month: {{.renew_url}}\n",
+				"text": "Your {{if .plan_name}}{{.plan_name}} {{end}}month ended on {{.access_until}}; your account is back on the free plan.\nPay for another month{{if .price}} ({{.price}}){{end}}: {{.renew_url}}\n",
 			},
 		},
 		{

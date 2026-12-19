@@ -43,14 +43,26 @@ type CheckoutRequest struct {
 	// properties.au_name = display name. Empty → fall back to CandidateID.
 	ProfileID string
 	Plan      Plan
-	// Country (ISO 3166-1 alpha-2, the edge's CF-IPCountry) picks the
-	// charge currency and price (PriceFor).
+	// Country is the payer's (ISO 3166-1 alpha-2, the edge's CF-IPCountry),
+	// kept with the payment.
 	Country string
-	// Currency is the payer's choice among PriceOptions: "USD" pays by card
-	// in USD where the locality offers it; "" is the country's default.
-	Currency string
-	Email    string
-	Phone    string
+	// Price is what to charge (ChoosePayerPrice). It is settled before the
+	// checkout is opened and never worked out again for it. The zero Price
+	// is the plan's price in US dollars.
+	Price Price
+	Email string
+	Phone string
+	// PurchaseKey, when set, makes opening the same purchase twice at once
+	// (a double tap) open one checkout: see monthKey.
+	PurchaseKey string
+}
+
+// price is the price to charge.
+func (r CheckoutRequest) price() Price {
+	if r.Price.Currency == "" {
+		return usdPrice(r.Plan)
+	}
+	return r.Price
 }
 
 // CheckoutResult is the outcome of starting a payment.
@@ -76,6 +88,9 @@ type CheckoutResult struct {
 	// the currency unit); the ledger records them.
 	AmountMinor int64
 	Currency    string
+	// SinglePayable marks a checkout that is the candidate's only payable
+	// one, so its payment may be started at once (StartsDirect).
+	SinglePayable bool
 }
 
 // StatusResult is the outcome of polling a payment.

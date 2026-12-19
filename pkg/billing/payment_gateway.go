@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"time"
 
 	commonv1 "buf.build/gen/go/antinvestor/common/protocolbuffers/go/common/v1"
 	"buf.build/gen/go/antinvestor/payment/connectrpc/go/v2/v1/paymentv1connect"
@@ -32,7 +33,7 @@ var _ PaymentClient = (paymentv1connect.PaymentServiceClient)(nil)
 // hosted checkout page's method keys; the deployment maps each to a
 // provider). ui/data/plans.json repeats them as paymentMethods for the copy
 // the pages show ("Pay by card"); pkg/billing tests that both agree. A
-// local-currency checkout offers its locality's methods (MethodsFor).
+// local-currency checkout offers mobile money (MethodsFor).
 func CheckoutMethods() []string { return []string{"card"} }
 
 // GatewayOptions configures the production payment gateway.
@@ -115,10 +116,7 @@ func (g *paymentGateway) CreateCheckout(ctx context.Context, req CheckoutRequest
 }
 
 func (g *paymentGateway) createHostedCheckout(ctx context.Context, req CheckoutRequest) (CheckoutResult, error) {
-	price, err := PriceIn(req.Plan, req.Country, req.Currency)
-	if err != nil {
-		return CheckoutResult{}, err
-	}
+	price := req.price()
 	sessionID := "chk_" + xid.New().String()
 
 	// JWT sub === profile_id → ProfileService.GetById → contacts[].detail.
@@ -252,7 +250,14 @@ func (g *paymentGateway) createInvoiceCheckout(
 	if req.Country != "" {
 		data["country"] = req.Country
 	}
-	inv, err := g.opts.Invoices.CreateInvoice(ctx, InvoiceRequest{
+	if price.Rate.RateID != "" {
+		// What the local amount was worked out from stays on the invoice.
+		data["usd_amount"] = FormatPrice(price.USDCents, CurrencyUSD)
+		data["fx_rate"] = price.Rate.PerDollar()
+		data["fx_rate_id"] = price.Rate.RateID
+		data["fx_rate_at"] = price.Rate.At.UTC().Format(time.RFC3339)
+	}
+	invoice := InvoiceRequest{
 		SourceType:  sourceType,
 		SourceRef:   purchaseID,
 		ProfileID:   profileID,
@@ -262,10 +267,27 @@ func (g *paymentGateway) createInvoiceCheckout(
 		ItemRef:     string(req.Plan.ID),
 		AmountMinor: price.AmountMinor,
 		Data:        data,
-	})
+	}
+	if req.PurchaseKey != "" {
+		invoice.SourceRef = "chk_" + req.PurchaseKey
+	}
+	inv, err := g.opts.Invoices.CreateInvoice(ctx, invoice)
+	if err == nil && req.PurchaseKey != "" && (inv.State == InvoiceStateVoided || inv.TotalMinor != price.AmountMinor) {
+		// The same purchase was opened before and never offered: its
+		// checkout failed, or it was priced at another rate. This is a new
+		// attempt, at the amount the payer was shown.
+		if inv.State != InvoiceStateVoided {
+			if err := g.opts.Invoices.VoidInvoice(ctx, inv.ID); err != nil {
+				return CheckoutResult{}, fmt.Errorf("billing: void invoice %s of an earlier price: %w", inv.ID, err)
+			}
+		}
+		invoice.SourceRef = purchaseID
+		inv, err = g.opts.Invoices.CreateInvoice(ctx, invoice)
+	}
 	if err != nil {
 		return CheckoutResult{}, err
 	}
+	purchaseID = invoice.SourceRef
 	collected, err := g.opts.Invoices.CollectPayment(ctx, CollectPaymentRequest{
 		InvoiceID:    inv.ID,
 		ReturnURL:    g.returnURL(req.Plan.ID, purchaseID),
@@ -336,10 +358,7 @@ func (g *paymentGateway) cardAlternatives(req CheckoutRequest, price Price, chec
 	if site == "" || price.Currency == CurrencyUSD || IsPostingProduct(req.Plan.ID) {
 		return nil
 	}
-	usd, err := PriceIn(req.Plan, req.Country, CurrencyUSD)
-	if err != nil {
-		return nil
-	}
+	usd := usdPrice(req.Plan)
 	q := url.Values{}
 	q.Set(CardAlternativeParam, "card")
 	q.Set(CardAlternativeRefParam, checkoutID)

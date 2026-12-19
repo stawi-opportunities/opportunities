@@ -10,6 +10,7 @@ package fx
 
 import (
 	"math/bits"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -67,6 +68,11 @@ func (q Quote) Units(usdCents int64) int64 {
 func (q Quote) Hundredths(usdCents int64) int64 {
 	n, _ := q.scaled(usdCents, rateScale)
 	return n
+}
+
+// PerDollar is the rate as people read it: "130.23".
+func (q Quote) PerDollar() string {
+	return strconv.FormatFloat(float64(q.Micros)/rateScale, 'f', -1, 64)
 }
 
 // scaled is usdCents × Micros / div rounded half up, in 128 bits; false when
