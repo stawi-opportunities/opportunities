@@ -9,7 +9,7 @@ import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { DeadlineDate } from '@/components/ui/DeadlineDate';
 import { getTypeMeta } from '@/constants/opportunityTypes';
-import { urgencyForDeadline } from '@/utils/deadline';
+import { isClosed, urgencyForDeadline } from '@/utils/deadline';
 import { scoreToPercent, whyMatched } from '@/utils/matchScore';
 import { opportunityHref } from '@/utils/opportunityHref';
 import { MatchFeedbackControls } from '@/components/feedback/MatchFeedbackControls';
@@ -89,20 +89,27 @@ export function OpportunityCard({
   const title = snapshot?.title ?? item.opportunity_id;
   const company = snapshot?.company ?? '';
   const location = snapshot?.location ?? '';
-  const isNew = snapshot?.posted_at
-    ? Date.now() - new Date(snapshot.posted_at).getTime() < 24 * 60 * 60 * 1000
-    : false;
+  // The server says the job ended (closed early, withdrawn or past its
+  // deadline), or the deadline passed since this list was loaded. Its page is
+  // gone, so the card keeps no link and no way to apply.
+  const pastDeadline = isClosed(snapshot?.deadline);
+  const ended = item.ended === true || pastDeadline;
+  const isNew =
+    !ended && snapshot?.posted_at
+      ? Date.now() - new Date(snapshot.posted_at).getTime() < 24 * 60 * 60 * 1000
+      : false;
   const closingUrgency = urgencyForDeadline(snapshot?.deadline);
   const isClosingSoon =
-    closingUrgency === 'today' || closingUrgency === 'urgent' || closingUrgency === 'soon';
-  const matchPct = scoreToPercent(item.score);
+    !ended &&
+    (closingUrgency === 'today' || closingUrgency === 'urgent' || closingUrgency === 'soon');
+  const matchPct = ended ? null : scoreToPercent(item.score);
   const isMatched = matchPct != null && matchPct > 0;
   // The matcher's own reason when it gave one (it carries no score); else
   // the score band line where scores are shown.
-  const why = item.reason?.trim() || (showScore ? whyMatched(item.score) : null);
+  const why = ended ? null : item.reason?.trim() || (showScore ? whyMatched(item.score) : null);
   const canDismiss = Boolean(item.match_id && onDismiss);
   const typeMeta = snapshot?.kind ? getTypeMeta(snapshot.kind) : null;
-  const listingHref = snapshot ? detailUrl(snapshot) : '';
+  const listingHref = snapshot && !ended ? detailUrl(snapshot) : '';
   const isTriage = actionsMode === 'triage';
   const feedbackOn = useMatchFeedbackStore((s) => showFeedback && s.available === true);
   const hiddenByVote = useMatchFeedbackStore(
@@ -125,6 +132,7 @@ export function OpportunityCard({
   const meta = (
     <>
       <div className="flex flex-wrap items-center gap-1.5">
+        {ended && <Badge variant="neutral">{t('card.ended')}</Badge>}
         {isNew && <Badge variant="success">{t('card.new')}</Badge>}
         {isClosingSoon && <Badge variant="warning">{t('deadline.closingSoon')}</Badge>}
         {typeMeta && (
@@ -153,7 +161,8 @@ export function OpportunityCard({
         </p>
       )}
       <DeadlineDate
-        deadline={snapshot?.deadline}
+        // One that ended early must not say "Apply by" a date still to come.
+        deadline={ended && !pastDeadline ? undefined : snapshot?.deadline}
         posted_at={snapshot?.posted_at}
         kind={snapshot?.kind}
         variant="full"
@@ -189,7 +198,7 @@ export function OpportunityCard({
     >
       ★ {t('cta.saved')}
     </Button>
-  ) : (
+  ) : ended ? null : (
     <Button
       type="button"
       variant="secondary"
@@ -302,7 +311,7 @@ export function OpportunityCard({
                     ? t(STATUS_KEYS[item.application.status]!)
                     : item.application.status}
                 </Badge>
-              ) : (
+              ) : ended ? null : (
                 <>
                   {active && snapshot?.has_how_to_apply && listingHref ? (
                     <Button as="a" href={listingHref} size="md" className="flex-1 sm:flex-none">
