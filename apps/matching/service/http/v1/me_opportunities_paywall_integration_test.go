@@ -111,3 +111,52 @@ func TestFreeFeed_NotForMeNeverRevealsALockedMatch(t *testing.T) {
 	noLeak(body)
 	require.Equal(t, before, after)
 }
+
+// A saved job that has closed is marked ended and carries no match, score or
+// way to apply; one that is open keeps them.
+func TestFeed_EndedSavedJobCarriesNoWayToApply(t *testing.T) {
+	ctx := context.Background()
+	owner, app := testhelpers.PostgresWithAppRole(t, ctx)
+	for _, id := range []string{"open", "closed"} {
+		_, err := owner.ExecContext(ctx, `INSERT INTO opportunities (canonical_id, slug, kind, title, apply_url, how_to_apply, status, hidden, deadline)
+			VALUES ($1::varchar(20), $1::text, 'job', $1::text, 'https://apply.test/'||$1::text, 'Send your CV', 'active', false,
+			        now() + CASE WHEN $1::text = 'closed' THEN interval '-1 second' ELSE interval '1 day' END)`, id)
+		require.NoError(t, err)
+		_, err = owner.ExecContext(ctx, `INSERT INTO candidate_matches (match_id, candidate_id, opportunity_id, status, score)
+			VALUES ('m-'||$1::text, 'c1', $1::text, 'new', 0.9)`, id)
+		require.NoError(t, err)
+		_, err = owner.ExecContext(ctx, `INSERT INTO candidate_saved_jobs (candidate_id, opportunity_id, created_at) VALUES ('c1', $1, now())`, id)
+		require.NoError(t, err)
+	}
+	h := httpmw.NewCandidateAuth(nil)(v1.OpportunitiesHandler(v1.OpportunitiesDeps{Store: matching.NewStore(app), FreeTier: freetier.AllPaid()}))
+	feed := func(filter string) map[string]map[string]any {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/me/opportunities?filter="+filter, nil)
+		req.Header.Set("X-Candidate-ID", "c1")
+		h.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		var p struct {
+			Items []map[string]any `json:"items"`
+		}
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &p))
+		byID := map[string]map[string]any{}
+		for _, it := range p.Items {
+			byID[it["opportunity_id"].(string)] = it
+		}
+		return byID
+	}
+
+	saved := feed("starred")
+	require.Len(t, saved, 2)
+	require.Equal(t, true, saved["closed"]["ended"])
+	require.Equal(t, "closed", saved["closed"]["title"])
+	require.NotContains(t, saved["open"], "ended")
+	for _, k := range []string{"match_id", "score", "apply_url", "has_how_to_apply"} {
+		require.NotEmpty(t, saved["open"][k], k)
+		require.Empty(t, saved["closed"][k], k)
+	}
+	matches := feed("matches")
+	require.Len(t, matches, 1)
+	require.Contains(t, matches, "open")
+}

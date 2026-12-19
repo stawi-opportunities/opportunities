@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  fetchOpportunities,
   starOpportunity,
   SavedJobsLimitError,
   unstarOpportunity,
@@ -9,37 +8,13 @@ import {
 import { fetchSnapshot } from '@/api/snapshot';
 import type { OpportunitySnapshot as ApiSnapshot } from '@/types/snapshot';
 import { OpportunityCard, type OpportunitySnapshot } from '@/components/OpportunityCard';
-import { feedItemToSnapshot, toCardSnapshot } from './cardSnapshot';
+import { feedItemToSnapshot, fetchWholeFeed, toCardSnapshot } from './cardSnapshot';
 import { useI18n } from '@/i18n/I18nProvider';
 import { useToast } from '@/hooks/useToast';
 import { openApplyAndTrack } from '@/utils/apply';
 import { canDirectApply, savedJobsRemaining, type TierAccess } from '@/utils/freeTier';
 import { Button } from '@/components/ui/Button';
 import { EmptyState, ErrorState, SkeletonRows } from '@/components/ui/States';
-
-/** Upper bound on pages read, so a broken cursor can never loop forever. */
-const MAX_SAVED_PAGES = 20;
-
-/**
- * Every saved job, across pages: the count and the free-plan cap are about
- * all of them, not the first page.
- */
-export async function fetchAllSaved(): Promise<FeedItem[]> {
-  const out: FeedItem[] = [];
-  const seen = new Set<string>();
-  let cursor: string | undefined;
-  for (let i = 0; i < MAX_SAVED_PAGES; i++) {
-    const page = await fetchOpportunities({ filter: 'starred', limit: 50, cursor });
-    for (const it of page.items) {
-      if (seen.has(it.opportunity_id)) continue;
-      seen.add(it.opportunity_id);
-      out.push(it);
-    }
-    if (!page.next_cursor || page.next_cursor === cursor || page.items.length === 0) break;
-    cursor = page.next_cursor;
-  }
-  return out;
-}
 
 export function SavedJobsPanel({
   tier,
@@ -64,7 +39,7 @@ export function SavedJobsPanel({
     setLoading(true);
     setHasError(false);
     try {
-      const saved = await fetchAllSaved();
+      const saved = await fetchWholeFeed('starred');
       // Everything in this panel is saved, whatever the row's flag says, so the
       // card offers "remove" rather than a "save" that would do nothing.
       setItems(saved.map((it) => ({ ...it, starred: true })));

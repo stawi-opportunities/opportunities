@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/lib/pq"
+
+	"github.com/stawi-opportunities/opportunities/pkg/domain"
 )
 
 type KNN struct {
@@ -214,8 +216,9 @@ func (h OppHit) Facts() JobFacts {
 
 // reverseKNNSQL is semantic-first: ORDER BY embedding distance uses the
 // opportunities HNSW index (vector_cosine_ops). Hard filters only drop
-// inactive / non-embedded rows and optional kind/country/distance caps.
-const reverseKNNSQL = `
+// closed (inactive, hidden or past the deadline) and non-embedded rows and
+// apply optional kind/country/distance caps.
+var reverseKNNSQL = `
 SELECT canonical_id,
        embedding <=> $1::vector AS distance,
        COALESCE(kind, '')    AS kind,
@@ -232,6 +235,7 @@ FROM opportunities
 WHERE status = 'active'
   AND hidden = false
   AND embedding IS NOT NULL
+  AND ` + domain.DeadlineOpenSQL("deadline") + `
   AND first_seen_at > $2
   AND ( NOT $3::bool OR cardinality($4::text[]) = 0 OR kind = ANY($4) )
   AND ( NOT $5::bool OR cardinality($6::text[]) = 0 OR 'remote' = ANY($6) OR COALESCE(country, '') = '' OR country = ANY($6) )
