@@ -15,6 +15,8 @@ import { ApplicationsPanel } from '@/components/dashboard/ApplicationsPanel';
 import { CompletePaymentPanel } from '@/components/dashboard/CompletePaymentPanel';
 import { OnHoldPanel } from '@/components/dashboard/OnHoldPanel';
 import { PendingCheckoutPoller } from '@/components/dashboard/PendingCheckoutPoller';
+import { ReportPurchaseNotice } from '@/components/dashboard/ReportPurchaseNotice';
+import { ManagedNextSteps } from '@/components/dashboard/ManagedNextSteps';
 import {
   CardAlternativeHandoff,
   readCardAlternative,
@@ -46,7 +48,7 @@ import { useRenewLink } from '@/hooks/useRenewLink';
 import { WhatsAppCard } from '@/components/whatsapp/WhatsAppJoin';
 import { UserStageBanner } from '@/components/UserStageBanner';
 import { BRAND } from '@design/brand';
-import { onboardingComplete } from '@/utils/onboardingGate';
+import { arrivedFromCheckout, onboardingComplete } from '@/utils/onboardingGate';
 import {
   isPaidSubscriptionStatus,
   isPausedSubscriptionStatus,
@@ -116,8 +118,11 @@ export default function Dashboard() {
   const [cardHandBack] = useState(
     () => typeof window !== 'undefined' && readCardAlternative(window.location.search) !== null
   );
+  // Back from paying: stay here whatever onboarding lacks (the page asks for it).
+  const [fromCheckout] = useState(() => typeof window !== 'undefined' && arrivedFromCheckout());
   const subscriptionGate = useSubscriptionGate({
-    onboardingExempt: activeSection === 'settings' || adminPanelLink || cardHandBack,
+    onboardingExempt:
+      activeSection === 'settings' || adminPanelLink || cardHandBack || fromCheckout,
   });
   const profileGate = useMatchingProfileGate({ enabled: subscriptionGate.allowed });
   // Full journey stage (subscription + readiness) for banners / data attributes.
@@ -283,6 +288,7 @@ export default function Dashboard() {
           </p>
         )}
         <PendingCheckoutPoller />
+        <ReportPurchaseNotice />
         <CardAlternativeHandoff />
         {/* Renew link for someone without an active plan: the billing panel
             is not shown to them, so say what is happening here. */}
@@ -322,6 +328,9 @@ export default function Dashboard() {
           >
             {activeSection === 'matches' && (
               <ErrorBoundary>
+                {plan === 'managed' && isActive && (
+                  <ManagedNextSteps onOpenCV={() => navigate('cv')} />
+                )}
                 {plan === 'managed' && sub?.agent?.email && <AgentCard agent={sub.agent} />}
                 {!tier.paid ? (
                   <FreeDashboard tier={tier} welcome={welcome} onComparePlans={goToPlans} />
@@ -440,6 +449,7 @@ function PaymentConfirmingShell() {
         </p>
         <div className="mt-6 text-left">
           <PendingCheckoutPoller />
+          <ReportPurchaseNotice />
         </div>
         <p className="mt-8 text-sm">
           <a href="/onboarding/" className="link">

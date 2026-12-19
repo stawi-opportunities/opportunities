@@ -158,7 +158,7 @@ function PostRow({
 
       {panel === 'close' && (
         <div className="callout flex flex-col gap-3" role="group" aria-label={c('mine.close')}>
-          <p>{c('mine.closeConfirm')}</p>
+          <p>{c(awaiting ? 'mine.closeUnpaidConfirm' : 'mine.closeConfirm')}</p>
           <div className="flex flex-wrap gap-2">
             <Button variant="danger" loading={busy} onClick={onClose}>
               {c('mine.closeYes')}
@@ -246,7 +246,7 @@ function PostRow({
               {c('mine.renew')}
             </Button>
           )}
-          {open && (
+          {(open || awaiting) && (
             <Button variant="ghost" size="sm" onClick={() => setPanel('close')} disabled={busy}>
               {c('mine.close')}
             </Button>

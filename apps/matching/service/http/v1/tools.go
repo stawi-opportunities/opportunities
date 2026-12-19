@@ -4,12 +4,15 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"math"
 	"net/http"
 	"strings"
 
 	"github.com/pitabwire/util"
 
+	"github.com/stawi-opportunities/opportunities/apps/matching/service/business/cvupload"
+	"github.com/stawi-opportunities/opportunities/pkg/candidatestore"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/extraction"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
@@ -329,6 +332,16 @@ FROM candidate_profiles WHERE `+domain.CandidateKeyWhere+` `+domain.CandidateKey
 	fields.Bio = bio.String
 	if skills.String != "" {
 		fields.StrongSkills = splitCSV(skills.String)
+	}
+	// The jobs and schools on the CV page: without them the report says the CV
+	// has no dated experience.
+	pf, _, err := candidatestore.GetProfileFields(ctx, db, candidateID)
+	switch {
+	case err == nil:
+		hub := cvupload.FieldsFromProfile(pf)
+		fields.WorkHistory, fields.EducationHistory = hub.WorkHistory, hub.EducationHistory
+	case !errors.Is(err, candidatestore.ErrProfileNotFound):
+		util.Log(ctx).WithError(err).WithField("candidate_id", candidateID).Warn("cv score: work history unread")
 	}
 	var summary sql.NullString
 	_ = db.QueryRowContext(ctx, `

@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/Button';
 import { useSubscription } from '@/hooks/useSubscription';
 import { isPaidSubscriptionStatus } from '@/hooks/useSubscriptionGate';
 import { normalizePlan } from '@/utils/plans';
+import { reportPurchaseRef } from '@/components/dashboard/ReportPurchaseNotice';
 
 type Phase = 'idle' | 'polling' | 'resume' | 'paid' | 'failed' | 'success';
 
@@ -56,19 +57,22 @@ export function PendingCheckoutPoller() {
   // The checkout query as the page was opened, read once before any effect
   // can strip it from the address bar.
   const [opened] = useState(() => window.location.search);
+  // A CV report is not a plan: ReportPurchaseNotice says how it went.
+  const [reportReturn] = useState(() => reportPurchaseRef() !== null);
 
   // Entitlement already active and this is not a checkout return: nothing
   // to confirm. Forget the pending prompt too, or the recovery poll would
   // find it, see the paid checkout's pay URL and open the receipt again
   // (the receipt then sends the payer back here: an endless loop).
   useEffect(() => {
-    if (phase !== 'idle' || !isPaidSubscriptionStatus(subQ.data?.status)) return;
+    if (reportReturn || phase !== 'idle' || !isPaidSubscriptionStatus(subQ.data?.status)) return;
     if (isSuccessCheckoutReturn(new URLSearchParams(opened))) return;
     clearPendingPrompt();
     cleanCheckoutQuery();
-  }, [subQ.data?.status, phase, opened]);
+  }, [subQ.data?.status, phase, opened, reportReturn]);
 
   useEffect(() => {
+    if (reportReturn) return;
     const params = new URLSearchParams(opened);
     const billing = isSuccessCheckoutReturn(params) ? 'success' : params.get('billing');
     const urlPromptId = params.get('prompt_id');
@@ -245,7 +249,7 @@ export function PendingCheckoutPoller() {
       document.removeEventListener('visibilitychange', onVisible);
       window.removeEventListener('focus', onVisible);
     };
-  }, [qc, opened]);
+  }, [qc, opened, reportReturn]);
 
   const retry = async () => {
     const plan = normalizePlan(subQ.data?.plan ?? null);
@@ -269,6 +273,7 @@ export function PendingCheckoutPoller() {
     return (
       <CelebrationOverlay
         t={t}
+        plan={normalizePlan(subQ.data?.plan ?? null)}
         onDismiss={() => {
           window.location.replace('/dashboard/');
         }}
@@ -377,12 +382,12 @@ function isAwaitingPayment(status: string | undefined): boolean {
 }
 
 /** Drops the checkout query from the address bar. */
-function cleanCheckoutQuery(): void {
+export function cleanCheckoutQuery(): void {
   const u = new URL(window.location.href);
   for (const k of ['billing', 'prompt_id', 'session', 'status', 'cancelled']) {
     u.searchParams.delete(k);
   }
-  window.history.replaceState(null, '', u.pathname + u.hash + (u.search || ''));
+  window.history.replaceState(null, '', u.pathname + u.search + u.hash);
 }
 
 /** Poll checkout activation + /me/subscription until status is active. */

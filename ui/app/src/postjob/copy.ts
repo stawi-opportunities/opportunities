@@ -201,6 +201,8 @@ const EN = {
   'mine.close': 'Close',
   'mine.renew': 'Add days',
   'mine.closeConfirm': 'Close this job? People will no longer see it. You cannot open it again.',
+  'mine.closeUnpaidConfirm':
+    'Close this job? You have not paid for it. If a payment is still going through, it is kept for your next job.',
   'mine.closeYes': 'Yes, close it',
   'mine.keep': 'Keep it',
   'mine.closed': 'Job closed',

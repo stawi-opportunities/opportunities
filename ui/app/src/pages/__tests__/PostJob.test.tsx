@@ -557,4 +557,19 @@ describe('PostJob: local prices', () => {
       currency: 'USD',
     });
   });
+
+  it('closes an unpaid post', async () => {
+    handlers.ListMyPosts = () => ({
+      posts: [{ id: 'p1', occupation: 'Cook', status: 'awaiting_payment', renewable: true }],
+    });
+    handlers.CloseMyPost = () => ({ post: { id: 'p1', status: 'closed' } });
+    renderAt('/post-job/');
+    const row = (await screen.findByTestId('my-posts')).querySelector('li')!;
+    fireEvent.click(within(row).getByRole('button', { name: 'Close' }));
+    expect(row).toHaveTextContent('You have not paid for it');
+    fireEvent.click(within(row).getByRole('button', { name: 'Yes, close it' }));
+    await waitFor(() =>
+      expect(calls.find((c) => c.method === 'CloseMyPost')!.body).toEqual({ id: 'p1' })
+    );
+  });
 });

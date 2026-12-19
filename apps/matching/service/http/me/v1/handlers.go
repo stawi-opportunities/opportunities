@@ -1220,11 +1220,13 @@ func profileFields(d *Deps) http.HandlerFunc {
 			return
 		}
 		pf, etag, err := candidatestore.GetProfileFields(r.Context(), d.DB, cand)
+		if errors.Is(err, candidatestore.ErrProfileNotFound) {
+			// A new seeker: nothing saved yet, which is not an error.
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(candidatestore.ProfileFields{CandidateID: cand})
+			return
+		}
 		if err != nil {
-			if errors.Is(err, candidatestore.ErrProfileNotFound) {
-				httpmw.ProblemJSON(w, http.StatusNotFound, "not_found", "profile not found")
-				return
-			}
 			ProblemFromError(w, err)
 			return
 		}

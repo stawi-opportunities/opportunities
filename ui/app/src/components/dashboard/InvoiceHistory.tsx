@@ -6,7 +6,7 @@ import { formatMoney } from '@/utils/money';
 const amountText = (inv: Invoice) => formatMoney(Math.round(inv.amount * 100), inv.currency);
 
 const STATUS_LABEL: Record<string, StringKey> = {
-  paid: 'dash.statusActive',
+  paid: 'dash.statusPaid',
   pending: 'dash.paymentWaiting',
   failed: 'dash.statusPastDue',
 };

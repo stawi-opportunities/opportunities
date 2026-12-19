@@ -121,12 +121,12 @@ func whatsAppTemplateLanguages() map[string]any {
 // text of MetaTemplateMatches, which is what a WhatsApp recipient reads. It is
 // also their "sms" body, for a seeker who chose SMS over WhatsApp. The count
 // is in brackets so one match reads correctly too.
-const matchesWhatsAppBody = "Hi! You have new job matches on " + brand.Name + "{{with index . \"count\"}} ({{printf \"%.0f\" .}}){{end}}. See them: {{.dashboard_url}}"
+const matchesWhatsAppBody = "Hi! You have new job matches on " + brand.Name + "{{with index . \"count\"}} ({{.}}){{end}}. See them: {{.dashboard_url}}"
 
 // freeTeaserWhatsAppBody is the "whatsapp" body of the free teaser, read by a
 // recipient inside the 24-hour window; outside it the Meta template is sent.
 const freeTeaserWhatsAppBody = "A strong match for you on " + brand.Name + ": {{.title}}{{if .company}} at {{.company}}{{end}}. {{.job_url}}\n" +
-	"Subscribers got it {{.delay_text}} ago.{{if .more_count}} You have {{printf \"%.0f\" .more_count}} more strong {{if .more_plural}}matches{{else}}match{{end}} waiting.{{end}} " +
+	"Subscribers got it {{.delay_text}} ago.{{if and .more_count (ne (print .more_count) \"0\")}} You have {{.more_count}} more strong {{if .more_plural}}matches{{else}}match{{end}} waiting.{{end}} " +
 	"Get your best matches the moment they appear, with the fit score and the apply link: {{.plan_name}}, {{.price}} a month. Subscribe: {{.subscribe_url}}"
 
 // freeTeaserSMSBody is the free teaser for a seeker who chose SMS: short,
@@ -148,7 +148,7 @@ func catalog(cfg Templates) []Definition {
   <ul style="padding-left:18px">
   {{range index . "matches"}}
     <li style="margin-bottom:12px">
-      <strong>{{.title}}</strong>{{if .company}} at {{.company}}{{end}} <span style="color:#219c3f">{{printf "%.0f" .fit_pct}}% fit</span><br/>
+      <strong>{{.title}}</strong>{{if .company}} at {{.company}}{{end}} <span style="color:#219c3f">{{.fit_pct}}% fit</span><br/>
       {{if .apply_url}}<a href="{{.apply_url}}">Apply</a> · {{end}}<a href="{{.job_url}}">See the job</a>
     </li>
   {{end}}
@@ -156,7 +156,7 @@ func catalog(cfg Templates) []Definition {
   <p><a href="{{.dashboard_url}}" style="display:inline-block;padding:10px 16px;background:#219c3f;color:#fff;text-decoration:none;border-radius:8px">All your matches</a></p>
   <p style="font-size:12px;color:#94a3b8">` + brand.Name + ` · We only alert you to matches we think are a very strong fit.</p>
 </body></html>`,
-				"text":     "{{if index . \"several\"}}Your best 2 new matches:{{else}}A strong new match:{{end}}\n{{range index . \"matches\"}}- {{.title}}{{if .company}} at {{.company}}{{end}} ({{printf \"%.0f\" .fit_pct}}% fit)\n  {{if .apply_url}}Apply: {{.apply_url}}{{else}}See the job: {{.job_url}}{{end}}\n{{end}}All your matches: {{.dashboard_url}}\n",
+				"text":     "{{if index . \"several\"}}Your best 2 new matches:{{else}}A strong new match:{{end}}\n{{range index . \"matches\"}}- {{.title}}{{if .company}} at {{.company}}{{end}} ({{.fit_pct}}% fit)\n  {{if .apply_url}}Apply: {{.apply_url}}{{else}}See the job: {{.job_url}}{{end}}\n{{end}}All your matches: {{.dashboard_url}}\n",
 				"whatsapp": matchesWhatsAppBody,
 				"sms":      matchesWhatsAppBody,
 			},
@@ -174,12 +174,12 @@ func catalog(cfg Templates) []Definition {
   <p style="font-size:18px;font-weight:600;margin-bottom:0">{{.title}}</p>
   {{if .company}}<p style="color:#64748b;margin-top:0">{{.company}}</p>{{end}}
   <p><a href="{{.job_url}}">See the job</a></p>
-  <p>Subscribers got this match {{.delay_text}} ago.{{if .more_count}} You have {{printf "%.0f" .more_count}} more strong {{if .more_plural}}matches{{else}}match{{end}} waiting.{{end}}</p>
+  <p>Subscribers got this match {{.delay_text}} ago.{{if and .more_count (ne (print .more_count) "0")}} You have {{.more_count}} more strong {{if .more_plural}}matches{{else}}match{{end}} waiting.{{end}}</p>
   <p>With {{.plan_name}} you get your best 2 matches the moment they appear, each with its fit score and the link to apply. {{.plan_name}} is {{.price}} a month and renews monthly until you cancel.</p>
   <p><a href="{{.subscribe_url}}" style="display:inline-block;padding:10px 16px;background:#219c3f;color:#fff;text-decoration:none;border-radius:8px">Subscribe for {{.price}} a month</a></p>
   <p style="font-size:12px;color:#94a3b8">` + brand.Name + ` · On the free plan you get one match like this every {{.delay_text}} at most.</p>
 </body></html>`,
-				"text":     "A strong match for you: {{.title}}{{if .company}} at {{.company}}{{end}}\nSee the job: {{.job_url}}\n\nSubscribers got this match {{.delay_text}} ago.{{if .more_count}} You have {{printf \"%.0f\" .more_count}} more strong {{if .more_plural}}matches{{else}}match{{end}} waiting.{{end}}\nWith {{.plan_name}} you get your best 2 matches the moment they appear, each with its fit score and the link to apply, for {{.price}} a month.\nSubscribe: {{.subscribe_url}}\n",
+				"text":     "A strong match for you: {{.title}}{{if .company}} at {{.company}}{{end}}\nSee the job: {{.job_url}}\n\nSubscribers got this match {{.delay_text}} ago.{{if and .more_count (ne (print .more_count) \"0\")}} You have {{.more_count}} more strong {{if .more_plural}}matches{{else}}match{{end}} waiting.{{end}}\nWith {{.plan_name}} you get your best 2 matches the moment they appear, each with its fit score and the link to apply, for {{.price}} a month.\nSubscribe: {{.subscribe_url}}\n",
 				"whatsapp": freeTeaserWhatsAppBody,
 				"sms":      freeTeaserSMSBody,
 			},
@@ -197,7 +197,7 @@ func catalog(cfg Templates) []Definition {
   <ul style="padding-left:18px">
   {{range index . "matches"}}
     <li style="margin-bottom:12px">
-      <strong>{{.title}}</strong>{{if .company}} at {{.company}}{{end}} <span style="color:#219c3f">{{printf "%.0f" .fit_pct}}% fit</span><br/>
+      <strong>{{.title}}</strong>{{if .company}} at {{.company}}{{end}} <span style="color:#219c3f">{{.fit_pct}}% fit</span><br/>
       {{if .apply_url}}<a href="{{.apply_url}}">Apply</a> · {{end}}<a href="{{.job_url}}">See the job</a>
     </li>
   {{end}}
@@ -205,7 +205,7 @@ func catalog(cfg Templates) []Definition {
   <p><a href="{{.dashboard_url}}" style="display:inline-block;padding:10px 16px;background:#219c3f;color:#fff;text-decoration:none;border-radius:8px">All your matches</a></p>
   <p style="font-size:12px;color:#94a3b8">` + brand.Name + ` · You can change digest frequency in Settings</p>
 </body></html>`,
-				"text":     "{{if index . \"several\"}}Your best 2 new matches:{{else}}Your best new match:{{end}}\n{{range index . \"matches\"}}- {{.title}}{{if .company}} at {{.company}}{{end}} ({{printf \"%.0f\" .fit_pct}}% fit)\n  {{if .apply_url}}Apply: {{.apply_url}}{{else}}See the job: {{.job_url}}{{end}}\n{{end}}All your matches: {{.dashboard_url}}\n",
+				"text":     "{{if index . \"several\"}}Your best 2 new matches:{{else}}Your best new match:{{end}}\n{{range index . \"matches\"}}- {{.title}}{{if .company}} at {{.company}}{{end}} ({{.fit_pct}}% fit)\n  {{if .apply_url}}Apply: {{.apply_url}}{{else}}See the job: {{.job_url}}{{end}}\n{{end}}All your matches: {{.dashboard_url}}\n",
 				"whatsapp": matchesWhatsAppBody,
 				"sms":      matchesWhatsAppBody,
 			},
@@ -245,11 +245,11 @@ func catalog(cfg Templates) []Definition {
 				"subject": "Is your CV up to date? An old CV gets weaker matches",
 				"html": `<!DOCTYPE html>
 <html><body style="font-family:system-ui,sans-serif;line-height:1.5;color:#0f172a">
-  <p>Your CV on ` + brand.Name + ` looks out of date{{if .days_since_upload}} (about {{printf "%.0f" .days_since_upload}} days){{end}}.</p>
+  <p>Your CV on ` + brand.Name + ` looks out of date{{if and .days_since_upload (ne (print .days_since_upload) "0")}} (about {{.days_since_upload}} days){{end}}.</p>
   <p>Updating skills and recent roles improves match quality.</p>
   <p><a href="{{.dashboard_url}}" style="display:inline-block;padding:10px 16px;background:#219c3f;color:#fff;text-decoration:none;border-radius:8px">Update CV</a></p>
 </body></html>`,
-				"text": "Your CV may be stale{{if .days_since_upload}} (~{{printf \"%.0f\" .days_since_upload}} days){{end}}. Update: {{.dashboard_url}}\n",
+				"text": "Your CV may be stale{{if and .days_since_upload (ne (print .days_since_upload) \"0\")}} (~{{.days_since_upload}} days){{end}}. Update: {{.dashboard_url}}\n",
 			},
 		},
 		{
@@ -258,18 +258,18 @@ func catalog(cfg Templates) []Definition {
 			Description:  "One-time paid CV ATS report delivery.",
 			Extra:        whatsAppTemplate(cfg.WhatsAppATSReport, []string{WAKeyScore}),
 			Data: map[string]string{
-				"subject": "Your " + brand.Name + " ATS report (score {{if .overall_score}}{{printf \"%.0f\" .overall_score}}{{end}})",
+				"subject": "Your " + brand.Name + " ATS report (score {{if and .overall_score (ne (print .overall_score) \"0\")}}{{.overall_score}}{{end}})",
 				"html": `<!DOCTYPE html>
 <html><body style="font-family:system-ui,sans-serif;line-height:1.5;color:#0f172a">
   <p>Your ATS report is ready.</p>
-  <p>Overall score: <strong>{{if .overall_score}}{{printf "%.0f" .overall_score}}{{end}}</strong>
-  {{if .jobs_scored}} · Jobs scored: {{printf "%.0f" .jobs_scored}}{{end}}
-  {{if .avg_match_fit}} · Avg job fit: {{printf "%.0f" .avg_match_fit}}{{end}}</p>
+  <p>Overall score: <strong>{{if and .overall_score (ne (print .overall_score) "0")}}{{.overall_score}}{{end}}</strong>
+  {{if and .jobs_scored (ne (print .jobs_scored) "0")}} · Jobs scored: {{.jobs_scored}}{{end}}
+  {{if and .avg_match_fit (ne (print .avg_match_fit) "0")}} · Avg job fit: {{.avg_match_fit}}{{end}}</p>
   {{if .target_role}}<p>Target role: {{.target_role}}</p>{{end}}
   <p><a href="{{.dashboard_url}}" style="display:inline-block;padding:10px 16px;background:#219c3f;color:#fff;text-decoration:none;border-radius:8px">Open CV hub</a></p>
   {{if .report_html}}<hr/><div>{{.report_html}}</div>{{end}}
 </body></html>`,
-				"text": "Your ATS report is ready. Score: {{if .overall_score}}{{printf \"%.0f\" .overall_score}}{{end}}. Dashboard: {{.dashboard_url}}\n",
+				"text": "Your ATS report is ready. Score: {{if and .overall_score (ne (print .overall_score) \"0\")}}{{.overall_score}}{{end}}. Dashboard: {{.dashboard_url}}\n",
 			},
 		},
 		{
