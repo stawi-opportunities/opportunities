@@ -204,7 +204,7 @@ func TestCardAlternative_InvoicedPurchaseLinksCardInUSD(t *testing.T) {
 	auth := httpmw.NewCandidateAuth(nil)
 	e.mux = http.NewServeMux()
 	e.mux.Handle("POST /me/tools/ats-report", auth(httpv1.ATSReportCheckoutHandler(httpv1.ATSReportDeps{
-		DB: e.db, Gateway: gw, Store: e.store})))
+		DB: e.db, Gateway: gw, Store: e.store, Phones: e.phones(), MobileMoney: kenyaMobileMoney})))
 	e.mux.Handle("GET /billing/checkout/alternative", auth(httpv1.CardAlternativeHandler(httpv1.BillingLifecycleDeps{
 		Candidates: e.repo, Store: e.store})))
 

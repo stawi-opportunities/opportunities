@@ -76,6 +76,8 @@ type fakeProfile struct {
 	auth    []string
 	updates []map[string]any
 	fail    bool
+	// contacts are the profile's contacts.
+	contacts []*profilev1.ContactObject
 }
 
 func (f *fakeProfile) record(ctx context.Context) error {
@@ -93,7 +95,7 @@ func (f *fakeProfile) record(ctx context.Context) error {
 
 func (f *fakeProfile) object(id string) *profilev1.ProfileObject {
 	props, _ := structpb.NewStruct(f.props)
-	return &profilev1.ProfileObject{Id: id, Properties: props}
+	return &profilev1.ProfileObject{Id: id, Properties: props, Contacts: f.contacts}
 }
 
 func (f *fakeProfile) GetById(ctx context.Context, req *profilev1.GetByIdRequest) (*profilev1.GetByIdResponse, error) {
@@ -306,4 +308,27 @@ func TestNormalizeLanguage(t *testing.T) {
 	}
 	require.Len(t, codes, 10)
 	require.True(t, codes[preferences.DefaultLanguage])
+}
+
+// PayerPhones are the caller's own MSISDN contacts, deduplicated; none when
+// the profile cannot be read or the caller asks about another profile.
+func TestStore_PayerPhones(t *testing.T) {
+	f := &fakeProfile{props: map[string]any{}, contacts: []*profilev1.ContactObject{
+		{Type: profilev1.ContactType_EMAIL, Detail: "amina@example.com"},
+		{Type: profilev1.ContactType_MSISDN, Detail: "+256700000001"},
+		{Type: profilev1.ContactType_MSISDN, Detail: " +256700000001 "},
+		{Type: profilev1.ContactType_MSISDN, Detail: "254700000002"},
+	}}
+	s := newStore(t, f, serviceToken(t))
+	ctx := signedIn("prof_1", seekerToken(t, "prof_1"))
+	require.Equal(t, []string{"+256700000001", "254700000002"}, s.PayerPhones(ctx, "prof_1"))
+	require.Nil(t, s.PayerPhones(ctx, "prof_2"), "another profile")
+
+	emailOnly := newStore(t, &fakeProfile{props: map[string]any{}, contacts: []*profilev1.ContactObject{
+		{Type: profilev1.ContactType_EMAIL, Detail: "amina@example.com"},
+	}}, serviceToken(t))
+	require.Empty(t, emailOnly.PayerPhones(ctx, "prof_1"))
+
+	f.fail = true
+	require.Nil(t, s.PayerPhones(ctx, "prof_1"), "profile unreadable")
 }

@@ -38,6 +38,10 @@ type ATSReportDeps struct {
 	// FreeTier limits an unpaid buyer's report to their free shortlist
 	// unless free_tier.json atsReportFullMatches is true (nil fails closed).
 	FreeTier *freetier.Gate
+	// Phones and MobileMoney pick a currency a method can collect from the
+	// buyer (billing.ChoosePayerPrice); see CheckoutDeps.
+	Phones      PayerPhones
+	MobileMoney billing.MobileMoneyCapability
 }
 
 // DefaultTemplateATSReport is the notification template id for the paid report.
@@ -84,7 +88,9 @@ func ATSReportCheckoutHandler(deps ATSReportDeps) http.HandlerFunc {
 		}
 		product := billing.ATSReportProduct()
 		country := EdgeCountry(r)
-		price, perr := billing.PriceIn(product, country, in.Currency)
+		reach := payerReach(ctx, country, candidateID, deps.Phones, deps.MobileMoney)
+		choice, perr := billing.ChoosePayerPrice(product, country, in.Currency, "", reach)
+		price := choice.Price
 		if perr != nil {
 			httpmw.ProblemJSON(w, http.StatusBadRequest, "currency_not_offered",
 				"pay in "+billing.PriceFor(product, country).Currency+" or, where offered, by card in USD")

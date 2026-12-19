@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { BillingPlan, BillingPlansResponse } from '@/api/billing';
-import { productPriceFrom } from '@/utils/localPrice';
+import { cardInUsdFrom, productPriceFrom } from '@/utils/localPrice';
 import { formatMoney } from '@/utils/money';
 
 const plan = (over: Partial<BillingPlan>): BillingPlan => ({
@@ -162,5 +162,23 @@ describe('productPriceFrom', () => {
     expect(productPriceFrom(null, 'ats_report')).toEqual({ display: 'US$2', ...fallback });
     const older: BillingPlansResponse = { country: 'KE', route: 'CHECKOUT', plans: [plan({})] };
     expect(productPriceFrom(older, 'starter')).toEqual({ display: 'US$10', ...fallback });
+  });
+});
+
+describe('cardInUsdFrom', () => {
+  it('offers card in USD beside a local default', () => {
+    expect(cardInUsdFrom(kenya, 'starter')).toBe('US$10');
+    expect(cardInUsdFrom(kenya, 'ats_report')).toBe('US$2');
+  });
+
+  it('offers nothing when the default is already USD, or before the API answers', () => {
+    expect(cardInUsdFrom(france, 'starter')).toBeNull();
+    const kenyanOnCard: BillingPlansResponse = {
+      ...kenya,
+      currency: 'USD',
+      plans: [plan({ price: USD10, prices: kenya.plans[0]!.prices })],
+    };
+    expect(cardInUsdFrom(kenyanOnCard, 'starter')).toBeNull();
+    expect(cardInUsdFrom(null, 'starter')).toBeNull();
   });
 });
