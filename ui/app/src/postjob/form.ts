@@ -217,6 +217,26 @@ export function validate(
   return e;
 }
 
+/** The form a request body was made from (toPostInput gives it back). */
+export function formFromInput(p: PostInput, choice: { days: number; posts: number }): PostForm {
+  const known = KNOWN.get(p.occupation.trim().toLowerCase());
+  return {
+    ...emptyForm({ defaultDurationDays: choice.days }),
+    occupation: known ?? '',
+    otherJob: known ? '' : p.occupation,
+    town: p.town,
+    country: p.country,
+    payMin: p.pay?.min ? String(p.pay.min) : '',
+    payMax: p.pay?.max ? String(p.pay.max) : '',
+    payPeriod: (p.pay?.period as PayPeriod) || 'month',
+    description: p.description,
+    startDate: p.start_date ?? '',
+    startMode: p.start_date ? 'date' : 'asap',
+    posts: choice.posts,
+    businessName: p.business_name ?? '',
+  };
+}
+
 /** The request body for CreatePost / UpdateMyPost. */
 export function toPostInput(f: PostForm): PostInput {
   const min = wholeNumber(f.payMin) ?? 0;

@@ -6,6 +6,7 @@ import { MyPosts } from '@/components/postjob/MyPosts';
 import {
   fetchPostStatuses,
   postsApi,
+  similarPostId,
   toRpcError,
   type Post,
   type PostPayment,
@@ -17,8 +18,10 @@ import { startLoginReturningTo } from '@/auth/startLogin';
 import { useToast } from '@/hooks/useToast';
 import { postCopy as c } from '@/postjob/copy';
 import {
+  STATE_COPY,
   displayState,
   emptyForm,
+  formFromInput,
   draftErrorMessage,
   formFromDraft,
   formFromPost,
@@ -38,6 +41,7 @@ import {
   type FormErrors,
   type PostForm as Form,
 } from '@/postjob/form';
+import { currentAccount, pendingStore } from '@/postjob/pending';
 import { createPostSubmitter } from '@/postjob/submit';
 import { recordPosting } from '@/postjob/probe';
 import { clearDraftToken, takeDraftToken } from '@/postjob/draft';
@@ -78,6 +82,15 @@ function SignedInPostJob({ draftToken }: { draftToken: string | null }) {
   // Ask only once the session is restored (a hinted session may still be
   // initializing; asking then would fail and read as "not available").
   const live = state === 'authenticated' || state === 'refreshing';
+  const [account, setAccount] = useState<string | null>(null);
+  useEffect(() => {
+    if (!live) return;
+    let on = true;
+    void currentAccount().then((id) => on && setAccount(id));
+    return () => {
+      on = false;
+    };
+  }, [live]);
   const cfgQ = useQuery({
     queryKey: ['posting-config'],
     queryFn: postsApi.getPostingConfig,
@@ -92,16 +105,35 @@ function SignedInPostJob({ draftToken }: { draftToken: string | null }) {
   }, [cfgQ.data]);
 
   if (state === 'error') return <Unavailable />;
-  if (!live || cfgQ.isLoading) return <PageSkeleton />;
+  if (!live || cfgQ.isLoading || account === null) return <PageSkeleton />;
   const cfg = cfgQ.data;
   if (!cfg || !cfg.enabled) return <Unavailable />;
   if (needsVerification(cfg)) return <VerificationRequired />;
-  return <Poster config={cfg} draftToken={draftToken} />;
+  return <Poster key={account} account={account} config={cfg} draftToken={draftToken} />;
 }
 
-type View = { kind: 'form' } | { kind: 'edit'; post: Post } | { kind: 'done'; post: Post };
+// form: what the poster typed for a job they turn out to have already.
+type View =
+  | { kind: 'form' }
+  | { kind: 'edit'; post: Post; form?: Form }
+  | { kind: 'done'; post: Post };
 
-function Poster({ config, draftToken }: { config: PostingConfig; draftToken: string | null }) {
+/** A create refused because the poster already has that job. */
+class ExistingPostError extends Error {
+  constructor(readonly post: Post) {
+    super('similar post');
+  }
+}
+
+function Poster({
+  account,
+  config,
+  draftToken,
+}: {
+  account: string;
+  config: PostingConfig;
+  draftToken: string | null;
+}) {
   const qc = useQueryClient();
   // Read once and taken out of the address bar (a reload does not repeat them).
   const [paymentId, setPaymentId] = useState(() => takeParam('payment'));
@@ -129,7 +161,11 @@ function Poster({ config, draftToken }: { config: PostingConfig; draftToken: str
   const [formError, setFormError] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
   // A retry after a lost answer is the same post, whichever way it is paid.
-  const [submitter] = useState(() => createPostSubmitter());
+  const [submitter] = useState(() => createPostSubmitter(pendingStore(account)));
+  // Sent before a reload, never answered: offered again as it was.
+  const [unanswered, setUnanswered] = useState(() => submitter.unanswered());
+  // The poster already has the job they just sent, until they decide.
+  const [existing, setExisting] = useState<{ post: Post; f: Form; currency?: 'USD' } | null>(null);
   // A checkout for another price than the page showed, until the poster decides.
   const [repriced, setRepriced] = useState<{ url: string; price: string; shown: string } | null>(
     null
@@ -194,27 +230,53 @@ function Poster({ config, draftToken }: { config: PostingConfig; draftToken: str
   };
 
   const create = useMutation({
-    mutationFn: ({ f, currency }: { f: Form; currency?: 'USD' }) =>
-      submitter.post({
-        input: toPostInput(f),
-        days: f.durationDays,
-        posts: f.posts,
-        draftToken: draft ? draftToken : null,
-        ...shownPay(config, currency),
-      }),
+    mutationFn: async (a: { f: Form; currency?: 'USD'; separate?: boolean; go?: Post }) => {
+      const { f, currency } = a;
+      const input = toPostInput(f);
+      const choice = { days: f.durationDays, posts: f.posts, ...shownPay(config, currency) };
+      if (a.go) {
+        // Continue the unpaid post they have, with what they typed now.
+        const had = toPostInput(formFromPost(a.go, config));
+        if (JSON.stringify(had) !== JSON.stringify(input)) {
+          const post = await postsApi.updateMyPost(a.go.id, input);
+          setExisting({ post, f, currency });
+        }
+        return submitter.renew(a.go.id, choice);
+      }
+      try {
+        return await submitter.post({
+          input,
+          ...choice,
+          draftToken: draft ? draftToken : null,
+          separate: a.separate,
+        });
+      } catch (e) {
+        const id = similarPostId(e);
+        if (!id) throw e;
+        throw new ExistingPostError(await postsApi.getMyPost(id));
+      }
+    },
     onMutate: () => {
       setServerErrors({});
       setFormError('');
     },
     onSuccess: ({ post, payment }, { currency }) => {
       setUseDraft(false);
+      setExisting(null);
+      setUnanswered(null);
       refresh();
       // Saved, waiting for payment: the checkout comes back to ?payment=.
       if (payment) return pay(payment, currency);
       setView({ kind: 'done', post });
       requestAnimationFrame(() => topRef.current?.scrollIntoView({ block: 'start' }));
     },
-    onError: (e, { f }) => fail(e, f),
+    onError: (e, { f, currency }) => {
+      if (!(e instanceof ExistingPostError)) return fail(e, f);
+      submitter.settle();
+      setExisting({ post: e.post, f, currency });
+      refresh();
+      requestAnimationFrame(() => topRef.current?.scrollIntoView({ block: 'start' }));
+    },
   });
 
   const update = useMutation({
@@ -276,11 +338,13 @@ function Poster({ config, draftToken }: { config: PostingConfig; draftToken: str
   const initial = useMemo(
     () =>
       view.kind === 'edit'
-        ? formFromPost(view.post, config)
+        ? (view.form ?? formFromPost(view.post, config))
         : draft
           ? formFromDraft(draft.post, config)
-          : emptyForm(config),
-    [view, config, draft]
+          : unanswered
+            ? formFromInput(unanswered.input, unanswered)
+            : emptyForm(config),
+    [view, config, draft, unanswered]
   );
 
   return (
@@ -363,6 +427,64 @@ function Poster({ config, draftToken }: { config: PostingConfig; draftToken: str
               {view.kind === 'form' && <p className="lead mt-3">{c('page.lead')}</p>}
             </header>
             {view.kind === 'form' && <PaidPosts config={config} />}
+            {view.kind === 'form' && existing && (
+              <div className="callout-warn mb-6" role="alert" data-testid="existing-post">
+                <h2 className="text-lg font-semibold">{c('existing.title')}</h2>
+                <p className="mt-1">
+                  {c('existing.lead', {
+                    job: existing.post.title || existing.post.occupation,
+                    town: existing.post.town,
+                    state: c(
+                      STATE_COPY[displayState(existing.post, statuses[existing.post.id]?.state)]
+                    ),
+                  })}
+                </p>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <Button
+                    size="lg"
+                    loading={create.isPending || redirecting}
+                    onClick={() => {
+                      const { post, f, currency } = existing;
+                      if (post.status === 'awaiting_payment') {
+                        create.mutate({ f, currency, go: post });
+                        return;
+                      }
+                      setExisting(null);
+                      setView({ kind: 'edit', post, form: f });
+                    }}
+                  >
+                    {existing.post.status === 'awaiting_payment'
+                      ? c('existing.continue')
+                      : c('existing.edit')}
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="lg"
+                    disabled={create.isPending || redirecting}
+                    onClick={() =>
+                      create.mutate({ f: existing.f, currency: existing.currency, separate: true })
+                    }
+                  >
+                    {c('existing.separate')}
+                  </Button>
+                </div>
+              </div>
+            )}
+            {view.kind === 'form' && unanswered && !draft && !existing && (
+              <div className="callout mb-6" role="status" data-testid="resend-note">
+                <p>{c('resend.note')}</p>
+                <Button
+                  variant="ghost"
+                  onClick={() => {
+                    submitter.settle();
+                    setUnanswered(null);
+                    setFormKey((k) => k + 1);
+                  }}
+                >
+                  {c('resend.drop')}
+                </Button>
+              </div>
+            )}
             {view.kind === 'form' && draft && (
               <p className="callout mb-6" role="status" data-testid="draft-note">
                 {c('draft.note')}

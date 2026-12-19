@@ -6186,7 +6186,11 @@ type CreatePostRequest struct {
 	// poster saw was worked out at. It is charged at that rate while it is
 	// honoured (a day after it was replaced); otherwise the payment comes back
 	// with another amount, to be shown before the poster is sent to pay.
-	RateId        string `protobuf:"bytes,6,opt,name=rate_id,json=rateId,proto3" json:"rate_id,omitempty"`
+	RateId string `protobuf:"bytes,6,opt,name=rate_id,json=rateId,proto3" json:"rate_id,omitempty"`
+	// Refuse with ALREADY_EXISTS ("similar_post: <id>") when the poster has a
+	// running or unpaid post that looks like the same job: nothing is posted,
+	// spent or opened. False posts it as a separate job.
+	CheckSimilar  bool `protobuf:"varint,7,opt,name=check_similar,json=checkSimilar,proto3" json:"check_similar,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6261,6 +6265,13 @@ func (x *CreatePostRequest) GetRateId() string {
 		return x.RateId
 	}
 	return ""
+}
+
+func (x *CreatePostRequest) GetCheckSimilar() bool {
+	if x != nil {
+		return x.CheckSimilar
+	}
+	return false
 }
 
 type CreatePostResponse struct {
@@ -7600,7 +7611,7 @@ const file_ats_v1_ats_proto_rawDesc = "" +
 	"\fExchangeRate\x12\x1a\n" +
 	"\bcurrency\x18\x01 \x01(\tR\bcurrency\x12\x16\n" +
 	"\x06micros\x18\x02 \x01(\x01R\x06micros\x12\x0e\n" +
-	"\x02id\x18\x03 \x01(\tR\x02id\"\xcb\x01\n" +
+	"\x02id\x18\x03 \x01(\tR\x02id\"\xf0\x01\n" +
 	"\x11CreatePostRequest\x12%\n" +
 	"\x04post\x18\x01 \x01(\v2\x11.ats.v1.PostInputR\x04post\x12#\n" +
 	"\rduration_days\x18\x02 \x01(\x05R\fdurationDays\x12\x1f\n" +
@@ -7608,7 +7619,8 @@ const file_ats_v1_ats_proto_rawDesc = "" +
 	"draftToken\x12\x1a\n" +
 	"\bcurrency\x18\x04 \x01(\tR\bcurrency\x12\x14\n" +
 	"\x05posts\x18\x05 \x01(\x05R\x05posts\x12\x17\n" +
-	"\arate_id\x18\x06 \x01(\tR\x06rateId\"e\n" +
+	"\arate_id\x18\x06 \x01(\tR\x06rateId\x12#\n" +
+	"\rcheck_similar\x18\a \x01(\bR\fcheckSimilar\"e\n" +
 	"\x12CreatePostResponse\x12 \n" +
 	"\x04post\x18\x01 \x01(\v2\f.ats.v1.PostR\x04post\x12-\n" +
 	"\apayment\x18\x02 \x01(\v2\x13.ats.v1.PostPaymentR\apayment\"P\n" +

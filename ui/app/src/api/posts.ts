@@ -100,6 +100,13 @@ export function toRpcError(e: unknown): RpcError {
   return new RpcError('unknown', msg);
 }
 
+/** The post a create was refused for: the poster already has that job. */
+export function similarPostId(e: unknown): string | null {
+  const err = toRpcError(e);
+  if (err.code !== 'already_exists') return null;
+  return err.message.match(/similar_post: ([\w-]+)/)?.[1] ?? null;
+}
+
 export async function rpc<TRes>(
   method: string,
   body: object,
@@ -420,6 +427,8 @@ export const postsApi = {
    * draftToken: the WhatsApp/SMS draft the post came from, if any.
    * currency: "USD" pays by card in US dollars; omitted is the local price.
    * rateId: the rate of the local amount on screen (PostingConfig.rate).
+   * separate: another opening of a job the poster has; otherwise the server
+   * refuses a job they already have up or unpaid (similarPostId).
    */
   createPost: async (
     post: PostInput,
@@ -428,7 +437,8 @@ export const postsApi = {
     idempotencyKey: string,
     draftToken?: string | null,
     currency?: 'USD',
-    rateId?: string
+    rateId?: string,
+    separate = false
   ): Promise<PostResult> =>
     toResult(
       await rpc<PaidRes>(
@@ -440,6 +450,7 @@ export const postsApi = {
           ...(draftToken ? { draft_token: draftToken } : {}),
           ...(currency ? { currency } : {}),
           ...(rateId ? { rate_id: rateId } : {}),
+          ...(separate ? {} : { check_similar: true }),
         },
         { idempotencyKey }
       )
