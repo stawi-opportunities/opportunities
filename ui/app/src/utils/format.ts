@@ -57,11 +57,6 @@ export function fmtMoney(
   return `${c} ${(max || min)!.toLocaleString()}${per}`;
 }
 
-export function isoInPast(iso?: string | null): boolean {
-  if (!iso) return false;
-  return new Date(iso).getTime() < Date.now();
-}
-
 /** Relative posted-at label: "3 days ago", "just now". */
 export function timeAgo(iso?: string | null): string {
   if (!iso) return '';

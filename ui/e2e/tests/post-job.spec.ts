@@ -462,6 +462,9 @@ test.describe('applying on a Stawi CV Hire job', () => {
 });
 
 test('no serious or critical accessibility problems on the form, my posts and the apply panel', async ({ page }) => {
+  // The fixture post closes 20 days after the fixture clock; the apply panel
+  // reads the browser's clock, so pin it like every other apply test.
+  await page.clock.setFixedTime(new Date(NOW));
   const backend = await signedIn(page, {
     posts: [
       {
@@ -471,8 +474,8 @@ test('no serious or critical accessibility problems on the form, my posts and th
         town: 'Thika',
         country: 'KE',
         status: 'open',
-        expires_at: new Date(Date.now() + 9 * DAY).toISOString(),
-        created_at: new Date().toISOString(),
+        expires_at: new Date(NOW + 9 * DAY).toISOString(),
+        created_at: new Date(NOW).toISOString(),
       },
     ],
   });

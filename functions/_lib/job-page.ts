@@ -7,7 +7,7 @@
 // ui/app/src/ssr/mount.tsx), so keep the two in step; other listing types'
 // islands replace it without moving anything (no layout shift).
 
-import { resolveDeadlineIso, urgencyForDeadline } from '../../ui/app/src/utils/deadline';
+import { daysUntil, isClosed, isDateOnly, resolveDeadlineIso, timeLeftText } from '../../ui/app/src/utils/deadline';
 import {
   employmentTypeLabel,
   schemaOrgEmploymentType,
@@ -26,7 +26,6 @@ import {
   sourceCredit,
 } from '../../ui/app/src/utils/listing';
 import { categoryLabel } from '../../ui/app/src/utils/format';
-import { daysUntil } from '../../ui/app/src/utils/deadline';
 import { appliesInSite, isPostListing, posterLine, startLine } from '../../ui/app/src/utils/postListing';
 import { applyCopy } from '../../ui/app/src/apply/copy';
 
@@ -149,12 +148,12 @@ export function sourceDeadline(snap: JobSnapshot): string | null {
 }
 
 /**
- * Closed: the source deadline's day has passed. Day-granular, like the
- * client's urgencyForDeadline (a listing is open all of its deadline day),
- * so server status and the page's own "expired" banner agree.
+ * Closed, by the rule the island and the list rows use too (isClosed): a
+ * date-only deadline is open through that UTC day, one with a time of day
+ * closes at that instant.
  */
 export function isExpired(snap: JobSnapshot, now: number): boolean {
-  return urgencyForDeadline(sourceDeadline(snap), now) === 'expired';
+  return isClosed(sourceDeadline(snap), now);
 }
 
 /**
@@ -166,8 +165,7 @@ export function isoInstant(value: string, endOfDay = false): string | null {
   const ms = Date.parse(value);
   if (Number.isNaN(ms)) return null;
   const d = new Date(ms);
-  const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(value.trim()) || d.toISOString().endsWith('T00:00:00.000Z');
-  if (endOfDay && dateOnly) {
+  if (endOfDay && isDateOnly(value)) {
     d.setUTCHours(23, 59, 59, 0);
   }
   return d.toISOString().replace('.000Z', 'Z');
@@ -579,7 +577,7 @@ export function renderArticle(snap: JobSnapshot, descriptionHtml: string, now: n
   if (deadline) {
     const left = daysUntil(deadline, now);
     if (left !== null) {
-      const leftText = left < 0 ? 'Closed' : left === 0 ? 'Closes today' : `${left} ${left === 1 ? 'day' : 'days'} left`;
+      const leftText = timeLeftText(deadline, now);
       // How much of the posted → closes window is gone (OpportunityDetail's Timeline).
       const start = snap.posted_at ? Date.parse(snap.posted_at) : NaN;
       const end = Date.parse(deadline);
