@@ -416,24 +416,45 @@ WHERE activation_outcome = $1 AND status = 'paid' AND refund_applied_at IS NULL`
 // session lifetime (30 minutes by default) with a margin to pay.
 const PendingReuseWindow = 20 * time.Minute
 
-// LatestPendingSubscription returns the candidate's newest pending
-// subscription checkout of planID created at or after since, if any.
-func (s *Store) LatestPendingSubscription(ctx context.Context, candidateID, planID string, since time.Time) (Checkout, bool, error) {
+// SubscriptionPayableWindow is how long a subscription checkout may still be
+// paid: the card provider's page opened from a session (30 minutes) takes
+// payment for 24 hours. Margin included.
+const SubscriptionPayableWindow = 25 * time.Hour
+
+// replacedPrefix starts the error of a checkout closed for a newer one.
+const replacedPrefix = "replaced by "
+
+// OpenSubscriptionCheckouts returns the candidate's subscription checkouts,
+// of any plan, created at or after since, that may still be paid or whose
+// payment is still being applied, newest first: pending ones; failed ones
+// not closed by us (the session expired or an attempt failed, while the
+// card provider's page stays open); paid ones not activated yet.
+func (s *Store) OpenSubscriptionCheckouts(ctx context.Context, candidateID string, since time.Time) ([]Checkout, error) {
 	const q = `
 SELECT ` + checkoutColumns + `
 FROM candidate_checkouts
-WHERE candidate_id = $1 AND plan_id = $2 AND kind = $3 AND status = 'pending'
-  AND redirect_url <> '' AND created_at >= $4
-ORDER BY created_at DESC
-LIMIT 1`
-	c, err := s.scanOne(s.db.QueryRowContext(ctx, q, candidateID, planID, KindSubscription, since))
-	if errors.Is(err, ErrNotFound) {
-		return Checkout{}, false, nil
-	}
+WHERE candidate_id = $1 AND kind = $2 AND redirect_url <> '' AND created_at >= $3
+  AND (status = 'pending'
+       OR (status = 'failed' AND error NOT LIKE $4)
+       OR (status = 'paid' AND activated_at IS NULL))
+ORDER BY created_at DESC`
+	rows, err := s.db.QueryContext(ctx, q, candidateID, KindSubscription, since, replacedPrefix+"%")
 	if err != nil {
-		return Checkout{}, false, fmt.Errorf("billing: latest pending subscription: %w", err)
+		return nil, fmt.Errorf("billing: open subscription checkouts: %w", err)
 	}
-	return c, true, nil
+	defer func() { _ = rows.Close() }()
+	var out []Checkout
+	for rows.Next() {
+		c, scanErr := scanRow(rows)
+		if scanErr != nil {
+			return nil, scanErr
+		}
+		out = append(out, c)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("billing: open subscription checkouts rows: %w", err)
+	}
+	return out, nil
 }
 
 // LatestPendingRenewalInvoice implements PendingRenewals: the billing

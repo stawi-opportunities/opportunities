@@ -125,15 +125,59 @@ func (s *Service) freePostAvailable(ctx context.Context, profileID string) (bool
 	return !used, keys, nil
 }
 
+// postPrice is what poster profileID in country is charged for plan in
+// the currency they asked for ("" for the default). With the mobile money
+// capability known it is billing.ChoosePayerPrice, as for the seeker
+// products: a poster with an email and no phone mobile money serves is
+// charged by card in USD in one tap, not sent to a mobile money page they
+// cannot pay on. Without it, the local price of the country.
+func (s *Service) postPrice(ctx context.Context, profileID string, plan billing.Plan, country, requested string) (billing.Price, error) {
+	if s.MobileMoney == nil {
+		return billing.PriceIn(plan, country, requested)
+	}
+	reach := billing.PayerReach{}
+	if billing.CurrencyFor(country) != billing.CurrencyUSD {
+		reach.MobileMoney = s.MobileMoney.Localities(ctx)
+		if len(reach.MobileMoney) > 0 && s.Emails != nil && profileID != "" {
+			v, err := s.Emails.VerifiedContacts(ctx, profileID)
+			if err != nil {
+				return billing.Price{}, err
+			}
+			for _, ph := range v.Phones {
+				if n, ok := NormalizePhone(ph, country); ok {
+					reach.Phones = append(reach.Phones, n)
+				}
+			}
+		}
+	}
+	choice, err := billing.ChoosePayerPrice(plan, country, requested, "", reach)
+	return choice.Price, err
+}
+
+// PostingPrices are the caller's prices for the posting products on sale
+// (what startPostCheckout would charge them), keyed by product id.
+func (s *Service) PostingPrices(ctx context.Context, country string) map[billing.PlanID]billing.Price {
+	profileID, _ := callerProfile(ctx)
+	out := map[billing.PlanID]billing.Price{}
+	for _, p := range billing.Posting().Products() {
+		price, err := s.postPrice(ctx, profileID, p.Plan, country, "")
+		if err != nil {
+			price = billing.PriceFor(p.Plan, country)
+		}
+		out[p.ID] = price
+	}
+	return out
+}
+
 // startPostCheckout opens a hosted checkout for product and records it in
-// the ledger (keyed by the poster's profile id). The price is the local
-// price of the payer's country, or USD (the payer on ctx: billing.WithPayer).
+// the ledger (keyed by the poster's profile id). The price is postPrice's
+// for the payer on ctx (billing.WithPayer).
 func (s *Service) startPostCheckout(ctx context.Context, profileID string, product billing.PostingProduct) (*PostPayment, error) {
 	if !s.paymentsOn() {
 		return nil, fmt.Errorf("%w: paid posts are not available yet", models.ErrUnavailable)
 	}
 	payer := billing.PayerFromContext(ctx)
-	price, err := billing.PriceIn(product.Plan, payer.Country, payer.Currency)
+	price, err := s.postPrice(ctx, profileID, product.Plan, payer.Country, payer.Currency)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", models.ErrInvalid, err)
 	}
@@ -263,7 +307,9 @@ func (s *Service) ReconcilePostPayments(ctx context.Context) (billing.ReconcileR
 // credit is granted once per (checkout, seq) and the waiting post is
 // cleared in the transaction that spends one.
 func (s *Service) FulfillOneTime(ctx context.Context, posterProfileID, productID, promptID string) error {
-	product, ok := billing.PostingProductByID(billing.PlanID(productID))
+	// What the checkout bought is read from its product id, on sale or not
+	// (a purchase from an earlier price list is granted all the same).
+	days, posts, ok := billing.ParsePostingProductID(billing.PlanID(productID))
 	if !ok || s.Posts == nil {
 		return nil
 	}
@@ -274,10 +320,10 @@ func (s *Service) FulfillOneTime(ctx context.Context, posterProfileID, productID
 	if ws == nil {
 		return fmt.Errorf("ats: paid checkout %s: poster %s has no personal workspace", promptID, posterProfileID)
 	}
-	credits := make([]*models.PostCredit, product.Posts)
+	credits := make([]*models.PostCredit, posts)
 	for i := range credits {
 		credits[i] = &models.PostCredit{
-			PosterProfileID: posterProfileID, PromptID: promptID, Seq: i, ProductID: string(product.ID), Days: product.Days,
+			PosterProfileID: posterProfileID, PromptID: promptID, Seq: i, ProductID: productID, Days: days,
 		}
 	}
 	if err := s.Posts.GrantCredits(ctx, part, credits); err != nil {
@@ -295,7 +341,7 @@ func (s *Service) FulfillOneTime(ctx context.Context, posterProfileID, productID
 		return s.Posts.Save(ctx, *pj, nil, []string{"pending_prompt_id"}, nil, 0, nil)
 	}
 	// Paid: no running-posts limit (the poster was sent to pay for it).
-	_, err = s.addDays(ctx, *pj, product.Days, time.Now().UTC(), 0, &repository.CreditUse{PromptID: promptID})
+	_, err = s.addDays(ctx, *pj, days, time.Now().UTC(), 0, &repository.CreditUse{PromptID: promptID})
 	return err
 }
 

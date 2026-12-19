@@ -287,7 +287,12 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 	if catalog == nil && posts != nil {
 		log.Warn("ats: MATCHING_SERVICE_URI unset — free posts take no applications (their catalog state cannot be read)")
 	}
+	var mobileMoney billing.MobileMoneyCapability
+	if mmc := billing.NewHTTPMobileMoneyCapability(cfg.MobileMoneyCapabilityURL); mmc != nil {
+		mobileMoney = mmc
+	}
 	biz := business.NewService(business.Deps{
+		MobileMoney:  mobileMoney,
 		Catalog:      catalog,
 		Posts:        posts,
 		Drafts:       drafts,

@@ -18,6 +18,8 @@ export interface Brand {
   parentName: string;
   parentUrl: string;
   supportEmail: string;
+  /** Number Managed subscribers can call (international form); '' offers no call and supportEmail is shown instead. */
+  supportPhone: string;
   /** Support WhatsApp number (international form) for /contact/; '' hides it. */
   supportWhatsApp: string;
   /** WhatsApp group invite for signed-in users (updates and support); '' hides it. */

@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/lib/pq"
+
+	"github.com/stawi-opportunities/opportunities/pkg/domain"
 )
 
 // Match alerts are precise (owner decision 2026-12-09): one excellent match
@@ -69,7 +71,7 @@ func (s *Store) ListTopUnseenMatchesForDigest(ctx context.Context, candidateID, 
 	for id := range hidden {
 		skip = append(skip, id)
 	}
-	const q = `
+	q := `
 SELECT m.match_id,
        m.opportunity_id,
        COALESCE(o.apply_url, ''),
@@ -81,7 +83,7 @@ FROM candidate_matches m
 JOIN opportunities o ON o.canonical_id = m.opportunity_id
   AND COALESCE(o.status, 'active') = 'active'
   AND COALESCE(o.hidden, false) = false
-  AND (o.deadline IS NULL OR o.deadline > now())
+  AND ` + domain.DeadlineOpenSQL("o.deadline") + `
 WHERE m.candidate_id = $1
   AND m.status NOT IN ('overflow', 'dismissed', 'retired')
   AND NOT EXISTS (
@@ -126,7 +128,7 @@ func (s *Store) ClaimAlertMatches(ctx context.Context, candidateID string, oppor
 	if limit <= 0 || len(opportunityIDs) == 0 {
 		return []DigestMatch{}, nil
 	}
-	const q = `
+	q := `
 WITH pick AS (
   SELECT m.match_id, m.opportunity_id, m.score, m.created_at,
          COALESCE(o.apply_url, '') AS apply_url, COALESCE(o.title, '') AS title,
@@ -135,7 +137,7 @@ WITH pick AS (
   JOIN opportunities o ON o.canonical_id = m.opportunity_id
     AND COALESCE(o.status, 'active') = 'active'
     AND COALESCE(o.hidden, false) = false
-    AND (o.deadline IS NULL OR o.deadline > now())
+    AND ` + domain.DeadlineOpenSQL("o.deadline") + `
   WHERE m.candidate_id = $1
     AND m.opportunity_id = ANY($2)
     AND m.status NOT IN ('overflow', 'dismissed', 'retired')
@@ -184,7 +186,7 @@ func (s *Store) ClaimTeaserMatch(ctx context.Context, candidateID string, minSco
 	if skip == nil {
 		skip = []string{}
 	}
-	const q = `
+	q := `
 WITH pick AS (
   SELECT m.match_id, m.opportunity_id, m.score,
          COALESCE(o.apply_url, '') AS apply_url, COALESCE(o.title, '') AS title,
@@ -193,7 +195,7 @@ WITH pick AS (
   JOIN opportunities o ON o.canonical_id = m.opportunity_id
     AND COALESCE(o.status, 'active') = 'active'
     AND COALESCE(o.hidden, false) = false
-    AND (o.deadline IS NULL OR o.deadline > now())
+    AND ` + domain.DeadlineOpenSQL("o.deadline") + `
   WHERE m.candidate_id = $1
     AND m.status NOT IN ('overflow', 'dismissed', 'retired')
     AND m.score >= $2
@@ -259,7 +261,7 @@ FROM candidate_matches m
 JOIN opportunities o ON o.canonical_id = m.opportunity_id
   AND COALESCE(o.status, 'active') = 'active'
   AND COALESCE(o.hidden, false) = false
-  AND (o.deadline IS NULL OR o.deadline > now())
+  AND `+domain.DeadlineOpenSQL("o.deadline")+`
 WHERE m.candidate_id = $1
   AND m.status NOT IN ('overflow', 'dismissed', 'retired')
   AND m.score >= $2

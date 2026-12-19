@@ -98,7 +98,7 @@ func TestSyncCatalog_PublishesOneFlatMonthlyPlanPerSeekerPlan(t *testing.T) {
 	plans := billing.RecurringPlans()
 	now := time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC)
 
-	res, err := billing.SyncCatalog(ctx, cat, store, billing.CurrencyUSD, plans, now)
+	res, err := billing.SyncCatalog(ctx, cat, store, billing.CurrencyUSD, plans, nil, now)
 	require.NoError(t, err)
 	require.True(t, res.Created)
 	require.Equal(t, 1, cat.publishes)
@@ -124,11 +124,11 @@ func TestSyncCatalog_PublishesOneFlatMonthlyPlanPerSeekerPlan(t *testing.T) {
 	starter, err := store.BindingFor(ctx, string(billing.PlanStarter), billing.CurrencyUSD)
 	require.NoError(t, err)
 	require.Equal(t, res.CatalogVersionID, starter.CatalogVersionID)
-	require.Equal(t, int64(1000), starter.AmountCents)
+	require.Equal(t, int64(1100), starter.AmountCents)
 	require.Equal(t, billing.SeekerCatalogID, starter.CatalogID)
 
 	// Re-running is a no-op.
-	again, err := billing.SyncCatalog(ctx, cat, store, billing.CurrencyUSD, plans, now)
+	again, err := billing.SyncCatalog(ctx, cat, store, billing.CurrencyUSD, plans, nil, now)
 	require.NoError(t, err)
 	require.False(t, again.Created)
 	require.Equal(t, res.CatalogVersionID, again.CatalogVersionID)
@@ -141,14 +141,14 @@ func TestSyncCatalog_PriceChangePublishesNewVersionKeepingOldBindings(t *testing
 	ctx := context.Background()
 	cat, store := newFakeCatalog(), &memBindings{}
 	plans := billing.RecurringPlans()
-	first, err := billing.SyncCatalog(ctx, cat, store, billing.CurrencyUSD, plans, time.Now())
+	first, err := billing.SyncCatalog(ctx, cat, store, billing.CurrencyUSD, plans, nil, time.Now())
 	require.NoError(t, err)
 	old, err := store.BindingFor(ctx, "starter", billing.CurrencyUSD)
 	require.NoError(t, err)
 
 	changed := append([]billing.Plan(nil), plans...)
 	changed[0].USDCents, changed[0].Amount = 1200, 12
-	second, err := billing.SyncCatalog(ctx, cat, store, billing.CurrencyUSD, changed, time.Now())
+	second, err := billing.SyncCatalog(ctx, cat, store, billing.CurrencyUSD, changed, nil, time.Now())
 	require.NoError(t, err)
 	require.True(t, second.Created)
 	require.NotEqual(t, first.CatalogVersionID, second.CatalogVersionID)
@@ -166,17 +166,17 @@ func TestSyncCatalog_RepublishesUnpublishedAndRebuildsMissing(t *testing.T) {
 	ctx := context.Background()
 	cat, store := newFakeCatalog(), &memBindings{}
 	plans := billing.RecurringPlans()
-	res, err := billing.SyncCatalog(ctx, cat, store, billing.CurrencyUSD, plans, time.Now())
+	res, err := billing.SyncCatalog(ctx, cat, store, billing.CurrencyUSD, plans, nil, time.Now())
 	require.NoError(t, err)
 
 	cat.versions[res.CatalogVersionID].PublishedAt = nil
-	again, err := billing.SyncCatalog(ctx, cat, store, billing.CurrencyUSD, plans, time.Now())
+	again, err := billing.SyncCatalog(ctx, cat, store, billing.CurrencyUSD, plans, nil, time.Now())
 	require.NoError(t, err)
 	require.False(t, again.Created)
 	require.NotNil(t, cat.versions[res.CatalogVersionID].GetPublishedAt())
 
 	delete(cat.versions, res.CatalogVersionID)
-	rebuilt, err := billing.SyncCatalog(ctx, cat, store, billing.CurrencyUSD, plans, time.Now())
+	rebuilt, err := billing.SyncCatalog(ctx, cat, store, billing.CurrencyUSD, plans, nil, time.Now())
 	require.NoError(t, err)
 	require.True(t, rebuilt.Created)
 	require.NotEqual(t, res.CatalogVersionID, rebuilt.CatalogVersionID)
@@ -184,32 +184,31 @@ func TestSyncCatalog_RepublishesUnpublishedAndRebuildsMissing(t *testing.T) {
 
 func TestSyncCatalog_RequiresClients(t *testing.T) {
 	t.Parallel()
-	_, err := billing.SyncCatalog(context.Background(), nil, &memBindings{}, billing.CurrencyUSD, billing.RecurringPlans(), time.Now())
+	_, err := billing.SyncCatalog(context.Background(), nil, &memBindings{}, billing.CurrencyUSD, billing.RecurringPlans(), nil, time.Now())
 	require.ErrorIs(t, err, billing.ErrGatewayUnavailable)
 }
 
 // Each charge currency gets its own catalog (a billing catalog version has
-// one currency and a subscription renews in it): Starter is published in
-// USD and in every local currency at the local price; Managed (not sold
-// locally) only in USD.
+// one currency and a subscription renews in it): both plans are published in
+// USD and in every local currency at the local price.
 func TestSyncCatalogs_PublishesOneCatalogPerCurrency(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	cat, store := newFakeCatalog(), &memBindings{}
 	now := time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC)
 
-	results, err := billing.SyncCatalogs(ctx, cat, store, billing.RecurringPlans(), now)
+	results, err := billing.SyncCatalogs(ctx, cat, store, billing.RecurringPlans(), nil, now)
 	require.NoError(t, err)
 	require.Len(t, results, len(billing.ChargeCurrencies()))
 	want := map[string]struct {
 		catalog string
 		units   int64
 	}{
-		"USD": {"stawi-cv-seekers", 10},
-		"KES": {"stawi-cv-seekers-kes", 1300},
-		"NGN": {"stawi-cv-seekers-ngn", 15000},
-		"GHS": {"stawi-cv-seekers-ghs", 150},
-		"UGX": {"stawi-cv-seekers-ugx", 37000},
+		"USD": {"stawi-cv-seekers", 11},
+		"KES": {"stawi-cv-seekers-kes", 1429},
+		"NGN": {"stawi-cv-seekers-ngn", 16493},
+		"GHS": {"stawi-cv-seekers-ghs", 163},
+		"UGX": {"stawi-cv-seekers-ugx", 40699},
 		"ZAR": {"stawi-cv-seekers-zar", 190},
 	}
 	for _, res := range results {
@@ -230,14 +229,15 @@ func TestSyncCatalogs_PublishesOneCatalogPerCurrency(t *testing.T) {
 	for _, tier := range cat.tiers {
 		require.Zero(t, tier.GetFlatFee().GetNanos(), "whole units")
 	}
-	_, err = store.BindingFor(ctx, "managed", "KES")
-	require.ErrorIs(t, err, billing.ErrPlanNotBound, "Managed is not sold in KES")
-	_, err = store.BindingFor(ctx, "managed", "USD")
-	require.NoError(t, err)
+	for currency, units := range map[string]int64{"USD": 97, "KES": 12601, "NGN": 145441, "GHS": 1439, "UGX": 358901} {
+		managed, err := store.BindingFor(ctx, "managed", currency)
+		require.NoError(t, err)
+		require.Equal(t, units*100, managed.AmountCents, currency)
+	}
 
 	// Idempotent, and a USD price change republishes only USD.
 	versions := len(cat.versions)
-	again, err := billing.SyncCatalogs(ctx, cat, store, billing.RecurringPlans(), now)
+	again, err := billing.SyncCatalogs(ctx, cat, store, billing.RecurringPlans(), nil, now)
 	require.NoError(t, err)
 	for _, r := range again {
 		require.False(t, r.Created, r.Currency)
@@ -245,14 +245,76 @@ func TestSyncCatalogs_PublishesOneCatalogPerCurrency(t *testing.T) {
 	require.Len(t, cat.versions, versions)
 	changed := billing.RecurringPlans()
 	changed[0].USDCents, changed[0].Amount = 1200, 12
-	third, err := billing.SyncCatalogs(ctx, cat, store, changed, now)
+	third, err := billing.SyncCatalogs(ctx, cat, store, changed, nil, now)
 	require.NoError(t, err)
 	for _, r := range third {
 		require.Equal(t, r.Currency == "USD", r.Created, r.Currency)
 	}
 	kes, err := store.BindingFor(ctx, "starter", "KES")
 	require.NoError(t, err)
-	require.Equal(t, int64(130000), kes.AmountCents, "the KES binding is untouched")
+	require.Equal(t, int64(142900), kes.AmountCents, "the KES binding is untouched")
+}
+
+// A plan with a provider product is published with it, so billing hands its
+// charges (and every renewal) to the provider. The products come from the
+// environment: setting, changing or dropping one publishes a new version of
+// that currency only, and bindings without one stay current.
+func TestSyncCatalogs_ProviderProducts(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	cat, store := newFakeCatalog(), &memBindings{}
+	now := time.Date(2026, 12, 19, 0, 0, 0, 0, time.UTC)
+	_, err := billing.SyncCatalogs(ctx, cat, store, billing.RecurringPlans(), nil, now)
+	require.NoError(t, err)
+	for _, p := range cat.plans {
+		require.NotContains(t, p.GetData().AsMap(), "paymentProvider", "billing collects a plan without a product")
+	}
+
+	for _, raw := range []string{"starter:USD=dodo/pdt_s,managed:USD=dodo/pdt_m", "starter:USD=dodo/pdt_s2,managed:USD=dodo/pdt_m"} {
+		products, err := billing.ParsePlanProducts(raw)
+		require.NoError(t, err)
+		cat.plans = nil
+		results, err := billing.SyncCatalogs(ctx, cat, store, billing.RecurringPlans(), products, now)
+		require.NoError(t, err)
+		for _, r := range results {
+			require.Equal(t, r.Currency == "USD", r.Created, r.Currency)
+		}
+		require.Len(t, cat.plans, 2)
+		for _, p := range cat.plans {
+			want, ok := products.For(billing.PlanID(p.GetExternalId()), "USD")
+			require.True(t, ok)
+			data := p.GetData().AsMap()
+			require.Equal(t, want.Provider, data["paymentProvider"])
+			require.Equal(t, want.ProductID, data["providerProductId"])
+			require.Equal(t, p.GetExternalId(), data["plan_code"])
+		}
+		again, err := billing.SyncCatalogs(ctx, cat, store, billing.RecurringPlans(), products, now)
+		require.NoError(t, err)
+		for _, r := range again {
+			require.False(t, r.Created, r.Currency)
+		}
+	}
+}
+
+func TestParsePlanProducts(t *testing.T) {
+	t.Parallel()
+	got, err := billing.ParsePlanProducts(" starter:usd = Dodo/pdt_1 , managed:USD=dodo/pdt_2, ")
+	require.NoError(t, err)
+	require.Equal(t, billing.PlanProducts{
+		"starter:USD": {Provider: "dodo", ProductID: "pdt_1"},
+		"managed:USD": {Provider: "dodo", ProductID: "pdt_2"},
+	}, got)
+	empty, err := billing.ParsePlanProducts("")
+	require.NoError(t, err)
+	require.Empty(t, empty)
+	for _, bad := range []string{
+		"starter=dodo/pdt_1", "starter:USD=pdt_1", "starter:USD=dodo/", "starter:USD",
+		"gold:USD=dodo/pdt_1", "ats_report:USD=dodo/pdt_1", "starter:EUR=dodo/pdt_1",
+		"starter:USD=dodo/pdt_1,starter:usd=dodo/pdt_2",
+	} {
+		_, err := billing.ParsePlanProducts(bad)
+		require.Error(t, err, bad)
+	}
 }
 
 // The USD fingerprint is the one published before local prices, so the

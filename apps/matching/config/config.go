@@ -415,6 +415,11 @@ type CandidatesConfig struct {
 	// reconciler reads subscriptions (GetSubscription) and refunds, and
 	// cancel stops the renewal. Empty keeps one-month pass checkout.
 	BillingSubscriptionsURI string `env:"BILLING_SUBSCRIPTIONS_URI" envDefault:""`
+	// BillingPlanProducts names the payment provider product that charges a
+	// monthly plan in a currency: "starter:USD=dodo/pdt_1,managed:USD=dodo/pdt_2".
+	// The setup Job publishes them with the plans; a USD plan without one
+	// cannot be paid by card. The ids differ per environment (test / live).
+	BillingPlanProducts string `env:"BILLING_PLAN_PRODUCTS" envDefault:""`
 	// BillingTenantID / BillingPartitionID name the Stawi CV partition the
 	// billing subscriptions, invoices and their checkout sessions live in
 	// (sent as X-Tenant-Id / X-Partition-Id). Empty falls back to

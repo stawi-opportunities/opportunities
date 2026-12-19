@@ -83,13 +83,17 @@ func setup(t *testing.T) (http.Handler, *recordingPublisher, *sql.DB) {
 	now := time.Now().UTC()
 	past, future := now.Add(-time.Hour), now.Add(48*time.Hour)
 	old := now.Add(-90 * 24 * time.Hour)
+	// Date-only deadlines: open through their day, closed the day after.
+	today := now.Truncate(24 * time.Hour)
+	yesterday := today.Add(-24 * time.Hour)
 	for _, s := range []seed{
-		{id: "o1", kind: "job", status: "active", embedded: true, postedAt: now, lastSeen: now},
+		{id: "o1", kind: "job", status: "active", embedded: true, deadline: &today, postedAt: now, lastSeen: now},
 		{id: "o2", kind: "job", status: "active", embedded: true, deadline: &future, postedAt: now, lastSeen: now},
 		{id: "o3", kind: "scholarship", status: "active", embedded: true, postedAt: now, lastSeen: now},
 		{id: "o4", kind: "job", status: "active", embedded: true, postedAt: old, lastSeen: old},
 		{id: "x_hidden", kind: "job", status: "active", hidden: true, embedded: true, postedAt: now, lastSeen: now},
 		{id: "x_expired", kind: "job", status: "active", embedded: true, deadline: &past, postedAt: now, lastSeen: now},
+		{id: "x_yesterday", kind: "job", status: "active", embedded: true, deadline: &yesterday, postedAt: now, lastSeen: now},
 		{id: "x_unembedded", kind: "job", status: "active", postedAt: now, lastSeen: now},
 		{id: "x_closed", kind: "job", status: "closed", embedded: true, postedAt: now, lastSeen: now},
 	} {

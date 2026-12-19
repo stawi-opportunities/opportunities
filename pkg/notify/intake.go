@@ -41,7 +41,7 @@ func IntakeCatalog(linkName, helpName string) []Definition {
 			Name: helpName, LanguageCode: "en",
 			Description: "Post intake: how to write a job post message (variables missing, post_url).",
 			Data: both(brand.Name + ": to post a job (your first one is free), send one message like this:\n" +
-				"JOB: House help\nTOWN: Kisumu\nPAY: 12000 a month\nSTART: now\n" +
+				"JOB: House help\nTOWN: Lisbon\nPAY: 900 a month\nSTART: now\n" +
 				"DETAILS: Cooking and cleaning, two children.{{if .post_url}}\nOr post at {{.post_url}}{{end}}"),
 		},
 		{

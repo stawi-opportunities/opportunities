@@ -269,7 +269,7 @@ function PostJobDialog({
             className="input-field"
             value={location}
             onChange={(e) => setLocation(e.target.value)}
-            placeholder="For example: a city, or Remote"
+            placeholder="Town or city, or Remote"
           />
         </div>
         <div>

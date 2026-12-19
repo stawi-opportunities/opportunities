@@ -1,0 +1,12 @@
+{{/*
+  The two pricing views: subscriptions for job seekers, post prices for
+  employers. Each shows its own options (at most two); they are never on
+  one page. Context: the current view, "seekers" or "employers".
+*/}}
+<nav class="mt-8 flex justify-center" aria-label="Prices for">
+  <ul class="flex gap-1 rounded-full bg-surface-muted p-1 text-sm font-semibold" role="list">
+    {{- range slice (dict "id" "seekers" "href" "/pricing/" "label" "I'm looking for work") (dict "id" "employers" "href" "/pricing/employers/" "label" "I'm hiring") }}
+    <li><a href="{{ .href }}" class="flex min-h-[44px] items-center rounded-full px-4 {{ if eq .id $ }}bg-surface text-main shadow-sm{{ else }}text-secondary hover:text-main{{ end }}"{{ if eq .id $ }} aria-current="page"{{ end }}>{{ .label }}</a></li>
+    {{- end }}
+  </ul>
+</nav>

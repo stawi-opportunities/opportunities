@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
 )
 
@@ -22,7 +23,7 @@ import (
 // The partition_id index on employer_listings and the primary key of
 // opportunities serve the join. limit is one past the page so the caller
 // can tell that further rows exist.
-const companyJobsSQL = `
+var companyJobsSQL = `
 SELECT o.canonical_id, o.title,
        COALESCE(o.issuing_entity, ''),
        COALESCE(o.city, ''),
@@ -37,7 +38,7 @@ WHERE e.partition_id = $1
   AND o.source_id = $2
   AND o.hidden = false
   AND o.status = 'active'
-  AND (o.deadline IS NULL OR o.deadline > now())
+  AND ` + domain.DeadlineOpenSQL("o.deadline") + `
 ORDER BY COALESCE(o.posted_at, o.first_seen_at) DESC, o.canonical_id DESC
 LIMIT $3`
 

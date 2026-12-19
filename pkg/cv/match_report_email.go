@@ -125,7 +125,7 @@ func RenderMatchAwareEmailHTML(r *MatchAwareReport) string {
 			})
 		}
 	}
-	p(emStyleMeta, "This report was generated after your $2 ATS report purchase. Re-run anytime after updating your CV or preferences.")
+	p(emStyleMeta, "This report was generated after your CV ATS report purchase. Re-run anytime after updating your CV or preferences.")
 	b.WriteString(`</div>`)
 	return b.String()
 }

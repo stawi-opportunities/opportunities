@@ -37,17 +37,26 @@ func newConnectBilling(ctx context.Context, cfg *candidatesconfig.CandidatesConf
 // syncBillingCatalog is the setup Job's billing catalog step: it publishes
 // the monthly seeker plans to service-billing, one catalog per charge
 // currency, and records their ids
-// (billing_plan_bindings). Skipped when subscriptions are not configured.
+// (billing_plan_bindings). Skipped when subscriptions are not configured
+// (local and test runs). Otherwise every plan on sale needs its card
+// product: without one the Job fails before it publishes anything.
 func syncBillingCatalog(ctx context.Context, cfg *candidatesconfig.CandidatesConfig, db func(context.Context, bool) *gorm.DB) error {
+	if strings.TrimSpace(cfg.BillingSubscriptionsURI) == "" {
+		util.Log(ctx).Info("billing catalog sync: BILLING_SUBSCRIPTIONS_URI unset; skipped")
+		return nil
+	}
+	products, err := billing.ParsePlanProducts(cfg.BillingPlanProducts)
+	if err == nil {
+		err = products.RequireCard(billing.Catalog())
+	}
+	if err != nil {
+		return fmt.Errorf("billing catalog sync: BILLING_PLAN_PRODUCTS: %w", err)
+	}
 	cb, err := newConnectBilling(ctx, cfg)
 	if err != nil {
 		return fmt.Errorf("billing catalog sync: %w", err)
 	}
-	if cb == nil {
-		util.Log(ctx).Info("billing catalog sync: BILLING_SUBSCRIPTIONS_URI unset; skipped")
-		return nil
-	}
-	results, err := billing.SyncCatalogs(ctx, cb.Catalog(), billing.NewBindingStore(db), billing.RecurringPlans(), time.Now().UTC())
+	results, err := billing.SyncCatalogs(ctx, cb.Catalog(), billing.NewBindingStore(db), billing.RecurringPlans(), products, time.Now().UTC())
 	if err != nil {
 		return fmt.Errorf("billing catalog sync: %w", err)
 	}

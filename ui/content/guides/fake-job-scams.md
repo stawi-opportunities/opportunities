@@ -35,8 +35,8 @@ transfer, mobile money, gift card or airtime), stop there.
 ## 2. The contact is a personal email or phone number
 
 Large employers and government agencies recruit from their own email domain
-(name@company.com, not company.jobs2025@gmail.com) and through their own
-website or a known job board. A WhatsApp number as the only contact is a
+(jobs@example.com, not a free webmail address with the company's name in it)
+and through their own website or a known job board. A WhatsApp number as the only contact is a
 warning sign.
 
 ## 3. You cannot find the job on the employer's own site

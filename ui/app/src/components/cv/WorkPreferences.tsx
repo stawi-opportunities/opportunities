@@ -122,7 +122,7 @@ export function WorkPreferences({
             <ListInput
               value={pf.preferred_locations ?? []}
               onChange={(v) => onChange({ preferred_locations: v })}
-              placeholder="For example: a town or neighbourhood"
+              placeholder="Your town or neighbourhood"
             />
           </label>
           <label className="block text-sm">

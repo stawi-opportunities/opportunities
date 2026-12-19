@@ -95,6 +95,12 @@ type Deps struct {
 	// (billing settles the invoice and issues its receipt). nil: posts
 	// are paid on sessions opened on the checkout service directly.
 	PostBilling billing.CollectionClient
+	// MobileMoney says where mobile money collects now. Set: a posting
+	// checkout is priced as the seeker products are (billing.ChoosePayerPrice):
+	// the local price only for a poster mobile money can charge (a verified
+	// phone it serves) or a local card, else card in USD. nil: the local
+	// price of the poster's country.
+	MobileMoney billing.MobileMoneyCapability
 	Notify      Notifier
 	AI          AIAssistant
 	// Calendar is required: all availability, slots, and bookings go through service_calendar.

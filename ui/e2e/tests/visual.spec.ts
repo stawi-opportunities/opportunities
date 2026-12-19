@@ -22,6 +22,7 @@ export const VISUAL_PAGES: Record<string, string> = {
   'tenders-empty': '/tenders/',
   country: '/l/ke/',
   pricing: '/pricing/',
+  'pricing-employers': '/pricing/employers/',
   faq: '/faq/',
   'not-found': '/no-such-page/',
 };

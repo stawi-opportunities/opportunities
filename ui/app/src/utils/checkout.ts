@@ -1,4 +1,5 @@
 import { createCheckout, type CheckoutCreateInput, type CheckoutResponse } from '@/api/billing';
+import { assertShownPrice } from '@/utils/priceChanged';
 
 export const PENDING_PROMPT_KEY = 'stawi.billing.pending_prompt_id';
 
@@ -36,6 +37,9 @@ export function clearPendingPrompt(): void {
  *   2. paid → dashboard success
  *   3. failed / missing URL → throw so the caller can show the error
  *   4. pending without URL → dashboard poller (last-resort recovery only)
+ *
+ * A checkout for another amount than the page shows is not opened
+ * (PriceChangedError); the next tap, knowing the price, opens it.
  */
 export async function startCheckoutAndNavigate(
   input: CheckoutCreateInput
@@ -56,6 +60,10 @@ export async function startCheckoutAndNavigate(
       throw e;
     }
     throw e;
+  }
+
+  if (!res.error && (res.status === 'redirect' || res.status === 'pending')) {
+    await assertShownPrice(input.plan_id, res, input.currency);
   }
 
   if (res.prompt_id) {
