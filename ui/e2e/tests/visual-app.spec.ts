@@ -41,6 +41,25 @@ const SCREENS: { name: string; next: string; state: () => CandidateState; ready:
     },
   },
   {
+    name: 'onboarding-phone-unknown-country',
+    next: '/onboarding/',
+    state: () => candidateState({ cvPresent: false, draft: { step: 1, fields: {}, messages: [] } }),
+    ready: async (p) => {
+      await p.getByRole('button', { name: /No, I don’t have a CV/ }).click();
+      await p.getByRole('button', { name: /^Cook/ }).click();
+      await p.getByTestId('simple-next').click();
+      await p.getByRole('button', { name: /3 to 5 years/ }).click();
+      await p.getByLabel('Search countries').fill('uk');
+      await p.getByRole('button', { name: 'United Kingdom' }).click();
+      await p.getByTestId('simple-next').click();
+      await p.getByTestId('simple-skip').click();
+      await p.getByTestId('simple-skip').click();
+      await p.getByLabel('Phone number').fill('07400 123456');
+      await p.getByTestId('simple-finish').click();
+      await expect(p.getByTestId('simple-error')).toContainText('Choose the country this number is from');
+    },
+  },
+  {
     name: 'paywall',
     next: '/onboarding/?plan=starter',
     state: () => candidateState(),
@@ -56,8 +75,9 @@ for (const scheme of ['light', 'dark'] as const) {
     for (const s of SCREENS) {
       test(s.name, async ({ page }) => {
         await page.clock.setFixedTime(new Date(NOW));
-        await visitFrom(page, 'KE'); // not wherever this machine is
-        await signIn(page, s.state(), s.next);
+        // Not wherever this machine is. XX is Cloudflare's "unknown".
+        const cc = s.name.endsWith('unknown-country') ? 'XX' : 'KE';
+        await signIn(page, s.state(), s.next, s.next, (p) => visitFrom(p, cc));
         await s.ready(page);
         await page.waitForLoadState('networkidle');
         await page.evaluate(() => document.fonts.ready);

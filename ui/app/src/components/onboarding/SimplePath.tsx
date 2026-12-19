@@ -508,6 +508,8 @@ export function SimplePath({
                 setErr(null);
                 setA({ ...a, phoneCountry: e.target.value });
               }}
+              aria-invalid={err === c.phoneCountryError ? true : undefined}
+              aria-describedby={err === c.phoneCountryError ? ids.err : undefined}
             >
               <option value="">{c.countryChoose}</option>
               {allCountries().map((x) => (
@@ -533,7 +535,7 @@ export function SimplePath({
                 setA({ ...a, phone: e.target.value });
               }}
               maxLength={24}
-              aria-invalid={err ? true : undefined}
+              aria-invalid={err && err !== c.phoneCountryError ? true : undefined}
               aria-describedby={err ? `${ids.err} ${ids.fullPhone}` : ids.fullPhone}
             />
             <p

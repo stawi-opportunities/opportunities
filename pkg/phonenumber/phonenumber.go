@@ -24,7 +24,7 @@ func Normalize(raw, phoneCountry string) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	if strings.HasPrefix(s, "+") {
+	if strings.HasPrefix(strings.TrimLeft(s, " ("), "+") { // also "(+254) 712 345678"
 		return international(digits)
 	}
 	if rest, found := strings.CutPrefix(digits, "00"); found {
@@ -57,11 +57,14 @@ func isMobile(n *phonenumbers.PhoneNumber) bool {
 // than a number and the separators people write in it, or too few digits.
 func digitsOf(s string) (string, bool) {
 	var b strings.Builder
-	for i, r := range s {
+	plus := false
+	for _, r := range s {
 		switch {
 		case r >= '0' && r <= '9':
 			b.WriteRune(r)
-		case r == '+' && i == 0, strings.ContainsRune(" -().", r):
+		case r == '+' && b.Len() == 0 && !plus:
+			plus = true
+		case strings.ContainsRune(" -().", r):
 		default:
 			return "", false
 		}

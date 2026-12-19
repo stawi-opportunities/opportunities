@@ -25,6 +25,7 @@ export const VISUAL_PAGES: Record<string, string> = {
   'pricing-employers': '/pricing/employers/',
   faq: '/faq/',
   'not-found': '/no-such-page/',
+  'jobs-unknown-country': '/jobs/',
 };
 
 test.skip(!process.env.VISUAL, 'visual regression runs in the pinned image: make ui-visual');
@@ -36,7 +37,8 @@ for (const scheme of ['light', 'dark'] as const) {
       test(`${name}`, async ({ page }) => {
         await page.clock.setFixedTime(new Date(NOW));
         await mockBackends(page);
-        await visitFrom(page, 'KE'); // not wherever this machine is
+        // Not wherever this machine is. XX is Cloudflare's "unknown".
+        await visitFrom(page, name.endsWith('unknown-country') ? 'XX' : 'KE');
         await page.goto(path);
         await page.waitForLoadState('networkidle');
         await page.evaluate(() => document.fonts.ready);
