@@ -38,8 +38,11 @@ const page = {
 };
 
 /** Puts the page the Pages Function serves into the document. */
-function serve(env: { pathname: string; search: string; dataset: Record<string, string> }) {
-  const { html, state } = renderListing(env, [page]);
+function serve(
+  env: { pathname: string; search: string; dataset: Record<string, string> },
+  data = page
+) {
+  const { html, state } = renderListing(env, [data]);
   const mount = document.createElement('div');
   mount.id = 'mount-listing';
   for (const [k, v] of Object.entries(env.dataset)) mount.dataset[k] = v;
@@ -91,6 +94,32 @@ describe('list islands hydrate the server markup', () => {
     // Same node: hydration adopted it. createRoot would have replaced it.
     expect(mount.querySelector('a[href="/jobs/job-1-at-acme-00000001/"]')).toBe(firstRow);
     expect(errors.map((e) => String(e[0]))).toEqual([]);
+  });
+
+  it("redraws each row's date for the reader's own day, without a mismatch", async () => {
+    authState = 'unauthenticated';
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      // 20:00 on 26 December in New York is already the 27th on the server.
+      vi.setSystemTime('2026-12-27T01:00:00Z');
+      vi.stubEnv('TZ', 'UTC');
+      const dated = { ...page, results: [{ ...row(1), deadline: '2026-12-27T00:00:00Z' }] };
+      const mount = serve({ pathname: '/jobs/', search: '', dataset: { kind: 'job' } }, dated);
+      const link = mount.querySelector('a[href^="/jobs/job-1-"]');
+      expect(link?.textContent).toContain('Closes today');
+
+      vi.stubEnv('TZ', 'America/New_York');
+      await act(async () => {
+        mountIsland(mount, ListingIsland as never, 'mount-listing');
+      });
+      expect(link?.textContent).toContain('1 day left');
+      expect(link?.textContent).not.toContain('Closes today');
+      expect(mount.querySelector('a[href^="/jobs/job-1-"]')).toBe(link);
+      expect(errors.map((e) => String(e[0]))).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllEnvs();
+    }
   });
 
   it('a filtered list (query string, country page) hydrates too', async () => {

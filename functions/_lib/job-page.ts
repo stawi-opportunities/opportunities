@@ -639,7 +639,7 @@ export function renderArticle(snap: JobSnapshot, descriptionHtml: string, now: n
           .map(([k, v]) => `<div class="min-w-0"><dt class="text-sm font-semibold text-secondary">${e(k)}</dt><dd class="mt-0.5 break-words font-semibold text-main">${e(v)}</dd></div>`)
           .join('')}</dl>`
       : '',
-    timeline,
+    `<div data-slot="timeline">${timeline}</div>`,
     '</header>',
     route.kind === 'job' ? skillsHtml(snap) : '',
     `<section class="prose-job mt-8" aria-label="${route.kind === 'job' ? 'Job description' : 'Description'}">${promoteSectionHeadingsHtml(descriptionHtml)}</section>`,

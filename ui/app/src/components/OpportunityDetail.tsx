@@ -329,18 +329,21 @@ function applyState(snap: OpportunitySnapshot): {
   canApply: boolean;
   inSite: boolean;
   expired: boolean;
+  /** The deadline it was decided by, if there is one. */
+  deadline: string | null;
 } {
-  const actionDeadline = resolveDeadlineIso({
+  const deadline = resolveDeadlineIso({
     deadline: snap.deadline,
     expires_at: snap.expires_at,
     attributes: snap.attributes,
   });
-  const expired = isClosed(actionDeadline);
+  const expired = isClosed(deadline);
   const inSite = appliesInSite(snap);
   return {
     canApply: !inSite && !!safeExternalUrl(snap.apply_url) && !expired,
     inSite: inSite && !expired,
     expired,
+    deadline,
   };
 }
 
@@ -393,7 +396,9 @@ function EnhancedJob({
   // The apply panel of a Hire job or free post (the server drew its
   // signed-out state).
   const applySlot = useSlot(article, 'apply');
-  const { canApply, inSite, expired } = applyState(snap);
+  // The server counted the days on the UTC calendar: count the reader's.
+  const timeline = useSlot(article, 'timeline');
+  const { deadline, canApply, inSite, expired } = applyState(snap);
 
   // DescriptionBody's outline pass, on the server's description in place.
   useLayoutEffect(() => {
@@ -403,6 +408,7 @@ function EnhancedJob({
 
   return (
     <>
+      {createPortal(<Timeline postedAt={snap.posted_at} deadline={deadline} />, timeline)}
       {createPortal(
         <>
           <StatsLine slug={snap.slug} />

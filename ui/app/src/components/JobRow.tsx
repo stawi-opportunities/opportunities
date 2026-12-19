@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from 'react';
 import clsx from 'clsx';
 import type { SearchResult } from '@/types/search';
 import { fmtMoney } from '@/utils/format';
@@ -14,6 +15,21 @@ interface JobRowProps {
   now?: number;
 }
 
+const never = () => () => undefined;
+
+/**
+ * Changes once, right after the island takes over server markup. The server
+ * counted days on the UTC calendar, perhaps minutes ago; keyed on this, the
+ * date is drawn again for the reader's own day and clock.
+ */
+function useReaderKey(): string {
+  return useSyncExternalStore(
+    never,
+    () => 'reader',
+    () => 'server'
+  );
+}
+
 /**
  * One listing in every list (jobs, search, categories, countries, related,
  * home). The whole row is a link named by its visible text, title first
@@ -27,6 +43,7 @@ export function JobRow({ result, showKind = false, now }: JobRowProps) {
   const place = placeLabel(result.location_text, result.country);
   const remote = result.remote_type === 'remote' || result.remote_type === 'hybrid';
   const date = rowDate(result.deadline, result.posted_at, now);
+  const dateKey = useReaderKey();
   const closed = date?.tone === 'closed';
   const company = result.company || result.issuing_entity || '';
   const kind = kindMeta(result.kind);
@@ -78,6 +95,8 @@ export function JobRow({ result, showKind = false, now }: JobRowProps) {
         )}
         {date && (
           <span
+            key={dateKey}
+            suppressHydrationWarning
             className={clsx(
               'block sm:whitespace-nowrap',
               date.tone === 'urgent' && 'font-semibold text-warning-ink',
@@ -85,6 +104,7 @@ export function JobRow({ result, showKind = false, now }: JobRowProps) {
             )}
           >
             <time
+              suppressHydrationWarning
               dateTime={(date.tone === 'posted' ? result.posted_at : result.deadline) ?? undefined}
               data-date-source={date.tone === 'posted' ? 'posted' : 'deadline'}
             >
