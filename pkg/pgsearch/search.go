@@ -175,13 +175,15 @@ func (s *Search) ListNewJobs(ctx context.Context, since time.Time, country strin
 }
 
 // GlobalStats returns the headline numbers for the past-since window:
-// total active rows + top-3 country and kind buckets.
+// total + top-3 country and kind buckets, of the open listings ListNewJobs
+// can list.
 func (s *Search) GlobalStats(ctx context.Context, since time.Time) (Stats, error) {
 	db := s.db(ctx, true)
 
 	var total int64
 	if err := db.Raw(`SELECT COUNT(*) FROM opportunities
 	                  WHERE status = 'active' AND hidden = false
+	                    AND `+domain.DeadlineOpenSQL("deadline")+`
 	                    AND COALESCE(posted_at, first_seen_at) >= ?`, since).
 		Scan(&total).Error; err != nil {
 		return Stats{}, fmt.Errorf("pgsearch: total: %w", err)
@@ -204,11 +206,12 @@ func (s *Search) bucket(ctx context.Context, col string, since time.Time, top in
 	q := fmt.Sprintf(`SELECT %[1]s AS code, COUNT(*) AS cnt
 	                  FROM opportunities
 	                  WHERE status = 'active' AND hidden = false
+	                    AND %[2]s
 	                    AND %[1]s IS NOT NULL AND %[1]s <> ''
 	                    AND COALESCE(posted_at, first_seen_at) >= ?
 	                  GROUP BY %[1]s
 	                  ORDER BY cnt DESC
-	                  LIMIT ?`, col)
+	                  LIMIT ?`, col, domain.DeadlineOpenSQL("deadline"))
 	var rows []struct {
 		Code string
 		Cnt  int

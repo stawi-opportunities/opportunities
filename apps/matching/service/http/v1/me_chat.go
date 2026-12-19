@@ -6,13 +6,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"regexp"
 	"strings"
 	"time"
 	"unicode"
 
 	"github.com/pitabwire/util"
-	"golang.org/x/text/currency"
 
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
 	"github.com/stawi-opportunities/opportunities/pkg/locale"
@@ -857,29 +855,20 @@ func applySafeDefaults(f onboardingChatFields) onboardingChatFields {
 	return out
 }
 
-// moneyRe is a currency next to a figure: "USD 30000", "30k EUR", "€2500".
-var moneyRe = regexp.MustCompile(`\b([A-Z]{3})\s?\d|\d[kKmM]?\+?\s?([A-Z]{3})\b|([€£₹₦₱]|[$])\s?\d`)
-
-var currencySigns = map[string]string{"€": "EUR", "£": "GBP", "₹": "INR", "₦": "NGN", "₱": "PHP", "$": "USD"}
-
 // salaryCurrency is the currency of a pay figure given without one: the one
 // the seeker's own words name, else that of the country the jobs are in when
 // there is one, else of the home country.
 func salaryCurrency(f onboardingChatFields) string {
-	if m := moneyRe.FindStringSubmatch(f.SalaryExpectation); m != nil {
-		if sign := currencySigns[m[3]]; sign != "" {
-			return sign
-		}
-		if unit, err := currency.ParseISO(m[1] + m[2]); err == nil {
-			return unit.String()
-		}
-	}
 	country := f.Country
 	if len(f.PreferredCountries) == 1 {
 		country = f.PreferredCountries[0]
 	}
-	if c := locale.Currency(country); c != "" {
+	local := locale.Currency(country)
+	if c := namedCurrency(f.SalaryExpectation, local, locale.Currency(f.Country)); c != "" {
 		return c
+	}
+	if local != "" {
+		return local
 	}
 	return "USD"
 }

@@ -440,6 +440,8 @@ export interface FeedItem {
   salary_max?: number;
   currency?: string;
   has_how_to_apply?: boolean;
+  /** A saved or applied job that has closed; only those lists carry one. */
+  ended?: boolean;
 }
 
 export interface FeedPage {

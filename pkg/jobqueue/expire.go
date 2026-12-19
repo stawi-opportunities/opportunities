@@ -14,7 +14,7 @@ import (
 
 // expiredHiddenReason is the hidden_reason of a listing taken down by the
 // retention expiry sweep.
-const expiredHiddenReason = "not seen on its source for too long"
+const expiredHiddenReason = domain.HiddenSourceExpired
 
 // expireLockKey is the per-source advisory lock key shared by the expiry
 // sweep (which skips a locked source) and reconciliation (which waits).

@@ -12,10 +12,12 @@ import (
 // Normalize returns raw as E.164 ("+254712345678"). phoneCountry (ISO-3166
 // alpha-2) is the country the person said the phone is from, "" when they did
 // not: never where they are or where they want to work, which would turn the
-// number into a stranger's. A number without its international prefix is read
-// as an international one when it is one ("254712345678"), else the local way
-// ("0712 345 678") when it is a number of phoneCountry. ok is false for
-// anything else: the number is then not known.
+// number into a stranger's. Without it only a number that says its country
+// ("+254 …", "00254 …") is read: bare digits can be a local number somewhere
+// and an international one elsewhere. With it, bare digits are a mobile of
+// that country, else an international number without its plus, else any other
+// number of the country. ok is false for anything else: the number is then
+// not known.
 func Normalize(raw, phoneCountry string) (string, bool) {
 	s := strings.TrimSpace(raw)
 	digits, ok := digitsOf(s)
@@ -28,16 +30,27 @@ func Normalize(raw, phoneCountry string) (string, bool) {
 	if rest, found := strings.CutPrefix(digits, "00"); found {
 		return international(rest)
 	}
-	local := readLocal(digits, phoneCountry)
-	if digits[0] != '0' && (local == nil || !writtenLocally(s, digits, local)) {
-		if n := parseInternational(digits); n != nil && phonenumbers.IsValidNumber(n) {
-			return phonenumbers.Format(n, phonenumbers.E164), true
+	if strings.TrimSpace(phoneCountry) == "" {
+		return "", false
+	}
+	n := readLocal(digits, phoneCountry)
+	// Brackets hold an area code: such a number is never international.
+	if (n == nil || !isMobile(n)) && digits[0] != '0' && !strings.Contains(s, "(") {
+		if abroad := parseInternational(digits); abroad != nil && phonenumbers.IsValidNumber(abroad) {
+			n = abroad
 		}
 	}
-	if local != nil {
-		return phonenumbers.Format(local, phonenumbers.E164), true
+	if n == nil {
+		return "", false
 	}
-	return "", false
+	return phonenumbers.Format(n, phonenumbers.E164), true
+}
+
+// isMobile reports whether a number may be a mobile; North America does not
+// tell its mobiles from its landlines.
+func isMobile(n *phonenumbers.PhoneNumber) bool {
+	t := phonenumbers.GetNumberType(n)
+	return t == phonenumbers.MOBILE || t == phonenumbers.FIXED_LINE_OR_MOBILE
 }
 
 // digitsOf is a phone number's digits; ok is false when s holds anything else
@@ -65,13 +78,6 @@ func readLocal(digits, country string) *phonenumbers.PhoneNumber {
 		return nil
 	}
 	return n
-}
-
-// writtenLocally reports whether a local number's form rules the
-// international reading out: an area code in brackets, or the ten digits of
-// North America ("479 555 0123" is Arkansas, not Norway).
-func writtenLocally(raw, digits string, local *phonenumbers.PhoneNumber) bool {
-	return strings.HasPrefix(raw, "(") || (local.GetCountryCode() == 1 && len(digits) == 10)
 }
 
 // international reads digits that follow a "+" or "00".
