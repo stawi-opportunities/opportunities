@@ -3,6 +3,7 @@ package billing_test
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"connectrpc.com/connect/v2"
 	"testing"
@@ -112,6 +113,33 @@ func TestSubscriptionCheckout_CurrencySwitch(t *testing.T) {
 		require.Len(t, coll.starts, 1)
 		require.Equal(t, "USD", coll.starts[0].Currency)
 	})
+	t.Run("unpaid open checkout that billing reports not completed is replaced", func(t *testing.T) {
+		t.Parallel()
+		coll, pending := newColl(), &fakePending{row: open, found: true}
+		coll.confirmErr = fmt.Errorf("billing: confirm payment sess_open: %w",
+			connect.NewError(connect.CodeFailedPrecondition, "checkout session is not completed"))
+		coll.cancelState = "CANCELLED"
+		sc := billing.NewSubscriptionCheckout(coll, currencyBindings(), "https://x").WithPending(pending)
+		res, err := sc.Start(context.Background(), billing.CheckoutRequest{CandidateID: "cand_1", Plan: starterPlan(t), Country: "KE", Currency: "USD"})
+		require.NoError(t, err)
+		require.Equal(t, "sess_new", res.PromptID)
+		require.Equal(t, []string{"sess_open"}, coll.confirms)
+		require.Equal(t, []string{"sub_open"}, coll.cancels, "its pending subscription is cancelled")
+		require.Equal(t, []string{"sess_open:failed"}, pending.resolved)
+		require.Len(t, coll.starts, 1)
+		require.Equal(t, "USD", coll.starts[0].Currency)
+	})
+	t.Run("other confirm errors still refuse the switch", func(t *testing.T) {
+		t.Parallel()
+		coll, pending := newColl(), &fakePending{row: open, found: true}
+		coll.confirmErr = connect.NewError(connect.CodeUnavailable, "billing down")
+		sc := billing.NewSubscriptionCheckout(coll, currencyBindings(), "https://x").WithPending(pending)
+		_, err := sc.Start(context.Background(), billing.CheckoutRequest{CandidateID: "cand_1", Plan: starterPlan(t), Country: "KE", Currency: "USD"})
+		require.Error(t, err)
+		require.Empty(t, coll.cancels)
+		require.Empty(t, pending.resolved)
+		require.Empty(t, coll.starts)
+	})
 	t.Run("paid open checkout blocks", func(t *testing.T) {
 		t.Parallel()
 		coll, pending := newColl(), &fakePending{row: open, found: true}
@@ -144,11 +172,34 @@ func TestSubscriptionCheckout_CurrencySwitch(t *testing.T) {
 		require.Empty(t, pending.resolved, "the paid row is not failed")
 		require.Empty(t, coll.starts)
 	})
-	t.Run("already cancelled counts as done", func(t *testing.T) {
+	t.Run("payment in flight refuses the switch", func(t *testing.T) {
 		t.Parallel()
 		coll, pending := newColl(), &fakePending{row: open, found: true}
 		coll.confirm = billing.ConfirmPaymentResult{SubscriptionID: "sub_open", SubscriptionState: "PENDING"}
-		coll.cancelErr = connect.NewError(connect.CodeFailedPrecondition, "already cancelled")
+		coll.cancelErr = connect.NewError(connect.CodeFailedPrecondition, "invoice payment in flight")
+		sc := billing.NewSubscriptionCheckout(coll, currencyBindings(), "https://x").WithPending(pending)
+		_, err := sc.Start(context.Background(), billing.CheckoutRequest{CandidateID: "cand_1", Plan: starterPlan(t), Country: "KE", Currency: "USD"})
+		require.ErrorIs(t, err, billing.ErrPaymentInProgress)
+		require.Empty(t, pending.resolved)
+		require.Empty(t, coll.starts)
+	})
+	t.Run("not completed and payment in flight refuses the switch", func(t *testing.T) {
+		t.Parallel()
+		coll, pending := newColl(), &fakePending{row: open, found: true}
+		coll.confirmErr = connect.NewError(connect.CodeFailedPrecondition, "checkout session is not completed")
+		coll.cancelErr = connect.NewError(connect.CodeFailedPrecondition, "invoice payment in flight")
+		sc := billing.NewSubscriptionCheckout(coll, currencyBindings(), "https://x").WithPending(pending)
+		_, err := sc.Start(context.Background(), billing.CheckoutRequest{CandidateID: "cand_1", Plan: starterPlan(t), Country: "KE", Currency: "USD"})
+		require.ErrorIs(t, err, billing.ErrPaymentInProgress)
+		require.Equal(t, []string{"sub_open"}, coll.cancels)
+		require.Empty(t, pending.resolved)
+		require.Empty(t, coll.starts)
+	})
+	t.Run("subscription gone counts as done", func(t *testing.T) {
+		t.Parallel()
+		coll, pending := newColl(), &fakePending{row: open, found: true}
+		coll.confirm = billing.ConfirmPaymentResult{SubscriptionID: "sub_open", SubscriptionState: "PENDING"}
+		coll.cancelErr = connect.NewError(connect.CodeNotFound, "no such subscription")
 		sc := billing.NewSubscriptionCheckout(coll, currencyBindings(), "https://x").WithPending(pending)
 		res, err := sc.Start(context.Background(), billing.CheckoutRequest{CandidateID: "cand_1", Plan: starterPlan(t), Country: "KE", Currency: "USD"})
 		require.NoError(t, err)
