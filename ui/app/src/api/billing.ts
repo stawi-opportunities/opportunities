@@ -105,6 +105,8 @@ export interface CheckoutCreateInput {
   plan_id: PlanId;
   email?: string;
   phone?: string;
+  /** "USD" pays by card in USD where offered; omitted is the caller's default currency. */
+  currency?: string;
 }
 
 /** POST /billing/checkout — auth'd. 400 currency_not_offered for a currency the country is not offered. */
@@ -113,6 +115,7 @@ export async function createCheckout(input: CheckoutCreateInput): Promise<Checko
     plan_id: input.plan_id,
     email: input.email ?? '',
     phone: input.phone ?? '',
+    ...(input.currency ? { currency: input.currency } : {}),
   });
   try {
     return await authRuntime().fetch('/matching/billing/checkout', {
@@ -159,6 +162,33 @@ export async function pollCheckoutStatus(promptId: string): Promise<CheckoutStat
 }
 
 // ── Card instead (hand-back from the hosted checkout) ─────────────
+
+/** GET /billing/checkout/alternative answer: what to start to pay by card in USD. */
+export interface CardAlternative {
+  prompt_id: string;
+  /** "plan": POST /billing/checkout {plan_id, currency}; "ats_report": POST /me/tools/ats-report {currency}. */
+  product: 'plan' | 'ats_report';
+  plan_id: PlanId;
+  currency: string;
+  /** The USD price as the payer reads it: "US$10". */
+  display: string;
+}
+
+/**
+ * GET /billing/checkout/alternative?plan=|?ref= — auth'd. Resolves the
+ * hosted checkout's "pay by card instead" hand-back for one of the caller's
+ * own checkouts. 404 not_found (not theirs), 409 already_paid or
+ * card_not_offered.
+ */
+export async function fetchCardAlternative(q: {
+  plan?: string;
+  ref?: string;
+}): Promise<CardAlternative> {
+  const qs = new URLSearchParams();
+  if (q.ref) qs.set('ref', q.ref);
+  else if (q.plan) qs.set('plan', q.plan);
+  return authRuntime().fetch<CardAlternative>(`/matching/billing/checkout/alternative?${qs}`);
+}
 
 // ── Plan change ──────────────────────────────────────────────────
 
