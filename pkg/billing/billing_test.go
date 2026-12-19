@@ -343,7 +343,7 @@ type fakeStore struct {
 	released   int
 	stuck      int64
 	superseded int64
-	duplicates int64
+	unrefunded map[string]int64
 	outcomes   map[string]string
 }
 
@@ -442,8 +442,8 @@ func (s *fakeStore) CountSupersededSince(context.Context, time.Time) (int64, err
 	return s.superseded, nil
 }
 
-func (s *fakeStore) CountDuplicateSubscriptionsUnrefunded(context.Context) (int64, error) {
-	return s.duplicates, nil
+func (s *fakeStore) CountUnrefunded(_ context.Context, outcome string) (int64, error) {
+	return s.unrefunded[outcome], nil
 }
 
 func (s *fakeStore) ListPending(_ context.Context, limit int) ([]billing.Checkout, error) {
@@ -708,13 +708,14 @@ func TestReconciler_ReportsStuckAndSupersededActivations(t *testing.T) {
 	store := newFakeStore()
 	store.stuck = 2
 	store.superseded = 1
-	store.duplicates = 3
+	store.unrefunded = map[string]int64{billing.OutcomeDuplicateSubscription: 3, billing.OutcomeRefundDue: 4}
 	rec := billing.NewReconciler(store, &fakeGateway{}, billing.NewActivator(store, &fakeActivator{}), 10)
 	res, err := rec.Run(context.Background())
 	require.NoError(t, err)
 	require.EqualValues(t, 2, res.StuckActivations)
 	require.EqualValues(t, 1, res.SupersededLast24h)
 	require.EqualValues(t, 3, res.DuplicateSubscriptionsUnrefunded)
+	require.EqualValues(t, 4, res.RefundsDue)
 }
 
 type countingFulfiller struct{ calls int }
@@ -839,11 +840,15 @@ func TestReconciler_GrantsLatePaymentOnFailedCheckout(t *testing.T) {
 	now := time.Now()
 	store := newFakeStore()
 	store.rows["late"] = billing.Checkout{PromptID: "late", CandidateID: "c1", PlanID: "starter", Status: billing.StatusFailed, CreatedAt: now.Add(-3 * time.Hour)}
+	// The card provider's page takes payment for 24 hours from its opening,
+	// up to 30 minutes after the checkout was created.
+	store.rows["last"] = billing.Checkout{PromptID: "last", CandidateID: "c4", PlanID: "starter", Status: billing.StatusFailed, CreatedAt: now.Add(-24*time.Hour - 20*time.Minute)}
 	store.rows["dead"] = billing.Checkout{PromptID: "dead", CandidateID: "c2", PlanID: "starter", Status: billing.StatusFailed, CreatedAt: now.Add(-time.Hour)}
 	store.rows["old"] = billing.Checkout{PromptID: "old", CandidateID: "c3", PlanID: "starter", Status: billing.StatusFailed, CreatedAt: now.Add(-billing.LatePaymentWindow - time.Minute)}
 	subs := &fakeActivator{changed: true}
 	gw := &fakeGateway{statuses: map[string]billing.StatusResult{
 		"late": {Status: billing.StatusPaid, SubscriptionID: "s-late"},
+		"last": {Status: billing.StatusPaid, SubscriptionID: "s-last"},
 		"dead": {Status: billing.StatusFailed},
 		"old":  {Status: billing.StatusPaid, SubscriptionID: "s-old"},
 	}}
@@ -851,12 +856,14 @@ func TestReconciler_GrantsLatePaymentOnFailedCheckout(t *testing.T) {
 
 	res, err := rec.Run(context.Background())
 	require.NoError(t, err)
-	require.Equal(t, 1, res.LatePaid)
-	require.Equal(t, 1, res.Activated)
-	require.Equal(t, billing.StatusPaid, store.rows["late"].Status)
-	require.NotNil(t, store.rows["late"].ActivatedAt)
-	require.Equal(t, "c1", subs.lastCID)
-	require.Equal(t, "late", subs.lastSub, "the prompt id keys the grant")
+	require.Equal(t, 2, res.LatePaid)
+	require.Equal(t, 2, res.Activated)
+	for _, id := range []string{"late", "last"} {
+		require.Equal(t, billing.StatusPaid, store.rows[id].Status, id)
+		require.NotNil(t, store.rows[id].ActivatedAt, id)
+	}
+	require.Contains(t, map[string]string{"c1": "late", "c4": "last"}, subs.lastCID)
+	require.Equal(t, map[string]string{"c1": "late", "c4": "last"}[subs.lastCID], subs.lastSub, "the prompt id keys the grant")
 	require.Equal(t, billing.StatusFailed, store.rows["dead"].Status)
 	require.False(t, store.rows["dead"].UpdatedAt.IsZero(), "a still-failed checkout is touched so polling rotates")
 	require.Equal(t, billing.StatusFailed, store.rows["old"].Status, "outside the window: not re-polled")
@@ -865,7 +872,7 @@ func TestReconciler_GrantsLatePaymentOnFailedCheckout(t *testing.T) {
 	res, err = rec.Run(context.Background())
 	require.NoError(t, err)
 	require.Equal(t, 0, res.LatePaid)
-	require.Equal(t, 1, subs.calls)
+	require.Equal(t, 2, subs.calls)
 }
 
 // A checkout the pending sweep just found failed is not polled twice in one run.

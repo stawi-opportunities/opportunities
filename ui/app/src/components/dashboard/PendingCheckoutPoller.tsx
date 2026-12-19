@@ -6,6 +6,7 @@ import { CelebrationOverlay } from '@/components/dashboard/CelebrationOverlay';
 import { useI18n } from '@/i18n/I18nProvider';
 import { QUERY_KEYS } from '@/constants/queryKeys';
 import { clearPendingPrompt, PENDING_PROMPT_KEY, startCheckoutAndNavigate } from '@/utils/checkout';
+import { checkoutRefusal } from '@/utils/checkoutRefusal';
 import { Button } from '@/components/ui/Button';
 import { useSubscription } from '@/hooks/useSubscription';
 import { isPaidSubscriptionStatus } from '@/hooks/useSubscriptionGate';
@@ -258,7 +259,7 @@ export function PendingCheckoutPoller() {
     try {
       await startCheckoutAndNavigate({ plan_id: plan });
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not open checkout.');
+      setError(checkoutRefusal(e) ?? (e instanceof Error ? e.message : 'Could not open checkout.'));
       setRetryBusy(false);
     }
   };

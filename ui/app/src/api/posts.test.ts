@@ -238,14 +238,15 @@ describe('postsApi', () => {
 
   it('adds days, for several jobs too, and reads a payment', async () => {
     fetchMock.mockResolvedValueOnce({ post: { id: 'p1' } });
-    expect((await postsApi.renewMyPost('p1', 30)).payment).toBeNull();
+    expect((await postsApi.renewMyPost('p1', 30, 1, undefined, 'key_r')).payment).toBeNull();
+    expect(fetchMock.mock.calls[0]![1].headers).toMatchObject({ 'Idempotency-Key': 'key_r' });
     expect(JSON.parse(fetchMock.mock.calls[0]![1].body)).toEqual({ id: 'p1', duration_days: 30 });
 
     fetchMock.mockResolvedValueOnce({
       post: { id: 'p1' },
       payment: { paymentId: 'pay_2', redirectUrl: 'https://pay.test/2', posts: 5 },
     });
-    expect((await postsApi.renewMyPost('p1', 14, 5)).payment).toMatchObject({
+    expect((await postsApi.renewMyPost('p1', 14, 5, undefined, 'key_s')).payment).toMatchObject({
       paymentId: 'pay_2',
       posts: 5,
     });

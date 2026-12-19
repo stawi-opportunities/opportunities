@@ -160,7 +160,9 @@ func CanTransition(from, to Status) bool {
 }
 
 // ResolveStatus applies a terminal status to the checkout if CanTransition
-// allows it. changed reports whether this call moved the row; when false the
+// allows it. An already failed checkout closed for a newer one (errMsg starts
+// with replacedPrefix) is marked so, once: it stays failed, and is not closed
+// again by the next purchase. changed reports whether this call moved the row; when false the
 // current row is returned untouched (already resolved). promptID may also be
 // billing's checkout session of an invoiced purchase. A provider id is not
 // stored on an invoiced purchase (its subscription_id stays empty).
@@ -174,11 +176,12 @@ SET status = $2,
     paid_at = CASE WHEN $2 = 'paid' THEN COALESCE(paid_at, now()) ELSE paid_at END,
     updated_at = now()
 WHERE (prompt_id = $1 OR (billing_session_ref = $1 AND $1 <> ''))
-  AND (status IN ('pending', 'redirect') OR (status = 'failed' AND $2 = 'paid'))
+  AND (status IN ('pending', 'redirect') OR (status = 'failed' AND $2 = 'paid')
+       OR (status = 'failed' AND $2 = 'failed' AND $4 LIKE $5 AND error NOT LIKE $5))
   AND $2 IN ('paid', 'failed')
 RETURNING ` + checkoutColumns + `
 `
-	row, err := s.scanOne(s.db.QueryRowContext(ctx, q, promptID, string(status), subscriptionID, errMsg))
+	row, err := s.scanOne(s.db.QueryRowContext(ctx, q, promptID, string(status), subscriptionID, errMsg, replacedPrefix+"%"))
 	if err == nil {
 		return row, true, nil
 	}
@@ -332,6 +335,10 @@ const (
 	// while the candidate held another; it was cancelled in billing and
 	// not granted. The payment is owed a refund.
 	OutcomeDuplicateSubscription = "duplicate_subscription"
+	// OutcomeRefundDue: the checkout was closed (its invoice voided) before
+	// its payment arrived, so billing holds the money for a refund and
+	// nothing was granted.
+	OutcomeRefundDue = "refund_due"
 )
 
 // MarkActivated records that the paid checkout was handled (outcome) and
@@ -373,7 +380,7 @@ SELECT EXISTS (
   WHERE n.candidate_id = $1
     AND n.prompt_id <> $2
     AND n.activated_at IS NOT NULL
-    AND n.activation_outcome <> 'superseded'
+    AND n.activation_outcome NOT IN ('superseded', 'refund_due')
     AND COALESCE(n.paid_at, n.activated_at) > $3
     AND NOT (n.plan_id = ANY($4::text[]))
 )`
@@ -397,16 +404,16 @@ WHERE status = 'paid' AND activation_outcome = 'superseded' AND activated_at >= 
 	return n, nil
 }
 
-// CountDuplicateSubscriptionsUnrefunded counts paid duplicate subscription
-// checkouts (OutcomeDuplicateSubscription) not refunded yet: each is money
-// taken for nothing until support refunds it.
-func (s *Store) CountDuplicateSubscriptionsUnrefunded(ctx context.Context) (int64, error) {
+// CountUnrefunded counts paid checkouts with activation outcome outcome
+// (OutcomeDuplicateSubscription, OutcomeRefundDue) not refunded yet: each
+// is money taken for nothing until support refunds it.
+func (s *Store) CountUnrefunded(ctx context.Context, outcome string) (int64, error) {
 	const q = `
 SELECT count(*) FROM candidate_checkouts
 WHERE activation_outcome = $1 AND status = 'paid' AND refund_applied_at IS NULL`
 	var n int64
-	if err := s.db.QueryRowContext(ctx, q, OutcomeDuplicateSubscription).Scan(&n); err != nil {
-		return 0, fmt.Errorf("billing: count duplicate subscriptions: %w", err)
+	if err := s.db.QueryRowContext(ctx, q, outcome).Scan(&n); err != nil {
+		return 0, fmt.Errorf("billing: count unrefunded %s: %w", outcome, err)
 	}
 	return n, nil
 }
@@ -556,8 +563,10 @@ LIMIT $1
 
 // LatePaymentWindow is how long after creation a failed checkout is still
 // re-polled: a hosted session can expire on our side while the provider
-// settles the charge later, and a late charge is real money.
-const LatePaymentWindow = 24 * time.Hour
+// settles the charge later, and a late charge is real money. The whole time a
+// checkout may still be paid: a payment accepted in the last half hour of the
+// card provider's 24-hour page is delivered too.
+const LatePaymentWindow = SubscriptionPayableWindow
 
 // ListRecentlyFailed returns failed checkouts created at or after since,
 // least recently checked first, up to limit. The reconciler re-polls them

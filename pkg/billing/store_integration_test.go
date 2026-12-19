@@ -5,6 +5,7 @@ package billing_test
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -358,7 +359,7 @@ func TestStore_ListRecentlyFailedRotatesAndBounds(t *testing.T) {
 		_, _, err := s.ResolveStatus(ctx, id, billing.StatusFailed, "", "expired")
 		require.NoError(t, err)
 	}
-	_, err := db.ExecContext(ctx, `UPDATE candidate_checkouts SET created_at = now() - interval '25 hours' WHERE prompt_id = 'f_old'`)
+	_, err := db.ExecContext(ctx, `UPDATE candidate_checkouts SET created_at = now() - interval '26 hours' WHERE prompt_id = 'f_old'`)
 	require.NoError(t, err)
 	_, err = db.ExecContext(ctx, `UPDATE candidate_checkouts SET updated_at = now() - interval '2 minutes' WHERE prompt_id = 'f_b'`)
 	require.NoError(t, err)
@@ -450,21 +451,68 @@ func TestStore_OpenSubscriptionCheckouts(t *testing.T) {
 	}
 }
 
-func TestStore_CountDuplicateSubscriptionsUnrefunded(t *testing.T) {
+// A checkout that had already failed when a newer one replaced it is marked
+// replaced: the next purchase does not close it again. A late payment of it
+// is still recorded, and once its refund is noted the payer is not blocked.
+func TestStore_ReplacingAFailedCheckout(t *testing.T) {
 	s, db, ctx := setupStoreDB(t)
-	for _, p := range []string{"d1", "d2"} {
-		paidCheckout(t, s, ctx, p, "c", "starter")
-		require.NoError(t, s.MarkActivated(ctx, p, billing.OutcomeDuplicateSubscription))
+	require.NoError(t, s.Create(ctx, billing.Checkout{PromptID: "old", CandidateID: "c", PlanID: "starter", Status: billing.StatusPending,
+		Kind: billing.KindSubscription, RedirectURL: "https://pay/old", BillingSubscriptionID: "sub_old"}))
+	open := func() int {
+		t.Helper()
+		rows, err := s.OpenSubscriptionCheckouts(ctx, "c", time.Now().Add(-billing.SubscriptionPayableWindow))
+		require.NoError(t, err)
+		return len(rows)
 	}
-	n, err := s.CountDuplicateSubscriptionsUnrefunded(ctx)
-	require.NoError(t, err)
-	require.EqualValues(t, 2, n)
+	resolve := func(st billing.Status, msg string) (billing.Checkout, bool) {
+		t.Helper()
+		row, changed, err := s.ResolveStatus(ctx, "old", st, "", msg)
+		require.NoError(t, err)
+		return row, changed
+	}
+	resolve(billing.StatusFailed, "session expired")
+	require.Equal(t, 1, open())
+	row, changed := resolve(billing.StatusFailed, "declined")
+	require.False(t, changed)
+	require.Equal(t, "session expired", row.Error, "only a replacement re-marks a failed checkout")
 
-	_, err = db.ExecContext(ctx, `UPDATE candidate_checkouts SET refund_applied_at = now() WHERE prompt_id = 'd1'`)
-	require.NoError(t, err)
-	n, err = s.CountDuplicateSubscriptionsUnrefunded(ctx)
-	require.NoError(t, err)
-	require.EqualValues(t, 1, n, "refunded duplicates are settled")
+	row, changed = resolve(billing.StatusFailed, "replaced by a newer checkout")
+	require.True(t, changed)
+	require.Equal(t, billing.StatusFailed, row.Status)
+	require.Equal(t, "replaced by a newer checkout", row.Error)
+	require.Zero(t, open())
+	_, changed = resolve(billing.StatusFailed, "replaced by a newer checkout")
+	require.False(t, changed, "marked once")
+
+	_, changed = resolve(billing.StatusPaid, "")
+	require.True(t, changed)
+	require.Equal(t, 1, open(), "paid, not handled yet")
+	require.NoError(t, s.MarkActivated(ctx, "old", billing.OutcomeRefundDue))
+	require.Zero(t, open(), "the payer can buy again")
+	var outcome string
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT activation_outcome FROM candidate_checkouts WHERE prompt_id = 'old'`).Scan(&outcome))
+	require.Equal(t, "refund_due", outcome)
+}
+
+func TestStore_CountUnrefunded(t *testing.T) {
+	s, db, ctx := setupStoreDB(t)
+	count := func(outcome string) int64 {
+		t.Helper()
+		n, err := s.CountUnrefunded(ctx, outcome)
+		require.NoError(t, err)
+		return n
+	}
+	for i, outcome := range []string{billing.OutcomeDuplicateSubscription, billing.OutcomeRefundDue} {
+		first, second := fmt.Sprintf("a%d", i), fmt.Sprintf("b%d", i)
+		for _, p := range []string{first, second} {
+			paidCheckout(t, s, ctx, p, "c", "starter")
+			require.NoError(t, s.MarkActivated(ctx, p, outcome))
+		}
+		require.EqualValues(t, 2, count(outcome))
+		_, err := db.ExecContext(ctx, `UPDATE candidate_checkouts SET refund_applied_at = now() WHERE prompt_id = $1`, first)
+		require.NoError(t, err)
+		require.EqualValues(t, 1, count(outcome), "a refunded one is settled")
+	}
 }
 
 // A refund is recorded on a paid checkout only, once.

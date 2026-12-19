@@ -166,7 +166,10 @@ describe('BillingPanel: paused monthly subscription', () => {
     ],
     ['no_outstanding_invoice', 'Your renewal is not ready to pay yet. Try again in a few minutes.'],
     ['plan_ended', 'This plan has ended. Choose a plan to subscribe again.'],
-    ['boom', "We couldn't open the payment. You have not been charged."],
+    [
+      'boom',
+      "We couldn't open the payment. Check your phone or your dashboard before trying again.",
+    ],
   ])('a %s refusal says what to do', async (code, message) => {
     renewPausedPlan.mockRejectedValue(new Error(`409 ${code}`));
     paused();

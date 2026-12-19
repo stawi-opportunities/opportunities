@@ -1041,7 +1041,7 @@ const en: Strings = {
   'dash.renewalCancelledUntil': 'Renewal cancelled. Access until',
   'dash.planPaused': 'Your plan is paused — renew to continue',
   'dash.planPausedHint':
-    'Your month ended without a renewal, so you are on the free plan for now. Renew and your plan is back at once, for a full month from the day you pay.',
+    'Your month ended without a renewal, so you are on the free plan for now. Renew and your plan is back at once, for a full month from the day you pay. To choose another plan, cancel this one first in Settings → Subscription.',
   'dash.pausedSince': 'Paused since',
   'dash.renewNow': 'Renew',
   'dash.renewOpening': 'Opening payment…',
@@ -1049,7 +1049,8 @@ const en: Strings = {
     'A payment request for your renewal is waiting. Approve it on your phone, or try again in a few minutes.',
   'dash.renewNotReady': 'Your renewal is not ready to pay yet. Try again in a few minutes.',
   'dash.renewEnded': 'This plan has ended. Choose a plan to subscribe again.',
-  'dash.renewFailed': "We couldn't open the payment. You have not been charged.",
+  'dash.renewFailed':
+    "We couldn't open the payment. Check your phone or your dashboard before trying again.",
   'dash.renewConfirming': 'Your payment is being confirmed. Your plan is back in a moment.',
   'dash.renewDone': 'Your plan is active again.',
   'pausedCancel.button': 'Cancel plan',
