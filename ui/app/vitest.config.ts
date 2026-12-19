@@ -10,6 +10,8 @@ export default defineConfig({
       '@design': path.resolve(__dirname, '../design'),
     },
   },
+  // ?raw imports from ui/ (assets/js), as in vite.config.ts.
+  server: { fs: { allow: ['..'] } },
   test: {
     // Dates read as a reader in UTC sees them; day.test.ts covers other zones.
     env: { TZ: 'UTC' },
