@@ -43,6 +43,7 @@ const kenya: BillingPlansResponse = {
       currency: 'KES',
       display: 'KES 912',
       methods: ['mobile_money'],
+      rate_id: 'r1',
     },
     prices: [
       { amount_minor: 91200, currency: 'KES', display: 'KES 912', methods: ['mobile_money'] },
@@ -162,7 +163,15 @@ describe('productPriceFrom', () => {
     const noDisplay: BillingPlansResponse = {
       ...france,
       plans: [
-        plan({ price: { amount_minor: 4777000, currency: 'UGX', display: '', methods: [] } }),
+        plan({
+          price: {
+            amount_minor: 4777000,
+            currency: 'UGX',
+            display: '',
+            methods: [],
+            rate_id: 'r1',
+          },
+        }),
       ],
     };
     expect(productPriceFrom(noDisplay, 'starter')).toMatchObject({

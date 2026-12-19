@@ -456,11 +456,13 @@ export function totalNote(config: PostingConfig, total: PostPrice): string {
   return config.rate ? aboutNote(aboutMoney(total.usdCents, config.rate)) : '';
 }
 
-/** The rate of the local amount on a pay button, to be charged exactly that; none for US dollars. */
-export function shownRateId(config: PostingConfig, currency?: 'USD'): string | undefined {
-  return currency !== 'USD' && config.rate && config.rate.currency === config.currency
-    ? config.rate.id
-    : undefined;
+/** What a pay button sends to be charged exactly its price: US dollars, or the rate of its local amount. */
+export function shownPay(
+  config: Pick<PostingConfig, 'currency' | 'rate'>,
+  currency?: 'USD'
+): { currency?: 'USD'; rateId?: string } {
+  if (currency === 'USD' || config.currency === 'USD') return { currency: 'USD' };
+  return config.rate?.currency === config.currency ? { rateId: config.rate.id } : {};
 }
 
 /** "14 days", "1 month", "3 months" (a month is a 30-day period). */

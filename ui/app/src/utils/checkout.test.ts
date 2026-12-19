@@ -90,6 +90,23 @@ describe('startCheckoutAndNavigate charges what the page shows', () => {
     expect(createCheckout).toHaveBeenLastCalledWith({ plan_id: 'starter' });
   });
 
+  // The site is live before the API release: a fixed local price, no rate.
+  it('pays by card in US dollars where the API has no day rates yet', async () => {
+    const fixed = structuredClone(kenya);
+    fixed.plans[0]!.price = {
+      amount_minor: 142900,
+      currency: 'KES',
+      display: 'KES 1,429',
+    } as never;
+    fetchBillingPlans.mockResolvedValue(fixed);
+    createCheckout.mockResolvedValue(started(1100, 'USD'));
+    await start({ plan_id: 'starter' });
+    await start({ plan_id: 'starter' }, { priceShown: false });
+    const card = { plan_id: 'starter', currency: 'USD' };
+    expect(createCheckout.mock.calls).toEqual([[card], [card]]);
+    expect(assign.mock.calls).toEqual([[PAY], [PAY]]);
+  });
+
   const refused = new Error(
     'API 409: {"detail":"price_changed: the price is now KES 1,440","price":{"amount_min'
   );

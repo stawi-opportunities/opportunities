@@ -19,7 +19,7 @@ import {
   isPaid,
   needsVerification,
   cartPrice,
-  shownRateId,
+  shownPay,
   totalNote,
   lengthLabel,
   lengthOptions,
@@ -526,14 +526,14 @@ describe('paying for posts', () => {
     const local = { ...CONFIG, currency: 'KES', rate: KES_RATE };
     const kes = cartPrice({ ...PRICES[0]!, amountMinor: 91200, currency: 'KES' }, 3, KES_RATE);
     expect(totalNote(local, kes)).toBe("US$21 at today's rate");
-    expect(shownRateId(local)).toBe('r1');
-    expect(shownRateId(local, 'USD')).toBeUndefined();
+    expect(shownPay(local)).toEqual({ rateId: 'r1' });
+    expect(shownPay(local, 'USD')).toEqual({ currency: 'USD' });
 
     const germany = { ...CONFIG, rate: { currency: 'EUR', micros: 933670, id: 'r1' } };
     const usd = cartPrice({ ...PRICES[0]!, amountMinor: 700, currency: 'USD' }, 3, germany.rate);
     expect(priceText(usd)).toBe('US$21');
     expect(totalNote(germany, usd)).toBe('about €20. Card is charged in US dollars.');
-    expect(shownRateId(germany)).toBeUndefined();
+    expect(shownPay(germany)).toEqual({ currency: 'USD' });
     expect(totalNote(CONFIG, usd)).toBe('');
   });
 

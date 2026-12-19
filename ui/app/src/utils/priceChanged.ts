@@ -31,8 +31,8 @@ const told = new Map<string, string>();
 
 /**
  * What a checkout sends to be charged exactly the price on screen: its
- * currency and, for a local amount, the rate it was worked out at. A tap on
- * "pay by card" (requested "USD") has no rate.
+ * currency and, for a local amount, the rate it was worked out at. Nothing
+ * when only the static price is known.
  */
 export async function shownCharge(
   product: PricedProduct,
@@ -40,7 +40,7 @@ export async function shownCharge(
 ): Promise<{ currency?: string; rate_id?: string }> {
   if (requested === 'USD') return { currency: 'USD' };
   const p = productPriceFrom(await loadBillingPlans(), product);
-  const currency = requested || (p.rateId ? p.currency : '');
+  const currency = requested || p.currency;
   return {
     ...(currency ? { currency } : {}),
     ...(p.rateId && currency === p.currency ? { rate_id: p.rateId } : {}),

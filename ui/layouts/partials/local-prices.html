@@ -30,6 +30,13 @@
     if (el) el.textContent = value;
   }
   function isLocal(p) { return p.price.currency && p.price.currency !== "USD"; }
+  // A local amount without its rate is an API from before day rates: card in
+  // US dollars is offered instead, as checkout does (utils/localPrice.ts).
+  function payable(p) {
+    if (!p || !p.price || !isLocal(p) || p.price.rate_id) return p;
+    var card = { currency: "USD", display: p.usd_cents ? usd(p.usd_cents) : "", methods: ["card"] };
+    return { id: p.id, usd_cents: p.usd_cents, price: card, prices: [card] };
+  }
 
   function show(p) {
     if (!p || !p.price || !p.price.display) return;
@@ -44,8 +51,8 @@
 
   function render(body) {
     if (!body || !Array.isArray(body.plans)) return;
-    body.plans.concat(body.posts || []).forEach(show);
-    var first = body.plans[0];
+    body.plans.concat(body.posts || []).map(payable).forEach(show);
+    var first = payable(body.plans[0]);
     var hint = document.getElementById("pricing-provider-hint");
     if (!hint || !first || !first.price) return;
     // Every method the answer names: those checkout always offers there;

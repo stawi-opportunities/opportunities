@@ -349,6 +349,11 @@ const PAYMENT_STATUSES: PaymentStatus[] = ['pending', 'paid', 'failed', 'refunde
 export function toConfig(w: Wire<PostingConfig> | undefined): PostingConfig {
   const c = w ?? {};
   const paidAvailable = c.paidAvailable === true;
+  const rate = toRate(c.rate);
+  // A local price without its rate is an API from before day rates (a fixed
+  // price): card in US dollars is offered instead.
+  const payable = (currency: string) =>
+    !currency || currency === rate?.currency ? currency : 'USD';
   const durations = (Array.isArray(c.durationDays) ? c.durationDays : [])
     .map(num)
     .filter((d) => d > 0);
@@ -375,15 +380,20 @@ export function toConfig(w: Wire<PostingConfig> | undefined): PostingConfig {
         currency: str(p.currency),
         display: str(p.display),
       }))
+      .map((p) =>
+        payable(p.currency) === p.currency
+          ? p
+          : { ...p, amountMinor: p.usdCents, currency: 'USD', display: '' }
+      )
       .filter((p) => p.productId && p.days > 0 && p.usdCents > 0),
     maxPostsPerPurchase: num(c.maxPostsPerPurchase) || CONFIG_DEFAULTS.maxPostsPerPurchase,
     credits: list(c.credits)
       .map((p) => ({ days: num(p.days), count: num(p.count) }))
       .filter((p) => p.days > 0 && p.count > 0),
-    currency: str(c.currency) || 'USD',
+    currency: payable(str(c.currency)) || 'USD',
     usdCard: c.usdCard === true,
     paidAvailable,
-    rate: toRate(c.rate),
+    rate,
   };
 }
 

@@ -54,8 +54,9 @@ export async function startCheckoutAndNavigate(
   delete rest.email;
   delete rest.phone;
   // A rate named by the caller is the one of the price the buyer saw.
-  if (priceShown && !rest.rate_id) {
-    Object.assign(rest, await shownCharge(input.plan_id, input.currency));
+  if (!rest.rate_id) {
+    const shown = await shownCharge(input.plan_id, input.currency);
+    if (priceShown || !shown.rate_id) Object.assign(rest, shown);
   }
   let res: CheckoutResponse;
   try {

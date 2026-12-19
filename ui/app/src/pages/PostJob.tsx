@@ -25,7 +25,7 @@ import {
   applicantsHref,
   cardUsdPrice,
   changedPrice,
-  shownRateId,
+  shownPay,
   costOf,
   isPaid,
   mapServerError,
@@ -200,8 +200,7 @@ function Poster({ config, draftToken }: { config: PostingConfig; draftToken: str
         days: f.durationDays,
         posts: f.posts,
         draftToken: draft ? draftToken : null,
-        currency,
-        rateId: shownRateId(config, currency),
+        ...shownPay(config, currency),
       }),
     onMutate: () => {
       setServerErrors({});
@@ -250,8 +249,7 @@ function Poster({ config, draftToken }: { config: PostingConfig; draftToken: str
       const choice = {
         days,
         posts: a.posts ?? 1,
-        currency: a.currency,
-        rateId: shownRateId(config, a.currency),
+        ...shownPay(config, a.currency),
       };
       const { payment, applied } = await submitter.renew(a.post.id, choice);
       return { payment, added: applied.days, asked: days };

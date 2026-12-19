@@ -230,6 +230,7 @@ describe('PostJob: paying for posts', () => {
     expect(calls.find((c) => c.method === 'RenewMyPost')!.body).toEqual({
       id: 'p2',
       duration_days: 30,
+      currency: 'USD',
     });
   });
 
@@ -284,6 +285,7 @@ describe('PostJob: paying for posts', () => {
     expect(calls.find((c) => c.method === 'RenewMyPost')!.body).toEqual({
       id: 'p1',
       duration_days: 30,
+      currency: 'USD',
     });
   });
 
@@ -335,8 +337,8 @@ describe('PostJob: paying for posts', () => {
     ).toBeInTheDocument();
     const sent = calls.filter((c) => c.method === 'RenewMyPost').map((c) => c.body);
     expect(sent).toEqual([
-      { id: 'p1', duration_days: 14 },
-      { id: 'p1', duration_days: 14 },
+      { id: 'p1', duration_days: 14, currency: 'USD' },
+      { id: 'p1', duration_days: 14, currency: 'USD' },
     ]);
   });
 

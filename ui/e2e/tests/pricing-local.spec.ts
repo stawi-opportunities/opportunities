@@ -71,6 +71,19 @@ const cases: {
     post: 'US$7',
     postNote: '',
   },
+  {
+    name: 'an API from before day rates (a local price without one): card in US dollars',
+    body: plans(
+      { amount_minor: 142900, currency: 'KES', display: 'KES 1,429', methods: ['mobile_money'] },
+      { amount_minor: 91900, currency: 'KES', display: 'KES 919', methods: ['mobile_money'] }
+    ),
+    amount: 'US$11',
+    note: '',
+    terms: 'Renews monthly until you cancel.',
+    hint: card,
+    post: 'US$7',
+    postNote: '',
+  },
 ];
 
 for (const tc of cases) {

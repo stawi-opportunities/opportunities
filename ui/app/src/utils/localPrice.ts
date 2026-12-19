@@ -65,7 +65,12 @@ export function productPriceFrom(
     id === 'ats_report' ? res?.ats_report : res?.plans?.find((p) => p.id === id);
   const usdCents = plan && plan.usd_cents > 0 ? plan.usd_cents : staticUsdCents(id);
   const preferred = (plan?.prices ?? []).find((p) => p.preferred);
-  const price = preferred ?? plan?.price;
+  let price = preferred ?? plan?.price;
+  // A local amount without a rate is an API from before day rates: its fixed
+  // price renews by itself, which no page says any more. Card in US dollars.
+  if (price?.currency && price.currency !== 'USD' && !price.rate_id) {
+    price = { amount_minor: usdCents, currency: 'USD', display: '', methods: ['card'] };
+  }
   if (!plan || !price || !price.currency || !(price.amount_minor > 0)) {
     return {
       display: formatMoney(staticUsdCents(id), 'USD'),
