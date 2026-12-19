@@ -2,7 +2,7 @@
 // and reached with Back/Forward.
 // Relative imports only: the Pages Functions import this file directly.
 import type { SearchParams } from '../../types/search';
-import { isAfricanCountry } from '../../constants/countries';
+import { isPickableCountry } from '../../constants/countries';
 
 export const FILTER_KEYS = [
   'country',
@@ -141,21 +141,20 @@ export function hiddenParams(
 }
 
 /**
- * The visitor-country bucket the default listing is ordered by, from a
- * CF-IPCountry value: the code for an African country, '' for anything else
- * (another country, Cloudflare's XX unknown and T1 Tor, malformed input),
- * which gets the generic Africa-first order. One bucket per African country
- * plus one shared bucket keeps the edge cache effective. The API applies the
- * same rule (nearBucket, apps/api/cmd/local_first.go).
+ * The visitor country the default listing is ordered by, from a CF-IPCountry
+ * value: the ISO code of any country, '' for anything else (Cloudflare's XX
+ * unknown and T1 Tor, malformed input), which gets the plain newest-first
+ * order. The API applies the same rule (nearBucket,
+ * apps/api/cmd/local_first.go).
  */
 export function nearBucket(raw: string | null | undefined): string {
   const cc = (raw ?? '').trim().toUpperCase();
-  return /^[A-Z]{2}$/.test(cc) && isAfricanCountry(cc) ? cc : '';
+  return isPickableCountry(cc) ? cc : '';
 }
 
 /**
  * The unfiltered newest-first listing (any page of it): the one the API
- * orders by the visitor's country, then Africa. Any query, filter (fixed
+ * orders by the visitor's country first. Any query, filter (fixed
  * filters included) or other sort keeps its exact order.
  */
 export function isDefaultListing(s: ListingState): boolean {

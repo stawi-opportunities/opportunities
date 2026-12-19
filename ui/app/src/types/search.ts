@@ -73,8 +73,8 @@ export interface SearchParams {
   offset?: number;
   cursor?: string;
   /**
-   * Visitor's African country (listingState.nearBucket) for the default
-   * listing, which the API orders by it, then Africa. Set by the server from
+   * Visitor's country (listingState.nearBucket) for the default
+   * listing, which the API puts first. Set by the server from
    * CF-IPCountry (data-near on the mount); sent only with the default listing.
    */
   near?: string;
