@@ -33,7 +33,7 @@ categories:
       - q: "Why does my CV keep getting rejected?"
         a: "Large employers screen CVs with an applicant tracking system (ATS) before a person reads them. A CV that the software cannot read (tables, columns, scanned pages) or that does not use the job's words ranks low. Read [how to write a CV that passes ATS](/guides/ats-friendly-cv/)."
       - q: "What is in the ATS report?"
-        a: "A score out of 100 for how screening software reads your CV (parseability, keywords, impact, role fit and clarity), your priority fixes with the reason for each, and keyword fit against the jobs you are matched to. It costs {atsReport} once, needs no plan, and is emailed to you."
+        a: "A score out of 100 for how screening software reads your CV (layout, skills for the job, results, fit for the job and clear writing), what to change first with the reason for each, and how close your CV is to the jobs you are matched to. It costs {atsReport} once, needs no plan, and is emailed to you."
       - q: "Are there free CV tools?"
         a: "Yes. The job-fit check in your dashboard compares your profile with any job advert you paste in and shows how well you fit and what is missing."
 

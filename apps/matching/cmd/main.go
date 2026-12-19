@@ -38,6 +38,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/apps/matching/service/alerts"
 	"github.com/stawi-opportunities/opportunities/apps/matching/service/business/account"
 	"github.com/stawi-opportunities/opportunities/apps/matching/service/business/cvfixes"
+	"github.com/stawi-opportunities/opportunities/apps/matching/service/business/cvreport"
 	"github.com/stawi-opportunities/opportunities/apps/matching/service/business/cvupload"
 	eventv1 "github.com/stawi-opportunities/opportunities/apps/matching/service/events/v1"
 	meV1 "github.com/stawi-opportunities/opportunities/apps/matching/service/http/me/v1"
@@ -582,11 +583,9 @@ func main() {
 		Alerts:          matchAlerts,
 		Paid:            freeGate.Paid,
 	})
-	// CV scorer is free tools + pipeline (works when embedding/inference is configured).
-	var cvScorer *cv.Scorer
-	if extractor != nil {
-		cvScorer = cv.NewScorer(extractor)
-	}
+	// The CV pipeline, the paid report and the advice on the site share one
+	// scorer; it makes no AI call.
+	cvScorer := cv.NewScorer()
 	// cvService is the CV upload business layer: the upload handlers and
 	// the queued sectioning share it. Its collaborators are assembled
 	// further down; the queue consumers only start with svc.Run.
@@ -609,13 +608,11 @@ func main() {
 			Extractor:             cvExtractorAdapter{extractor},
 			Scorer:                cvScorerAdapter{cvScorer},
 			ExtractorModelVersion: cfg.InferenceModel,
-			ScorerModelVersion:    "cv-scorer-v1",
+			ScorerModelVersion:    "cv-scorer-v2",
 		})
 		improveH := eventv1.NewCVImproveHandler(eventv1.CVImproveDeps{
-			Svc: svc,
-			// No embedder: cv-extract already scored role fit; the fixes stay
-			// deterministic and cost no second pair of embedding calls.
-			Fixes:        eventv1.ScorerFixes{Scorer: cv.NewScorer(nil)},
+			Svc:          svc,
+			Fixes:        eventv1.ScorerFixes{Scorer: cvScorer},
 			ModelVersion: cfg.InferenceModel,
 		})
 		embedH := eventv1.NewCVEmbedHandler(eventv1.CVEmbedDeps{
@@ -945,7 +942,8 @@ func main() {
 	mux.Handle("PUT /me/cv", authMW(httpv1.MeCVHandler(uploadDeps)))
 	mux.Handle("GET /me/cv", authMW(httpv1.MeCVGetHandler(uploadDeps)))
 	// The seeker's latest CV fixes; the free plan sees the first in full.
-	mux.Handle("GET /me/cv/fixes", authMW(httpv1.MeCVFixesHandler(&cvfixes.Service{Store: cvFixesRepo, Tier: freeGate, Uploads: cvJobs})))
+	mux.Handle("GET /me/cv/fixes", authMW(httpv1.MeCVFixesHandler(&cvfixes.Service{Store: cvFixesRepo, Tier: freeGate, Uploads: cvJobs,
+		Advisor: &cvreport.Service{DB: sqlDB, Scorer: cvScorer}})))
 	mux.Handle("POST /candidates/preferences", authMW(httpv1.PreferencesHandler(svc, sqlDB)))
 	mux.Handle("GET /candidates/match", authMW(httpv1.MatchHandler(httpv1.MatchDeps{
 		Svc:             svc,

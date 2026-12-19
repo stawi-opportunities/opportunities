@@ -3,6 +3,7 @@ package cv
 import (
 	"fmt"
 	"html"
+	"strconv"
 	"strings"
 	"time"
 
@@ -48,6 +49,9 @@ func (r *MatchAwareReport) LimitToFreeTier(locked int) {
 
 // noMatchedJobs replaces the job list when there is nothing to compare with.
 const noMatchedJobs = "No matched jobs yet, so this report scores your CV on its own. Add the work you want and where under your preferences, and we keep checking new jobs for you."
+
+// nothingToChange replaces the advice when there is none.
+const nothingToChange = "We checked your CV and found nothing you need to change."
 
 // JobFitLine is one row in the match-aware report.
 type JobFitLine struct {
@@ -100,43 +104,94 @@ func BuildMatchAwareReport(
 	return out
 }
 
+// partLabels name the components in plain words.
+var partLabels = map[string]string{
+	partATS:      "Layout",
+	partKeywords: "Skills for the job",
+	partImpact:   "Results",
+	partRoleFit:  "Fit for the job",
+	partClarity:  "Clear writing",
+}
+
+type partRow struct{ label, score string }
+
+// partRows are the component scores as the report shows them, a dash for
+// the ones left out.
+func partRows(r *CVStrengthReport) []partRow {
+	c := r.Components
+	var out []partRow
+	for _, p := range []struct {
+		name  string
+		score int
+	}{
+		{partATS, c.ATS}, {partKeywords, c.Keywords}, {partImpact, c.Impact}, {partRoleFit, c.RoleFit}, {partClarity, c.Clarity},
+	} {
+		row := partRow{label: partLabels[p.name], score: strconv.Itoa(p.score)}
+		if isLeftOut(r.NotScored, p.name) {
+			row.score = "–"
+		}
+		out = append(out, row)
+	}
+	return out
+}
+
+// impactLabel says how much a change matters, in the words the site uses
+// (CVFixesPanel.tsx).
+func impactLabel(impact string) string {
+	switch impactRank(impact) {
+	case 0:
+		return "Do this first"
+	case 1:
+		return "Worth doing"
+	default:
+		return "Small touch"
+	}
+}
+
+// advertFiller are words every advert has: sharing them says nothing about
+// the job.
+var advertFiller = wordSet("able about above across also been being both could does each from have having here into just like " +
+	"make many more most must need needs only other others over same should some such than that their them then there these they " +
+	"this those through under very want well were what when where which while will with within without would your " +
+	"apply applicant applicants application candidate candidates company experience including join looking opportunity " +
+	"position preferred required requirements responsibilities role salary skills team work working year years")
+
+func wordSet(list string) map[string]bool {
+	out := map[string]bool{}
+	for _, w := range strings.Fields(list) {
+		out[w] = true
+	}
+	return out
+}
+
 func keywordJobFit(cvText, jobText, title string) (int, []string) {
 	cv := strings.ToLower(cvText)
 	job := strings.ToLower(jobText)
 	if len(cv) < 20 || len(job) < 10 {
-		return 0, []string{"insufficient text"}
-	}
-	// Tokenize job on non-letters; score overlap of meaningful tokens.
-	tokens := tokenizeWords(job)
-	if len(tokens) == 0 {
 		return 0, nil
 	}
-	hits := 0
+	// The share of the advert's own words that the CV has too, each once.
+	words := normaliseWords(cv)
+	seen := map[string]bool{}
+	hits, total := 0, 0
 	var signals []string
-	for _, t := range tokens {
-		if len(t) < 4 {
+	for _, t := range tokenizeWords(job) {
+		if len([]rune(t)) < 4 || advertFiller[t] || seen[t] {
 			continue
 		}
-		if strings.Contains(cv, t) {
+		seen[t] = true
+		total++
+		if strings.Contains(words, " "+t) {
 			hits++
 			if len(signals) < 8 {
 				signals = append(signals, t)
 			}
 		}
 	}
-	denom := 0
-	for _, t := range tokens {
-		if len(t) >= 4 {
-			denom++
-		}
+	if total == 0 {
+		return 0, nil
 	}
-	if denom == 0 {
-		denom = 1
-	}
-	score := (hits * 100) / denom
-	if score > 100 {
-		score = 100
-	}
+	score := hits * 100 / total
 	// Slight boost when title words appear in CV.
 	for _, tw := range tokenizeWords(strings.ToLower(title)) {
 		if len(tw) >= 4 && strings.Contains(cv, tw) {
@@ -150,26 +205,7 @@ func keywordJobFit(cvText, jobText, title string) (int, []string) {
 	return score, signals
 }
 
-func tokenizeWords(s string) []string {
-	var b strings.Builder
-	var out []string
-	flush := func() {
-		if b.Len() == 0 {
-			return
-		}
-		out = append(out, b.String())
-		b.Reset()
-	}
-	for _, r := range s {
-		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
-			b.WriteRune(r)
-		} else {
-			flush()
-		}
-	}
-	flush()
-	return out
-}
+func tokenizeWords(s string) []string { return strings.Fields(normaliseWords(s)) }
 
 // RenderMatchAwareHTML builds a standalone HTML document suitable for
 // email body and as a downloadable attachment.
@@ -202,25 +238,23 @@ h2{font-size:1.1rem;margin:1.5rem 0 .5rem;border-bottom:1px solid #e2e8f0;paddin
 		if r.Overall.TargetRole != "" {
 			fmt.Fprintf(&b, `<p class="meta">Target role: %s</p>`, html.EscapeString(r.Overall.TargetRole))
 		}
-		c := r.Overall.Components
 		b.WriteString(`<div class="grid">`)
-		for _, row := range []struct {
-			l string
-			n int
-		}{
-			{"ATS", c.ATS}, {"Keywords", c.Keywords}, {"Impact", c.Impact},
-			{"Role fit", c.RoleFit}, {"Clarity", c.Clarity},
-		} {
-			fmt.Fprintf(&b, `<div class="card"><span>%s</span><strong>%d</strong></div>`, html.EscapeString(row.l), row.n)
+		for _, row := range partRows(r.Overall) {
+			fmt.Fprintf(&b, `<div class="card"><span>%s</span><strong>%s</strong></div>`, html.EscapeString(row.label), html.EscapeString(row.score))
 		}
 		b.WriteString(`</div>`)
+		for _, n := range r.Overall.NotScored {
+			fmt.Fprintf(&b, `<p class="meta"><strong>%s: not scored.</strong> %s</p>`, html.EscapeString(partLabels[n.Component]), html.EscapeString(n.Why))
+		}
 
-		if len(r.Overall.PriorityFixes) > 0 {
-			b.WriteString("<h2>Priority improvements</h2>")
+		b.WriteString("<h2>What to change</h2>")
+		if len(r.Overall.PriorityFixes) == 0 {
+			b.WriteString(`<p>` + nothingToChange + `</p>`)
+		} else {
 			for _, f := range r.Overall.PriorityFixes {
 				b.WriteString(`<div class="fix">`)
-				fmt.Fprintf(&b, `<strong>%s</strong> <span class="meta">(%s · %s)</span>`,
-					html.EscapeString(f.Title), html.EscapeString(f.Impact), html.EscapeString(f.Category))
+				fmt.Fprintf(&b, `<strong>%s</strong> <span class="meta">(%s)</span>`,
+					html.EscapeString(f.Title), html.EscapeString(impactLabel(f.Impact)))
 				fmt.Fprintf(&b, `<p>%s</p>`, html.EscapeString(f.Why))
 				b.WriteString(`</div>`)
 			}
@@ -239,7 +273,7 @@ h2{font-size:1.1rem;margin:1.5rem 0 .5rem;border-bottom:1px solid #e2e8f0;paddin
 		}
 	}
 
-	b.WriteString("<h2>Fit vs your matched jobs</h2>")
+	b.WriteString("<h2>How your CV suits the jobs we matched to you</h2>")
 	if len(r.MatchedJobs) == 0 && r.LockedCount == 0 {
 		b.WriteString(`<p class="meta">` + noMatchedJobs + `</p>`)
 	} else if r.Limited {
@@ -258,7 +292,7 @@ h2{font-size:1.1rem;margin:1.5rem 0 .5rem;border-bottom:1px solid #e2e8f0;paddin
 			fmt.Fprintf(&b, `<p><strong>%d more matches are locked on the free plan.</strong> Upgrade to see them and how well each suits your CV.</p>`, r.LockedCount)
 		}
 	} else {
-		fmt.Fprintf(&b, `<p class="meta">Average CV↔job fit: <strong>%d</strong>/100 across %d matches</p>`, r.AvgMatchFit, r.JobsScored)
+		fmt.Fprintf(&b, `<p class="meta">On average, your CV comes <strong>%d</strong>/100 close to these %d job adverts.</p>`, r.AvgMatchFit, r.JobsScored)
 		for _, j := range r.MatchedJobs {
 			b.WriteString(`<div class="job">`)
 			title := j.Title
@@ -269,9 +303,9 @@ h2{font-size:1.1rem;margin:1.5rem 0 .5rem;border-bottom:1px solid #e2e8f0;paddin
 			if j.Company != "" {
 				fmt.Fprintf(&b, `<p class="meta">%s</p>`, html.EscapeString(j.Company))
 			}
-			fmt.Fprintf(&b, `<p>Match engine score: %.0f%% · CV fit: <strong>%d</strong>/100</p>`, j.MatchScore*100, j.FitScore)
+			fmt.Fprintf(&b, `<p>Match for you: %.0f%% · How close your CV is to the advert: <strong>%d</strong>/100</p>`, j.MatchScore*100, j.FitScore)
 			if len(j.Signals) > 0 {
-				fmt.Fprintf(&b, `<p class="meta">Overlap: %s</p>`, html.EscapeString(strings.Join(j.Signals, ", ")))
+				fmt.Fprintf(&b, `<p class="meta">In both: %s</p>`, html.EscapeString(strings.Join(j.Signals, ", ")))
 			}
 			b.WriteString(`</div>`)
 		}

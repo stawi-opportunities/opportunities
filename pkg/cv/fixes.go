@@ -21,114 +21,139 @@ const maxPriorityFixes = 7
 // captured).
 const maxRewrites = 5
 
+// maxMissingTopics is how many things an advert may ask for are named at
+// once: a short list is one a person will read and check.
+const maxMissingTopics = 5
+
 // detectPriorityFixes walks the per-component scores and emits a
 // ranked list of concrete actions the user can take. Deterministic —
 // every issue maps to a fixed template so the same CV always produces
 // the same fix list. The LLM-driven bullet rewrites are generated
 // separately in AttachRewrites below.
-func detectPriorityFixes(cvText string, fields *extraction.CVFields, family RoleFamily, c ScoreComponents) []PriorityFix {
+//
+// The words are for any worker: plain, no recruiting or computing terms,
+// and never telling anyone to claim something they have not done. A
+// component that was left out gives no advice.
+func detectPriorityFixes(s *subject, c ScoreComponents, left []NotScored) []PriorityFix {
 	var fixes []PriorityFix
 
-	// ── ATS-driven fixes ───────────────────────────────────────────
-	lower := strings.ToLower(cvText)
-	if !containsAny(lower, "summary", "professional summary", "about", "profile") {
+	// ── Structure ──────────────────────────────────────────────────
+	if !s.hasSummary() {
 		fixes = append(fixes, PriorityFix{
-			ID:             "add-summary",
-			Title:          "Add a 2-line professional summary",
-			Impact:         "high",
-			Category:       "ats",
-			Why:            "Recruiters spend 10 seconds scanning a CV; a summary at the top is where that scan lands. Without one, you're asking them to infer the fit.",
-			AutoApplicable: false,
+			ID:       "add-summary",
+			Title:    "Start with two lines about yourself",
+			Impact:   "high",
+			Category: partATS,
+			Why:      "Employers look at a CV for only a few seconds. At the top, say what work you do, for how many years, and what you are good at.",
 		})
 	}
-	if !strings.Contains(lower, "skills") {
+	if !s.hasSkills() {
 		fixes = append(fixes, PriorityFix{
-			ID:             "add-skills-section",
-			Title:          "Add a structured Skills section",
-			Impact:         "high",
-			Category:       "ats",
-			Why:            "ATS parsers look for an explicit 'Skills' header — without one, your stack is invisible to automated filtering.",
-			AutoApplicable: true,
+			ID:       "add-skills-section",
+			Title:    "Add a list with the heading \"Skills\"",
+			Impact:   "high",
+			Category: partATS,
+			Why:      "Employers look for this heading, and so do the computer programs some of them use to read CVs. List the things you can really do.",
 		})
 	}
-	if fields != nil && len(fields.WorkHistory) == 0 {
+	if s.fields != nil && len(s.fields.WorkHistory) == 0 {
 		fixes = append(fixes, PriorityFix{
-			ID:             "add-work-history",
-			Title:          "Add at least one Experience entry with dates",
-			Impact:         "high",
-			Category:       "ats",
-			Why:            "Every ATS parser keys on role title + company + dates. Missing experience entries means the CV fails parsing entirely.",
-			AutoApplicable: false,
+			ID:       "add-work-history",
+			Title:    "Add the jobs you have done, with dates",
+			Impact:   "high",
+			Category: partATS,
+			Why:      "Employers want to see who you worked for, what your job was and when. Casual, family and volunteer work counts too.",
 		})
 	}
 
-	// ── Keyword fixes ──────────────────────────────────────────────
-	if c.Keywords < 70 {
-		missing := missingKeywords(cvText, family, 6)
-		if len(missing) > 0 {
-			fixes = append(fixes, PriorityFix{
-				ID:             "add-keywords",
-				Title:          fmt.Sprintf("Add missing keywords: %s", strings.Join(missing, ", ")),
-				Impact:         impactForScore(c.Keywords, 50, 70),
-				Category:       "keywords",
-				Why:            "ATS filters match on exact keywords from the job family. Missing these is the difference between getting shortlisted and getting filtered.",
-				AutoApplicable: true,
-				Suggestions:    missing,
-			})
-		}
+	if len([]rune(s.text)) < shortCV && s.fields != nil && len(s.fields.WorkHistory) > 0 && !noDescriptions(s.fields) {
+		fixes = append(fixes, PriorityFix{
+			ID:       "add-detail",
+			Title:    "Say more: your CV is very short",
+			Impact:   "medium",
+			Category: partATS,
+			Why:      "Employers may miss what you can do. For each job, write two or three lines about what you did, where, and for how many people.",
+		})
 	}
 
-	// ── Impact fixes ───────────────────────────────────────────────
-	if c.Impact < 65 {
-		weakCount := countWeakBullets(fields)
-		if weakCount > 0 {
+	// ── Words for the job ──────────────────────────────────────────
+	// A good CV also hears what else adverts ask for, as a small touch.
+	if !isLeftOut(left, partKeywords) && len(s.missing) > 0 {
+		missing := s.missing[:min(len(s.missing), maxMissingTopics)]
+		fixes = append(fixes, PriorityFix{
+			ID:       "add-keywords",
+			Title:    "Mention these if they are true for you: " + strings.Join(missing, ", "),
+			Impact:   impactForScore(c.Keywords, 50, 70),
+			Category: partKeywords,
+			Why: fmt.Sprintf("Adverts for %s jobs often ask for these, and we did not find them in your CV. "+
+				"Add only the ones that are true for you, and leave out the rest.", s.occ.name),
+			Suggestions: missing,
+		})
+	}
+
+	// ── Results ────────────────────────────────────────────────────
+	if !isLeftOut(left, partImpact) {
+		before, after, verbs := generalBefore, generalAfter, generalVerbs
+		if s.occ != nil {
+			before, after, verbs = s.occ.before, s.occ.after, s.occ.verbs
+		}
+		example := fmt.Sprintf("For example, %q says less than %q.", before, after)
+		if noDescriptions(s.fields) {
 			fixes = append(fixes, PriorityFix{
-				ID:             "strengthen-bullets",
-				Title:          fmt.Sprintf("Rewrite %d experience bullet%s for measurable impact", weakCount, plural(weakCount)),
-				Impact:         "high",
-				Category:       "impact",
-				Why:            "Bullets that describe work (\"built backend services\") score lower than bullets that describe outcome (\"built services handling 2M requests/min\"). Numbers are the single biggest lever on this score.",
-				AutoApplicable: false, // metrics need user input
+				ID:       "describe-work",
+				Title:    "Say what you did in each job",
+				Impact:   "high",
+				Category: partImpact,
+				Why:      "Your CV names your jobs but not what you did in them. Add two or three short lines for each one. " + example,
 			})
 		}
-		if countBulletsWithWeakVerb(fields) > 0 {
+		if n := countWeakBullets(s.fields); n > 0 {
+			fixes = append(fixes, PriorityFix{
+				ID:       "strengthen-bullets",
+				Title:    fmt.Sprintf("Add numbers to %d line%s about your work", n, plural(n)),
+				Impact:   impactForScore(c.Impact, goodBullet, goodBullet),
+				Category: partImpact,
+				Why:      "Numbers show how much you did. " + example + " Use your own true numbers; about how many is fine.",
+			})
+		}
+		if countBulletsWithWeakVerb(s.fields) > 0 {
 			fixes = append(fixes, PriorityFix{
 				ID:             "replace-weak-verbs",
-				Title:          "Replace weak verbs (\"worked on\", \"helped\") with strong action verbs",
+				Title:          "Start each line with what you did",
 				Impact:         "medium",
-				Category:       "impact",
-				Why:            "Recruiter pattern-matching rewards \"built / shipped / led / drove\" and penalises \"worked on / helped / assisted\". Strong verbs make the same experience read as ownership rather than participation.",
+				Category:       partImpact,
+				Why:            fmt.Sprintf("\"Helped\", \"worked on\" and \"responsible for\" hide your own part. Use words such as: %s.", verbs),
 				AutoApplicable: true,
-				Suggestions:    []string{"built", "shipped", "led", "drove", "owned", "delivered", "scaled"},
+				Suggestions:    strings.Split(verbs, ", "),
 			})
 		}
 	}
 
-	// ── Role-fit fixes ─────────────────────────────────────────────
-	if c.RoleFit < 60 {
-		target := "targeting " + string(family) + " roles"
-		if family == FamilyGeneral {
-			target = "focusing on the job you want"
+	// ── Fit for the job ────────────────────────────────────────────
+	if !isLeftOut(left, partRoleFit) && c.RoleFit < 60 {
+		f := PriorityFix{
+			ID:       "tighten-role-fit",
+			Title:    "Say more about the job you want: " + s.role,
+			Impact:   "medium",
+			Category: partRoleFit,
+			Why:      "An employer reading your CV sees little about the job you want. Put that work first and describe it more than your other jobs.",
 		}
-		fixes = append(fixes, PriorityFix{
-			ID:             "tighten-role-fit",
-			Title:          "Tighten role alignment — your CV reads generally instead of " + target,
-			Impact:         "medium",
-			Category:       "role_fit",
-			Why:            "The profile embedding sits far from the reference for your target role. Lead with the parts of your experience that match the role; demote unrelated history.",
-			AutoApplicable: false,
-		})
+		if s.titleEvidence() < fitSameJobBefore {
+			f.Title = "Show why you suit the job you want: " + s.role
+			f.Why = "None of the jobs on your CV has this title. If you have done this work, add it, even if it was casual or unpaid. If it is new to you, say so at the top and say what you bring from your other work."
+		}
+		fixes = append(fixes, f)
 	}
 
-	// ── Clarity fixes ──────────────────────────────────────────────
-	if c.Clarity < 70 {
-		if buzzCount := countBuzzwords(cvText); buzzCount > 0 {
+	// ── Clear writing ──────────────────────────────────────────────
+	if !isLeftOut(left, partClarity) && c.Clarity < 70 {
+		if words := buzzwordsIn(s.lower); len(words) > 0 {
 			fixes = append(fixes, PriorityFix{
 				ID:             "remove-buzzwords",
-				Title:          "Remove buzzwords (\"synergy\", \"rockstar\", etc.)",
+				Title:          fmt.Sprintf("Take out words that say little: %s", strings.Join(words, ", ")),
 				Impact:         "low",
-				Category:       "clarity",
-				Why:            "Buzzwords are recruiter-flag phrases — they signal resume inflation without adding information. Replace them with concrete outcomes.",
+				Category:       partClarity,
+				Why:            "Employers skip over words like these. Use the space to say something you did.",
 				AutoApplicable: true,
 			})
 		}
@@ -145,23 +170,27 @@ func detectPriorityFixes(cvText string, fields *extraction.CVFields, family Role
 	return fixes
 }
 
-// missingKeywords returns up to `limit` canonical keywords the CV
-// doesn't contain. Sorted by order in expectedKeywords so the most
-// important (first-listed) gaps surface first.
-func missingKeywords(cvText string, family RoleFamily, limit int) []string {
-	lower := strings.ToLower(cvText)
-	var missing []string
-	for _, kw := range expectedKeywords[family] {
-		if !keywordPresent(lower, kw) {
-			missing = append(missing, kw)
-			if len(missing) >= limit {
-				break
-			}
+// The example for a job we have no words of its own for.
+const (
+	generalBefore = "Served customers"
+	generalAfter  = "Served 50 customers a day for 3 years"
+	generalVerbs  = "made, served, organised, checked, trained"
+)
+
+// noDescriptions reports jobs on the CV with nothing said about any of them.
+func noDescriptions(fields *extraction.CVFields) bool {
+	if fields == nil || len(fields.WorkHistory) == 0 {
+		return false
+	}
+	for _, job := range fields.WorkHistory {
+		if len(splitBullets(job.Summary)) > 0 {
+			return false
 		}
 	}
-	return missing
+	return true
 }
 
+// countWeakBullets counts the lines that would be stronger with a number.
 func countWeakBullets(fields *extraction.CVFields) int {
 	if fields == nil {
 		return 0
@@ -169,7 +198,7 @@ func countWeakBullets(fields *extraction.CVFields) int {
 	n := 0
 	for _, job := range fields.WorkHistory {
 		for _, bullet := range splitBullets(job.Summary) {
-			if scoreBullet(bullet) < 60 {
+			if scoreBullet(bullet) < goodBullet && !numberPattern.MatchString(bullet) {
 				n++
 			}
 		}
@@ -188,19 +217,6 @@ func countBulletsWithWeakVerb(fields *extraction.CVFields) int {
 				n++
 			}
 		}
-	}
-	return n
-}
-
-func countBuzzwords(cvText string) int {
-	lower := strings.ToLower(cvText)
-	buzzwords := []string{
-		"synergy", "leverage", "paradigm", "rockstar", "ninja", "guru",
-		"dynamic team player", "results-oriented", "detail-oriented",
-	}
-	n := 0
-	for _, bw := range buzzwords {
-		n += strings.Count(lower, bw)
 	}
 	return n
 }

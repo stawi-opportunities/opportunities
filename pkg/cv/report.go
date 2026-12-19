@@ -15,19 +15,31 @@ import "time"
 // Every field is stable across model revisions; adding optional fields
 // is safe, removing or renaming is not.
 type CVStrengthReport struct {
-	OverallScore  int             `json:"overall_score"` // 0-100 weighted rollup
-	Components    ScoreComponents `json:"components"`
-	TargetRole    string          `json:"target_role"`
-	RoleFamily    string          `json:"role_family"` // programming/design/data/...
+	OverallScore int             `json:"overall_score"` // 0-100 weighted rollup
+	Components   ScoreComponents `json:"components"`
+	TargetRole   string          `json:"target_role"`
+	// RoleFamily is the occupation the target role names ("nurse"), empty
+	// when it names none we know.
+	RoleFamily string `json:"role_family"`
+	// NotScored lists the components left out of OverallScore because there
+	// was not enough to judge them; their number in Components is 0.
+	NotScored     []NotScored     `json:"not_scored,omitempty"`
 	PriorityFixes []PriorityFix   `json:"priority_fixes"`
 	Rewrites      []BulletRewrite `json:"rewrites"`
 	GeneratedAt   time.Time       `json:"generated_at"`
 	CVVersion     string          `json:"cv_version"` // content hash, for cache + re-score detection
 }
 
+// NotScored is a component left out of the score, and why in plain words.
+type NotScored struct {
+	Component string `json:"component"` // ats, keywords, impact, role_fit, clarity
+	Why       string `json:"why"`
+}
+
 // ScoreComponents is the five per-dimension breakdown shown to the
 // user. Each is 0-100; the overall score is the weighted average with
-// the weights documented in scorer.go.
+// the weights documented in scorer.go,
+// over the components not listed in NotScored.
 type ScoreComponents struct {
 	ATS      int `json:"ats"`
 	Keywords int `json:"keywords"`
@@ -39,8 +51,8 @@ type ScoreComponents struct {
 // PriorityFix is a single "do this first" action. The UI caps display
 // at 7 to avoid paralysis — scorer.go's generator already honours the
 // cap. AutoApplicable means the fix can be applied without user input
-// (e.g. keyword additions, weak-verb substitutions); everything else
-// needs confirmation.
+// (weak-verb substitutions); everything else needs confirmation, words for
+// skills above all: only the person knows whether they are true.
 type PriorityFix struct {
 	ID             string   `json:"id"`       // stable identifier, e.g. "add-summary"
 	Title          string   `json:"title"`    // human-readable heading
