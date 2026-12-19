@@ -76,7 +76,7 @@ func teaserVars(more float64) map[string]any {
 		"matches": []any{map[string]any{"canonical_id": "o1", "title": "Go Engineer", "company": "Acme",
 			"slug": "go-engineer", "job_url": "https://site.test/jobs/go-engineer/"}},
 		"count": float64(1), "more_count": more, "more_plural": more > 1, "delay_text": "2 days",
-		"plan_name": "Starter", "price": "KES 1,429", "subscribe_url": "https://site.test/dashboard/?renew=starter#billing",
+		"plan_name": "Starter", "price": "US$11 (KES 1,433 today)", "subscribe_url": "https://site.test/dashboard/?renew=starter#billing",
 	}
 }
 
@@ -93,7 +93,7 @@ func TestCatalog_FreeTeaserRenders(t *testing.T) {
 		require.Contains(t, out, "Go Engineer", part)
 		require.Contains(t, out, "2 days ago", part)
 		require.Contains(t, out, "4 more strong matches", part)
-		require.Contains(t, out, "KES 1,429", part)
+		require.Contains(t, out, "US$11 (KES 1,433 today)", part)
 		require.Contains(t, out, "https://site.test/dashboard/?renew=starter#billing", part)
 		require.Contains(t, out, "https://site.test/jobs/go-engineer/", part)
 		require.NotContains(t, strings.ToLower(out), "hurry", part)
@@ -167,7 +167,7 @@ func TestCatalog_SubjectLines(t *testing.T) {
 }
 
 // The pass emails name the end date and link to the renew URL, and the
-// reminder says plainly that nothing renews or is charged.
+// reminder says plainly that nothing is charged by itself.
 func TestCatalog_PassEmailsRender(t *testing.T) {
 	defs := map[string]notify.Definition{}
 	for _, d := range notify.Catalog(notify.Templates{}) {
@@ -195,7 +195,16 @@ func TestCatalog_PassEmailsRender(t *testing.T) {
 	}
 	var b strings.Builder
 	require.NoError(t, template.Must(template.New("t").Parse(defs[notify.DefaultTemplatePassEndingSoon].Data["text"])).Execute(&b, vars))
-	require.Contains(t, b.String(), "do not renew automatically")
+	require.Contains(t, b.String(), "Nothing is taken from your phone automatically")
+	require.NotContains(t, b.String(), "costs", "no amount is named when it is unknown")
+	vars["price"] = "US$11 (KES 1,433 today)"
+	for _, name := range []string{notify.DefaultTemplatePassEndingSoon, notify.DefaultTemplatePassEnded} {
+		for _, part := range []string{"html", "text"} {
+			b.Reset()
+			require.NoError(t, template.Must(template.New("t").Parse(defs[name].Data[part])).Execute(&b, vars))
+			require.Contains(t, b.String(), "US$11 (KES 1,433 today)", "%s/%s: the dollar price and today's amount", name, part)
+		}
+	}
 }
 
 // Templates carry the product name from pkg/brand and never a site host:

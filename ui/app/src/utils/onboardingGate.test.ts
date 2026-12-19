@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  arrivedFromCheckout,
   FIRST_MATCHES_PATH,
   isOnboardingExemptDashboardRoute,
   markOnboardingCompleted,
@@ -234,5 +235,18 @@ describe('post-login destination with the onboarding gate', () => {
 
   it('first matches path opens the shortlist with the welcome note', () => {
     expect(FIRST_MATCHES_PATH).toBe('/dashboard/?welcome=1#matches');
+  });
+});
+
+describe('arrivedFromCheckout', () => {
+  it('keeps a returning buyer on the dashboard after the checkout query is gone', () => {
+    sessionStorage.clear();
+    expect(arrivedFromCheckout('')).toBe(false);
+    expect(arrivedFromCheckout('?session=R&status=cancelled')).toBe(false);
+    expect(arrivedFromCheckout('?session=R&status=completed')).toBe(true);
+    expect(arrivedFromCheckout('')).toBe(true);
+    sessionStorage.clear();
+    expect(arrivedFromCheckout('?billing=success')).toBe(true);
+    sessionStorage.clear();
   });
 });

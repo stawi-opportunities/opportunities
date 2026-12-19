@@ -59,6 +59,7 @@ vi.mock('@/api/billing', async (importOriginal) => ({
           currency: 'KES',
           display: 'KES 1,300',
           methods: ['mobile_money'],
+          rate_id: 'r1',
         },
         prices: [
           {
@@ -66,6 +67,7 @@ vi.mock('@/api/billing', async (importOriginal) => ({
             currency: 'KES',
             display: 'KES 1,300',
             methods: ['mobile_money'],
+            rate_id: 'r1',
           },
           { amount_minor: 1000, currency: 'USD', display: 'US$10', methods: ['card'] },
         ],

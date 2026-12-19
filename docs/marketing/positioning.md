@@ -62,8 +62,8 @@ What the research and the market say (sources at the end):
 | US$7 ATS report: score /100 on 5 parts, priority fixes with a reason, keyword fit vs matched jobs (shortlist only for an unpaid buyer), emailed | Yes | `apps/matching/service/http/v1/ats_report.go`, `pkg/cv/scorer.go`, `pkg/cv/fixes.go` |
 | ATS report rewrites (before/after) | **No** (`AttachRewrites` never called) | |
 | Free CV ATS score | **No.** The free tool is the job-fit check (paste a job advert) | `apps/matching/service/http/v1/tools.go` |
-| Payment | Hosted checkout (provider-neutral copy: the payment provider may change), in the payer's currency by country: Kenya, Ghana, Uganda by mobile money (or card in USD); Nigeria by card (mobile money on the checkout page where our pawaPay account offers it; never promised in copy); South Africa by card; elsewhere card in USD | `ui/data/plans.json` `localPrices`, `pkg/billing/pricing.go`, `payment_gateway.go` |
-| Renewal | Plans renew every month until cancelled (a pass bought before subscriptions still ends on its date); CV reports and job posts are paid once | `apps/matching/service/http/v1/billing_subscription.go` |
+| Payment | Hosted checkout (provider-neutral copy: the payment provider may change), US dollar prices. Kenya, Nigeria, Ghana, Uganda: mobile money in the local currency at the day's rate while the live capability says it collects there, or card in USD; elsewhere card in USD, with a rough local amount shown beside it | `ui/data/plans.json` `mobileMoney`, `pkg/fx`, `pkg/billing/pricing.go`, `payment_gateway.go` |
+| Renewal | Card plans renew every month until cancelled; mobile money pays one month at a time (a pass bought before subscriptions still ends on its date); CV reports and job posts are paid once | `apps/matching/service/http/v1/billing_subscription.go` |
 | Alert channels | **Email only** (WhatsApp/Telegram/SMS flags exist but nothing sends) | `pkg/notify` |
 | Localisation | English only, so no hreflang | `ui/app/src/i18n/strings.ts` |
 | Scholarships, tenders, funding, deals | Pages exist; only jobs and scholarships (DAAD) have seeded sources | `seeds/**`. Do not promise volume for tenders, funding, deals |
@@ -131,7 +131,7 @@ the world", any wording that makes the product about one region (checked by
 | Objection | Answer (as on /pricing/ and /faq/) |
 |---|---|
 | Why pay when browsing is free? | Browsing shows everything, but you have to search. Starter does the searching: your best 2 matches the moment they appear instead of one match 2 days later, a fit score on every match, and the exact steps to apply. |
-| Is it a scam itself? / Will I be charged again? | Card on a secure hosted checkout. Plans renew every month until cancelled from the dashboard; CV reports and job posts are paid once. |
+| Is it a scam itself? / Will I be charged again? | Card on a secure hosted checkout. A card plan renews every month until cancelled from the dashboard; mobile money pays one month at a time; CV reports and job posts are paid once. |
 | Are the jobs real? | From established job boards and employer sites, not forwarded chats; named employer and real apply link required; closed adverts removed; flag anything that asks for money. No check catches every fake (honest). |
 | Will anyone ask me to pay for a job? | Not through Stawi CV, and a real employer never will. |
 | Price | Starter is US$11 a month for every match; Managed is US$97 a month; US$7 for the ATS report, once, no plan. Prices in USD; the bank converts. |
@@ -142,7 +142,7 @@ the world", any wording that makes the product about one region (checked by
 
 | Page | Primary CTA | Secondary |
 |---|---|---|
-| Home | Create my free account | Search jobs (hero form) |
+| Home | Get Started | Post a job (employers) |
 | /jobs/, country, category, kind lists | Create my free account (CTA band, signed out) | Filters |
 | Job page | Apply on {host} (sign in) | How to apply (members) |
 | Pricing | Choose Starter | Get my ATS report; Create my free account |
@@ -178,7 +178,7 @@ descriptions ≤ 155. Job pages build theirs in `functions/_lib/job-page.ts`
 
 | Page | Title |
 |---|---|
-| Home | Find jobs near you, matched to your CV · Stawi CV |
+| Home | Find your next job, anywhere in the world · Stawi CV |
 | /jobs/ | Latest jobs, checked daily · Stawi CV |
 | /l/<country>/ | e.g. Jobs in Germany · Stawi CV (the older pages add "matched to your CV") |
 | /categories/<slug>/ | e.g. Data and analytics jobs, local and remote · Stawi CV |

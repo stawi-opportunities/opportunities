@@ -19,6 +19,11 @@ export interface Env {
    * browser, whose clock the tests fix. Unset in production.
    */
   E2E_NOW?: string;
+  /**
+   * Tests only: seed for the home page's random pick of jobs, so baselines
+   * never change. Unset in production, where every visit draws its own.
+   */
+  E2E_SEED?: string;
 }
 
 /** Now, for rendering dates into a page: E2E_NOW in tests, else the clock. */

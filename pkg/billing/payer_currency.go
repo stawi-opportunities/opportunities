@@ -1,6 +1,7 @@
 package billing
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 )
@@ -38,75 +39,96 @@ type MobileMoneyLocality struct {
 
 // PayerReach is what decides which payment methods can charge the payer.
 type PayerReach struct {
+	Market
 	// Phones are the MSISDNs on the payer's profile (checkout prefills and
 	// charges only those).
 	Phones []string
 	// Anonymous is a visitor whose profile is unknown (the public price
 	// list): they may have a phone, so only the country decides.
 	Anonymous bool
-	// MobileMoney is where mobile money collects right now; empty when
-	// unknown or unavailable (then no local price that needs it is chosen).
-	MobileMoney []MobileMoneyLocality
 }
 
-// ChoosePayerPrice is ChoosePrice limited to prices a method can collect
-// from this payer:
-//   - an explicitly requested currency must be offered
-//     (ErrCurrencyNotOffered otherwise); when no method can collect it from
-//     the payer, the USD price (card) is charged instead;
-//   - else the preferred currency, when offered and collectable;
-//   - else the country's default when collectable, else USD.
-func ChoosePayerPrice(plan Plan, country, requested, preferred string, payer PayerReach) (PriceChoice, error) {
-	country = strings.ToUpper(strings.TrimSpace(country))
-	if strings.TrimSpace(requested) != "" {
-		p, err := PriceIn(plan, country, requested)
-		if err != nil {
-			return PriceChoice{}, err
-		}
-		if !collectable(p, country, payer) {
-			return PriceChoice{Price: usdPrice(plan)}, nil
-		}
-		return PriceChoice{Price: p}, nil
-	}
-	if strings.TrimSpace(preferred) != "" {
-		if p, err := PriceIn(plan, country, preferred); err == nil && collectable(p, country, payer) {
-			return PriceChoice{Price: p, Preferred: true}, nil
-		}
-	}
-	p, err := PriceIn(plan, country, "")
-	if err != nil {
-		return PriceChoice{}, err
-	}
-	if !collectable(p, country, payer) {
-		return PriceChoice{Price: usdPrice(plan)}, nil
-	}
-	return PriceChoice{Price: p}, nil
+// PriceAsk is what the payer asked to pay in.
+type PriceAsk struct {
+	// Currency is the currency they chose, "" for none.
+	Currency string
+	// Preferred is the currency saved on their profile, used when they
+	// chose none.
+	Preferred string
+	// RateID is the rate of the local amount they were shown, "" when they
+	// were shown none.
+	RateID string
 }
 
-// collectable reports whether a session for p offers the payer a method:
-// USD and a local card collect from anyone; mobile money only from a payer
-// with a phone (or a visitor who may have one) where it collects p's
-// currency for the payer's country, matching the number's prefix.
-func collectable(p Price, country string, payer PayerReach) bool {
-	if p.Currency == CurrencyUSD {
-		return true
+// PriceChoice is the price a new checkout charges and why.
+type PriceChoice struct {
+	Price
+	// Preferred is true when the price is in the payer's preferred
+	// currency because they named none (the preference was applied).
+	Preferred bool
+}
+
+// ChoosePayerPrice is the price of plan for a payer in country, always one a
+// method can collect from them:
+//   - the currency they chose, which must be their country's or USD
+//     (ErrCurrencyNotOffered otherwise); else their preferred one when it is
+//     either; else their country's;
+//   - USD by card when the local currency cannot be charged now (no usable
+//     rate, mobile money not collecting there, or no phone it can charge).
+//
+// The local amount is worked out at the rate the payer was shown while that
+// rate is honoured (fx.HonourWindow), else at the current one. When they
+// were shown a local amount and any other price results, the error is
+// ErrPriceChanged and the choice holds the new price to show them.
+func ChoosePayerPrice(plan Plan, country string, ask PriceAsk, payer PayerReach) (PriceChoice, error) {
+	requested, preferred := strings.TrimSpace(ask.Currency), strings.TrimSpace(ask.Preferred)
+	local := LocalCurrency(country)
+	choice := PriceChoice{Price: usdPrice(plan)}
+	currency := local
+	switch {
+	case requested != "":
+		currency = normCurrency(requested)
+		if currency != CurrencyUSD && currency != local {
+			return PriceChoice{}, fmt.Errorf("%w: %s in %s", ErrCurrencyNotOffered, plan.ID, currency)
+		}
+		if currency == CurrencyUSD {
+			return choice, nil // asked for by name: no local amount is in question
+		}
+	case preferred != "" && (normCurrency(preferred) == CurrencyUSD || normCurrency(preferred) == local):
+		currency = normCurrency(preferred)
+		choice.Preferred = true
 	}
-	l, ok := localityOfCurrency(p.Currency)
-	if !ok {
-		return true // not a locality price: the catalog's own methods
+	if currency != "" && currency != CurrencyUSD {
+		p, ok := payer.localPrice(plan, country, ask.RateID)
+		if ok {
+			choice.Price = p
+		} else {
+			choice.Preferred = false
+		}
 	}
-	if slices.Contains(l.advertised(p.Methods), methodCard) {
-		return true
+	if ask.RateID != "" && choice.Rate.RateID != ask.RateID {
+		return choice, ErrPriceChanged
 	}
-	if !slices.Contains(p.Methods, methodMobileMoney) {
-		return false
+	return choice, nil
+}
+
+// localPrice is plan's price in the local currency when mobile money can
+// collect it from this payer now.
+func (p PayerReach) localPrice(plan Plan, country, rateID string) (Price, bool) {
+	rate, ok := p.chargeRate(country)
+	if !ok || !mobileMoneyServes(p, country, rate.Currency) {
+		return Price{}, false
 	}
-	return mobileMoneyServes(payer, country, p.Currency)
+	if shown, ok := p.Rates.Shown(rate.Currency, rateID); ok {
+		rate = ChargeRate(shown)
+	}
+	return localPrice(plan, rate)
 }
 
 // mobileMoneyServes reports whether mobile money can charge the payer in
 // currency in country.
 func mobileMoneyServes(payer PayerReach, country, currency string) bool {
+	country = strings.TrimSpace(country)
 	if !payer.Anonymous && len(payer.Phones) == 0 {
 		return false
 	}

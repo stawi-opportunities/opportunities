@@ -147,7 +147,7 @@ func TestStartsDirect(t *testing.T) {
 	t.Parallel()
 	sub := billing.CheckoutResult{
 		Status: billing.StatusRedirect, Route: billing.RouteCheckout, Kind: billing.KindSubscription,
-		RedirectURL: "https://pay.stawi.org/c/abc",
+		RedirectURL: "https://pay.stawi.org/c/abc", SinglePayable: true,
 	}
 	with := func(f func(*billing.CheckoutResult)) billing.CheckoutResult { r := sub; f(&r); return r }
 	cases := []struct {
@@ -156,8 +156,9 @@ func TestStartsDirect(t *testing.T) {
 		want bool
 	}{
 		{"subscription checkout", sub, true},
-		{"one-time invoice", with(func(r *billing.CheckoutResult) { r.Kind = billing.KindInvoice }), false},
-		{"gateway pass (no kind)", with(func(r *billing.CheckoutResult) { r.Kind = "" }), false},
+		{"a month by mobile money", with(func(r *billing.CheckoutResult) { r.Kind = billing.KindInvoice }), true},
+		{"one-time invoice", with(func(r *billing.CheckoutResult) { r.Kind, r.SinglePayable = billing.KindInvoice, false }), false},
+		{"gateway pass (no kind)", with(func(r *billing.CheckoutResult) { r.Kind, r.SinglePayable = "", false }), false},
 		{"failed", with(func(r *billing.CheckoutResult) { r.Status = billing.StatusFailed }), false},
 		{"paid", with(func(r *billing.CheckoutResult) { r.Status = billing.StatusPaid }), false},
 		{"no page", with(func(r *billing.CheckoutResult) { r.RedirectURL = " " }), false},

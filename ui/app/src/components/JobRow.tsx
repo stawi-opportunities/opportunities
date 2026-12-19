@@ -2,7 +2,7 @@ import clsx from 'clsx';
 import type { SearchResult } from '@/types/search';
 import { fmtMoney } from '@/utils/format';
 import { opportunityHref } from '@/utils/opportunityHref';
-import { displayTitle, monogram, placeLabel, rowDate } from '@/utils/listing';
+import { displayTitle, monogram, placeLabel, postedAge, rowDate } from '@/utils/listing';
 import { remoteTypeLabel } from '@/utils/labels';
 import { kindMeta } from '@design/kinds';
 
@@ -12,6 +12,8 @@ interface JobRowProps {
   showKind?: boolean;
   /** Fixed clock for tests and visual baselines. */
   now?: number;
+  /** Show when it was posted instead of its closing date (home). */
+  showPosted?: boolean;
 }
 
 /**
@@ -21,12 +23,14 @@ interface JobRowProps {
  * control user hears is what the row shows (WCAG 2.5.3 label in name).
  * Titles wrap, never truncate.
  */
-export function JobRow({ result, showKind = false, now }: JobRowProps) {
+export function JobRow({ result, showKind = false, now, showPosted = false }: JobRowProps) {
   const href = opportunityHref(result.kind, result.slug);
   const money = fmtMoney(result.salary_min, result.salary_max, result.currency, '');
   const place = placeLabel(result.location_text, result.country);
   const remote = result.remote_type === 'remote' || result.remote_type === 'hybrid';
-  const date = rowDate(result.deadline, result.posted_at, now);
+  const date = showPosted
+    ? ({ label: postedAge(result.posted_at, result.first_seen, now), tone: 'posted' } as const)
+    : rowDate(result.deadline, result.posted_at, now);
   const closed = date?.tone === 'closed';
   const company = result.company || result.issuing_entity || '';
   const kind = kindMeta(result.kind);

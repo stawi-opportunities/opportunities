@@ -153,10 +153,10 @@ func (s *PostSuite) TestPaidPost_ThroughBillingForEveryBuyer() {
 		currency, method    string
 		minor               int64
 	}{
-		"Kenyan phone: KES":               {"KE", newPhone(), "", "KES", "mobile_money", 500700},
+		"Kenyan phone: KES":               {"KE", newPhone(), "", "KES", "mobile_money", 507900},
 		"Kenyan by email only: USD card":  {"KE", "", "", "USD", "card", 3900},
 		"Kenyan phone asking for card":    {"KE", newPhone(), "USD", "USD", "card", 3900},
-		"Nigerian phone: NGN":             {"NG", ngPhone, "", "NGN", "mobile_money", 5850300},
+		"Nigerian phone: NGN":             {"NG", ngPhone, "", "NGN", "mobile_money", 5433100},
 		"Nigerian by email only: USD":     {"NG", "", "", "USD", "card", 3900},
 		"Foreign phone in Kenya: USD":     {"KE", "+256772123456", "", "USD", "card", 3900},
 		"Country without a local price":   {"FR", "", "", "USD", "card", 3900},

@@ -230,7 +230,7 @@ test.describe('posting a job', () => {
     await expect(old.getByRole('radio', { name: /^14 days/ })).toContainText('Uses 1 of your paid posts');
     await old.getByRole('button', { name: 'Add days' }).click();
     await expect(mine.locator('[data-post-id="post_old"]')).toContainText('Ends in 14 days');
-    expect(backend.calls.find((c) => c.method === 'RenewMyPost')!.body).toEqual({ id: 'post_old', duration_days: 14 });
+    expect(backend.calls.find((c) => c.method === 'RenewMyPost')!.body).toEqual({ id: 'post_old', duration_days: 14, currency: 'USD' });
 
     // Edit reuses the form, prefilled; the change goes through UpdateMyPost.
     await mine.locator('[data-post-id="post_open"]').getByRole('button', { name: 'Edit' }).click();

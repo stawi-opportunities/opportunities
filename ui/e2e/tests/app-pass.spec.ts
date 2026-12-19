@@ -26,7 +26,7 @@ for (const legacy of [false, true]) {
     const state = candidateState({ subscription: 'active', plan: 'starter', passDaysLeft: 20, legacyPassShape: legacy });
     await signIn(page, state, '/dashboard/#billing');
     await expect(page.getByTestId('access-until')).toContainText(/Access until .*\d{4}/);
-    await expect(page.getByText('Passes do not renew on their own')).toBeVisible();
+    await expect(page.getByText('nothing renews by itself')).toBeVisible();
     await expect(page.getByTestId('buy-next-month')).toHaveCount(0);
     await expect(page.getByText(/Renews on|Next billing/)).toHaveCount(0);
   });

@@ -94,7 +94,7 @@ export function PostForm({
   const descLen = f.description.trim().length;
   const cost = costOf(config, f.durationDays, { newPost: true });
   const one = priceFor(config, f.durationDays);
-  const total = one ? priceText(cartPrice(one, f.posts)) : '';
+  const total = one ? priceText(cartPrice(one, f.posts, config.rate)) : '';
 
   const cardUsd =
     mode === 'create' && cost.kind === 'price' ? cardUsdPrice(config, f.durationDays, f.posts) : '';

@@ -22,11 +22,11 @@ func TestSyncCatalog_RealBindingStoreIsIdempotent(t *testing.T) {
 	cat := newFakeCatalog()
 	plans := billing.RecurringPlans()
 
-	first, err := billing.SyncCatalog(ctx, cat, store, billing.CurrencyUSD, plans, nil, time.Now())
+	first, err := billing.SyncCatalog(ctx, cat, store, plans, nil, time.Now())
 	require.NoError(t, err)
 	require.True(t, first.Created)
 	for range 2 {
-		again, err := billing.SyncCatalog(ctx, cat, store, billing.CurrencyUSD, plans, nil, time.Now())
+		again, err := billing.SyncCatalog(ctx, cat, store, plans, nil, time.Now())
 		require.NoError(t, err)
 		require.False(t, again.Created)
 		require.Equal(t, first.CatalogVersionID, again.CatalogVersionID)
@@ -45,7 +45,7 @@ func TestSyncCatalog_RealBindingStoreIsIdempotent(t *testing.T) {
 	// A price change publishes a new version; the old plan id still maps.
 	changed := append([]billing.Plan(nil), plans...)
 	changed[0].USDCents = 1500
-	second, err := billing.SyncCatalog(ctx, cat, store, billing.CurrencyUSD, changed, nil, time.Now())
+	second, err := billing.SyncCatalog(ctx, cat, store, changed, nil, time.Now())
 	require.NoError(t, err)
 	require.True(t, second.Created)
 	cur, err := store.CurrentBindings(ctx, billing.CurrencyUSD)
@@ -105,16 +105,11 @@ func TestBindingStore_CurrentPerCurrency(t *testing.T) {
 	g, err := gorm.Open(postgres.New(postgres.Config{Conn: db}), &gorm.Config{})
 	require.NoError(t, err)
 	store := billing.NewBindingStore(func(context.Context, bool) *gorm.DB { return g })
-	cat := newFakeCatalog()
-
-	results, err := billing.SyncCatalogs(ctx, cat, store, billing.RecurringPlans(), nil, time.Now())
+	_, err = billing.SyncCatalog(ctx, newFakeCatalog(), store, billing.RecurringPlans(), nil, time.Now())
 	require.NoError(t, err)
-	require.Len(t, results, len(billing.ChargeCurrencies()))
-	again, err := billing.SyncCatalogs(ctx, cat, store, billing.RecurringPlans(), nil, time.Now())
-	require.NoError(t, err)
-	for _, r := range again {
-		require.False(t, r.Created, "%s re-synced", r.Currency)
-	}
+	// Published by an earlier release, which also sold in shillings.
+	require.NoError(t, store.ReplaceCurrent(ctx, "KES", []billing.PlanBinding{{BillingPlanID: "bp_kes_v1", PlanCode: "starter",
+		CatalogID: "stawi-cv-seekers-kes", CatalogVersionID: "cv_kes_v1", SpecHash: "x", AmountCents: 142900, Currency: "KES"}}))
 
 	usd, err := store.BindingFor(ctx, "starter", "usd")
 	require.NoError(t, err)

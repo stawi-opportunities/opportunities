@@ -115,9 +115,11 @@ type fakePending struct {
 	// resolveTo is the status ResolveStatus reports the row in (default:
 	// the status asked for).
 	resolveTo billing.Status
+	// last is the candidate's newest checkout.
+	last string
 }
 
-func (p *fakePending) OpenSubscriptionCheckouts(_ context.Context, _ string, since time.Time) ([]billing.Checkout, error) {
+func (p *fakePending) OpenPlanCheckouts(_ context.Context, _ string, since time.Time) ([]billing.Checkout, error) {
 	p.since = since
 	rows := p.rows
 	if p.found {
@@ -136,6 +138,8 @@ func (p *fakePending) OpenSubscriptionCheckouts(_ context.Context, _ string, sin
 	}
 	return rows, p.err
 }
+
+func (p *fakePending) LastCheckoutID(context.Context, string) (string, error) { return p.last, p.err }
 
 func (p *fakePending) ResolveStatus(_ context.Context, id string, st billing.Status, _, msg string) (billing.Checkout, bool, error) {
 	p.resolved = append(p.resolved, id+":"+string(st))

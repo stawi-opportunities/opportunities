@@ -3,7 +3,7 @@ import { Button } from '@/components/ui/Button';
 import { startCheckoutAndNavigate } from '@/utils/checkout';
 import { checkoutRefusal } from '@/utils/checkoutRefusal';
 import { OFFERED_PLANS, planById, type PlanId } from '@/utils/plans';
-import { useProductPrice } from '@/utils/localPrice';
+import { priceNote, useProductPrice } from '@/utils/localPrice';
 import { isPausedSubscriptionStatus } from '@/utils/userStage';
 import { PausedRenewAction } from '@/components/dashboard/PausedRenewAction';
 
@@ -91,6 +91,11 @@ function RetryCheckoutButton({ plan }: { plan: PlanId }) {
       <Button variant="primary" size="sm" type="button" onClick={() => void go()} disabled={busy}>
         {busy ? 'Opening payment…' : `Pay ${price.display}/mo`}
       </Button>
+      {priceNote(price) && (
+        <p className="mt-2 text-sm text-secondary" data-testid="price-note">
+          {priceNote(price)}
+        </p>
+      )}
       {note && <p className="mt-2 text-sm text-main">{note}</p>}
       {err && <p className="mt-2 text-xs text-danger-ink">{err}</p>}
     </div>

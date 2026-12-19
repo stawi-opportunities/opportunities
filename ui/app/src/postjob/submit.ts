@@ -7,6 +7,8 @@ export interface PostChoice {
   posts: number;
   /** "USD" pays by card in US dollars; omitted is the local price. */
   currency?: 'USD';
+  /** The rate of the local amount on the button. */
+  rateId?: string;
 }
 
 export interface PostAttempt extends PostChoice {
@@ -96,9 +98,9 @@ export function createPostSubmitter(
       }
       let res: PostResult;
       try {
-        const { days, posts, currency } = req.choice;
+        const { days, posts, currency, rateId } = req.choice;
         res = req.postId
-          ? await api.renewMyPost(req.postId, days, posts, currency, req.key)
+          ? await api.renewMyPost(req.postId, days, posts, currency, req.key, rateId)
           : await create!(req);
       } catch (e) {
         if (!refused(e, req.lost)) {
@@ -125,16 +127,17 @@ export function createPostSubmitter(
   };
 
   return {
-    post: async ({ input, draftToken, days, posts, currency }) => {
+    post: async ({ input, draftToken, days, posts, currency, rateId }) => {
       const { post, payment } = await run(
         JSON.stringify([input, draftToken]),
         null,
-        { days, posts, currency },
-        ({ key, choice: c }) => api.createPost(input, c.days, c.posts, key, draftToken, c.currency)
+        { days, posts, currency, rateId },
+        ({ key, choice: c }) =>
+          api.createPost(input, c.days, c.posts, key, draftToken, c.currency, c.rateId)
       );
       return { post, payment };
     },
-    renew: (postId, { days, posts, currency }) =>
-      run(`post:${postId}`, postId, { days, posts, currency }, null),
+    renew: (postId, { days, posts, currency, rateId }) =>
+      run(`post:${postId}`, postId, { days, posts, currency, rateId }, null),
   };
 }

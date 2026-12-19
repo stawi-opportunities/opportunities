@@ -22,9 +22,10 @@ const KES1300 = {
   currency: 'KES',
   display: 'KES 1,300',
   methods: ['mobile_money'],
+  rate_id: 'r1',
 };
 const USD10 = { amount_minor: 1000, currency: 'USD', display: 'US$10', methods: ['card'] };
-const pricedStarter = (price: typeof USD10) => ({
+const pricedStarter = (price: typeof USD10 & { rate_id?: string }) => ({
   country: 'UG',
   currency: price.currency,
   route: 'CHECKOUT',

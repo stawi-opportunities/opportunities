@@ -102,7 +102,25 @@ describe('posting a job', () => {
     await expect(submit.post(local)).rejects.toThrow('unavailable');
     await submit.post(card);
     expect(createKeys()).toEqual(['key_1', 'key_2']);
-    expect(api.createPost).toHaveBeenLastCalledWith(card.input, 30, 2, 'key_2', 'dr_1', 'USD');
+    expect(api.createPost).toHaveBeenLastCalledWith(
+      card.input,
+      30,
+      2,
+      'key_2',
+      'dr_1',
+      'USD',
+      undefined
+    );
+    expect(s.posts()).toBe(1);
+  });
+
+  it('a rate changed after a lost answer: the lost request keeps its own, the next payment has the new one', async () => {
+    const s = server();
+    s.fail('lose');
+    await expect(submit.post({ ...local, rateId: 'r1' })).rejects.toThrow('network');
+    expect(await submit.post({ ...local, rateId: 'r2' })).toEqual(result('p1', 'pay2'));
+    expect(api.createPost.mock.calls.map((c) => c[6])).toEqual(['r1', 'r1']);
+    expect(api.renewMyPost.mock.calls.map((c) => c[5])).toEqual(['r2']);
     expect(s.posts()).toBe(1);
   });
 
@@ -113,7 +131,7 @@ describe('posting a job', () => {
     expect(await submit.post(card)).toEqual(result('p1', 'pay2'));
     // The lost request is repeated exactly: same key, same body.
     expect(api.createPost.mock.calls[1]).toEqual(api.createPost.mock.calls[0]);
-    expect(api.renewMyPost).toHaveBeenCalledExactlyOnceWith('p1', 30, 2, 'USD', 'key_2');
+    expect(api.renewMyPost).toHaveBeenCalledExactlyOnceWith('p1', 30, 2, 'USD', 'key_2', undefined);
   });
 
   it('keeps the post and the key when that payment is lost too', async () => {
@@ -142,7 +160,7 @@ describe('posting a job', () => {
       expect(s.posts()).toBe(1);
       expect(api.createPost).toHaveBeenCalledTimes(2);
       expect(renewKeys()).toEqual(['key_2', 'key_3', 'key_4']);
-      expect(api.renewMyPost).toHaveBeenLastCalledWith('p1', 30, 2, undefined, 'key_4');
+      expect(api.renewMyPost).toHaveBeenLastCalledWith('p1', 30, 2, undefined, 'key_4', undefined);
     }
   );
 

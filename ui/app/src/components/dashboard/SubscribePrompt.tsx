@@ -3,8 +3,7 @@ import { PlanOptions } from '@/components/billing/PlanOptions';
 import { startCheckoutAndNavigate } from '@/utils/checkout';
 import { CHECK_BEFORE_RETRY, checkoutRefusal } from '@/utils/checkoutRefusal';
 import { OFFERED_PLANS, type PlanId } from '@/utils/plans';
-import { paymentMethodsSentence } from '@/utils/paymentMethods';
-import { productPriceFrom, useBillingPlans } from '@/utils/localPrice';
+import { cardInUsdFrom, planTerms, productPriceFrom, useBillingPlans } from '@/utils/localPrice';
 import type { TierAccess } from '@/utils/freeTier';
 import { PausedRenewAction } from '@/components/dashboard/PausedRenewAction';
 import { useI18n } from '@/i18n/I18nProvider';
@@ -30,7 +29,8 @@ export function SubscribePrompt({
   welcome?: boolean;
   onComparePlans?: () => void;
 }) {
-  const price = productPriceFrom(useBillingPlans(), OFFERED_PLANS[0]!.id);
+  const prices = useBillingPlans();
+  const first = OFFERED_PLANS[0]!.id;
   const [busyPlan, setBusyPlan] = useState<PlanId | null>(null);
   const [error, setError] = useState<string | null>(null);
   if (tier.paid) return null;
@@ -85,8 +85,7 @@ export function SubscribePrompt({
         </button>
       )}
       <p className="mt-3 text-xs text-secondary">
-        Renews every month until you cancel. {paymentMethodsSentence(price.methods)} You are only
-        charged after you confirm on the payment page.
+        {planTerms(productPriceFrom(prices, first), cardInUsdFrom(prices, first))}
       </p>
       {error && (
         <p className="callout-danger mt-3" role="alert">
