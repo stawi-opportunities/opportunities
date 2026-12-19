@@ -234,6 +234,7 @@ export interface Strings {
   'status.hired': string;
   'card.match': string;
   'card.new': string;
+  'card.ended': string;
 
   // ---- Cascade / feed ----
   'cascade.yourPreferences': string;
@@ -913,6 +914,7 @@ const en: Strings = {
   'status.hired': 'Got the job',
   'card.match': '% match',
   'card.new': 'New',
+  'card.ended': 'Ended',
 
   'cascade.yourPreferences': 'Your preferences',
   'cascade.outside': 'Outside {country}',

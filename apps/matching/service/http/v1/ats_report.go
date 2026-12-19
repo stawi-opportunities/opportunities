@@ -338,8 +338,8 @@ func loadMatchedJobs(ctx context.Context, deps ATSReportDeps, candidateID string
 		}
 	}
 	// Fallback SQL if Match store unavailable. Like ListByCandidate, it
-	// leaves out listings the candidate marked "not for me" (the filter
-	// needs the candidate bound: feedback RLS).
+	// leaves out closed listings and those the candidate marked "not for me"
+	// (the filter needs the candidate bound: feedback RLS).
 	if deps.DB == nil {
 		return out
 	}
@@ -349,7 +349,7 @@ SELECT m.opportunity_id, m.score,
        COALESCE(o.title,''), COALESCE(o.issuing_entity,''), COALESCE(o.apply_url,''),
        COALESCE(o.description,'')
 FROM candidate_matches m
-LEFT JOIN opportunities o ON o.canonical_id = m.opportunity_id
+JOIN opportunities o ON o.canonical_id = m.opportunity_id AND `+matching.OpenListingSQL("o")+`
 WHERE m.candidate_id = $1 AND m.status NOT IN ('dismissed', 'retired')`+matching.NotForMeFilter("$1", "m.opportunity_id")+`
 ORDER BY m.score DESC
 LIMIT $2`, candidateID, limit)

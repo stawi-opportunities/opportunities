@@ -16,6 +16,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/stawi-opportunities/opportunities/pkg/backoff"
+	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/extraction"
 )
 
@@ -308,7 +309,7 @@ func (s *Store) DeactivateSource(ctx context.Context, sourceID, reason string) e
 var systemHiddenReasons = []string{"smoke-test source", reconcileHiddenReason, expiredHiddenReason}
 
 // systemHiddenReasonPrefix: DeactivateSource reasons ("source stopped: ...").
-const systemHiddenReasonPrefix = "source stopped"
+const systemHiddenReasonPrefix = domain.HiddenSourceStopped
 
 // HeldHiddenReason is the hidden_reason of a listing held as a suspected
 // scam for reason (crawlaccept hold reasons), "" for none. It is not a

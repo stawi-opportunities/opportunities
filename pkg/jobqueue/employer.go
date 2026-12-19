@@ -60,9 +60,9 @@ func (EmployerListingRecord) TableName() string { return "employer_listings" }
 
 // Hidden reasons an employer listing can carry.
 const (
-	HiddenEmployerUnlisted = "employer unlisted"
-	HiddenEmployerClosed   = "employer closed the job"
-	HiddenEmployerExpired  = "employer listing expired"
+	HiddenEmployerUnlisted = domain.HiddenEmployerUnlisted
+	HiddenEmployerClosed   = domain.HiddenEmployerClosed
+	HiddenEmployerExpired  = domain.HiddenEmployerExpired
 	// PostReviewHiddenReason holds a free post from a poster who is not
 	// trusted yet until a moderator approves it (admin unhide).
 	PostReviewHiddenReason = "held: new poster review"

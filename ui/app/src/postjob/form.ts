@@ -12,6 +12,7 @@ import {
 } from '@/api/posts';
 import { postCopy as c, type PostCopyKey } from './copy';
 import { daysUntil, isClosed } from '@/utils/deadline';
+import { shortDate } from '@/utils/listing';
 import { aboutMoney, aboutNote, atTodaysRate, formatMoney } from '@/utils/money';
 
 /** What the post form holds (strings as typed; converted on submit). */
@@ -322,11 +323,7 @@ export function expiryLabel(p: Post, now: number = Date.now()): string {
   const d = daysUntil(p.expiresAt, now);
   if (d === null) return '';
   if (isClosed(p.expiresAt, now) || p.status === 'expired') {
-    const when = new Date(Date.parse(p.expiresAt)).toLocaleDateString('en-GB', {
-      day: 'numeric',
-      month: 'short',
-    });
-    return c('mine.ended', { date: when });
+    return c('mine.ended', { date: shortDate(p.expiresAt, now) });
   }
   if (d === 0) return c('mine.expiresToday');
   if (d === 1) return c('mine.expiresTomorrow');
