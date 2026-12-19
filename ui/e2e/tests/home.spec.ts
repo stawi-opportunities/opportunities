@@ -147,13 +147,18 @@ test('the loading rows are as tall as real ones, so nothing jumps', async ({ pag
   });
   await page.goto('/?country=TO');
   const list = page.locator('#mount-home-live-jobs ul').first();
-  // The list is replaced as the page hydrates; measure it once it is laid out.
-  const height = async () => (await list.boundingBox())?.height ?? 0;
-  await expect.poll(height).toBeGreaterThan(0);
+  // The list is replaced as the page hydrates, so keep the very reading that
+  // was laid out: a second one can land between the two lists.
+  const height = async () => {
+    let h = 0;
+    await expect
+      .poll(async () => (h = (await list.boundingBox())?.height ?? 0))
+      .toBeGreaterThan(0);
+    return h;
+  };
   const loading = await height();
   release();
   await expect(page.getByTestId('job-row-title').first()).toBeVisible({ timeout: 15_000 });
-  await expect.poll(height).toBeGreaterThan(0);
   const real = await height();
   expect(Math.abs(real - loading)).toBeLessThan(real * 0.2);
 });
