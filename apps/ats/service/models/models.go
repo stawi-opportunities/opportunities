@@ -223,6 +223,11 @@ type IdempotencyRecord struct {
 	// RequestHash fingerprints the request the key was first used with; a
 	// replay with a different request is refused.
 	RequestHash string `gorm:"type:varchar(64);not null;default:''" json:"request_hash"`
+	// ClaimToken names the one execution that may store the response; a
+	// retry that takes the claim over replaces it.
+	ClaimToken string `gorm:"type:varchar(50);not null;default:''" json:"claim_token"`
+	// ClaimedAt is when ClaimToken was issued.
+	ClaimedAt *time.Time `json:"claimed_at"`
 }
 
 func (IdempotencyRecord) TableName() string { return "ats_idempotency_keys" }

@@ -128,7 +128,7 @@ function Poster({ config, draftToken }: { config: PostingConfig; draftToken: str
   const [formError, setFormError] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
   // A retry after a lost answer is the same post, whichever way it is paid.
-  const [submitPost] = useState(() => createPostSubmitter());
+  const [submitter] = useState(() => createPostSubmitter());
   // A checkout for another price than the page showed, until the poster decides.
   const [repriced, setRepriced] = useState<{ url: string; price: string; shown: string } | null>(
     null
@@ -194,7 +194,7 @@ function Poster({ config, draftToken }: { config: PostingConfig; draftToken: str
 
   const create = useMutation({
     mutationFn: ({ f, currency }: { f: Form; currency?: 'USD' }) =>
-      submitPost({
+      submitter.post({
         input: toPostInput(f),
         days: f.durationDays,
         posts: f.posts,
@@ -245,7 +245,8 @@ function Poster({ config, draftToken }: { config: PostingConfig; draftToken: str
         return null;
       }
       const days = a.days ?? config.defaultDurationDays;
-      return (await postsApi.renewMyPost(a.post.id, days, a.posts, a.currency)).payment;
+      const choice = { days, posts: a.posts ?? 1, currency: a.currency };
+      return (await submitter.renew(a.post.id, choice)).payment;
     },
     onMutate: (a) => setBusyId(a.post.id),
     onSettled: () => setBusyId(null),

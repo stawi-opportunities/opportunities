@@ -5,6 +5,7 @@ package billing_test
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -493,21 +494,25 @@ func TestStore_ReplacingAFailedCheckout(t *testing.T) {
 	require.Equal(t, "refund_due", outcome)
 }
 
-func TestStore_CountDuplicateSubscriptionsUnrefunded(t *testing.T) {
+func TestStore_CountUnrefunded(t *testing.T) {
 	s, db, ctx := setupStoreDB(t)
-	for _, p := range []string{"d1", "d2"} {
-		paidCheckout(t, s, ctx, p, "c", "starter")
-		require.NoError(t, s.MarkActivated(ctx, p, billing.OutcomeDuplicateSubscription))
+	count := func(outcome string) int64 {
+		t.Helper()
+		n, err := s.CountUnrefunded(ctx, outcome)
+		require.NoError(t, err)
+		return n
 	}
-	n, err := s.CountDuplicateSubscriptionsUnrefunded(ctx)
-	require.NoError(t, err)
-	require.EqualValues(t, 2, n)
-
-	_, err = db.ExecContext(ctx, `UPDATE candidate_checkouts SET refund_applied_at = now() WHERE prompt_id = 'd1'`)
-	require.NoError(t, err)
-	n, err = s.CountDuplicateSubscriptionsUnrefunded(ctx)
-	require.NoError(t, err)
-	require.EqualValues(t, 1, n, "refunded duplicates are settled")
+	for i, outcome := range []string{billing.OutcomeDuplicateSubscription, billing.OutcomeRefundDue} {
+		first, second := fmt.Sprintf("a%d", i), fmt.Sprintf("b%d", i)
+		for _, p := range []string{first, second} {
+			paidCheckout(t, s, ctx, p, "c", "starter")
+			require.NoError(t, s.MarkActivated(ctx, p, outcome))
+		}
+		require.EqualValues(t, 2, count(outcome))
+		_, err := db.ExecContext(ctx, `UPDATE candidate_checkouts SET refund_applied_at = now() WHERE prompt_id = $1`, first)
+		require.NoError(t, err)
+		require.EqualValues(t, 1, count(outcome), "a refunded one is settled")
+	}
 }
 
 // A refund is recorded on a paid checkout only, once.

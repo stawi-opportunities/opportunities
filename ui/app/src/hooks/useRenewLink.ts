@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { MeSubscription } from '@/api/profile';
 import { startCheckoutAndNavigate } from '@/utils/checkout';
-import { checkoutRefusal } from '@/utils/checkoutRefusal';
+import { CHECK_BEFORE_RETRY, checkoutRefusal } from '@/utils/checkoutRefusal';
 import { offeredPlan, type PlanId } from '@/utils/plans';
 import { isSubscription, renewalOpen, renewPlanFrom, withoutRenew } from '@/utils/pass';
 import { isPaidSubscriptionStatus, isPausedSubscriptionStatus } from '@/utils/userStage';
@@ -51,7 +51,7 @@ export function useRenewLink(sub: MeSubscription | undefined): {
       setState({
         kind: 'error',
         plan,
-        message: checkoutRefusal(e) ?? "We couldn't open checkout. You have not been charged.",
+        message: checkoutRefusal(e) ?? `We couldn't open checkout. ${CHECK_BEFORE_RETRY}`,
       });
     }
   };

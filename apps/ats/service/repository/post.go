@@ -227,7 +227,7 @@ func (r *postRepository) Create(ctx context.Context, part Partition, pj PostedJo
 				return fmt.Errorf("ats: record listing: %w", err)
 			}
 		}
-		return nil
+		return settleKeyClaim(ctx, tx)
 	})
 }
 
@@ -314,7 +314,13 @@ func withJobs(db *gorm.DB, posts []*models.Post) ([]PostedJob, error) {
 
 func (r *postRepository) Save(ctx context.Context, pj PostedJob, jobFields, postFields []string, msg *models.OutboxMessage, reopenLimit int64, use *CreditUse) error {
 	part := Partition{TenantID: pj.Job.TenantID, PartitionID: pj.Job.PartitionID}
-	return r.db(ctx, part, false).Transaction(func(tx *gorm.DB) error {
+	db := r.db(ctx, part, false)
+	if settles(ctx) {
+		// The idempotency key is outside the partition; every row written
+		// here is addressed by its id or by part explicitly (as in Create).
+		db = r.pool.DB(SystemScope(ctx, "posts: save and complete its idempotency key"), false)
+	}
+	return db.Transaction(func(tx *gorm.DB) error {
 		if reopenLimit > 0 {
 			open, err := lockAndCountOpen(tx, pj.Post.PosterProfileID, pj.Post.JobID)
 			if err != nil {
@@ -350,7 +356,7 @@ func (r *postRepository) Save(ctx context.Context, pj PostedJob, jobFields, post
 				return fmt.Errorf("ats: record listing change: %w", err)
 			}
 		}
-		return nil
+		return settleKeyClaim(ctx, tx)
 	})
 }
 

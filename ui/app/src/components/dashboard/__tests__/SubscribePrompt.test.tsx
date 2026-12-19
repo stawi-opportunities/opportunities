@@ -108,7 +108,7 @@ describe('SubscribePrompt', () => {
     render(<SubscribePrompt tier={tierAccess('none')} />);
     fireEvent.click(screen.getByTestId('subscribe-starter'));
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      "We couldn't open checkout (HTTP 502). You have not been charged."
+      "We couldn't open checkout (HTTP 502). Check your phone or your dashboard before trying again."
     );
     fireEvent.click(screen.getByTestId('subscribe-starter'));
     await waitFor(() => expect(startCheckout).toHaveBeenCalledTimes(2));

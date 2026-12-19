@@ -148,10 +148,12 @@ type IdempotencyRepository interface {
 	Get(ctx context.Context, scope, key, route string) (*models.IdempotencyRecord, error)
 	// Claim records rec as in progress. It returns nil when this caller
 	// claimed the key, or the existing record (in progress or completed)
-	// when the key was already used.
-	Claim(ctx context.Context, rec *models.IdempotencyRecord) (*models.IdempotencyRecord, error)
-	// Complete stores the response of a claimed key.
+	// when the key was already used. With takeOver, an unfinished claim of
+	// the same request older than claimLease passes to this caller: only
+	// for requests that settle their claim with their effect (KeyClaim).
+	Claim(ctx context.Context, rec *models.IdempotencyRecord, takeOver bool) (*models.IdempotencyRecord, error)
+	// Complete stores the response of a key rec still claims.
 	Complete(ctx context.Context, rec *models.IdempotencyRecord) error
-	// Release forgets a claimed key whose request failed.
+	// Release forgets a key rec still claims and that has no response.
 	Release(ctx context.Context, rec *models.IdempotencyRecord) error
 }

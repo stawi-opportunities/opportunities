@@ -1,90 +1,127 @@
-import { postsApi, toRpcError, type Post, type PostInput, type PostResult } from '@/api/posts';
+import { postsApi, toRpcError, type PostInput, type PostResult } from '@/api/posts';
 import { newIdempotencyKey } from '@/postjob/form';
 
-/** What one tap on a pay (or post) button asks for. */
-export interface PostAttempt {
-  input: PostInput;
+/** How a post is paid for: one tap on a pay (or post) button. */
+export interface PostChoice {
   days: number;
   posts: number;
-  draftToken: string | null;
   /** "USD" pays by card in US dollars; omitted is the local price. */
   currency?: 'USD';
 }
 
-type Api = Pick<typeof postsApi, 'createPost' | 'updateMyPost' | 'renewMyPost'>;
+export interface PostAttempt extends PostChoice {
+  input: PostInput;
+  draftToken: string | null;
+}
 
-/** The server's own answer: the request is over and its key is free again. */
-function answered(e: unknown): boolean {
+type Api = Pick<typeof postsApi, 'createPost' | 'renewMyPost'>;
+
+/** Refusals: the server looked at this request and did nothing. */
+const REFUSED = [
+  'invalid_argument',
+  'failed_precondition',
+  'permission_denied',
+  'resource_exhausted',
+  'not_found',
+  'already_exists',
+  'out_of_range',
+  'unimplemented',
+];
+
+/**
+ * Whether e proves that the request sent under this key had no effect. Once
+ * a send of the key was lost, only a refusal of the request itself does: a
+ * server that is down, or asks to sign in, says nothing of the lost send.
+ */
+function refused(e: unknown, lost: boolean): boolean {
   const err = toRpcError(e);
-  return err.connect && !['aborted', 'deadline_exceeded', 'canceled', 'unknown'].includes(err.code);
+  if (!err.connect) return false;
+  return (
+    REFUSED.includes(err.code) ||
+    (!lost && (err.code === 'unavailable' || err.code === 'unauthenticated'))
+  );
 }
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
+/** A request whose answer has not arrived: repeated only exactly, under its key. */
+interface Request {
+  key: string;
+  choice: PostChoice;
+  /** The post to add days to; null creates it. */
+  postId: string | null;
+  /** A send of it got no answer, so it may have taken effect. */
+  lost: boolean;
+}
+
 /**
- * Posts a job at most once, whichever button is tapped and whatever changed
+ * Posts a job, and pays for a post, at most once whichever button is tapped
  * after an answer was lost.
  *
  * A request key names one exact request. When its answer is lost the same
- * tap sends the same key again. Another tap (the other way to pay, or an
- * edited form) first repeats the lost request under its key, which returns
- * the post it made (or makes it now), and then works on that post: its
- * content is updated and a payment is started for the choice just made.
- * It never creates a second post.
+ * tap sends the same key again. Another choice for the same job first
+ * repeats the lost request under its key, which returns what it made (or
+ * makes it now), and then pays for that post the way just chosen. Another
+ * job (any change to the form) is a post of its own, with its own key: an
+ * earlier post is never overwritten.
  */
 export function createPostSubmitter(
   api: Api = postsApi,
   newKey: () => string = newIdempotencyKey
-): (attempt: PostAttempt) => Promise<PostResult> {
-  let open: { key: string; attempt: PostAttempt; saved?: PostResult } | null = null;
+): {
+  post: (attempt: PostAttempt) => Promise<PostResult>;
+  renew: (postId: string, choice: PostChoice) => Promise<PostResult>;
+} {
+  /** Unanswered requests, by the job (or the post) they are for. */
+  const open = new Map<string, Request>();
 
-  const submit = async (attempt: PostAttempt): Promise<PostResult> => {
-    const current = (open ??= { key: newKey(), attempt });
-    if (!current.saved) {
-      const first = current.attempt;
+  const run = async (
+    job: string,
+    postId: string | null,
+    choice: PostChoice,
+    create: ((r: Request) => Promise<PostResult>) | null
+  ): Promise<PostResult> => {
+    for (;;) {
+      let req = open.get(job);
+      if (!req) {
+        req = { key: newKey(), choice, postId, lost: false };
+        open.set(job, req);
+      }
       let res: PostResult;
       try {
-        res = await api.createPost(
-          first.input,
-          first.days,
-          first.posts,
-          current.key,
-          first.draftToken,
-          first.currency
-        );
+        const { days, posts, currency } = req.choice;
+        res = req.postId
+          ? await api.renewMyPost(req.postId, days, posts, currency, req.key)
+          : await create!(req);
       } catch (e) {
-        if (!answered(e)) throw e;
-        open = null;
-        // The earlier request was refused: nothing was posted.
-        if (!same(first, attempt)) return submit(attempt);
+        if (!refused(e, req.lost)) {
+          req.lost = true;
+          throw e;
+        }
+        open.delete(job);
+        // The post was closed or removed meanwhile: this is a new one.
+        const gone =
+          create && req.postId && ['not_found', 'failed_precondition'].includes(toRpcError(e).code);
+        // An earlier choice was refused: try the one just made.
+        if (gone || !same(req.choice, choice)) continue;
         throw e;
       }
-      if (same(first, attempt)) {
-        open = null;
-        return res;
-      }
-      current.saved = res;
-    }
-    try {
-      let post: Post = current.saved.post;
-      if (!same(current.attempt.input, attempt.input)) {
-        post = await api.updateMyPost(post.id, attempt.input);
-        current.attempt = { ...current.attempt, input: attempt.input };
-      }
+      open.delete(job);
       // Already up (the free post, or one paid for earlier): nothing to pay.
-      const res = current.saved.payment
-        ? await api.renewMyPost(post.id, attempt.days, attempt.posts, attempt.currency)
-        : { post, payment: null };
-      open = null;
-      return res;
-    } catch (e) {
-      // Closed or removed meanwhile: this is a new post.
-      if (answered(e) && ['not_found', 'failed_precondition'].includes(toRpcError(e).code)) {
-        open = null;
-        return submit(attempt);
-      }
-      throw e;
+      if (same(req.choice, choice) || !res.payment) return res;
+      open.set(job, { key: newKey(), choice, postId: res.post.id, lost: false });
     }
   };
-  return submit;
+
+  return {
+    post: ({ input, draftToken, days, posts, currency }) =>
+      run(
+        JSON.stringify([input, draftToken]),
+        null,
+        { days, posts, currency },
+        ({ key, choice: c }) => api.createPost(input, c.days, c.posts, key, draftToken, c.currency)
+      ),
+    renew: (postId, { days, posts, currency }) =>
+      run(`post:${postId}`, postId, { days, posts, currency }, null),
+  };
 }

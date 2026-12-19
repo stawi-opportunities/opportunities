@@ -256,6 +256,11 @@ SELECT prompt_id, candidate_id, billing_subscription_id, paid_at
 The refund watch records the refund without touching the subscription the
 candidate holds.
 
+A checkout closed because the payer chose again, and then paid anyway, also
+grants nothing: it is flagged `activation_outcome = 'refund_due'` and
+counted on every reconcile run (`refunds_due`, with an error log) until it
+is refunded. The same query with that outcome lists them.
+
 ### Pass holders who subscribe
 
 A one-month pass holder who subscribes keeps the rest of the pass: the
