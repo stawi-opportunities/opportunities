@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+
+	"github.com/stawi-opportunities/opportunities/pkg/domain"
 )
 
 // DefaultFreeShortlistMinScore is the shortlist's quality floor when the
@@ -100,7 +102,7 @@ WITH ranked AS (
   JOIN opportunities o ON o.canonical_id = m.opportunity_id
     AND COALESCE(o.status, 'active') = 'active'
     AND COALESCE(o.hidden, false) = false
-    AND (o.deadline IS NULL OR o.deadline > now())
+    AND ` + domain.DeadlineOpenSQL("o.deadline") + `
   LEFT JOIN candidate_match_indexes ci ON ci.candidate_id = m.candidate_id
   WHERE m.candidate_id = $1
     AND m.status NOT IN ('overflow', 'retired')
@@ -175,7 +177,7 @@ func (s *Store) HasShownMatch(ctx context.Context, candidateID string, window in
   JOIN opportunities o ON o.canonical_id = m.opportunity_id
     AND COALESCE(o.status, 'active') = 'active'
     AND COALESCE(o.hidden, false) = false
-    AND (o.deadline IS NULL OR o.deadline > now())
+    AND ` + domain.DeadlineOpenSQL("o.deadline") + `
   LEFT JOIN candidate_match_indexes ci ON ci.candidate_id = m.candidate_id
   WHERE m.candidate_id = $1
     AND m.status NOT IN ('overflow', 'retired')
@@ -209,7 +211,7 @@ func (s *Store) OnShortlist(ctx context.Context, candidateID, opportunityID stri
   JOIN opportunities o ON o.canonical_id = m.opportunity_id
     AND COALESCE(o.status, 'active') = 'active'
     AND COALESCE(o.hidden, false) = false
-    AND (o.deadline IS NULL OR o.deadline > now())
+    AND `+domain.DeadlineOpenSQL("o.deadline")+`
   LEFT JOIN candidate_match_indexes ci ON ci.candidate_id = m.candidate_id
   WHERE m.candidate_id = $1 AND m.opportunity_id = $2
     AND m.status NOT IN ('overflow', 'retired')
