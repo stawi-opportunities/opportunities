@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { RpcError, toPost, type PostPrice, type PostingConfig } from '@/api/posts';
 import {
   contactLeak,
-  daysLeft,
   displayState,
   emptyForm,
   expiryLabel,
@@ -299,8 +298,6 @@ describe('displayState', () => {
 describe('labels', () => {
   const now = Date.parse('2026-12-02T10:00:00Z');
   it('counts days left in words', () => {
-    expect(daysLeft('2026-12-23T10:00:00Z', now)).toBe(21);
-    expect(daysLeft('nope', now)).toBeNull();
     expect(expiryLabel(toPost({ status: 'open', expiresAt: '2026-12-23T10:00:00Z' }), now)).toBe(
       'Ends in 21 days'
     );
@@ -310,6 +307,18 @@ describe('labels', () => {
     expect(
       expiryLabel(toPost({ status: 'expired', expiresAt: '2026-11-20T10:00:00Z' }), now)
     ).toMatch(/^Ended 20 Nov/);
+  });
+
+  it.each([
+    ['2026-12-02T07:00:00Z', 'Ended 2 Dec'], // three hours ago, not swept yet
+    ['2026-12-02T10:00:00Z', 'Ended 2 Dec'],
+    ['2026-12-02T10:00:01Z', 'Ends today'],
+    ['2026-12-02T23:59:59Z', 'Ends today'],
+    ['2026-12-03T00:00:01Z', 'Ends tomorrow'],
+    ['2026-12-04T10:00:00Z', 'Ends in 2 days'],
+    ['nope', ''],
+  ])('an open post that ends at %s reads "%s"', (expiresAt, label) => {
+    expect(expiryLabel(toPost({ status: 'open', expiresAt }), now)).toBe(label);
   });
 
   it("links a post's applicants in its personal Hire workspace", () => {
