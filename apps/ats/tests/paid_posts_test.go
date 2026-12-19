@@ -384,6 +384,7 @@ func (s *PostSuite) TestPaidPost_ExtendAndExpiry() {
 	require.Len(t, reminders, 1)
 	require.Equal(t, poster, reminders[0]["profile_id"])
 	require.Equal(t, "House help", reminders[0]["job_title"])
+	require.Equal(t, soon.UTC().Format("2 January 2006, 15:04")+" UTC", reminders[0]["expires_at"])
 	require.Equal(t, "https://stawicv.test/post-job/?extend="+id, reminders[0]["extend_url"])
 
 	// Its end passes: off the board, and seekers no longer find it.

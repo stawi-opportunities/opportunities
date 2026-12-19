@@ -152,14 +152,18 @@ type matchResp struct {
 	AppliedAt     *time.Time     `json:"applied_at,omitempty"`
 	Metadata      map[string]any `json:"metadata,omitempty"`
 	CreatedAt     time.Time      `json:"created_at"`
+
+	// Ended: the job has closed; there is nothing left to apply to.
+	Ended bool `json:"ended,omitempty"`
 }
 
 // toMatchResp renders a match the view may see: without the fit score or
-// the apply URL when the free tier withholds them.
+// the apply URL when the free tier withholds them, and without the apply URL
+// once the job has ended.
 func toMatchResp(m matching.Match, view freetier.View) matchResp {
 	out := matchResp{
 		MatchID: m.MatchID, OpportunityID: m.OpportunityID,
-		Status:   string(m.Status),
+		Status: string(m.Status), Ended: m.Ended,
 		ViewedAt: m.ViewedAt, DismissedAt: m.DismissedAt, AppliedAt: m.AppliedAt,
 		Metadata: m.Metadata, CreatedAt: m.CreatedAt,
 	}
@@ -167,7 +171,7 @@ func toMatchResp(m matching.Match, view freetier.View) matchResp {
 		score := m.Score
 		out.Score, out.RerankScore = &score, m.RerankScore
 	}
-	if view.ShowDirectApply() {
+	if view.ShowDirectApply() && !m.Ended {
 		out.ApplyURL = m.ApplyURL
 	}
 	return out
@@ -281,6 +285,7 @@ func loadOwnedMatch(ctx context.Context, d *Deps, candidateID, matchID string) (
 	row := d.DB.QueryRowContext(ctx, `
 SELECT match_id, candidate_id, opportunity_id,
        COALESCE((SELECT o.apply_url FROM opportunities o WHERE o.canonical_id=candidate_matches.opportunity_id), ''),
+       `+matching.ListingClosedSQL("candidate_matches.opportunity_id")+`,
        status, score, rerank_score,
        reranker_used, viewed_at, applied_at, dismissed_at,
        COALESCE(last_event_id,''), metadata, created_at, updated_at
@@ -296,7 +301,7 @@ WHERE match_id = $1 AND candidate_id = $2
 		dismAt    sql.NullTime
 		mdRaw     []byte
 	)
-	if err := row.Scan(&m.MatchID, &m.CandidateID, &m.OpportunityID, &m.ApplyURL, &status,
+	if err := row.Scan(&m.MatchID, &m.CandidateID, &m.OpportunityID, &m.ApplyURL, &m.Ended, &status,
 		&m.Score, &rerank, &m.RerankerUsed,
 		&viewedAt, &appliedAt, &dismAt, &m.LastEventID, &mdRaw,
 		&m.CreatedAt, &m.UpdatedAt,

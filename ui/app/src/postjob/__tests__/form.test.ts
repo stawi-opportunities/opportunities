@@ -327,18 +327,19 @@ describe('labels', () => {
     expect(expiryLabel(toPost({ status: 'open', expiresAt }), now)).toBe(label);
   });
 
+  // A post ends at a time of day, so it ends on the poster's own day.
   it.each([
-    ['UTC', 0],
-    ['Africa/Nairobi', -180],
-    ['America/Los_Angeles', 480],
-  ])('names the UTC day a post ended to a reader in %s', (zone, offset) => {
+    ['UTC', 2, 1],
+    ['Africa/Nairobi', 2, 2],
+    ['America/Los_Angeles', 1, 1],
+    ['Pacific/Auckland', 2, 2],
+  ])('names the day a post ended for a reader in %s', (zone, early, late) => {
     vi.stubEnv('TZ', zone);
     try {
-      expect(new Date(now).getTimezoneOffset()).toBe(offset); // the zone took effect
-      for (const expiresAt of ['2026-12-02T00:30:00Z', '2026-12-01T23:30:00Z']) {
-        const day = Number(expiresAt.slice(8, 10));
-        expect(expiryLabel(toPost({ status: 'expired', expiresAt }), now)).toBe(`Ended ${day} Dec`);
-      }
+      const ended = (expiresAt: string) =>
+        expiryLabel(toPost({ status: 'expired', expiresAt }), now);
+      expect(ended('2026-12-02T00:30:00Z')).toBe(`Ended ${early} Dec`);
+      expect(ended('2026-12-01T23:30:00Z')).toBe(`Ended ${late} Dec`);
     } finally {
       vi.unstubAllEnvs();
     }

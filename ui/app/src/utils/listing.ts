@@ -1,4 +1,5 @@
 // Display helpers shared by every listing row and the detail header.
+import { daysFromToday, formatDay } from './day';
 import { daysUntil, isClosed, resolveDeadlineIso } from './deadline';
 
 const regionNames = (() => {
@@ -136,7 +137,7 @@ export function rowDate(
     }
   }
   if (postedAt) {
-    const d = daysUntil(postedAt, now);
+    const d = daysFromToday(postedAt, now);
     if (d !== null) {
       const ago = -d;
       if (ago <= 0) return { label: 'Posted today', tone: 'posted' };
@@ -171,14 +172,11 @@ export function countryInSentence(code: string): string {
 
 /** "29 Dec" (adds the year when it is not this year). */
 export function shortDate(iso: string, now = Date.now()): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
-  const sameYear = d.getUTCFullYear() === new Date(now).getUTCFullYear();
-  return d.toLocaleDateString('en-GB', {
+  const year = formatDay(iso, 'en-GB', { year: 'numeric' });
+  return formatDay(iso, 'en-GB', {
     day: 'numeric',
     month: 'short',
-    ...(sameYear ? {} : { year: 'numeric' }),
-    timeZone: 'UTC',
+    ...(year === String(new Date(now).getFullYear()) ? {} : { year: 'numeric' }),
   });
 }
 

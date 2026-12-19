@@ -5,6 +5,7 @@ package matching_test
 import (
 	"context"
 	"database/sql"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -324,7 +325,7 @@ VALUES ($1, $2, $3, $4, $5, $6, '{}'::jsonb,
         NOW() - make_interval(days => $7))
 `,
 			row.matchID, candA, "opp_"+row.matchID,
-			string(row.status), 0.5, "evt_"+row.matchID, row.ageDays)
+			string(row.status), 0.8, "evt_"+row.matchID, row.ageDays)
 		require.NoError(t, err, "seed row %d", i)
 	}
 
@@ -332,25 +333,72 @@ VALUES ($1, $2, $3, $4, $5, $6, '{}'::jsonb,
 	_, err := db.ExecContext(ctx, `
 INSERT INTO candidate_matches
   (match_id, candidate_id, opportunity_id, status, score, last_event_id, metadata, created_at, updated_at)
-VALUES ('sub_other_new', $1, 'opp_other', 'new', 0.5, 'evt_other', '{}'::jsonb, NOW(), NOW())
+VALUES ('sub_other_new', $1, 'opp_other', 'new', 0.8, 'evt_other', '{}'::jsonb, NOW(), NOW())
 `, candB)
 	require.NoError(t, err)
 
-	queued, delivered, err := s.SubscriptionSummary(ctx, candA)
+	_, err = db.ExecContext(ctx, `INSERT INTO opportunities (canonical_id, slug, kind, title, apply_url, status, hidden)
+		SELECT opportunity_id, opportunity_id, 'job', 'Cook', 'https://x.test/', 'active', false FROM candidate_matches`)
+	require.NoError(t, err)
+
+	queued, delivered, err := s.SubscriptionSummary(ctx, candA, matching.ReadyFilter{})
 	require.NoError(t, err)
 	require.Equal(t, 3, queued, "queued should count only status='new' rows for candA")
 	require.Equal(t, 3, delivered,
 		"delivered_this_week should count viewed+applied+dismissed within 7 days; "+
 			"overflow and 9-day-old rows must be excluded")
 
+	// Counted from the list's floor up, on the reranked score where there is one.
+	for id, scores := range map[string][2]any{
+		"sub_new_1": {0.69, nil}, "sub_new_2": {0.9, 0.69}, "sub_new_3": {0.5, 0.70},
+	} {
+		_, err := db.ExecContext(ctx, `UPDATE candidate_matches SET score = $2, rerank_score = $3 WHERE match_id = $1`, id, scores[0], scores[1])
+		require.NoError(t, err)
+	}
+	queued, _, err = s.SubscriptionSummary(ctx, candA, matching.ReadyFilter{})
+	require.NoError(t, err)
+	require.Equal(t, 1, queued)
+	queued, _, err = s.SubscriptionSummary(ctx, candA, matching.ReadyFilter{MinScore: 0.6})
+	require.NoError(t, err)
+	require.Equal(t, 3, queued)
+
+	// A new CV: matches found before it count for the full list, not for the
+	// free shortlist, until they are found again.
+	_, err = db.ExecContext(ctx, `INSERT INTO candidate_match_indexes (candidate_id, embedding, embedded_at)
+		VALUES ($1, $2::vector, now() - interval '1 minute')`, candA, "["+strings.Repeat("1,", 1023)+"1]")
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, `UPDATE candidate_matches SET last_matched_at = CASE WHEN match_id = 'sub_new_1' THEN now() ELSE now() - interval '1 hour' END`)
+	require.NoError(t, err)
+	for current, want := range map[bool]int{false: 3, true: 1} {
+		queued, _, err = s.SubscriptionSummary(ctx, candA, matching.ReadyFilter{MinScore: 0.6, CurrentProfile: current})
+		require.NoError(t, err)
+		require.Equal(t, want, queued)
+	}
+	sl, err := s.FreeShortlist(ctx, candA, 10, 0, 0.6)
+	require.NoError(t, err)
+	ready := 0
+	for _, r := range sl.Rows {
+		if r.Status == matching.StatusNew {
+			ready++
+		}
+	}
+	require.Equal(t, 1, ready, "the free list agrees")
+
+	// Its listing is gone: nothing to show, nothing to count.
+	_, err = db.ExecContext(ctx, `DELETE FROM opportunities WHERE canonical_id = 'opp_sub_new_1'`)
+	require.NoError(t, err)
+	queued, _, err = s.SubscriptionSummary(ctx, candA, matching.ReadyFilter{MinScore: 0.6})
+	require.NoError(t, err)
+	require.Equal(t, 2, queued)
+
 	// candB returns its own isolated counts.
-	queuedB, deliveredB, err := s.SubscriptionSummary(ctx, candB)
+	queuedB, deliveredB, err := s.SubscriptionSummary(ctx, candB, matching.ReadyFilter{})
 	require.NoError(t, err)
 	require.Equal(t, 1, queuedB)
 	require.Equal(t, 0, deliveredB)
 
 	// Unknown candidate yields zeros, not an error.
-	queuedX, deliveredX, err := s.SubscriptionSummary(ctx, "cand_nonexistent")
+	queuedX, deliveredX, err := s.SubscriptionSummary(ctx, "cand_nonexistent", matching.ReadyFilter{})
 	require.NoError(t, err)
 	require.Equal(t, 0, queuedX)
 	require.Equal(t, 0, deliveredX)
