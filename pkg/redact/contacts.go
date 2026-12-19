@@ -37,18 +37,6 @@ var (
 	phoneCandidateRe = regexp.MustCompile(`\(?\+?\(?\d(?:[\s\x{a0}\x{2007}\x{2009}\x{2010}-\x{2015}\x{202f}().\-]|&nbsp;|&#0*160;|<[^<>]{0,120}>|\d){5,}\d`)
 	// runTagRe: an inline tag inside a candidate run.
 	runTagRe = regexp.MustCompile(`<[^<>]*>`)
-	// dashRe: a hyphen or dash inside a run, which joins ranges (salary
-	// 250000-300000, years 2019-2021) as often as phone groups.
-	dashRe = regexp.MustCompile(`[\-\x{2010}-\x{2015}]`)
-	// yearGroupsRe: a run made only of years (2018 2019 2020).
-	yearGroupsRe = regexp.MustCompile(`^(?:(?:19|20)\d\d\D*)+$`)
-	// phoneKeywordRe: a word announcing a number just before it ("call",
-	// "tel", "WhatsApp", Swahili "piga simu", French "appel").
-	phoneKeywordRe = regexp.MustCompile(`(?i)(?:^|[^\pL])(?:call|tel|phone|mobile|cell|whats\s?app|sms|text|contact|piga|simu|appel|ring|dial|reach)[^\d]{0,12}$`)
-	digitRe        = regexp.MustCompile(`\d`)
-	// africanCCRe: an African country calling code written without "+"
-	// (254722123456, 2348031234567, 27821234567).
-	africanCCRe = regexp.MustCompile(`^(?:2[0-6]\d|27)`)
 	// emptyContactHrefRe: an href whose target was masked; the attribute
 	// is dropped so no broken link is left behind.
 	emptyContactHrefRe = regexp.MustCompile(`\s+href\s*=\s*(?:"` + regexp.QuoteMeta(ContactPlaceholder) + `"|'` + regexp.QuoteMeta(ContactPlaceholder) + `'|` + regexp.QuoteMeta(ContactPlaceholder) + `)`)
@@ -61,10 +49,11 @@ const phoneContextBytes = 32
 // Contacts returns s with every contact detail replaced by
 // ContactPlaceholder: e-mail addresses (also written with [at], (at), "at
 // ... dot", &#64; or a full-width @), telephone numbers in the international
-// (+254 712 345 678, 00254..., 254712345678) and national (0722 123 456, 0803
-// 123 4567, 082 123 4567) formats, numbers announced by "call", "tel",
-// "WhatsApp" and the like, mailto:/tel: links and WhatsApp or Telegram chat
-// links. Salaries, dates, years and reference numbers are kept.
+// (+44 20 7946 0958, 0044..., and 442079460958 with the calling code of any
+// country) and national (0722 123 456, (415) 555-2671, (11) 91234-5678)
+// formats, numbers announced by "call", "tel", "WhatsApp" and the like,
+// mailto:/tel: links and WhatsApp or Telegram chat links. Salaries, dates,
+// years, reference numbers and job ids are kept.
 func Contacts(s string) string {
 	// Masking can join text into a new match (a link scheme now after a
 	// word boundary), so mask until nothing is left; each pass only
@@ -186,51 +175,6 @@ func TrimTrailingNumber(s string) string {
 func containsAny(s string, subs []string) bool {
 	for _, sub := range subs {
 		if strings.Contains(s, sub) {
-			return true
-		}
-	}
-	return false
-}
-
-// validPhone reports whether the candidate run is a telephone number; before
-// is the text just ahead of it.
-func validPhone(run, before string) bool {
-	run = runTagRe.ReplaceAllString(run, " ")
-	digits := strings.Join(digitRe.FindAllString(run, -1), "")
-	n := len(digits)
-	lead := strings.TrimLeft(run, "(")
-	switch {
-	case strings.HasPrefix(lead, "+"):
-		return n >= 8
-	case strings.HasPrefix(digits, "00"):
-		return n >= 10
-	case strings.HasPrefix(digits, "0"):
-		// National numbers with a trunk 0 are 9 to 11 digits; a longer
-		// run is two numbers written one after the other.
-		return n >= 9
-	}
-	// No "+" or trunk 0: ranges and years look the same, so a run of years,
-	// or two 5+ digit groups joined by a dash (a salary range), is never a
-	// number.
-	if yearGroupsRe.MatchString(strings.TrimSpace(run)) {
-		return false
-	}
-	switch {
-	case n >= 11 && n <= 13 && africanCCRe.MatchString(digits) && !rangeLike(run):
-		return true
-	case n >= 9 && n <= 15 && phoneKeywordRe.MatchString(before) && !rangeLike(run):
-		return true
-	}
-	return false
-}
-
-// rangeLike reports whether a dash joins two groups of 4+ digits, as in a
-// salary or year range, rather than the short groups of a phone number.
-func rangeLike(run string) bool {
-	parts := dashRe.Split(run, -1)
-	for i := 1; i < len(parts); i++ {
-		if len(strings.Join(digitRe.FindAllString(parts[i-1], -1), "")) >= 5 &&
-			len(strings.Join(digitRe.FindAllString(parts[i], -1), "")) >= 5 {
 			return true
 		}
 	}
