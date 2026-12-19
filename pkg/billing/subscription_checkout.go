@@ -273,3 +273,15 @@ func (s *SubscriptionCheckout) cardAlternatives(req CheckoutRequest, price Price
 		URL:        s.site + "/dashboard/?" + q.Encode(),
 	}}
 }
+
+// StartsDirect reports whether a checkout result is one whose payment the
+// hosted checkout may start at once (SessionStarter): a monthly plan's
+// subscription checkout sent to the hosted page, fresh or reopened. Only
+// these: a candidate has at most one open subscription checkout per plan
+// (reusePending), so a double tap or a second tab starts the same session,
+// which checkout starts once. One-time purchases open a new session per
+// tap, so starting them could prompt the payer twice; they keep the page.
+func StartsDirect(res CheckoutResult) bool {
+	return res.Status == StatusRedirect && res.Route == RouteCheckout &&
+		res.Kind == KindSubscription && strings.TrimSpace(res.RedirectURL) != ""
+}

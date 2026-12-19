@@ -243,6 +243,14 @@ type CheckoutDeps struct {
 	// counts as unavailable, so a price only it collects becomes USD (card).
 	Phones      PayerPhones
 	MobileMoney billing.MobileMoneyCapability
+	// Starter starts a monthly plan's payment on the hosted checkout as
+	// soon as the payer taps Upgrade (billing.StartsDirect): the mobile
+	// money prompt goes out, or the card processor's page opens, without
+	// a tap on the checkout page. CheckoutPublicBaseURL is the checkout
+	// page origin its session refs are read from ("" = any host). nil:
+	// the payer starts the payment on the checkout page.
+	Starter               billing.SessionStarter
+	CheckoutPublicBaseURL string
 }
 
 // CandidateEnsurer returns the job-seeker row for a profile, creating it
@@ -377,7 +385,8 @@ func CheckoutHandler(deps CheckoutDeps) http.HandlerFunc {
 			Currency:    price.Currency,
 		}
 		var res billing.CheckoutResult
-		if plan.Recurring() && deps.Subscriptions != nil {
+		subscription := plan.Recurring() && deps.Subscriptions != nil
+		if subscription {
 			// Monthly plan: billing owns the subscription; the first month
 			// is paid on the hosted checkout page billing opens.
 			res, err = deps.Subscriptions.Start(ctx, creq)
@@ -442,6 +451,11 @@ func CheckoutHandler(deps CheckoutDeps) http.HandlerFunc {
 			}
 		}
 
+		if subscription {
+			// Only a subscription checkout: see billing.StartsDirect.
+			startDirect(ctx, deps, res)
+		}
+
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(checkoutResponse{
 			Status:         string(res.Status),
@@ -457,6 +471,29 @@ func CheckoutHandler(deps CheckoutDeps) http.HandlerFunc {
 			Country:        country,
 		})
 	}
+}
+
+// startDirect asks the hosted checkout to start the payment of a monthly
+// plan's checkout now, from the payer's own tap (billing.StartsDirect).
+// Best effort: whatever checkout answers, the payer is sent to the same
+// page, which shows the started payment, or lets them start it.
+func startDirect(ctx context.Context, deps CheckoutDeps, res billing.CheckoutResult) {
+	if deps.Starter == nil || !billing.StartsDirect(res) {
+		return
+	}
+	log := util.Log(ctx).WithField("prompt_id", res.PromptID)
+	ref, ok := billing.HostedSessionRef(res.RedirectURL, deps.CheckoutPublicBaseURL)
+	if !ok {
+		log.Warn("billing/checkout: pay page is not a checkout session page; payment not started")
+		return
+	}
+	log = log.WithField("session_ref", ref)
+	started, err := deps.Starter.StartSession(ctx, ref)
+	if err != nil {
+		log.WithError(err).Warn("billing/checkout: could not start the payment; the pay page starts it")
+		return
+	}
+	log.WithField("outcome", started.Outcome).Info("billing/checkout: payment started on the hosted checkout")
 }
 
 // charged is what a checkout charges: the gateway's amount, else the price

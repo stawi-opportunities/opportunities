@@ -1330,15 +1330,25 @@ func main() {
 	// currency is the default where their country is offered it.
 	mux.Handle("GET /billing/plans", httpmw.OptionalCandidateAuth(authenticator)(
 		httpv1.PlansHandler(httpv1.PlansDeps{Preferences: prefs, Phones: payerPhones, MobileMoney: mobileMoney})))
+	// Upgrade starts the payment on the hosted checkout at once (the prompt
+	// or the card page, no tap on the checkout page). nil without a
+	// checkout service: the payer starts it on the page.
+	var checkoutStarter billing.SessionStarter
+	if strings.TrimSpace(cfg.CheckoutServiceURI) != "" {
+		checkoutStarter = billing.NewHTTPCheckoutClient(
+			cfg.CheckoutServiceURI, cfg.CheckoutInternalToken, cfg.CheckoutPublicBaseURL)
+	}
 	mux.Handle("POST /billing/checkout", authMW(
 		httpv1.CheckoutHandler(httpv1.CheckoutDeps{
-			Gateway:       billingGateway,
-			Store:         checkoutStore,
-			Candidates:    candidateRepo,
-			Subscriptions: subscriptionCheckout,
-			Preferences:   prefs,
-			Phones:        payerPhones,
-			MobileMoney:   mobileMoney,
+			Starter:               checkoutStarter,
+			CheckoutPublicBaseURL: cfg.CheckoutPublicBaseURL,
+			Gateway:               billingGateway,
+			Store:                 checkoutStore,
+			Candidates:            candidateRepo,
+			Subscriptions:         subscriptionCheckout,
+			Preferences:           prefs,
+			Phones:                payerPhones,
+			MobileMoney:           mobileMoney,
 		}),
 	))
 	// Status enforces ownership via the stored checkout, so it requires the

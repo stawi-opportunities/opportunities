@@ -22,6 +22,33 @@ type CheckoutSessionClient interface {
 	GetSession(ctx context.Context, refOrOrderRef string) (HostedSessionStatus, error)
 }
 
+// SessionStarter asks the hosted checkout to start a session's payment
+// at once (the payer's own tap on Upgrade): checkout decides from the
+// payer's profile whether to send the mobile money prompt, open the card
+// processor's page, or show its own page. *HTTPCheckoutClient implements
+// it.
+type SessionStarter interface {
+	StartSession(ctx context.Context, ref string) (StartSessionResult, error)
+}
+
+// Outcomes of StartSession (checkout's POST /internal/v1/sessions/{ref}/start).
+const (
+	StartOutcomePush    = "push"    // the mobile money prompt was sent
+	StartOutcomeCard    = "card"    // the card processor's page is being opened
+	StartOutcomeHosted  = "hosted"  // another provider page is being opened
+	StartOutcomeChoose  = "choose"  // several verified contacts: the payer chooses
+	StartOutcomePage    = "page"    // the checkout page leads (nothing started)
+	StartOutcomeStarted = "started" // an attempt already exists (no-op)
+	StartOutcomePaid    = "paid"    // already paid (no-op)
+	StartOutcomeGone    = "gone"    // expired or closed (no-op)
+)
+
+// StartSessionResult is checkout's answer to a start.
+type StartSessionResult struct {
+	Outcome string
+	PageURL string
+}
+
 // CreateHostedSessionRequest is the portable session create payload.
 type CreateHostedSessionRequest struct {
 	Name        string
@@ -154,6 +181,55 @@ func (c *HTTPCheckoutClient) CreateSession(
 		return CreateHostedSessionResult{}, fmt.Errorf("checkout: empty session response")
 	}
 	return CreateHostedSessionResult{Ref: ref, PageURL: pageURL}, nil
+}
+
+// StartSession starts the session's payment on checkout (idempotent per
+// session there: it never sends a second prompt for one session). Like
+// CreateSession it is never retried by the transport.
+func (c *HTTPCheckoutClient) StartSession(ctx context.Context, ref string) (StartSessionResult, error) {
+	if c == nil || c.BaseURL == "" {
+		return StartSessionResult{}, fmt.Errorf("checkout client not configured")
+	}
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return StartSessionResult{}, fmt.Errorf("checkout: empty session ref")
+	}
+	var resp struct {
+		Ref     string `json:"ref"`
+		Outcome string `json:"outcome"`
+		PageURL string `json:"page_url"`
+		Error   string `json:"error"`
+	}
+	path := "/internal/v1/sessions/" + url.PathEscape(ref) + "/start"
+	if err := c.doJSON(ctx, http.MethodPost, path, map[string]any{}, &resp); err != nil {
+		return StartSessionResult{}, err
+	}
+	if resp.Error != "" {
+		return StartSessionResult{}, fmt.Errorf("checkout: %s", resp.Error)
+	}
+	return StartSessionResult{Outcome: resp.Outcome, PageURL: resp.PageURL}, nil
+}
+
+// HostedSessionRef is the checkout session ref of a hosted checkout page
+// URL (https://<checkout host>/c/{ref}): the ref is the single path
+// segment after /c/. When publicBaseURL is set, the page must be on its
+// host. Anything else is refused.
+func HostedSessionRef(pageURL, publicBaseURL string) (string, bool) {
+	u, err := url.Parse(strings.TrimSpace(pageURL))
+	if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
+		return "", false
+	}
+	if base := strings.TrimSpace(publicBaseURL); base != "" {
+		b, err := url.Parse(base)
+		if err != nil || b.Host == "" || !strings.EqualFold(b.Host, u.Host) {
+			return "", false
+		}
+	}
+	rest, ok := strings.CutPrefix(strings.TrimSuffix(u.Path, "/"), "/c/")
+	if !ok || rest == "" || strings.Contains(rest, "/") {
+		return "", false
+	}
+	return rest, true
 }
 
 // GetSession loads session status by session ref or product order_ref (chk_*).

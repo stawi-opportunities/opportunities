@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { PENDING_PROMPT_KEY } from '@/utils/checkout';
 
 const pollCheckoutStatus = vi.fn();
@@ -201,4 +201,61 @@ describe('PendingCheckoutPoller never reopens the pay page of a paid checkout', 
       await waitFor(() => expect(assign).toHaveBeenCalledWith(PAY_URL));
     }
   );
+});
+
+// The pay page may send the payer straight on to the card processor, so a
+// payer who pressed Back from there must not be sent back to it by an
+// ordinary dashboard visit: only ?billing=pending opens the pay page by itself.
+describe('PendingCheckoutPoller offers, never forces, a stashed unpaid checkout', () => {
+  beforeEach(() => {
+    stubNavigation();
+  });
+
+  it.each(['pending', 'redirect'])(
+    'a plain visit with a stashed %s checkout shows a banner and does not navigate',
+    async (status) => {
+      localStorage.setItem(PENDING_PROMPT_KEY, 'REF123');
+      pollCheckoutStatus.mockResolvedValue({ status, redirect_url: PAY_URL });
+
+      render(<PendingCheckoutPoller />);
+
+      expect(await screen.findByTestId('finish-payment')).toBeTruthy();
+      expect(assign).not.toHaveBeenCalled();
+      expect(localStorage.getItem(PENDING_PROMPT_KEY)).toBe('REF123');
+    }
+  );
+
+  it('the banner button opens the pay page (one tap)', async () => {
+    localStorage.setItem(PENDING_PROMPT_KEY, 'REF123');
+    pollCheckoutStatus.mockResolvedValue({ status: 'pending', redirect_url: PAY_URL });
+
+    render(<PendingCheckoutPoller />);
+
+    fireEvent.click(await screen.findByText('dash.finishPaymentCta'));
+    expect(assign).toHaveBeenCalledWith(PAY_URL);
+  });
+
+  it('dismissing the banner forgets the stash and hides it', async () => {
+    localStorage.setItem(PENDING_PROMPT_KEY, 'REF123');
+    pollCheckoutStatus.mockResolvedValue({ status: 'pending', redirect_url: PAY_URL });
+
+    render(<PendingCheckoutPoller />);
+
+    fireEvent.click(await screen.findByText('dash.finishPaymentDismiss'));
+    await waitFor(() => expect(screen.queryByTestId('finish-payment')).toBeNull());
+    expect(localStorage.getItem(PENDING_PROMPT_KEY)).toBeNull();
+    expect(assign).not.toHaveBeenCalled();
+  });
+
+  it('?billing=success with a stashed prompt still never opens the pay page', async () => {
+    fetchMeSubscription.mockResolvedValue({ status: 'active' });
+    localStorage.setItem(PENDING_PROMPT_KEY, 'REF123');
+    window.history.replaceState({}, '', '/dashboard/?billing=success&prompt_id=REF123');
+    pollCheckoutStatus.mockResolvedValue({ status: 'paid', redirect_url: PAY_URL });
+
+    render(<PendingCheckoutPoller />);
+
+    await waitFor(() => expect(localStorage.getItem(PENDING_PROMPT_KEY)).toBeNull());
+    expect(assign).not.toHaveBeenCalled();
+  });
 });
