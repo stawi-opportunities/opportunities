@@ -1,5 +1,5 @@
 import { expect as baseExpect, test, type Page } from '@playwright/test';
-import { islandReady, mockBackends } from '../support/mock';
+import { islandReady, mockBackends, visitFrom } from '../support/mock';
 import { candidateState, signIn } from '../support/session';
 // @ts-ignore -- plain ESM fixture module
 import { HOME_JOBS, NOW } from '../fixtures/data.mjs';
@@ -19,17 +19,6 @@ const PLACES = [
   { cc: 'DE', name: 'Germany', town: 'Leipzig', phone: '0171 2345678', full: '+491712345678', language: 'German' },
   { cc: 'KE', name: 'Kenya', town: 'Nairobi', phone: '0712 345 678', full: '+254712345678', language: 'Kiswahili' },
 ] as const;
-
-/** Page loads and /visitor.json carry the visitor's country, as Cloudflare adds it. */
-async function visitFrom(page: Page, cc: string) {
-  await page.route(
-    (u) => /^(127\.0\.0\.1|localhost)$/.test(u.hostname),
-    (r) =>
-      r.request().isNavigationRequest() || r.request().url().endsWith('/visitor.json')
-        ? r.continue({ headers: { ...r.request().headers(), 'cf-ipcountry': cc } })
-        : r.fallback()
-  );
-}
 
 const newSeeker = () =>
   candidateState({

@@ -1,4 +1,5 @@
 import { expect as baseExpect, test, type Page } from '@playwright/test';
+import { visitFrom } from '../support/mock';
 import { candidateState, signIn, type CandidateState } from '../support/session';
 // @ts-ignore -- plain ESM fixture module
 import { NOW } from '../fixtures/data.mjs';
@@ -55,6 +56,7 @@ for (const scheme of ['light', 'dark'] as const) {
     for (const s of SCREENS) {
       test(s.name, async ({ page }) => {
         await page.clock.setFixedTime(new Date(NOW));
+        await visitFrom(page, 'KE'); // not wherever this machine is
         await signIn(page, s.state(), s.next);
         await s.ready(page);
         await page.waitForLoadState('networkidle');

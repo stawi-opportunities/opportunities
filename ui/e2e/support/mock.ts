@@ -90,3 +90,14 @@ function cors() {
 export async function islandReady(page: Page, mountId: string): Promise<void> {
   await page.locator(`#${mountId}[data-island-ready]`).waitFor({ state: 'attached' });
 }
+
+/** Page loads and /visitor.json carry the visitor's country, as Cloudflare adds it. */
+export async function visitFrom(page: Page, cc: string) {
+  await page.route(
+    (u) => /^(127\.0\.0\.1|localhost)$/.test(u.hostname),
+    (r) =>
+      r.request().isNavigationRequest() || r.request().url().endsWith('/visitor.json')
+        ? r.continue({ headers: { ...r.request().headers(), 'cf-ipcountry': cc } })
+        : r.fallback()
+  );
+}

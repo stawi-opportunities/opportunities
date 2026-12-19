@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { mockBackends } from '../support/mock';
+import { mockBackends, visitFrom } from '../support/mock';
 // @ts-ignore -- plain ESM fixture module
 import { JOBS, MISSING_SLUG, NOW, SCHOLARSHIP_SLUG } from '../fixtures/data.mjs';
 
@@ -36,6 +36,7 @@ for (const scheme of ['light', 'dark'] as const) {
       test(`${name}`, async ({ page }) => {
         await page.clock.setFixedTime(new Date(NOW));
         await mockBackends(page);
+        await visitFrom(page, 'KE'); // not wherever this machine is
         await page.goto(path);
         await page.waitForLoadState('networkidle');
         await page.evaluate(() => document.fonts.ready);
