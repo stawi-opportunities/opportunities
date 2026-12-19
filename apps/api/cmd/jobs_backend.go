@@ -750,6 +750,10 @@ type searchRequest struct {
 	// visitor's geography before recency (local_first.go). A cursor cut
 	// from a local-first order resumes that order, whatever LocalFirst says.
 	LocalFirst *localFirst
+	// Varied, when set and Q is empty, deals recent listings in rounds of
+	// one per country and employer (varied.go). A cursor cut from that order
+	// keeps its window.
+	Varied *variedOrder
 }
 
 // searchPage is one page of results. Next is the cursor of the page after
@@ -808,20 +812,34 @@ func (p *jobsPostgres) planSearch(ctx context.Context, db *sql.DB, r searchReque
 
 	textSearch := q != "" && p.searchBackend != searchBackendPlain
 	var keys []sortKey
-	order := ""
+	order, join := "", ""
 	// The count shares the match but not the ranking, so its arguments are
 	// taken before the ranking-only ones.
 	countWhere, countArgs, counted := "", []any(nil), false
 	snapshotCount := func() {
 		countWhere, countArgs, counted = where, append([]any{}, args...), true
 	}
+	// A cursor cut before its listing had the order it has now resumes plain
+	// recency, so a tab open across a release keeps paging.
+	resumed, plain := "", false
+	if q == "" && (r.LocalFirst != nil || r.Varied != nil) {
+		resumed, plain = plainCursor(r.After)
+	}
 	switch {
+	case plain:
+		keys, r.After = browseKeys("recent"), resumed
 	case q == "" && r.LocalFirst != nil:
 		lf := *r.LocalFirst
 		if c, ok := cursorLocalFirst(r.After); ok {
 			lf = c
 		}
 		keys, order = lf.keys(), lf.String()
+	case q == "" && r.Varied != nil:
+		v := *r.Varied
+		if c, ok := cursorVariedOrder(r.After); ok {
+			v = c
+		}
+		keys, order, join = v.keys(), v.String(), v.join(where)
 	case q == "":
 		keys = browseKeys(r.Sort)
 	case !textSearch:
@@ -951,7 +969,7 @@ func (p *jobsPostgres) planSearch(ctx context.Context, db *sql.DB, r searchReque
 		}
 	}
 	query := `SELECT ` + selectColumns + `, ` + selectKeysSQL(keys) + `
-	          FROM opportunities
+	          FROM opportunities` + join + `
 	          WHERE ` + activePred() + where + `
 	          ORDER BY ` + orderBySQL(keys) + `
 	          ` + page
@@ -971,8 +989,19 @@ func (p *jobsPostgres) planSearch(ctx context.Context, db *sql.DB, r searchReque
 //	plain:  ILIKE substring fallback (SEARCH_BACKEND=plain)
 //
 // Every order ends with canonical_id, and the next page starts strictly
-// after the last row's sort tuple, so pages never repeat or skip rows.
+// after the last row's sort tuple, so pages of unchanged rows never repeat or
+// skip one. The varied order (varied.go) is the exception to what happens
+// under writes: a listing's place there depends on its neighbours, so one
+// that closes mid-walk can make a few others repeat or be skipped.
 func (p *jobsPostgres) SearchPage(ctx context.Context, r searchRequest) (searchPage, error) {
+	if p.aggs != nil && sharesVariedPage(r) {
+		return p.sharedVariedPage(ctx, r)
+	}
+	return p.readPage(ctx, r)
+}
+
+// readPage is SearchPage read from the database.
+func (p *jobsPostgres) readPage(ctx context.Context, r searchRequest) (searchPage, error) {
 	db, err := p.sqlDB(ctx, true)
 	if err != nil {
 		return searchPage{}, err
