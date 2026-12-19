@@ -61,6 +61,15 @@ describe('a date-only deadline', () => {
     }
   });
 
+  it.each(READERS)('written as the end of the day, %s at %s: %s', (zone, clock, label, closed) => {
+    const now = inZone(zone, clock);
+    for (const iso of ['2026-12-27T23:59:59Z', '2026-12-27T23:59:59.999Z']) {
+      expect(shortDate(iso, now)).toBe('27 Dec');
+      expect(rowDate(iso, null, now)?.label).toBe(label);
+      expect(isClosed(iso, now)).toBe(closed);
+    }
+  });
+
   it('keeps its year in every zone', () => {
     for (const zone of ZONES) {
       vi.stubEnv('TZ', zone);

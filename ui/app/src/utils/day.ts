@@ -17,6 +17,16 @@ export function isDateOnly(iso: string): boolean {
   return !Number.isNaN(ms) && ms % MS_DAY === 0;
 }
 
+/**
+ * Whether a date names a calendar day rather than a moment: no time of day, or
+ * the end of the day (23:59 or 23:59:59 UTC), as many sites write "through 27
+ * December". To a reader in Nairobi that moment is already the 28th.
+ */
+function namesDay(ms: number): boolean {
+  const left = MS_DAY - (ms % MS_DAY);
+  return left === MS_DAY || left === 60_000 || left <= 1000;
+}
+
 /** Number of the reader's own calendar day at ms (days since 1 Jan 1970). */
 function localDay(ms: number): number {
   const d = new Date(ms);
@@ -27,7 +37,7 @@ function localDay(ms: number): number {
 export function daysFromToday(iso: string, now = Date.now()): number | null {
   const ms = Date.parse(iso);
   if (Number.isNaN(ms)) return null;
-  return (isDateOnly(iso) ? ms / MS_DAY : localDay(ms)) - localDay(now);
+  return (namesDay(ms) ? Math.floor(ms / MS_DAY) : localDay(ms)) - localDay(now);
 }
 
 /** The date's day in words, "" when it cannot be read. */
@@ -38,5 +48,8 @@ export function formatDay(
 ): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
-  return d.toLocaleDateString(locale, isDateOnly(iso) ? { ...options, timeZone: 'UTC' } : options);
+  return d.toLocaleDateString(
+    locale,
+    namesDay(d.getTime()) ? { ...options, timeZone: 'UTC' } : options
+  );
 }
