@@ -73,6 +73,13 @@ describe('rowDate', () => {
     expect(rowDate(day(90), null, NOW)?.label).toBe(`Closes ${shortDate(day(90), NOW)}`);
   });
 
+  it('adds the year by the given clock, not the real one', () => {
+    const now = Date.parse('2027-01-05T09:00:00Z');
+    expect(rowDate('2027-04-01T00:00:00Z', null, now)?.label).toBe('Closes 1 Apr');
+    expect(rowDate('2028-01-01T00:00:00Z', null, now)?.label).toBe('Closes 1 Jan 2028');
+    expect(rowDate(null, '2026-11-20T00:00:00Z', now)?.label).toBe('Posted 20 Nov 2026');
+  });
+
   it('falls back to posting age, never inventing a deadline', () => {
     expect(rowDate(null, day(0), NOW)).toEqual({ label: 'Posted today', tone: 'posted' });
     expect(rowDate(null, day(-1), NOW)?.label).toBe('Posted yesterday');
