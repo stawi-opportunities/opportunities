@@ -7,6 +7,7 @@
 // same code serves both.
 //
 // Routing mirrors the Pages file layout:
+//   /                        -> functions/index.ts
 //   /jobs/<path...>          -> functions/jobs/[[path]].ts
 //   /categories/<path...>    -> functions/categories/[[path]].ts
 //   /deals/<path...>         -> functions/deals/[[path]].ts
@@ -26,6 +27,7 @@ import { onRequest as middleware } from '../functions/_middleware';
 import { onRequest as categories } from '../functions/categories/[[path]]';
 import { onRequest as deals } from '../functions/deals/[[path]]';
 import { onRequest as funding } from '../functions/funding/[[path]]';
+import { onRequest as home } from '../functions/index';
 import { onRequest as jobs } from '../functions/jobs/[[path]]';
 import { onRequest as l } from '../functions/l/[[path]]';
 import { onRequest as scholarships } from '../functions/scholarships/[[path]]';
@@ -104,6 +106,8 @@ async function route(
 ): Promise<Response> {
   // Every static answer, whether a Function passes through to it or not.
   const asset = () => fromAssets(request, env);
+
+  if (url.pathname === '/') return (await (home as unknown as Handler)(makeCtx({}, asset))) ?? asset();
 
   for (const [re, handler] of CATCH_ALL) {
     const m = url.pathname.match(re);

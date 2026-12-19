@@ -146,6 +146,27 @@ export function rowDate(
   return null;
 }
 
+/**
+ * How long ago a job was posted, whatever its deadline ("Posted today",
+ * "Posted 3 days ago"). `added` is for a listing whose source gave no date:
+ * the day we first saw it, so "Added", not "Posted".
+ */
+export function postedAge(
+  postedAt: string | null | undefined,
+  added = false,
+  now = Date.now()
+): string {
+  const label = rowDate(null, postedAt, now)?.label ?? '';
+  return added ? label.replace(/^Posted/, 'Added') : label;
+}
+
+const THE = new Set(['AE', 'BS', 'CF', 'DO', 'GB', 'GM', 'KM', 'MV', 'NL', 'PH', 'US']);
+
+/** A country as it reads in a sentence: "the United States", "Kenya". */
+export function countryInSentence(code: string): string {
+  return `${THE.has(code.toUpperCase()) ? 'the ' : ''}${countryName(code)}`;
+}
+
 /** "29 Dec" (adds the year when it is not this year). */
 export function shortDate(iso: string, now = Date.now()): string {
   const d = new Date(iso);

@@ -10,4 +10,8 @@ export {
   shardNeeds,
   renderShard,
   listingHeading,
+  renderHome,
+  drawFresh,
+  freshParams,
+  readSeen,
 } from './render.tsx';

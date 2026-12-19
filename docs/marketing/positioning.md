@@ -135,7 +135,7 @@ Africa".
 
 | Page | Primary CTA | Secondary |
 |---|---|---|
-| Home | Create my free account | Search jobs (hero form) |
+| Home | Get Started | Post a job (employers) |
 | /jobs/, country, category, kind lists | Create my free account (CTA band, signed out) | Filters |
 | Job page | Apply on {host} (sign in) | How to apply (members) |
 | Pricing | Choose Starter | Get my ATS report; Create my free account |

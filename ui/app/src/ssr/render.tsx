@@ -18,6 +18,8 @@ import { I18nProvider } from '@/i18n/I18nProvider';
 import { ServerAuthProvider } from '@/providers/AuthProvider';
 import { IslandProvider, ServerIslandFrame, type IslandEnv } from '@/ssr/island';
 import ListingIsland, { listingFirstRequest } from '@/components/listing/ListingBrowser';
+import HomeLiveJobs, { freshKey } from '@/components/HomeLiveJobs';
+import type { FreshDraw } from '@/utils/freshJobs';
 import { QUERY_KEYS } from '@/constants/queryKeys';
 
 export type { IslandEnv };
@@ -95,3 +97,11 @@ export const categoryNeeds = listingNeeds;
 export const renderCategory = renderListing;
 export const shardNeeds = listingNeeds;
 export const renderShard = renderListing;
+
+// ---- Home: the fresh jobs, drawn per visit (functions/_lib/home.ts). ------
+
+export { drawFresh, freshParams, readSeen } from '@/utils/freshJobs';
+
+export function renderHome(env: IslandEnv, draw: FreshDraw): Rendered {
+  return render(env, <HomeLiveJobs />, [[freshKey(env.dataset.country), draw]]);
+}
