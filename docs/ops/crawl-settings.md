@@ -112,7 +112,7 @@ Registered: 41 knobs, 23 live and 18 restart.
 | `RETENTION_EXPIRE_INTERVAL` | 1h | Pause between sweeps (`expiry.interval`, 1m..24h) | - | Admin (live) |
 | `RETENTION_EXPIRE_MIN_AGE` | 168h | Minimum unseen age (`expiry.min_age`) | - | Admin (live) |
 | `RETENTION_EXPIRE_MISSED_RUNS` | 2 | Completed untruncated crawls that must miss a listing (`expiry.missed_runs`) | - | Admin (live) |
-| `RETENTION_EXPIRE_MAX_AGE` | 720h | Unseen age that expires a healthy source's listing whatever its history; 0 disables (`expiry.max_age`) | - | Admin (live) |
+| `RETENTION_EXPIRE_MAX_AGE` | 720h | Unseen age that expires a listing whatever its history, if its source is healthy or has been paused as long; 0 disables (`expiry.max_age`) | - | Admin (live) |
 | `RETENTION_EXPIRE_MAX_FRACTION` | 0.3 | Breaker share (`expiry.max_fraction`) | - | Admin (live) |
 | `RETENTION_EXPIRE_MAX_ROWS` | 500 | Breaker rows (`expiry.max_rows`) | - | Admin (live) |
 | `RETENTION_EXPIRE_MIN_ROWS` | 5 | Breaker floor (`expiry.min_rows`) | - | Admin (live) |
