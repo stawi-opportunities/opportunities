@@ -37,6 +37,55 @@ func TestAgentFields_SalaryTextAndCurrencyAgree(t *testing.T) {
 	}
 }
 
+// The currency the seeker names wins over the one of their country.
+func TestAgentFields_NamedCurrency(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ text, home, jobs, want string }{
+		{"800 dollars", "KE", "", "USD"},
+		{"usd 800", "KE", "", "USD"},
+		{"800usd a month", "KE", "", "USD"},
+		{"Usd. 800", "KE", "", "USD"},
+		{"US$ 800", "KE", "", "USD"},
+		{"$800", "KE", "", "USD"},
+		{"2000 euros", "KE", "", "EUR"},
+		{"2,000 eur", "KE", "", "EUR"},
+		{"KSh 30000", "KE", "DE", "KES"},
+		{"ksh30000", "KE", "DE", "KES"},
+		{"Kshs. 30,000", "KE", "DE", "KES"},
+		{"30000 shillings", "KE", "DE", "KES"},
+		{"30000 shillings", "UG", "DE", "UGX"},
+		{"R$ 3000", "BR", "PT", "BRL"},
+		{"R$3.000", "BR", "", "BRL"},
+		{"3000 reais", "BR", "PT", "BRL"},
+		{"C$ 60000", "KE", "", "CAD"},
+		{"CA$60k", "IN", "", "CAD"},
+		{"A$ 70000", "IN", "", "AUD"},
+		{"R 15000", "ZA", "GB", "ZAR"},
+		{"£30k", "KE", "", "GBP"},
+		{"30k pounds", "NG", "", "GBP"},
+		{"Rs 25000", "IN", "", "INR"},
+		{"Rs. 25000", "PK", "", "PKR"},
+		{"20000 pesos", "MX", "", "MXN"},
+		{"20000 pesos", "PH", "US", "PHP"},
+		{"150000 naira", "NG", "GB", "NGN"},
+		{"6000 zł", "PL", "DE", "PLN"},
+		// No currency named, though some words look like one.
+		{"30000 per month", "KE", "", "KES"},
+		{"30000 all in", "KE", "", "KES"},
+		{"Try 30000", "KE", "", "KES"},
+		{"TRY 30000", "KE", "", "TRY"},
+		{"try 30000", "KE", "", "KES"},
+		{"a real 3000 net", "DE", "", "EUR"},
+		{"30000 a month", "KE", "DE", "EUR"},
+	} {
+		in := map[string]any{"country": tc.home, "salary_expectation": tc.text, "salary_min": 1000}
+		if tc.jobs != "" {
+			in["preferred_countries"] = []string{tc.jobs}
+		}
+		require.Equal(t, tc.want, settledFields(in).Currency, "%q home %s jobs %s", tc.text, tc.home, tc.jobs)
+	}
+}
+
 func TestAgentFields_AnyCountry(t *testing.T) {
 	t.Parallel()
 	for country, want := range map[string]struct{ code, region string }{

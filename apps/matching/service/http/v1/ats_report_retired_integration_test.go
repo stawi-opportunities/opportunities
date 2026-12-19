@@ -58,3 +58,30 @@ func TestLoadMatchedJobs_LeavesOutNotForMe(t *testing.T) {
 		require.Equal(t, "a_keep", got[0].OpportunityID, name)
 	}
 }
+
+// A job that closed after it was matched never reaches the report, through
+// the match store or the SQL fallback.
+func TestLoadMatchedJobs_LeavesOutClosed(t *testing.T) {
+	ctx := context.Background()
+	owner, app := testhelpers.PostgresWithAppRole(t, ctx)
+	for _, id := range []string{"a_keep", "a_past", "a_hidden"} {
+		_, err := owner.ExecContext(ctx, `INSERT INTO opportunities (canonical_id, slug, kind, title, apply_url, status, hidden)
+			VALUES ($1::varchar(20), $1::text, 'job', $1::text, 'https://x.test/'||$1::text, 'active', false)`, id)
+		require.NoError(t, err)
+		_, err = owner.ExecContext(ctx, `INSERT INTO candidate_matches (match_id, candidate_id, opportunity_id, status, score)
+			VALUES ('m-'||$1::text, 'c', $1::text, 'new', 0.8)`, id)
+		require.NoError(t, err)
+	}
+	_, err := owner.ExecContext(ctx, `UPDATE opportunities SET hidden = canonical_id = 'a_hidden',
+		deadline = CASE WHEN canonical_id = 'a_past' THEN now() - interval '1 second' END`)
+	require.NoError(t, err)
+
+	for name, deps := range map[string]ATSReportDeps{
+		"store":    {DB: app, Matches: matching.NewStore(app)},
+		"fallback": {DB: app},
+	} {
+		got := loadMatchedJobs(ctx, deps, "c", 10, nil)
+		require.Len(t, got, 1, name)
+		require.Equal(t, "a_keep", got[0].OpportunityID, name)
+	}
+}

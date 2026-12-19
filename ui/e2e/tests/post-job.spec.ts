@@ -273,20 +273,30 @@ test.describe('posting a job', () => {
 });
 
 test.describe('paid posting', () => {
-  // The employers' view: the free post always, the two ways to pay for one
-  // only once they can be bought.
-  async function prices(page: Page, paid: boolean) {
+  // The employers' view: the free post, the two ways to pay for one and the
+  // money-back note, the same for everyone.
+  async function prices(page: Page) {
     await page.goto('/pricing/employers/');
     const section = page.getByTestId('posting-prices');
     await expect(section).toContainText('first post is free');
     const cards = section.locator('[data-options="posting"] > [data-plan]');
     await expect(cards).toHaveCount(2);
-    for (const card of await cards.all()) await expect(card).toBeVisible({ visible: paid });
+    for (const card of await cards.all()) await expect(card).toBeVisible();
+    await expect(cards.locator('[data-role="amount"]')).toHaveText(['US$7', 'US$13']);
+    await expect(page.getByText('14-day money-back guarantee.')).toBeVisible();
   }
 
-  test('signed out: the pricing page shows the free first post, not the post prices', async ({ page }) => {
+  test('signed out: the pricing page shows the post prices and the money-back note', async ({ page }) => {
     await mockBackends(page);
-    await prices(page, false);
+    await prices(page);
+  });
+
+  test.describe('without scripts', () => {
+    test.use({ javaScriptEnabled: false });
+    // In the page as served, so no script shows them late (no flash, no shift).
+    test('the post prices are there', async ({ page }) => {
+      await prices(page);
+    });
   });
 
   test('two lengths at a time; jobs × months is one total, paid once', async ({ page }) => {
@@ -309,16 +319,15 @@ test.describe('paid posting', () => {
     await form.getByRole('button', { name: /^(Post the job|Pay)/ }).click();
     await expect(page.getByTestId('post-done')).toBeVisible();
     expect(backend.calls.find((c) => c.method === 'CreatePost')!.body).toMatchObject({ duration_days: 60, posts: 3 });
-    await prices(page, true);
+    await prices(page);
   });
 
-  test('not available yet: no post prices, and the form offers only the free post', async ({ page }) => {
+  test('not available yet: the form offers only the free post', async ({ page }) => {
     const backend = await signedIn(page, { paid: false }, '/post-job/');
     const form = page.getByTestId('post-form');
     await expect(form.getByRole('radio', { name: /^7 days/ })).toBeVisible();
     await expect(form.getByRole('radio', { name: /^(14 days|Monthly)/ })).toHaveCount(0);
     expect(backend.calls.some((c) => c.method === 'GetPostingConfig')).toBe(true);
-    await prices(page, false);
   });
 });
 
