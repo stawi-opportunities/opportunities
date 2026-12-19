@@ -37,7 +37,7 @@ export default function HowToApplySection({
     enabled: !!hasHowToApply && authed && active,
     staleTime: 5 * 60_000,
     refetchInterval: (query) =>
-      (query.state.data as { how_to_apply?: string } | undefined)?.how_to_apply ? false : 30_000,
+      query.state.data?.how_to_apply || query.state.data?.ended ? false : 30_000,
   });
 
   if (!hasHowToApply) return null;
@@ -87,6 +87,8 @@ export default function HowToApplySection({
             {t('howToApply.retry')}
           </button>
         </div>
+      ) : q.data?.ended ? (
+        <p className="mt-3 text-sm text-secondary">{t('howToApply.ended')}</p>
       ) : body ? (
         <div className="prose-job mt-3 whitespace-pre-line text-sm">{body}</div>
       ) : (

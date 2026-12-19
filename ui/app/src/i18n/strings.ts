@@ -68,6 +68,7 @@ export interface Strings {
   'job.howToApplyLocked': string;
   'job.howToApplyEmpty': string;
   'howToApply.retry': string;
+  'howToApply.ended': string;
   'howToApply.fetchError': string;
 
   // ---- Deadline labels ----
@@ -763,6 +764,7 @@ const en: Strings = {
     'This advert has its own steps to apply. Members see them here: the email steps, contacts and portal notes, so the application is not rejected for missing them.',
   'job.howToApplyEmpty': 'No extra application steps on file — use the Apply button above.',
   'howToApply.retry': 'Retry',
+  'howToApply.ended': 'This has ended and no longer takes applications.',
   'howToApply.fetchError': 'Failed to load application instructions.',
 
   'deadline.closes': 'Closes',

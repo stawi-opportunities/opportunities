@@ -9,15 +9,18 @@ func OpenListingSQL(o string) string {
 		domain.DeadlineOpenSQL(o+".deadline") + ")"
 }
 
-// listingClosedSQL is "the listing with the id in column col has closed".
-func listingClosedSQL(col string) string {
-	return `EXISTS (SELECT 1 FROM opportunities oc
-  WHERE oc.canonical_id = ` + col + ` AND NOT ` + OpenListingSQL("oc") + `)`
+// ListingClosedSQL is "the listing with the id in column col has closed"; a
+// listing that does not exist has not. It is a scalar subquery, not EXISTS:
+// Postgres answers an EXISTS inside a larger condition by first reading every
+// closed listing in the catalogue, however few matches it has to check.
+func ListingClosedSQL(col string) string {
+	return `COALESCE((SELECT NOT ` + OpenListingSQL("oc") + ` FROM opportunities oc
+  WHERE oc.canonical_id = ` + col + `), false)`
 }
 
-// keepableSQL is "a seeker who saved or applied to this listing still sees
+// KeepableSQL is "a seeker who saved or applied to this listing still sees
 // it": every visible listing, open or not, and one hidden only because it
 // ended. One a moderator removed or holds, or a merged duplicate, is not.
-func keepableSQL(o string) string {
+func KeepableSQL(o string) string {
 	return "(COALESCE(" + o + ".hidden, false) = false OR " + domain.EndedHiddenSQL(o) + ")"
 }

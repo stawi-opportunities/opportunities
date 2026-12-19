@@ -474,7 +474,7 @@ func UsageHistoryHandler(matches MatchSummarizer) http.HandlerFunc {
 		}
 		out := []week{}
 		if matches != nil {
-			queued, delivered, err := matches.SubscriptionSummary(ctx, candidateID)
+			queued, delivered, err := matches.SubscriptionSummary(ctx, candidateID, 0)
 			if err == nil {
 				// Single current-week snapshot until we store weekly history.
 				out = append(out, week{
