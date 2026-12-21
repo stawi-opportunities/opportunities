@@ -188,7 +188,7 @@ export function trackApplyClick(attrs: ApplyClickAttrs): void {
 }
 
 /** Where a WhatsApp group link was shown. */
-export type WhatsAppPlacement = 'dashboard_card' | 'onboarding' | 'settings_help';
+export type WhatsAppPlacement = 'dashboard_card' | 'onboarding' | 'settings_help' | 'post_payment';
 
 export function trackWhatsAppJoin(placement: WhatsAppPlacement): void {
   capture('whatsapp_join_click', { placement });

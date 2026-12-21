@@ -45,7 +45,6 @@ import { isContentReturnPath, sanitizeReturnTo } from '@/auth/postLoginRedirect'
 import { FIRST_MATCHES_PATH, markOnboardingCompleted } from '@/utils/onboardingGate';
 import { Button } from '@/components/ui/Button';
 import { Spinner } from '@/components/ui/Spinner';
-import { WhatsAppInvite } from '@/components/whatsapp/WhatsAppJoin';
 
 type Phase = 'profile' | 'chat' | 'plan';
 /** Onboarding's first screen: "Do you have a CV?", then one of two paths. */
@@ -686,14 +685,6 @@ export default function Onboarding() {
           >
             Save my answers and exit
           </button>
-        </div>
-
-        {/* Optional next step, whatever they choose above. */}
-        <div className="border-t border-muted pt-6">
-          <WhatsAppInvite
-            placement="onboarding"
-            text="Optional: join our WhatsApp group for new-job updates and quick help."
-          />
         </div>
       </div>
     </div>
