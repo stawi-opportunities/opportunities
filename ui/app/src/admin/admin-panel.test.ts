@@ -8,8 +8,10 @@ let roles: string[] = ['owner'];
 let state = 'authenticated';
 let authListener: ((s: string) => void) | undefined;
 const ensureAuthenticated = vi.fn(async () => undefined);
+const forceLogin = vi.fn(async () => undefined);
 const runtime = {
   ensureAuthenticated,
+  forceLogin,
   getState: () => state,
   getRoles: vi.fn(async () => roles),
   onAuthStateChange: (cb: (s: string) => void) => {
@@ -43,6 +45,8 @@ describe('admin panel', () => {
     mount.mockClear();
     handle.open.mockClear();
     startLoginReturningTo.mockClear();
+    ensureAuthenticated.mockClear();
+    forceLogin.mockClear();
     sessionStorage.clear();
     roles = ['owner'];
     state = 'authenticated';
@@ -140,6 +144,19 @@ describe('admin panel', () => {
     await flush();
     expect(startLoginReturningTo).toHaveBeenCalledTimes(1);
     expect(mount).not.toHaveBeenCalled();
+    stop();
+  });
+
+  it('forces prompt=login after an intentional logout on a panel link', async () => {
+    state = 'unauthenticated';
+    sessionStorage.setItem('stawi.signedOut', '1');
+    history.replaceState(null, '', '/jobs/#stawi-admin/payments');
+    const stop = watchAdminPanelHash(() => 'light');
+    await flush();
+    expect(startLoginReturningTo).toHaveBeenCalledTimes(1);
+    await startLoginReturningTo.mock.calls[0]![0]();
+    expect(forceLogin).toHaveBeenCalledTimes(1);
+    expect(ensureAuthenticated).not.toHaveBeenCalled();
     stop();
   });
 

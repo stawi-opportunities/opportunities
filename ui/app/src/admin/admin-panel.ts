@@ -3,6 +3,7 @@ import { authRuntime } from '@/auth/runtime';
 import { getConfig } from '@/utils/config';
 import { profileWidgetTokens } from '@/theme/profile-widget';
 import { startLoginReturningTo } from '@/auth/startLogin';
+import { ensureSignedIn } from '@/auth/signIn';
 import { hasAdminPanelRole } from '@/auth/tokenRoles';
 import { readSignInAsked, writeSignInAsked } from './sign-in-marker';
 import { ADMIN_PANEL_CLOSED } from './events';
@@ -79,7 +80,7 @@ export function watchAdminPanelHash(theme: () => 'light' | 'dark'): () => void {
       writeSignInAsked([link]);
       // Sign-in comes back to this very link (the callback keeps a panel
       // link for its roles), where the panel opens.
-      void startLoginReturningTo(() => runtime.ensureAuthenticated(), link);
+      void startLoginReturningTo(() => ensureSignedIn(runtime), link);
       return;
     }
     if (state !== 'authenticated') return;

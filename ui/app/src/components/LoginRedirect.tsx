@@ -88,14 +88,7 @@ export default function LoginRedirect() {
               Sign in again to continue - use the account you want, or another one.
             </p>
             <div className="mt-6 flex items-center justify-center gap-3">
-              <button
-                type="button"
-                className="btn-primary"
-                onClick={() => {
-                  clearSignedOut();
-                  setAskFirst(false);
-                }}
-              >
+              <button type="button" className="btn-primary" onClick={() => setAskFirst(false)}>
                 Sign in
               </button>
               <a href="/jobs/" className="btn-secondary">
