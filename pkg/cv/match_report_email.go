@@ -52,26 +52,24 @@ func RenderMatchAwareEmailHTML(r *MatchAwareReport) string {
 		if r.Overall.TargetRole != "" {
 			p(emStyleMeta, "Target role: %s", html.EscapeString(r.Overall.TargetRole))
 		}
-		c := r.Overall.Components
 		fmt.Fprintf(&b, `<table style="%s"><tr>`, emStyleGrid)
-		for _, row := range []struct {
-			l string
-			n int
-		}{
-			{"ATS", c.ATS}, {"Keywords", c.Keywords}, {"Impact", c.Impact},
-			{"Role fit", c.RoleFit}, {"Clarity", c.Clarity},
-		} {
-			fmt.Fprintf(&b, `<td style="%s"><div style="%s">%s</div><div style="%s">%d</div></td>`,
-				emStyleCell, emStyleLabel, html.EscapeString(strings.ToUpper(row.l)), emStyleNum, row.n)
+		for _, row := range partRows(r.Overall) {
+			fmt.Fprintf(&b, `<td style="%s"><div style="%s">%s</div><div style="%s">%s</div></td>`,
+				emStyleCell, emStyleLabel, html.EscapeString(row.label), emStyleNum, html.EscapeString(row.score))
 		}
 		b.WriteString(`</tr></table>`)
+		for _, n := range r.Overall.NotScored {
+			p(emStyleMeta, "<strong>%s: not scored.</strong> %s", html.EscapeString(partLabels[n.Component]), html.EscapeString(n.Why))
+		}
 
-		if len(r.Overall.PriorityFixes) > 0 {
-			fmt.Fprintf(&b, `<h2 style="%s">Priority improvements</h2>`, emStyleH2)
+		fmt.Fprintf(&b, `<h2 style="%s">What to change</h2>`, emStyleH2)
+		if len(r.Overall.PriorityFixes) == 0 {
+			p(emStyleP, "%s", nothingToChange)
+		} else {
 			for _, f := range r.Overall.PriorityFixes {
 				fmt.Fprintf(&b, `<div style="%s">`, emStyleFix)
-				fmt.Fprintf(&b, `<strong>%s</strong> <span style="%s">(%s · %s)</span>`,
-					html.EscapeString(f.Title), emStyleLabel, html.EscapeString(f.Impact), html.EscapeString(f.Category))
+				fmt.Fprintf(&b, `<strong>%s</strong> <span style="%s">(%s)</span>`,
+					html.EscapeString(f.Title), emStyleLabel, html.EscapeString(impactLabel(f.Impact)))
 				p(emStyleP, "%s", html.EscapeString(f.Why))
 				b.WriteString(`</div>`)
 			}
@@ -90,7 +88,7 @@ func RenderMatchAwareEmailHTML(r *MatchAwareReport) string {
 		}
 	}
 
-	fmt.Fprintf(&b, `<h2 style="%s">Fit vs your matched jobs</h2>`, emStyleH2)
+	fmt.Fprintf(&b, `<h2 style="%s">How your CV suits the jobs we matched to you</h2>`, emStyleH2)
 	job := func(title, company string, extra func()) {
 		if title == "" {
 			title = "Matched opportunity"
@@ -115,12 +113,12 @@ func RenderMatchAwareEmailHTML(r *MatchAwareReport) string {
 			p(emStyleP, "<strong>%d more matches are locked on the free plan.</strong> Upgrade to see them and how well each suits your CV.", r.LockedCount)
 		}
 	default:
-		p(emStyleMeta, "Average CV↔job fit: <strong>%d</strong>/100 across %d matches", r.AvgMatchFit, r.JobsScored)
+		p(emStyleMeta, "On average, your CV comes <strong>%d</strong>/100 close to these %d job adverts.", r.AvgMatchFit, r.JobsScored)
 		for _, j := range r.MatchedJobs {
 			job(j.Title, j.Company, func() {
-				p(emStyleP, "Match engine score: %.0f%% · CV fit: <strong>%d</strong>/100", j.MatchScore*100, j.FitScore)
+				p(emStyleP, "Match for you: %.0f%% · How close your CV is to the advert: <strong>%d</strong>/100", j.MatchScore*100, j.FitScore)
 				if len(j.Signals) > 0 {
-					p(emStyleMeta, "Overlap: %s", html.EscapeString(strings.Join(j.Signals, ", ")))
+					p(emStyleMeta, "In both: %s", html.EscapeString(strings.Join(j.Signals, ", ")))
 				}
 			})
 		}

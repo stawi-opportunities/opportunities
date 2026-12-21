@@ -14,6 +14,7 @@ import (
 	notificationv1 "buf.build/gen/go/antinvestor/notification/protocolbuffers/go/notification/v1"
 	"github.com/pitabwire/util"
 
+	"github.com/stawi-opportunities/opportunities/apps/matching/service/business/cvreport"
 	"github.com/stawi-opportunities/opportunities/pkg/billing"
 	"github.com/stawi-opportunities/opportunities/pkg/cv"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
@@ -45,6 +46,10 @@ type ATSReportDeps struct {
 	Markets billing.Markets
 }
 
+func (d ATSReportDeps) reports() *cvreport.Service {
+	return &cvreport.Service{DB: d.DB, Scorer: d.Scorer}
+}
+
 // DefaultTemplateATSReport is the notification template id for the paid report.
 const DefaultTemplateATSReport = "template.opportunities.cv.ats_report"
 
@@ -69,8 +74,15 @@ func ATSReportCheckoutHandler(deps ATSReportDeps) http.HandlerFunc {
 		}
 
 		// Require some CV signal before charging.
-		cvText, _ := loadCVForScore(ctx, deps.DB, candidateID)
-		if len(strings.TrimSpace(cvText)) < 40 {
+		// Read the way the report will read it, so nobody pays for a report
+		// that cannot be written.
+		seekerCV, cerr := deps.reports().Read(ctx, candidateID)
+		if cerr != nil {
+			log.WithError(cerr).Error("ats-report: read CV failed")
+			httpmw.ProblemJSON(w, http.StatusBadGateway, "cv_read_failed", "could not read your CV; please try again")
+			return
+		}
+		if !seekerCV.Scorable() {
 			httpmw.ProblemJSON(w, http.StatusConflict, "cv_required",
 				"upload or complete your CV on the Details tab before purchasing a report")
 			return
@@ -181,38 +193,20 @@ func (f *ATSReportFulfiller) FulfillOneTime(ctx context.Context, candidateID, pr
 		return nil
 	}
 
-	cvText, fields := loadCVForScore(ctx, deps.DB, candidateID)
-	if len(strings.TrimSpace(cvText)) < 40 {
+	overall, seekerCV, err := deps.reports().Report(ctx, candidateID)
+	if err != nil {
+		return fmt.Errorf("ats report: %w", err)
+	}
+	if overall == nil {
 		log.Warn("ats-report fulfill: no CV text")
 		return nil
 	}
-
-	targetRole := strings.TrimSpace(fields.CurrentTitle)
-	if targetRole == "" && len(fields.PreferredRoles) > 0 {
-		targetRole = strings.TrimSpace(fields.PreferredRoles[0])
-	}
-	// Prefer profile target_job_title when extract fields are sparse.
-	if deps.DB != nil {
-		var tt, ct string
-		if err := deps.DB.QueryRowContext(ctx,
-			`SELECT COALESCE(target_job_title,''), COALESCE(current_title,'') FROM candidate_profiles WHERE `+domain.CandidateKeyWhere+` `+domain.CandidateKeyPick,
-			candidateID,
-		).Scan(&tt, &ct); err == nil {
-			if strings.TrimSpace(tt) != "" {
-				targetRole = strings.TrimSpace(tt)
-			} else if targetRole == "" {
-				targetRole = strings.TrimSpace(ct)
-			}
-		}
-	}
-
-	overall := deps.Scorer.Score(ctx, cvText, fields, targetRole)
 
 	jobs, limited, locked, err := ATSReportJobs(ctx, deps, candidateID, 15)
 	if err != nil {
 		return err
 	}
-	report := cv.BuildMatchAwareReport(overall, cvText, jobs)
+	report := cv.BuildMatchAwareReport(overall, seekerCV.Text, jobs)
 	if limited {
 		report.LimitToFreeTier(locked)
 	}
