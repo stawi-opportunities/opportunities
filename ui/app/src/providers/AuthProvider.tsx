@@ -8,7 +8,8 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { markSignedOut } from '@/auth/signedOut';
+import { clearSignedOut, markSignedOut } from '@/auth/signedOut';
+import { ensureSignedIn } from '@/auth/signIn';
 import type { AuthRuntime, AuthState } from '@stawi/auth-runtime';
 import { authRuntime } from '@/auth/runtime';
 import { isSessionPresent } from '@/auth/session';
@@ -89,6 +90,7 @@ export function AuthProvider({
       if (isSessionPresent(next)) {
         setHasSession(true);
         writeAuthedHint(true);
+        if (next === 'authenticated') clearSignedOut();
       } else if (next === 'unauthenticated') {
         setHasSession(false);
         writeAuthedHint(false);
@@ -148,7 +150,7 @@ export function AuthProvider({
       runtime,
       login: async () => {
         try {
-          await runtime.ensureAuthenticated();
+          await ensureSignedIn(runtime);
         } catch (e) {
           trackLoginFailed(e instanceof Error ? e.message : String(e));
           throw e;
