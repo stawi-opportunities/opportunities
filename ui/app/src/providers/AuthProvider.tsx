@@ -8,6 +8,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { markSignedOut } from '@/auth/signedOut';
 import type { AuthRuntime, AuthState } from '@stawi/auth-runtime';
 import { authRuntime } from '@/auth/runtime';
 import { isSessionPresent } from '@/auth/session';
@@ -157,9 +158,11 @@ export function AuthProvider({
       // end-session endpoint. The site and oauth2 are different sites, so a
       // background request would go without Hydra's cookie wherever
       // third-party cookies are blocked, and the session would survive.
-      logout: () => {
+      logout: async () => {
+        // /login asks before starting the flow after an intentional logout.
+        markSignedOut();
         clearPendingPosts();
-        return runtime.logout({ redirectToIdP: true });
+        await runtime.logout({ redirectToIdP: true });
       },
     }),
     [state, hasSession, ready, runtime]
