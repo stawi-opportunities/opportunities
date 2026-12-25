@@ -79,12 +79,14 @@ achievements for each type of role you apply for.
 You can only fix what you can see. The {brand} ATS report reads your CV the
 way screening software does and gives you:
 
-- a score out of 100, split into parseability, keywords, impact, role fit and
-  clarity, so you can see which part is pulling you down;
-- a short list of priority fixes (a missing skills section, no measurable
-  results, weak verbs, missing keywords for your target role), each with the
-  reason it costs you;
-- keyword fit against the jobs {brand} has matched you to.
+- a score out of 100, split into layout, skills for the job, results, fit for
+  the job and clear writing, so you can see which part is pulling you down.
+  A part we cannot judge fairly is left out of the score, and the report says
+  so;
+- a short list of what to change (a missing skills section, no numbers about
+  your work, things adverts for your job ask for that your CV does not
+  mention), each with the reason;
+- how close your CV is to the jobs {brand} has matched you to.
 
 It costs {atsReport}, once, and arrives by email. To check one advert first, the free
 job-fit check in your {brand} dashboard compares your profile with any job

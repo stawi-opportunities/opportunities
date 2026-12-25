@@ -276,7 +276,9 @@ export function PendingCheckoutPoller() {
         t={t}
         plan={normalizePlan(subQ.data?.plan ?? null)}
         onDismiss={() => {
-          window.location.replace('/dashboard/');
+          // One-time WhatsApp step; it forwards to the dashboard when the
+          // user has already decided.
+          window.location.replace('/welcome/whatsapp/');
         }}
       />
     );

@@ -33,7 +33,7 @@ const bareCVText = "Just some narrative prose without any structural markers."
 func TestDetectPriorityFixes_addSummaryAndSkills(t *testing.T) {
 	fields := &extraction.CVFields{}
 	c := ScoreComponents{ATS: 100, Keywords: 100, Impact: 100, RoleFit: 100, Clarity: 100}
-	fixes := detectPriorityFixes(bareCVText, fields, FamilyProgramming, c)
+	fixes := detectPriorityFixes(newSubject(bareCVText, fields, "Software engineer"), c, nil)
 
 	if !hasFix(fixes, "add-summary") {
 		t.Errorf("expected add-summary fix; got IDs: %v", fixIDs(fixes))
@@ -48,7 +48,7 @@ func TestDetectPriorityFixes_addWorkHistoryWhenEmpty(t *testing.T) {
 	cvText := "Professional Summary: backend. Skills: Go."
 	fields := &extraction.CVFields{WorkHistory: nil}
 	c := ScoreComponents{ATS: 100, Keywords: 100, Impact: 100, RoleFit: 100, Clarity: 100}
-	fixes := detectPriorityFixes(cvText, fields, FamilyProgramming, c)
+	fixes := detectPriorityFixes(newSubject(cvText, fields, "Software engineer"), c, nil)
 
 	fx := findFix(fixes, "add-work-history")
 	if fx == nil {
@@ -66,7 +66,7 @@ func TestDetectPriorityFixes_addKeywordsWhenLow(t *testing.T) {
 		WorkHistory: []extraction.WorkHistoryEntry{{Company: "A", Title: "T", Summary: "Built APIs"}},
 	}
 	c := ScoreComponents{ATS: 100, Keywords: 40, Impact: 100, RoleFit: 100, Clarity: 100}
-	fixes := detectPriorityFixes(cvText, fields, FamilyProgramming, c)
+	fixes := detectPriorityFixes(newSubject(cvText, fields, "Software engineer"), c, nil)
 
 	fx := findFix(fixes, "add-keywords")
 	if fx == nil {
@@ -86,7 +86,7 @@ func TestDetectPriorityFixes_strengthenBulletsAndWeakVerbs(t *testing.T) {
 		},
 	}
 	c := ScoreComponents{ATS: 100, Keywords: 100, Impact: 40, RoleFit: 100, Clarity: 100}
-	fixes := detectPriorityFixes(cvText, fields, FamilyProgramming, c)
+	fixes := detectPriorityFixes(newSubject(cvText, fields, "Software engineer"), c, nil)
 
 	if !hasFix(fixes, "strengthen-bullets") {
 		t.Errorf("expected strengthen-bullets; got: %v", fixIDs(fixes))
@@ -102,7 +102,7 @@ func TestDetectPriorityFixes_removeBuzzwords(t *testing.T) {
 		WorkHistory: []extraction.WorkHistoryEntry{{Company: "A", Title: "T", Summary: "Built APIs"}},
 	}
 	c := ScoreComponents{ATS: 100, Keywords: 100, Impact: 100, RoleFit: 100, Clarity: 40}
-	fixes := detectPriorityFixes(cvText, fields, FamilyProgramming, c)
+	fixes := detectPriorityFixes(newSubject(cvText, fields, "Software engineer"), c, nil)
 
 	if !hasFix(fixes, "remove-buzzwords") {
 		t.Errorf("expected remove-buzzwords; got: %v", fixIDs(fixes))
@@ -119,7 +119,7 @@ func TestDetectPriorityFixes_sortedByImpact(t *testing.T) {
 	}
 	// Keywords 40 (<50 → high); Impact 40 → high; RoleFit 40 → medium; Clarity 40 → low.
 	c := ScoreComponents{ATS: 100, Keywords: 40, Impact: 40, RoleFit: 40, Clarity: 40}
-	fixes := detectPriorityFixes(cvText, fields, FamilyProgramming, c)
+	fixes := detectPriorityFixes(newSubject(cvText, fields, "Software engineer"), c, nil)
 
 	// Confirm ordering: impact ranks must be non-decreasing.
 	prev := -1
@@ -142,7 +142,7 @@ func TestDetectPriorityFixes_respectsCap(t *testing.T) {
 		},
 	}
 	c := ScoreComponents{ATS: 10, Keywords: 10, Impact: 10, RoleFit: 10, Clarity: 10}
-	fixes := detectPriorityFixes(cvText, fields, FamilyProgramming, c)
+	fixes := detectPriorityFixes(newSubject(cvText, fields, "Software engineer"), c, nil)
 
 	if len(fixes) > maxPriorityFixes {
 		t.Errorf("expected <= %d fixes, got %d (%v)", maxPriorityFixes, len(fixes), fixIDs(fixes))
@@ -155,40 +155,6 @@ func fixIDs(fs []PriorityFix) []string {
 		out[i] = f.ID
 	}
 	return out
-}
-
-func TestMissingKeywords_limitsAndOrder(t *testing.T) {
-	// CV mentions only "go" and "docker" — everything else is missing.
-	cv := "I use go and docker daily"
-	got := missingKeywords(cv, FamilyProgramming, 3)
-
-	if len(got) > 3 {
-		t.Errorf("missingKeywords limit violated: %v", got)
-	}
-	// The returned keywords should be in expectedKeywords order. Build a
-	// list of expected keywords not present in the CV and verify prefix.
-	lower := strings.ToLower(cv)
-	var wanted []string
-	for _, kw := range expectedKeywords[FamilyProgramming] {
-		if !keywordPresent(lower, kw) {
-			wanted = append(wanted, kw)
-			if len(wanted) == len(got) {
-				break
-			}
-		}
-	}
-	for i := range got {
-		if got[i] != wanted[i] {
-			t.Errorf("missingKeywords[%d] = %q, want %q (full got=%v, wanted=%v)", i, got[i], wanted[i], got, wanted)
-		}
-	}
-}
-
-func TestMissingKeywords_noneMissing(t *testing.T) {
-	cv := strings.Join(expectedKeywords[FamilyProgramming], " ")
-	if got := missingKeywords(cv, FamilyProgramming, 6); len(got) != 0 {
-		t.Errorf("expected none missing, got %v", got)
-	}
 }
 
 func TestCountWeakBullets(t *testing.T) {

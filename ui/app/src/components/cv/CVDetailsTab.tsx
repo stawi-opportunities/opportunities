@@ -575,10 +575,11 @@ export function CVDetailsTab() {
           <Panel title="ATS report">
             <p className="text-sm text-secondary">
               Find out why your CV gets filtered out. For a one-time{' '}
-              <strong>{reportPrice.display}</strong>, we email you a report on how screening
-              software reads your CV: a score out of 100 for parseability, keywords, impact, role
-              fit and clarity, the fixes to make first and why, and keyword fit against the jobs you
-              are matched to.
+              <strong>{reportPrice.display}</strong>, we email you a report on how employers and
+              their software read your CV: a score out of 100 for its layout, the skills it shows
+              for your job, your results, how it fits the job you want and how clearly it is
+              written, what to change first and why, and how close it is to the jobs you are matched
+              to.
             </p>
             <div className="mt-4 flex flex-wrap items-center gap-3">
               <Button

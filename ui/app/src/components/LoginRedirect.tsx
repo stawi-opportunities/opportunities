@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useAuth } from '@/providers/AuthProvider';
 import { startLoginReturningTo } from '@/auth/startLogin';
 import { sanitizeReturnTo } from '@/auth/postLoginRedirect';
+import { clearSignedOut, shouldAutoStartLogin, wasSignedOut } from '@/auth/signedOut';
 
 /** Where to go after sign-in: ?next= when it is a same-site path, else the dashboard. */
 export function loginDestination(search: string, hash = ''): string {
@@ -23,6 +24,8 @@ export default function LoginRedirect() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const started = useRef(false);
+  // An intentional logout must not silently sign the same account back in.
+  const [askFirst, setAskFirst] = useState(() => wasSignedOut());
   const dest = loginDestination(
     typeof window === 'undefined' ? '' : window.location.search,
     typeof window === 'undefined' ? '' : window.location.hash
@@ -40,19 +43,25 @@ export default function LoginRedirect() {
 
   useEffect(() => {
     if (!ready || started.current) return;
-    started.current = true;
     if (hasSession) {
+      clearSignedOut();
       window.location.replace(dest);
       return;
     }
+    if (!shouldAutoStartLogin({ ready, hasSession, askFirst, started: started.current })) return;
+    started.current = true;
     void go();
-  }, [ready, hasSession]);
+  }, [ready, hasSession, askFirst]);
 
   return (
     <div className="flex min-h-[50vh] items-center justify-center px-4 py-16">
       <div className="panel w-full max-w-md text-center">
         <h1 className="text-lg font-semibold text-main">
-          {error ? 'Sign-in did not start' : 'Taking you to sign in'}
+          {error
+            ? 'Sign-in did not start'
+            : askFirst
+              ? 'You have been signed out'
+              : 'Taking you to sign in'}
         </h1>
         {error ? (
           <>
@@ -67,6 +76,20 @@ export default function LoginRedirect() {
                 disabled={busy}
               >
                 Try again
+              </button>
+              <a href="/jobs/" className="btn-secondary">
+                Browse jobs
+              </a>
+            </div>
+          </>
+        ) : askFirst ? (
+          <>
+            <p className="mt-2 text-sm text-secondary">
+              Sign in again to continue - use the account you want, or another one.
+            </p>
+            <div className="mt-6 flex items-center justify-center gap-3">
+              <button type="button" className="btn-primary" onClick={() => setAskFirst(false)}>
+                Sign in
               </button>
               <a href="/jobs/" className="btn-secondary">
                 Browse jobs
