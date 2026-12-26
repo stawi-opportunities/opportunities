@@ -95,6 +95,13 @@ type Deps struct {
 	// (billing settles the invoice and issues its receipt). nil: posts
 	// are paid on sessions opened on the checkout service directly.
 	PostBilling billing.CollectionClient
+	// PostStarter starts a card-only posting checkout's payment at once on
+	// the poster's tap (billing.StartDirectCheckout). nil: the checkout page
+	// starts it.
+	PostStarter billing.SessionStarter
+	// PostCheckoutPublicBaseURL reads session refs from posting checkout page
+	// URLs when a result carries no BillingSessionRef.
+	PostCheckoutPublicBaseURL string
 	// Markets says what a poster can be charged beside card in USD: the
 	// day's exchange rates and where mobile money collects now. The zero
 	// value charges everyone in USD by card.

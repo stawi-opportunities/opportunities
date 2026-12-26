@@ -106,6 +106,7 @@ type ServiceOptions struct {
 	// where mobile money collects (nil: in every enabled country).
 	PostCheckout billing.Gateway
 	PostBilling  billing.CollectionClient
+	PostStarter  billing.SessionStarter
 	MobileMoney  billing.MobileMoneyCapability
 }
 
@@ -200,28 +201,30 @@ func (s *ATSBaseTestSuite) CreateServiceWith(t *testing.T, opts ServiceOptions) 
 		opts.MobileMoney = billingtest.MobileMoney()
 	}
 	biz := business.NewService(business.Deps{
-		PostCheckout: postCheckout,
-		PostBilling:  opts.PostBilling,
-		Markets:      billing.Markets{Rates: billingtest.Rates(), MobileMoney: opts.MobileMoney},
-		PostLedger:   ledger,
-		Workspaces:   repository.NewWorkspaceRepository(dbPool, TestRegistry),
-		Posts:        repository.NewPostRepository(dbPool, PostRegistry),
-		Catalog:      catalog,
-		Drafts:       repository.NewPostDraftRepository(dbPool, PostRegistry),
-		Partitions:   partitions,
-		Emails:       emails,
-		Jobs:         repository.NewJobRepository(ctx, dbPool, workMan),
-		Applications: repository.NewApplicationRepository(ctx, dbPool, workMan),
-		StageEvents:  repository.NewStageEventRepository(ctx, dbPool, workMan),
-		Availability: repository.NewAvailabilityRepository(ctx, dbPool, workMan),
-		Interviews:   repository.NewInterviewRepository(ctx, dbPool, workMan),
-		Hires:        repository.NewHireOutcomeRepository(ctx, dbPool, workMan),
-		Outbox:       outbox,
-		AiRuns:       repository.NewAiRunRepository(ctx, dbPool, workMan),
-		Idempotency:  idem,
-		Matching:     talent,
-		Portfolios:   portfolios,
-		Billing:      business.LedgerBillingEmitter{Prefix: "result_hire"},
+		PostCheckout:              postCheckout,
+		PostBilling:               opts.PostBilling,
+		PostStarter:               opts.PostStarter,
+		PostCheckoutPublicBaseURL: "https://pay.stawi.test",
+		Markets:                   billing.Markets{Rates: billingtest.Rates(), MobileMoney: opts.MobileMoney},
+		PostLedger:                ledger,
+		Workspaces:                repository.NewWorkspaceRepository(dbPool, TestRegistry),
+		Posts:                     repository.NewPostRepository(dbPool, PostRegistry),
+		Catalog:                   catalog,
+		Drafts:                    repository.NewPostDraftRepository(dbPool, PostRegistry),
+		Partitions:                partitions,
+		Emails:                    emails,
+		Jobs:                      repository.NewJobRepository(ctx, dbPool, workMan),
+		Applications:              repository.NewApplicationRepository(ctx, dbPool, workMan),
+		StageEvents:               repository.NewStageEventRepository(ctx, dbPool, workMan),
+		Availability:              repository.NewAvailabilityRepository(ctx, dbPool, workMan),
+		Interviews:                repository.NewInterviewRepository(ctx, dbPool, workMan),
+		Hires:                     repository.NewHireOutcomeRepository(ctx, dbPool, workMan),
+		Outbox:                    outbox,
+		AiRuns:                    repository.NewAiRunRepository(ctx, dbPool, workMan),
+		Idempotency:               idem,
+		Matching:                  talent,
+		Portfolios:                portfolios,
+		Billing:                   business.LedgerBillingEmitter{Prefix: "result_hire"},
 		Notify: business.NotificationNotifier{
 			Outbox: outbox, Notify: notifyClient, RetryBase: time.Millisecond,
 			SiteBaseURL: "https://stawicv.test",

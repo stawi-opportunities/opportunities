@@ -44,6 +44,12 @@ type ATSReportDeps struct {
 	// buyer (billing.ChoosePayerPrice); see CheckoutDeps.
 	Phones  PayerPhones
 	Markets billing.Markets
+	// Starter starts a card-only checkout's payment at once on the payer's
+	// tap (billing.StartDirectCheckout). nil: the checkout page starts it.
+	Starter billing.SessionStarter
+	// CheckoutPublicBaseURL reads session refs from checkout page URLs when
+	// a result carries no BillingSessionRef (see CheckoutDeps).
+	CheckoutPublicBaseURL string
 }
 
 func (d ATSReportDeps) reports() *cvreport.Service {
@@ -159,6 +165,7 @@ func ATSReportCheckoutHandler(deps ATSReportDeps) http.HandlerFunc {
 				"could not record checkout")
 			return
 		}
+		billing.StartDirectCheckout(ctx, deps.Starter, deps.CheckoutPublicBaseURL, res)
 
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{

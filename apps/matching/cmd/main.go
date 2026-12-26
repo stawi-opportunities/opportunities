@@ -1267,6 +1267,15 @@ func main() {
 		payerPhones = prefStore
 	}
 
+	// Starter starts a checkout's payment on the payer's own tap (the card
+	// provider page for USD, or the prompt where mobile money applies). It
+	// is shared by the plan, pass and one-time report handlers.
+	var checkoutStarter billing.SessionStarter
+	if strings.TrimSpace(cfg.CheckoutServiceURI) != "" {
+		checkoutStarter = billing.NewHTTPCheckoutClient(
+			cfg.CheckoutServiceURI, cfg.CheckoutInternalToken, cfg.CheckoutPublicBaseURL)
+	}
+
 	var subscriptionCheckout *billing.SubscriptionCheckout
 	var billingCollection billing.CollectionClient
 	if billingSubs != nil {
@@ -1301,17 +1310,19 @@ func main() {
 			}
 			// $2 one-time CV ATS report vs matched jobs → email HTML attachment.
 			atsReportDeps := httpv1.ATSReportDeps{
-				Markets:       markets,
-				Phones:        payerPhones,
-				DB:            sqlDB,
-				Scorer:        cvScorer,
-				Gateway:       billingGateway,
-				Store:         checkoutStore,
-				Matches:       matching.NewStore(sqlDB),
-				Notify:        notificationCli,
-				Template:      cfg.MessageTemplateATSReport,
-				PublicSiteURL: cfg.PublicSiteURL,
-				FreeTier:      freeGate,
+				Markets:               markets,
+				Phones:                payerPhones,
+				DB:                    sqlDB,
+				Scorer:                cvScorer,
+				Gateway:               billingGateway,
+				Store:                 checkoutStore,
+				Matches:               matching.NewStore(sqlDB),
+				Notify:                notificationCli,
+				Template:              cfg.MessageTemplateATSReport,
+				PublicSiteURL:         cfg.PublicSiteURL,
+				FreeTier:              freeGate,
+				Starter:               checkoutStarter,
+				CheckoutPublicBaseURL: cfg.CheckoutPublicBaseURL,
 			}
 			billingActivator = billingActivator.WithOneTimeFulfiller(&httpv1.ATSReportFulfiller{Deps: atsReportDeps})
 			mux.Handle("POST /me/tools/ats-report", authMW(httpv1.ATSReportCheckoutHandler(atsReportDeps)))
@@ -1346,11 +1357,6 @@ func main() {
 	// Upgrade starts the payment on the hosted checkout at once (the prompt
 	// or the card page, no tap on the checkout page). nil without a
 	// checkout service: the payer starts it on the page.
-	var checkoutStarter billing.SessionStarter
-	if strings.TrimSpace(cfg.CheckoutServiceURI) != "" {
-		checkoutStarter = billing.NewHTTPCheckoutClient(
-			cfg.CheckoutServiceURI, cfg.CheckoutInternalToken, cfg.CheckoutPublicBaseURL)
-	}
 	mux.Handle("POST /billing/checkout", authMW(
 		httpv1.CheckoutHandler(httpv1.CheckoutDeps{
 			Starter:               checkoutStarter,

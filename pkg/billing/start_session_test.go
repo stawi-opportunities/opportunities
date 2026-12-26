@@ -2,6 +2,7 @@ package billing_test
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -173,4 +174,75 @@ func TestStartsDirect(t *testing.T) {
 			require.Equal(t, tc.want, billing.StartsDirect(tc.res))
 		})
 	}
+}
+
+type recordingStarter struct {
+	refs []string
+	err  error
+}
+
+func (s *recordingStarter) StartSession(_ context.Context, ref string) (billing.StartSessionResult, error) {
+	s.refs = append(s.refs, ref)
+	if s.err != nil {
+		return billing.StartSessionResult{}, s.err
+	}
+	return billing.StartSessionResult{Outcome: billing.StartOutcomeCard}, nil
+}
+
+func TestStartDirectCheckout(t *testing.T) {
+	t.Parallel()
+	base := billing.CheckoutResult{
+		Status: billing.StatusRedirect, Route: billing.RouteCheckout,
+		Kind: billing.KindInvoice, SinglePayable: true,
+		BillingSessionRef: "sess_inv", RedirectURL: "https://pay.test/c/sess_inv",
+	}
+
+	t.Run("starts with the billing session ref", func(t *testing.T) {
+		t.Parallel()
+		starter := &recordingStarter{}
+		started, ok := billing.StartDirectCheckout(context.Background(), starter, "", base)
+		require.True(t, ok)
+		require.Equal(t, billing.StartOutcomeCard, started.Outcome)
+		require.Equal(t, []string{"sess_inv"}, starter.refs)
+	})
+
+	t.Run("falls back to the prefixed page URL", func(t *testing.T) {
+		t.Parallel()
+		starter := &recordingStarter{}
+		res := base
+		res.BillingSessionRef = ""
+		res.RedirectURL = "https://stawicv.com/pay/c/sess_url"
+		_, ok := billing.StartDirectCheckout(context.Background(), starter, "https://stawicv.com/pay", res)
+		require.True(t, ok)
+		require.Equal(t, []string{"sess_url"}, starter.refs)
+	})
+
+	t.Run("refuses a page off the configured prefix", func(t *testing.T) {
+		t.Parallel()
+		starter := &recordingStarter{}
+		res := base
+		res.BillingSessionRef = ""
+		res.RedirectURL = "https://stawicv.com/other/c/sess_url"
+		_, ok := billing.StartDirectCheckout(context.Background(), starter, "https://stawicv.com/pay", res)
+		require.False(t, ok)
+		require.Empty(t, starter.refs)
+	})
+
+	t.Run("does nothing when not single payable", func(t *testing.T) {
+		t.Parallel()
+		starter := &recordingStarter{}
+		res := base
+		res.SinglePayable = false
+		_, ok := billing.StartDirectCheckout(context.Background(), starter, "", res)
+		require.False(t, ok)
+		require.Empty(t, starter.refs)
+	})
+
+	t.Run("failure is best effort", func(t *testing.T) {
+		t.Parallel()
+		starter := &recordingStarter{err: errors.New("checkout down")}
+		_, ok := billing.StartDirectCheckout(context.Background(), starter, "", base)
+		require.False(t, ok)
+		require.Equal(t, []string{"sess_inv"}, starter.refs)
+	})
 }

@@ -129,6 +129,30 @@ func (m servedMobileMoney) Localities(context.Context) []billing.MobileMoneyLoca
 // checkout: by mobile money in their currency where it can charge their
 // phone, else by card in USD, never a page with no way to pay. One payment
 // covers the whole cart and grants its posts once.
+type postStartRecorder struct {
+	mu   sync.Mutex
+	refs []string
+}
+
+func (s *postStartRecorder) StartSession(_ context.Context, ref string) (billing.StartSessionResult, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.refs = append(s.refs, ref)
+	return billing.StartSessionResult{Outcome: billing.StartOutcomeCard}, nil
+}
+
+func (s *postStartRecorder) count() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.refs)
+}
+
+func (s *postStartRecorder) since(n int) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.refs[n:]...)
+}
+
 func (s *PostSuite) TestPaidPost_ThroughBillingForEveryBuyer() {
 	t := s.T()
 	wire := &billingWire{invoices: map[string]*billingv1.CreateInvoiceRequest{}, opened: map[string]string{}, paid: map[string]bool{}}
@@ -137,10 +161,12 @@ func (s *PostSuite) TestPaidPost_ThroughBillingForEveryBuyer() {
 	cb, err := billing.NewConnectBilling(collectionv1connect.NewCollectionServiceClient(client),
 		billingv1connect.NewBillingServiceClient(client), billing.Partition{TenantID: "stawicv-tenant", PartitionID: "stawicv-partition"})
 	require.NoError(t, err)
+	starter := &postStartRecorder{}
 	_, deps, srv := s.startWith(t, ServiceOptions{
 		PostCheckout: billing.NewPaymentGateway(nil, billing.GatewayOptions{
 			PublicSiteURL: "https://stawicv.test", CheckoutServiceURI: url, CheckoutInternalToken: "test-token", Invoices: cb}),
 		PostBilling: cb,
+		PostStarter: starter,
 		MobileMoney: servedMobileMoney{
 			{Country: "KE", Prefix: "254", Currencies: []string{"KES"}},
 			{Country: "NG", Prefix: "234", Currencies: []string{"NGN"}},
@@ -171,6 +197,7 @@ func (s *PostSuite) TestPaidPost_ThroughBillingForEveryBuyer() {
 				deps.Emails.VerifyPhone(poster, tc.phone)
 			}
 			me := srv.asIn(poster, tc.country)
+			before := starter.count()
 			bought, err := me.BuyPostPack(ctx, &atsv1.BuyPostPackRequest{ProductId: "post_30d_x3", Currency: tc.ask})
 			require.NoError(t, err)
 			pay := bought.GetPayment()
@@ -178,6 +205,11 @@ func (s *PostSuite) TestPaidPost_ThroughBillingForEveryBuyer() {
 			require.Equal(t, tc.minor, pay.GetAmountMinor(), "3 jobs × 1 month, paid once")
 			ref := pay.GetRedirectUrl()[strings.LastIndex(pay.GetRedirectUrl(), "/")+1:]
 			require.NotEmpty(t, ref)
+			if tc.currency == "USD" {
+				require.Equal(t, []string{ref}, starter.since(before), "a card-only posting checkout starts directly")
+			} else {
+				require.Empty(t, starter.since(before), "a mobile money checkout stays on its page")
+			}
 
 			state := func() string {
 				st, err := me.GetPostPayment(ctx, &atsv1.GetPostPaymentRequest{PaymentId: pay.GetPaymentId()})

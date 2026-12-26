@@ -239,6 +239,44 @@ func (c *HTTPCheckoutClient) StartSession(ctx context.Context, ref string) (Star
 	return StartSessionResult{Outcome: resp.Outcome, PageURL: resp.PageURL}, nil
 }
 
+// StartDirectCheckout asks checkout to start a session's payment on the
+// payer's own tap when the result may start at once (StartsDirect). It
+// resolves the session ref from BillingSessionRef, else from RedirectURL
+// under publicBaseURL. Best effort: failures are logged and the payer's
+// hosted page still offers the payment.
+func StartDirectCheckout(
+	ctx context.Context,
+	starter SessionStarter,
+	publicBaseURL string,
+	res CheckoutResult,
+) (StartSessionResult, bool) {
+	if starter == nil || !StartsDirect(res) {
+		return StartSessionResult{}, false
+	}
+	ref := strings.TrimSpace(res.BillingSessionRef)
+	if ref == "" {
+		var ok bool
+		ref, ok = HostedSessionRef(res.RedirectURL, publicBaseURL)
+		if !ok {
+			util.Log(ctx).WithField("redirect_url", res.RedirectURL).
+				Warn("billing/checkout: pay page is not a checkout session page; payment not started")
+			return StartSessionResult{}, false
+		}
+	}
+	started, err := starter.StartSession(ctx, ref)
+	if errors.Is(err, ErrStartNotConfigured) {
+		return StartSessionResult{}, false // StartSession logged it once
+	}
+	if err != nil {
+		util.Log(ctx).WithError(err).WithField("session_ref", ref).
+			Warn("billing/checkout: could not start the payment; the pay page starts it")
+		return StartSessionResult{}, false
+	}
+	util.Log(ctx).WithField("session_ref", ref).WithField("outcome", started.Outcome).
+		Info("billing/checkout: payment started on the hosted checkout")
+	return started, true
+}
+
 // HostedSessionRef is the checkout session ref of a hosted checkout page
 // URL (https://<checkout host>[/prefix]/c/{ref}): the ref is the single path
 // segment after /c/. When publicBaseURL is set, the page must be on its host

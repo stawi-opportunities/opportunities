@@ -254,6 +254,9 @@ func (s *Service) startPostCheckout(ctx context.Context, profileID string, produ
 	}.PricedAt(price)); err != nil {
 		return nil, err
 	}
+	// USD posting checkouts are card-only: start the card provider on the
+	// poster's tap instead of showing a payment-options page first.
+	billing.StartDirectCheckout(ctx, s.PostStarter, s.PostCheckoutPublicBaseURL, res)
 	return &PostPayment{
 		PromptID: res.PromptID, ProductID: string(product.ID), RedirectURL: res.RedirectURL,
 		USDCents: product.USDCents, Days: product.Days, Posts: product.Posts,

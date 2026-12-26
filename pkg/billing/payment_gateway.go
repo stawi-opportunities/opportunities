@@ -205,14 +205,16 @@ func (g *paymentGateway) createHostedCheckout(ctx context.Context, req CheckoutR
 	}
 
 	// Always return chk_* — never the opaque session.Ref alone — so SPA poll,
-	// ledger, return URL, and webhook share one key.
+	// ledger, return URL, and webhook share one key. USD is the card-only
+	// price, so its payment may be started with the payer's own tap.
 	return CheckoutResult{
-		Status:      StatusRedirect,
-		Route:       RouteCheckout,
-		PromptID:    sessionID,
-		RedirectURL: pageURL,
-		AmountMinor: price.AmountMinor,
-		Currency:    price.Currency,
+		Status:        StatusRedirect,
+		Route:         RouteCheckout,
+		PromptID:      sessionID,
+		RedirectURL:   pageURL,
+		AmountMinor:   price.AmountMinor,
+		Currency:      price.Currency,
+		SinglePayable: price.Currency == CurrencyUSD,
 	}, nil
 }
 
@@ -316,6 +318,9 @@ func (g *paymentGateway) createInvoiceCheckout(
 		BillingSessionRef: collected.SessionRef,
 		AmountMinor:       price.AmountMinor,
 		Currency:          price.Currency,
+		// USD is charged by card only: the product tap may start Dodo's
+		// hosted checkout at once, without a payment-options page.
+		SinglePayable: price.Currency == CurrencyUSD,
 	}
 	if collected.SessionRef == "" || collected.PageURL == "" {
 		// A priced purchase always has a payment to collect; an invoice

@@ -72,6 +72,7 @@ type localEnv struct {
 	gw       billing.Gateway
 	subs     *billing.SubscriptionCheckout
 	invoices *invoiceCollector
+	starter  *startRecorder
 
 	mu sync.Mutex
 	// phoneNumbers are on every seeker's profile (a Kenyan number unless a
@@ -96,7 +97,7 @@ func newLocalEnv(t *testing.T) *localEnv {
 		CatalogID: billing.SeekerCatalogID, CatalogVersionID: "cv_usd", SpecHash: "h1", AmountCents: 1100, Currency: "USD"}}))
 
 	e := &localEnv{t: t, ctx: ctx, db: db, repo: repo, bill: newBillingFake(), sessions: &hostedSessions{done: map[string]bool{}},
-		phoneNumbers: []string{"+254700000001"}}
+		phoneNumbers: []string{"+254700000001"}, starter: &startRecorder{}}
 	gw := billing.NewPaymentGatewayWithCheckout(nil, e.sessions, billing.GatewayOptions{
 		PublicSiteURL: "https://stawicv.test", Partition: billing.Partition{TenantID: "ten_cv", PartitionID: "part_cv"},
 	})
@@ -112,9 +113,11 @@ func newLocalEnv(t *testing.T) *localEnv {
 	e.mux = http.NewServeMux()
 	e.mux.Handle("GET /billing/plans", httpv1.PlansHandler(httpv1.PlansDeps{Phones: e.phones(), Markets: marketsOf(kenyaMobileMoney)}))
 	e.mux.Handle("POST /billing/checkout", auth(httpv1.CheckoutHandler(httpv1.CheckoutDeps{
-		Gateway: gw, Store: store, Candidates: repo, Subscriptions: subs, Phones: e.phones(), Markets: marketsOf(kenyaMobileMoney)})))
+		Gateway: gw, Store: store, Candidates: repo, Subscriptions: subs, Phones: e.phones(), Markets: marketsOf(kenyaMobileMoney),
+		Starter: e.starter, CheckoutPublicBaseURL: "https://pay.test"})))
 	e.mux.Handle("POST /me/tools/ats-report", auth(httpv1.ATSReportCheckoutHandler(httpv1.ATSReportDeps{
-		DB: db, Gateway: gw, Store: store, Phones: e.phones(), Markets: marketsOf(kenyaMobileMoney)})))
+		DB: db, Gateway: gw, Store: store, Phones: e.phones(), Markets: marketsOf(kenyaMobileMoney),
+		Starter: e.starter, CheckoutPublicBaseURL: "https://pay.test"})))
 	e.mux.Handle("GET /billing/checkout/alternative", auth(httpv1.CardAlternativeHandler(httpv1.BillingLifecycleDeps{
 		Candidates: repo, Store: store})))
 	return e
@@ -302,6 +305,7 @@ func TestLocalPricing_OneTimeReportInLocalCurrency(t *testing.T) {
 	require.Equal(t, []string{"mobile_money"}, s.Methods)
 	require.Equal(t, "ten_cv", s.TenantID)
 	require.Equal(t, "part_cv", s.PartitionID)
+	require.Empty(t, e.starter.refs, "a mobile money checkout stays on the checkout page")
 	amount, currency, _ := e.ledger(ref)
 	require.Equal(t, int64(91200), amount)
 	require.Equal(t, "KES", currency)
@@ -310,6 +314,8 @@ func TestLocalPricing_OneTimeReportInLocalCurrency(t *testing.T) {
 	require.Equal(t, http.StatusOK, code, raw)
 	require.Equal(t, "US$7", body["display"])
 	require.Equal(t, []string{"card"}, e.sessions.last().Methods)
+	require.Equal(t, []string{"sess_" + e.sessions.last().OrderRef}, e.starter.refs,
+		"a card-only checkout is started on the buyer's tap")
 	amount, currency, _ = e.ledger(body["prompt_id"].(string))
 	require.Equal(t, int64(700), amount)
 	require.Equal(t, "USD", currency)
@@ -319,6 +325,7 @@ func TestLocalPricing_OneTimeReportInLocalCurrency(t *testing.T) {
 	require.Equal(t, http.StatusOK, code, raw)
 	require.Equal(t, "US$7", body["display"])
 	require.Equal(t, []string{"card"}, e.sessions.last().Methods)
+	require.Len(t, e.starter.refs, 2, "the Nigeria card-only checkout is started too")
 	amount, currency, _ = e.ledger(body["prompt_id"].(string))
 	require.Equal(t, int64(700), amount)
 	require.Equal(t, "USD", currency)

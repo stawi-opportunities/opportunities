@@ -247,7 +247,10 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 	var postCheckout billing.Gateway
 	var postLedger *billing.Store
 	var postBilling billing.CollectionClient
+	var postStarter billing.SessionStarter
 	if posts != nil && strings.TrimSpace(cfg.CheckoutServiceURI) != "" {
+		postStarter = billing.NewHTTPCheckoutClient(
+			cfg.CheckoutServiceURI, cfg.CheckoutInternalToken, cfg.CheckoutPublicBaseURL)
 		sqlDB, dbErr := dbPool.DB(ctx, false).DB()
 		if dbErr != nil {
 			return nil, fmt.Errorf("ats: posting ledger: %w", dbErr)
@@ -298,13 +301,15 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 		markets.Rates = fx.NewHTTPReader(base + "/billing/rates")
 	}
 	biz := business.NewService(business.Deps{
-		Markets:      markets,
-		Catalog:      catalog,
-		Posts:        posts,
-		Drafts:       drafts,
-		PostCheckout: postCheckout,
-		PostLedger:   postLedger,
-		PostBilling:  postBilling,
+		Markets:                   markets,
+		Catalog:                   catalog,
+		Posts:                     posts,
+		Drafts:                    drafts,
+		PostCheckout:              postCheckout,
+		PostLedger:                postLedger,
+		PostBilling:               postBilling,
+		PostStarter:               postStarter,
+		PostCheckoutPublicBaseURL: cfg.CheckoutPublicBaseURL,
 		PostLimits: repository.PostLimits{
 			PerPosterPerDay: cfg.PostsPerPosterDaily, OpenPerPoster: cfg.PostsOpenMax, GlobalPerDay: cfg.PostsGlobalDaily,
 		},

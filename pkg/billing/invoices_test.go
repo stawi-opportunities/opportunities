@@ -94,6 +94,7 @@ func TestPaymentGateway_InvoicesOneTimePurchaseBeforeCollecting(t *testing.T) {
 
 			require.Equal(t, billing.StatusRedirect, res.Status)
 			require.Equal(t, billing.KindInvoice, res.Kind)
+			require.True(t, res.SinglePayable, "USD is card-only and may start directly")
 			require.True(t, strings.HasPrefix(res.PromptID, "chk_"), "the purchase id stays the ledger and poll key")
 			require.Equal(t, "sess_9", res.BillingSessionRef)
 			require.Equal(t, "https://pay.stawi.org/c/sess_9", res.RedirectURL)
