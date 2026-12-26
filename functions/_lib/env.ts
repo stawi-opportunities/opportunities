@@ -5,6 +5,10 @@ export interface Env {
   JOBS_API_URL?: string;
   /** Canonical site origin, default https://stawicv.com. The one place the public host is set. */
   SITE_URL?: string;
+  /** Hosted checkout origin proxied under PAY_CHECKOUT_PREFIX, default https://pay.stawi.org. */
+  PAY_CHECKOUT_ORIGIN?: string;
+  /** Public path prefix of the hosted checkout proxy, default /pay. */
+  PAY_CHECKOUT_PREFIX?: string;
   /**
    * Tests only: name of a request header whose value is added to every
    * edge-cache key, so parallel tests never share cached pages. Unset in

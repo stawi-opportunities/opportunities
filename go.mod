@@ -5,9 +5,9 @@ go 1.26.0
 toolchain go1.26.2
 
 require (
-	buf.build/gen/go/antinvestor/billing/connectrpc/go/v2 v2.0.2-20261204080717-be07fda6c469.1
-	buf.build/gen/go/antinvestor/billing/protocolbuffers/go v1.36.12-20261204080717-be07fda6c469.2
-	buf.build/gen/go/antinvestor/common/protocolbuffers/go v1.36.12-20261210100503-02f350e6fec5.2
+	buf.build/gen/go/antinvestor/billing/connectrpc/go/v2 v2.2.0-20261226134458-5d03fb1c12a7.1
+	buf.build/gen/go/antinvestor/billing/protocolbuffers/go v1.36.12-20261226134458-5d03fb1c12a7.2
+	buf.build/gen/go/antinvestor/common/protocolbuffers/go v1.36.12-20261210190408-e1a7c9965ee3.2
 	buf.build/gen/go/antinvestor/files/connectrpc/go/v2 v2.0.2-20260831171628-44ac946cc1ed.1
 	buf.build/gen/go/antinvestor/files/protocolbuffers/go v1.36.12-20260831171628-44ac946cc1ed.2
 	buf.build/gen/go/antinvestor/notification/connectrpc/go/v2 v2.0.2-20260831182621-e7d71a2bcc5d.1
@@ -19,7 +19,7 @@ require (
 	buf.build/gen/go/antinvestor/tenancy/connectrpc/go/v2 v2.0.2-20260831112830-2b2240b00a45.1
 	buf.build/gen/go/antinvestor/tenancy/protocolbuffers/go v1.36.12-20260831112830-2b2240b00a45.2
 	buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go v1.36.12-20261204210525-474a40234d2e.2
-	connectrpc.com/connect/v2 v2.0.2
+	connectrpc.com/connect/v2 v2.2.0
 	github.com/JohannesKaufmann/html-to-markdown/v2 v2.5.2
 	github.com/PaesslerAG/jsonpath v0.1.1
 	github.com/PuerkitoBio/goquery v1.12.0
@@ -115,6 +115,7 @@ require (
 	github.com/cenkalti/backoff/v4 v4.3.0 // indirect
 	github.com/cenkalti/backoff/v7 v7.0.3 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
+	github.com/coder/websocket v1.8.15 // indirect
 	github.com/containerd/errdefs v1.0.0 // indirect
 	github.com/containerd/errdefs/pkg v0.3.0 // indirect
 	github.com/containerd/log v0.2.0 // indirect

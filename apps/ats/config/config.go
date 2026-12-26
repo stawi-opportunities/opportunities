@@ -118,8 +118,9 @@ type Config struct {
 	// CheckoutInternalToken must match the checkout service's
 	// CHECKOUT_INTERNAL_TOKEN.
 	CheckoutInternalToken string `env:"CHECKOUT_INTERNAL_TOKEN" envDefault:""`
-	// CheckoutPublicBaseURL builds the pay page URL when the session
-	// answer has none.
+	// CheckoutPublicBaseURL is the public pay page origin and optional path prefix
+	// (e.g. https://stawicv.com/pay), sent to checkout as public_base_url and
+	// used as the page URL fallback.
 	CheckoutPublicBaseURL string `env:"CHECKOUT_PUBLIC_BASE_URL" envDefault:"https://pay.stawi.org"`
 	// PostPaymentReconcileSeconds between sweeps that confirm posting
 	// payments the poster did not come back for (default 60).

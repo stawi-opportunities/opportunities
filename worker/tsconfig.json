@@ -6,5 +6,5 @@
     "jsx": "react-jsx",
     "types": ["workers-types", "node"]
   },
-  "include": ["**/*.ts", "../ui/e2e/unit/worker-cache.test.ts", "../ui/e2e/unit/sanitize.test.ts"]
+  "include": ["**/*.ts", "../ui/e2e/unit/worker-cache.test.ts", "../ui/e2e/unit/worker-pay.test.ts", "../ui/e2e/unit/sanitize.test.ts"]
 }

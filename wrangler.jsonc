@@ -9,16 +9,28 @@
     "run_worker_first": true,
     "not_found_handling": "404-page"
   },
+  "vars": {
+    "PAY_CHECKOUT_ORIGIN": "https://pay.stawi.org",
+    "PAY_CHECKOUT_PREFIX": "/pay"
+  },
   "env": {
     "production": {
       "name": "stawicv",
+      "vars": {
+        "PAY_CHECKOUT_ORIGIN": "https://pay.stawi.org",
+        "PAY_CHECKOUT_PREFIX": "/pay"
+      },
       "routes": [
         { "pattern": "stawicv.com", "custom_domain": true },
         { "pattern": "www.stawicv.com", "custom_domain": true }
       ]
     },
     "dev": {
-      "name": "stawicv-dev"
+      "name": "stawicv-dev",
+      "vars": {
+        "PAY_CHECKOUT_ORIGIN": "https://pay.stawi.org",
+        "PAY_CHECKOUT_PREFIX": "/pay"
+      }
     }
   }
 }

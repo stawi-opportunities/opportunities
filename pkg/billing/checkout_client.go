@@ -169,6 +169,9 @@ func (c *HTTPCheckoutClient) CreateSession(
 		"email":        req.Email,
 		"phone":        req.Phone,
 	}
+	if c.PublicBaseURL != "" {
+		body["public_base_url"] = c.PublicBaseURL
+	}
 	if len(req.Alternatives) > 0 {
 		body["alternatives"] = req.Alternatives
 	}
@@ -237,21 +240,35 @@ func (c *HTTPCheckoutClient) StartSession(ctx context.Context, ref string) (Star
 }
 
 // HostedSessionRef is the checkout session ref of a hosted checkout page
-// URL (https://<checkout host>/c/{ref}): the ref is the single path
-// segment after /c/. When publicBaseURL is set, the page must be on its
-// host. Anything else is refused.
+// URL (https://<checkout host>[/prefix]/c/{ref}): the ref is the single path
+// segment after /c/. When publicBaseURL is set, the page must be on its host
+// and under its path prefix (e.g. https://stawicv.com/pay/c/{ref}). Anything
+// else is refused.
 func HostedSessionRef(pageURL, publicBaseURL string) (string, bool) {
 	u, err := url.Parse(strings.TrimSpace(pageURL))
 	if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
 		return "", false
 	}
+	prefix := ""
 	if base := strings.TrimSpace(publicBaseURL); base != "" {
 		b, err := url.Parse(base)
 		if err != nil || b.Host == "" || !strings.EqualFold(b.Host, u.Host) {
 			return "", false
 		}
+		prefix = strings.TrimRight(b.Path, "/")
+		if prefix == "/" {
+			prefix = ""
+		}
 	}
-	rest, ok := strings.CutPrefix(strings.TrimSuffix(u.Path, "/"), "/c/")
+	path := strings.TrimSuffix(u.Path, "/")
+	if prefix != "" {
+		rest, ok := strings.CutPrefix(path, prefix)
+		if !ok {
+			return "", false
+		}
+		path = rest
+	}
+	rest, ok := strings.CutPrefix(path, "/c/")
 	if !ok || rest == "" || strings.Contains(rest, "/") {
 		return "", false
 	}
