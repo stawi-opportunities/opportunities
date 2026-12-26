@@ -30,11 +30,12 @@ import (
 //
 // Both ways share one rule: a candidate has at most one payable checkout.
 type SubscriptionCheckout struct {
-	collection CollectionClient
-	bindings   PlanBindings
-	site       string
-	pending    PendingSubscriptions
-	now        func() time.Time
+	collection    CollectionClient
+	bindings      PlanBindings
+	site          string
+	publicBaseURL string
+	pending       PendingSubscriptions
+	now           func() time.Time
 
 	months   Gateway
 	invoices InvoiceVoider
@@ -102,6 +103,16 @@ func NewSubscriptionCheckout(collection CollectionClient, bindings PlanBindings,
 	}
 }
 
+// WithPublicBaseURL sets the externally visible checkout origin and optional
+// path prefix (e.g. https://stawicv.com/pay) sent to billing when a
+// subscription checkout is opened. Empty leaves checkout's deployment default.
+func (s *SubscriptionCheckout) WithPublicBaseURL(base string) *SubscriptionCheckout {
+	if s != nil {
+		s.publicBaseURL = strings.TrimRight(strings.TrimSpace(base), "/")
+	}
+	return s
+}
+
 // ReturnURL is where the hosted checkout page sends the payer back: the
 // dashboard, which polls the stashed prompt id (the session ref).
 func (s *SubscriptionCheckout) ReturnURL() string {
@@ -163,6 +174,7 @@ func (s *SubscriptionCheckout) Start(ctx context.Context, req CheckoutRequest) (
 		Currency:           binding.Currency,
 		ReturnURL:          s.ReturnURL(),
 		Methods:            price.Methods,
+		PublicBaseURL:      s.publicBaseURL,
 		ExternalEntityID:   req.CandidateID,
 		ExternalEntityType: ExternalEntityTypeSeeker,
 		Metadata:           meta,

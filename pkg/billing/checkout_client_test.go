@@ -27,7 +27,7 @@ func TestHTTPCheckoutClient_CreateSessionSendsTenancyAndPrice(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]string{"ref": "sess_1", "page_url": "https://pay.test/c/sess_1"})
 	}))
 	t.Cleanup(srv.Close)
-	c := billing.NewHTTPCheckoutClient(srv.URL, "tok", "")
+	c := billing.NewHTTPCheckoutClient(srv.URL, "tok", "https://stawicv.com/pay/")
 
 	res, err := c.CreateSession(context.Background(), billing.CreateHostedSessionRequest{
 		Name: "Stawi CV Starter", Amount: "1429.00", Currency: "KES", OrderRef: "chk_1",
@@ -43,6 +43,8 @@ func TestHTTPCheckoutClient_CreateSessionSendsTenancyAndPrice(t *testing.T) {
 	require.NoError(t, err)
 
 	require.Len(t, bodies, 2)
+	require.Equal(t, "https://stawicv.com/pay", bodies[0]["public_base_url"])
+	require.Equal(t, "https://stawicv.com/pay", bodies[1]["public_base_url"])
 	require.Equal(t, "1429.00", bodies[0]["amount"])
 	require.Equal(t, "KES", bodies[0]["currency"])
 	require.Equal(t, []any{"mobile_money"}, bodies[0]["methods"])

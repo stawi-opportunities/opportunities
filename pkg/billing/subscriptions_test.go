@@ -11,7 +11,6 @@ import (
 	"connectrpc.com/connect/v2"
 	"github.com/pitabwire/util"
 	"github.com/stretchr/testify/require"
-	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/structpb"
 
 	"github.com/stawi-opportunities/opportunities/pkg/billing"
@@ -75,14 +74,10 @@ func TestConnectBilling_EveryCallRunsInTheProductPartition(t *testing.T) {
 	_, err = cb.StartSubscription(ctx, billing.StartSubscriptionRequest{
 		ProfileID: "prof", PlanID: "bp", CatalogVersionID: "cv", Currency: "usd",
 		ExternalEntityID: "cand", ExternalEntityType: billing.ExternalEntityTypeSeeker,
-		Alternatives: []billing.HostedAlternative{{MethodType: "card", Label: "Pay by card in USD (US$11)",
-			URL: "https://stawicv.com/dashboard/?checkout_alternative=card&checkout_plan=starter"}},
+		PublicBaseURL: "https://stawicv.com/pay",
 	})
 	require.NoError(t, err)
-	require.Len(t, coll.last.GetCheckoutAlternatives(), 1, "billing passes the alternative to checkout")
-	require.Equal(t, "card", coll.last.GetCheckoutAlternatives()[0].GetMethodType())
-	require.Equal(t, "https://stawicv.com/dashboard/?checkout_alternative=card&checkout_plan=starter",
-		coll.last.GetCheckoutAlternatives()[0].GetUrl())
+	require.Equal(t, "https://stawicv.com/pay", coll.last.GetPublicBaseUrl(), "billing passes the product's checkout base to checkout")
 	_, err = cb.ConfirmPayment(ctx, "sess_000001")
 	require.NoError(t, err)
 	_, err = cb.CancelSubscription(ctx, "sub_1")
@@ -125,7 +120,8 @@ func TestSubscriptionCheckout_StartsBillingSubscription(t *testing.T) {
 		PageURL: "https://pay.test/c/abc", SessionRef: "sess_abc12345", InvoiceID: "inv_1", SubscriptionID: "sub_1"}}
 	binds := &memBindings{rows: []billing.PlanBinding{{BillingPlanID: "bp_s", PlanCode: "starter",
 		CatalogVersionID: "cv_1", Currency: "USD", Current: true}}}
-	sc := billing.NewSubscriptionCheckout(coll, binds, "https://stawicv.test/")
+	sc := billing.NewSubscriptionCheckout(coll, binds, "https://stawicv.test/").
+		WithPublicBaseURL("https://stawicv.com/pay/")
 	starter, _ := billing.PlanByID(billing.PlanStarter)
 
 	res, err := sc.Start(context.Background(), billing.CheckoutRequest{CandidateID: "cand_1", ProfileID: "prof_1", Plan: starter})
@@ -144,6 +140,7 @@ func TestSubscriptionCheckout_StartsBillingSubscription(t *testing.T) {
 	require.Equal(t, "USD", in.Currency)
 	require.Equal(t, "https://stawicv.test/dashboard/?billing=success", in.ReturnURL)
 	require.Equal(t, billing.CheckoutMethods(), in.Methods)
+	require.Equal(t, "https://stawicv.com/pay", in.PublicBaseURL)
 	require.Equal(t, "cand_1", in.ExternalEntityID)
 	require.Equal(t, "stawi_cv_seeker", in.ExternalEntityType)
 }
@@ -231,42 +228,34 @@ func TestConnectBilling_SubscriptionNotFound(t *testing.T) {
 	require.True(t, billing.CancelDone(err))
 }
 
-// CollectPayment hands the product's alternatives to billing as
-// checkout_alternatives, and sends none when there are none.
-func TestConnectBilling_CollectPaymentPassesAlternatives(t *testing.T) {
+// CollectPayment forwards the product's checkout origin and path prefix to
+// billing, and omits it when empty so checkout's deployment default applies.
+func TestConnectBilling_CollectPaymentPassesPublicBaseURL(t *testing.T) {
 	t.Parallel()
-	tests := []struct {
+	for _, tc := range []struct {
 		name string
-		alts []billing.HostedAlternative
-		want []*collectionv1.CheckoutAlternative
+		base string
+		want string
 	}{
-		{name: "none"},
-		{
-			name: "card in USD",
-			alts: []billing.HostedAlternative{{MethodType: "card", Label: "Pay by card in USD (US$7)", URL: "https://stawicv.com/dashboard/?checkout_alternative=card&checkout_ref=chk_1"}},
-			want: []*collectionv1.CheckoutAlternative{{MethodType: "card", Label: "Pay by card in USD (US$7)", Url: "https://stawicv.com/dashboard/?checkout_alternative=card&checkout_ref=chk_1"}},
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
+		{name: "no base"},
+		{name: "path prefix", base: "https://stawicv.com/pay", want: "https://stawicv.com/pay"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			coll := &tenancyCollection{}
 			cb, err := billing.NewConnectBilling(coll, nil, billing.Partition{TenantID: "t", PartitionID: "p"})
 			require.NoError(t, err)
 
 			_, err = cb.CollectPayment(context.Background(), billing.CollectPaymentRequest{
-				InvoiceID: "inv_1", ReturnURL: "https://stawicv.com/r", Methods: []string{"mpesa"}, Alternatives: tt.alts,
+				InvoiceID: "inv_1", ReturnURL: "https://stawicv.com/r", Methods: []string{"mpesa"},
+				PublicBaseURL: tc.base,
 			})
 
 			require.NoError(t, err)
 			require.NotNil(t, coll.lastCollect)
 			require.Equal(t, "inv_1", coll.lastCollect.GetInvoiceId())
 			require.Equal(t, []string{"mpesa"}, coll.lastCollect.GetMethods())
-			got := coll.lastCollect.GetCheckoutAlternatives()
-			require.Len(t, got, len(tt.want))
-			for i := range tt.want {
-				require.True(t, proto.Equal(tt.want[i], got[i]), "alternative %d: want %v, got %v", i, tt.want[i], got[i])
-			}
+			require.Equal(t, tc.want, coll.lastCollect.GetPublicBaseUrl())
 		})
 	}
 }

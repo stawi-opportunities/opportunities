@@ -84,7 +84,7 @@ func TestPaymentGateway_InvoicesOneTimePurchaseBeforeCollecting(t *testing.T) {
 				PageURL: "https://pay.stawi.org/c/sess_9", SessionRef: "sess_9", InvoiceID: "inv_x"}}
 			fc := &fakeCheckout{}
 			g := billing.NewPaymentGatewayWithCheckout(nil, fc, billing.GatewayOptions{
-				PublicSiteURL: "https://stawicv.com", Invoices: inv,
+				PublicSiteURL: "https://stawicv.com", CheckoutPublicBaseURL: "https://stawicv.com/pay", Invoices: inv,
 			})
 
 			res, err := g.CreateCheckout(context.Background(), billing.CheckoutRequest{
@@ -116,6 +116,7 @@ func TestPaymentGateway_InvoicesOneTimePurchaseBeforeCollecting(t *testing.T) {
 			col := inv.collects[0]
 			require.Equal(t, res.BillingInvoiceID, col.InvoiceID, "checkout is opened for the invoice just raised")
 			require.Equal(t, price.Methods, col.Methods)
+			require.Equal(t, "https://stawicv.com/pay", col.PublicBaseURL)
 			ret, err := url.Parse(col.ReturnURL)
 			require.NoError(t, err)
 			require.Equal(t, "stawicv.com", ret.Host)

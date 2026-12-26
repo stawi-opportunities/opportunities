@@ -83,6 +83,9 @@ type LifecycleHandler struct {
 	Ledger RenewalLedger
 	// ReturnURL is where the renewal pay page returns the payer.
 	ReturnURL string
+	// PublicBaseURL is the checkout origin and optional path prefix the payer
+	// should be sent to (empty uses checkout's deployment default).
+	PublicBaseURL string
 	// Partition is the billing partition this product's subscriptions live
 	// in. When set, an event of another tenant or partition is dropped.
 	Partition Partition
@@ -395,9 +398,10 @@ func (h *LifecycleHandler) paymentFailed(ctx context.Context, evt LifecycleEvent
 		return release(err)
 	}
 	pay, err := h.Collection.CollectPayment(ctx, CollectPaymentRequest{
-		InvoiceID: evt.InvoiceID,
-		ReturnURL: h.ReturnURL,
-		Methods:   MethodsFor(currency),
+		InvoiceID:     evt.InvoiceID,
+		ReturnURL:     h.ReturnURL,
+		Methods:       MethodsFor(currency),
+		PublicBaseURL: h.PublicBaseURL,
 	})
 	if err != nil {
 		return release(err)
@@ -450,11 +454,14 @@ func (h *LifecycleHandler) paymentFailed(ctx context.Context, evt LifecycleEvent
 }
 
 // checkoutRef is the reference a hosted checkout page URL ends with
-// (/c/{ref}), or sessionRef when the URL has another shape.
+// ([/prefix]/c/{ref}), or sessionRef when the URL has another shape.
 func checkoutRef(pageURL, sessionRef string) string {
 	if u, err := url.Parse(pageURL); err == nil {
-		if ref, ok := strings.CutPrefix(u.Path, "/c/"); ok && ref != "" && !strings.Contains(ref, "/") {
-			return ref
+		path := strings.TrimSuffix(u.Path, "/")
+		if i := strings.LastIndex(path, "/c/"); i >= 0 {
+			if ref := path[i+len("/c/"):]; ref != "" && !strings.Contains(ref, "/") {
+				return ref
+			}
 		}
 	}
 	return strings.TrimSpace(sessionRef)

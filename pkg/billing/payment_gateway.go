@@ -298,10 +298,11 @@ func (g *paymentGateway) createInvoiceCheckout(
 	}
 	purchaseID = invoice.SourceRef
 	collected, err := g.opts.Invoices.CollectPayment(ctx, CollectPaymentRequest{
-		InvoiceID:    inv.ID,
-		ReturnURL:    g.returnURL(req.Plan.ID, purchaseID),
-		Methods:      price.Methods,
-		Alternatives: g.cardAlternatives(req, price, purchaseID),
+		InvoiceID:     inv.ID,
+		ReturnURL:     g.returnURL(req.Plan.ID, purchaseID),
+		Methods:       price.Methods,
+		PublicBaseURL: g.opts.CheckoutPublicBaseURL,
+		Alternatives:  g.cardAlternatives(req, price, purchaseID),
 	})
 	if err != nil {
 		g.voidUnpaidInvoice(ctx, inv.ID)

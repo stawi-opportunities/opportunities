@@ -22,9 +22,10 @@ type CollectionClient interface {
 
 // CollectPaymentRequest mirrors CollectionService.CollectPayment.
 type CollectPaymentRequest struct {
-	InvoiceID string
-	ReturnURL string
-	Methods   []string
+	InvoiceID     string
+	ReturnURL     string
+	Methods       []string
+	PublicBaseURL string
 	// Alternatives are other ways the product takes this payment, linked
 	// from billing's checkout page when its own methods cannot (card in
 	// USD for a KES invoice).
@@ -40,6 +41,7 @@ type StartSubscriptionRequest struct {
 	ReturnURL          string
 	PayerDisplayName   string
 	Methods            []string
+	PublicBaseURL      string
 	ExternalEntityID   string
 	ExternalEntityType string
 	IntegrationRouteID string

@@ -38,8 +38,9 @@ func newLifecycleFixture() *lifecycleFixture {
 			f.notices = append(f.notices, n)
 			return nil
 		},
-		ReturnURL: "https://stawicv.test/dashboard/?billing=success",
-		Now:       func() time.Time { return lifecycleNow },
+		ReturnURL:     "https://stawicv.test/dashboard/?billing=success",
+		PublicBaseURL: "https://stawicv.com/pay",
+		Now:           func() time.Time { return lifecycleNow },
 	}
 	return f
 }
@@ -110,6 +111,7 @@ func TestLifecycleHandler_Events(t *testing.T) {
 				require.Len(t, f.coll.collects, 1)
 				require.Equal(t, "inv_2", f.coll.collects[0].InvoiceID)
 				require.Equal(t, billing.CheckoutMethods(), f.coll.collects[0].Methods)
+				require.Equal(t, "https://stawicv.com/pay", f.coll.collects[0].PublicBaseURL)
 				require.Len(t, f.notices, 1)
 				require.Equal(t, "https://pay.test/c/renew1", f.notices[0].PayURL)
 				require.Equal(t, "renew1", f.notices[0].CheckoutRef, "the reference the pay page URL ends with")
@@ -273,4 +275,22 @@ func TestLifecycleHandler_PaidRenewalInvoiceSendsNoReminder(t *testing.T) {
 		Event: billing.LifecyclePaymentFailed, InvoiceID: "inv_5",
 		Data: map[string]any{"lastRenewError": billing.ReasonNoSavedInstrument}})))
 	require.Empty(t, f.notices)
+}
+
+// A hosted checkout page under a product path prefix still names its session
+// ref, so the WhatsApp button rebuilds the same pay link.
+func TestLifecycleHandler_CheckoutRefWithPathPrefix(t *testing.T) {
+	t.Parallel()
+	f := newLifecycleFixture()
+	f.coll.collect = billing.StartSubscriptionResult{
+		PageURL: "https://stawicv.com/pay/c/renew1", SessionRef: "sess_renew1",
+	}
+	err := f.h.Handle(context.Background(), nil, event(t, billing.LifecycleEvent{
+		Event: billing.LifecyclePaymentFailed, InvoiceID: "inv_2",
+		Data: map[string]any{"lastRenewError": billing.ReasonNoSavedInstrument},
+	}))
+	require.NoError(t, err)
+	require.Len(t, f.notices, 1)
+	require.Equal(t, "https://stawicv.com/pay/c/renew1", f.notices[0].PayURL)
+	require.Equal(t, "renew1", f.notices[0].CheckoutRef)
 }

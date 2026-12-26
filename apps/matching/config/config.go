@@ -445,7 +445,8 @@ type CandidatesConfig struct {
 	// CheckoutInternalToken authenticates POST /internal/v1/sessions on checkout.
 	// Must match CHECKOUT_INTERNAL_TOKEN or CHECKOUT_SIGNING_SECRET there.
 	CheckoutInternalToken string `env:"CHECKOUT_INTERNAL_TOKEN" envDefault:""`
-	// CheckoutPublicBaseURL is the public pay page origin (page URL fallback).
+	// CheckoutPublicBaseURL is the public pay page origin and optional path prefix
+	// (e.g. https://stawicv.com/pay), sent to checkout as public_base_url.
 	CheckoutPublicBaseURL string `env:"CHECKOUT_PUBLIC_BASE_URL" envDefault:"https://pay.stawi.org"`
 	// MobileMoneyCapabilityURL is the mobile money rail's live collection
 	// capability, the in-cluster GET /capability the hosted checkout reads

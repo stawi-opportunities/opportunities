@@ -1271,7 +1271,8 @@ func main() {
 	var billingCollection billing.CollectionClient
 	if billingSubs != nil {
 		billingCollection = billingSubs
-		subscriptionCheckout = billing.NewSubscriptionCheckout(billingSubs, billing.NewBindingStore(dbFn), cfg.PublicSiteURL)
+		subscriptionCheckout = billing.NewSubscriptionCheckout(billingSubs, billing.NewBindingStore(dbFn), cfg.PublicSiteURL).
+			WithPublicBaseURL(cfg.CheckoutPublicBaseURL)
 		log.WithField("billing_uri", redact.URL(cfg.BillingSubscriptionsURI)).
 			Info("billing: seeker plans sold as monthly subscriptions in service-billing")
 	} else {
@@ -1393,11 +1394,12 @@ func main() {
 	renewDeps := httpv1.RenewDeps{Candidates: candidateRepo}
 	if billingSubs != nil {
 		renewer := &billing.Renewer{
-			Reader:     billingSubs,
-			Collection: billingSubs,
-			Mirror:     candidateRepo,
-			Plans:      billing.NewBindingStore(dbFn),
-			ReturnURL:  subscriptionCheckout.ReturnURL(),
+			Reader:        billingSubs,
+			Collection:    billingSubs,
+			Mirror:        candidateRepo,
+			Plans:         billing.NewBindingStore(dbFn),
+			ReturnURL:     subscriptionCheckout.ReturnURL(),
+			PublicBaseURL: cfg.CheckoutPublicBaseURL,
 		}
 		if checkoutStore != nil {
 			renewer.Ledger, renewer.Pending = checkoutStore, checkoutStore
@@ -1456,10 +1458,11 @@ func main() {
 	// payment_failed, past_due, cancelled) → candidate_profiles.
 	if billingSubs != nil && strings.TrimSpace(cfg.BillingLifecycleQueueURI) != "" {
 		lifecycleHandler := &billing.LifecycleHandler{
-			Mirror:     candidateRepo,
-			Plans:      billing.NewBindingStore(dbFn),
-			Collection: billingSubs,
-			ReturnURL:  subscriptionCheckout.ReturnURL(),
+			Mirror:        candidateRepo,
+			Plans:         billing.NewBindingStore(dbFn),
+			Collection:    billingSubs,
+			ReturnURL:     subscriptionCheckout.ReturnURL(),
+			PublicBaseURL: cfg.CheckoutPublicBaseURL,
 		}
 		if checkoutStore != nil {
 			lifecycleHandler.Ledger = checkoutStore

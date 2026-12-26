@@ -39,6 +39,7 @@ import { onRequestGet as sitemapIndex } from '../functions/sitemap.xml';
 import { onRequestGet as visitor } from '../functions/visitor.json';
 import type { Env } from '../functions/_lib/env';
 import { cacheSafe, permanentSlashRedirect } from './cache';
+import { proxyCheckout } from './pay';
 import { excludedFromFunctions } from './routes';
 
 type WorkerEnv = Env & { ASSETS: Fetcher };
@@ -108,6 +109,12 @@ async function route(
 ): Promise<Response> {
   // Every static answer, whether a Function passes through to it or not.
   const asset = () => fromAssets(request, env);
+
+  // Hosted checkout on the product domain (e.g. /pay/c/{ref} -> checkout's
+  // /c/{ref}). Runs after _middleware's canonical host redirect and before
+  // the site's own pages.
+  const proxied = await proxyCheckout(request, env);
+  if (proxied) return proxied;
 
   if (url.pathname === '/') return (await (home as unknown as Handler)(makeCtx({}, asset))) ?? asset();
 
