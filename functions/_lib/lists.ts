@@ -9,7 +9,7 @@
 // Anything unexpected (API error, missing mount) serves the static shell
 // unchanged: the island then fetches client-side as before.
 
-import { apiGet, cacheNamespace, isPreviewHost, siteUrl, type Env } from './env';
+import { apiGet, cacheNamespace, isPreviewHost, serverNow, siteUrl, type Env } from './env';
 import { decodeEntities, escapeHtml, jsonForScript } from './job-page';
 import {
   buildId,
@@ -87,7 +87,7 @@ export async function serveIsland(
   // browser's own requests (later pages, refetches) keep the same order.
   const near = visitorNear(request);
   if (near) dataset.near = near;
-  const env: IslandEnv = { pathname: url.pathname, search, dataset };
+  const env: IslandEnv = { pathname: url.pathname, search, dataset, now: serverNow(ctx.env) };
   let needs: Need[];
   try {
     needs = spec.needs(env);

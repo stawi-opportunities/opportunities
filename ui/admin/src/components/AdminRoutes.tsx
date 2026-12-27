@@ -7,8 +7,6 @@ import { SourceCreate } from "@/pages/SourceCreate";
 import { VariantTrace } from "@/pages/VariantTrace";
 import { OpportunityTrace } from "@/pages/OpportunityTrace";
 import { SeedDigest } from "@/pages/SeedDigest";
-import { DefinitionsList } from "@/pages/DefinitionsList";
-import { DefinitionEditor } from "@/pages/DefinitionEditor";
 import { OpsOverview } from "@/pages/OpsOverview";
 import { JobsList } from "@/pages/JobsList";
 import { Rejections } from "@/pages/Rejections";
@@ -66,8 +64,6 @@ export function AdminRoutes() {
         <Route path="variants/:id" element={<VariantTrace />} />
         <Route path="opportunities/:slug" element={<OpportunityTrace />} />
         <Route path="seeds/:id/digest" element={<SeedDigest />} />
-        <Route path="definitions" element={<DefinitionsList />} />
-        <Route path="definitions/:type/:name" element={<DefinitionEditor />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

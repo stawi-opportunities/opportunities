@@ -46,6 +46,7 @@ describe("Layout nav", () => {
     expect(labels).toContain("Sources");
     expect(labels).toContain("Jobs");
     expect(labels).toContain("Crawl settings");
+    expect(labels).not.toContain("Definitions");
     expect(links).toContainEqual(["Users & settings", "/users"]);
     expect(labels).not.toContain("Posts to review");
   });

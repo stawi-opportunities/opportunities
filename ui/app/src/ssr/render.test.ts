@@ -48,6 +48,26 @@ describe('server renderer (functions import it through entry.js / entry.d.ts)', 
     expect(state.queries.map((q) => q.queryKey[0])).toEqual(['search']);
   });
 
+  it('dates rows from the server clock when one is given (E2E_NOW), not the deployment clock', () => {
+    const env = {
+      pathname: '/jobs/',
+      search: '',
+      dataset: { kind: 'job' },
+      now: Date.parse('2026-11-29T09:00:00Z'),
+    };
+    const out = render.renderJobList(env, [
+      {
+        results: [{ ...row(1), deadline: '2026-12-27T09:00:00Z' }],
+        total: 1,
+        limit: 25,
+        has_more: false,
+        cursor_next: '',
+      },
+    ]);
+    expect(out.html).toContain('28 days left');
+    expect(out.html).not.toContain('opacity-75');
+  });
+
   it('renders a country page and a category page with their fixed filter', () => {
     const shard = { pathname: '/l/ke/', search: '', dataset: { kind: 'job', country: 'KE' } };
     const [need] = render.shardNeeds(shard);

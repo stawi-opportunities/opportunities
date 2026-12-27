@@ -46,6 +46,8 @@ export interface ListingBrowserProps {
   pathname?: string;
   /** Visitor's country the server rendered the default listing for (data-near). */
   near?: string;
+  /** Server clock for the rows' first paint (unset in the browser). */
+  now?: number;
 }
 
 /**
@@ -95,6 +97,7 @@ export function ListingBrowser({
   search = '',
   pathname = '/',
   near = '',
+  now,
 }: ListingBrowserProps) {
   const meta = kindMeta(kind);
   // A page's fixed filters never change after mount.
@@ -344,7 +347,7 @@ export function ListingBrowser({
               data-testid="listing-results"
             >
               {results.map((r) => (
-                <JobRow key={r.id || r.slug} result={r} showKind={meta.kind !== 'job'} />
+                <JobRow key={r.id || r.slug} result={r} showKind={meta.kind !== 'job'} now={now} />
               ))}
             </ul>
           )}
@@ -808,6 +811,7 @@ export default function ListingIsland() {
       search={search}
       pathname={env.pathname}
       near={near}
+      now={env.now}
       showSearch={env.dataset.search !== '0'}
       typed={typed}
     />
