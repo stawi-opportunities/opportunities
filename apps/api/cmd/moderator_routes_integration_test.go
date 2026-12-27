@@ -24,7 +24,7 @@ func moderatorMux(t *testing.T, f *reviewFixture) *http.ServeMux {
 	}})
 	t.Cleanup(func() { adminGate = prev })
 	mux := http.NewServeMux()
-	registerJobsAdmin(mux, func(context.Context, bool) *gorm.DB { return f.g })
+	registerJobsAdmin(mux, func(context.Context, bool) *gorm.DB { return f.g }, func(context.Context, bool) *gorm.DB { return f.g })
 	return mux
 }
 

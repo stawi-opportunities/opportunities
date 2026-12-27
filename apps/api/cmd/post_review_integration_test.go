@@ -32,7 +32,7 @@ func newReviewFixture(t *testing.T) *reviewFixture {
 	ctx := context.Background()
 	g, err := gorm.Open(postgres.New(postgres.Config{Conn: testhelpers.PostgresContainer(t, ctx)}), &gorm.Config{})
 	require.NoError(t, err)
-	return &reviewFixture{g: g, admin: &jobsAdmin{db: func(context.Context, bool) *gorm.DB { return g }}}
+	return &reviewFixture{g: g, admin: &jobsAdmin{db: func(context.Context, bool) *gorm.DB { return g }, crawlDB: func(context.Context, bool) *gorm.DB { return g }}}
 }
 
 // heldPost publishes a new poster's post (held for review) and returns its

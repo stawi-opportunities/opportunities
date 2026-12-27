@@ -28,11 +28,19 @@ import (
 )
 
 type jobsAdmin struct {
+	// db is the product/catalog database (opportunities, opportunity_sources).
 	db func(ctx context.Context, readOnly bool) *gorm.DB
+	// crawlDB is the crawl database (sources, job_ingest_queue,
+	// job_ingest_events, crawl_jobs, crawl_runs). Same pool as db when the
+	// deployment keeps both planes in one database.
+	crawlDB func(ctx context.Context, readOnly bool) *gorm.DB
 }
 
-func registerJobsAdmin(mux *http.ServeMux, db func(ctx context.Context, readOnly bool) *gorm.DB) {
-	a := &jobsAdmin{db: db}
+func registerJobsAdmin(mux *http.ServeMux, db, crawlDB func(ctx context.Context, readOnly bool) *gorm.DB) {
+	if crawlDB == nil {
+		crawlDB = db
+	}
+	a := &jobsAdmin{db: db, crawlDB: crawlDB}
 	mux.HandleFunc("GET /admin/ops/overview", requireAdmin(a.handleOpsOverview))
 	// Moderators (requireModerator) list, read, release and reject posts
 	// held for review, nothing else; owners and admins keep every route.
@@ -575,10 +583,18 @@ func (a *jobsAdmin) handleOpsOverview(w http.ResponseWriter, r *http.Request) {
 		ActiveRuns      int64 `json:"active_runs"`
 	}
 	var c counts
-	err := a.db(r.Context(), true).Raw(`
+	// Product plane: opportunities.
+	if err := a.db(r.Context(), true).Raw(`
 		SELECT
 		  (SELECT count(*) FROM opportunities WHERE hidden = false AND status = 'active') AS active_jobs,
-		  (SELECT count(*) FROM opportunities WHERE hidden = true) AS hidden_jobs,
+		  (SELECT count(*) FROM opportunities WHERE hidden = true) AS hidden_jobs
+	`).Row().Scan(&c.ActiveJobs, &c.HiddenJobs); err != nil {
+		writeError(w, http.StatusInternalServerError, "overview_failed", err.Error())
+		return
+	}
+	// Crawl plane: sources, ingest queue/events, crawl jobs and runs.
+	if err := a.crawlDB(r.Context(), true).Raw(`
+		SELECT
 		  (SELECT count(*) FROM sources WHERE status = 'active') AS sources_active,
 		  (SELECT count(*) FROM sources WHERE status = 'paused') AS sources_paused,
 		  (SELECT count(*) FROM sources) AS sources_total,
@@ -591,20 +607,18 @@ func (a *jobsAdmin) handleOpsOverview(w http.ResponseWriter, r *http.Request) {
 		  (SELECT count(*) FROM crawl_jobs WHERE scheduled_at >= now() - interval '24 hours' AND status = 'failed') AS crawl_failed_24h,
 		  (SELECT count(*) FROM crawl_runs WHERE status IN ('running','paused')) AS active_runs
 	`).Row().Scan(
-		&c.ActiveJobs, &c.HiddenJobs,
 		&c.SourcesActive, &c.SourcesPaused, &c.SourcesTotal,
 		&c.QueuePending, &c.QueueProcessing, &c.QueueDead,
 		&c.Rejected24h, &c.Published24h,
 		&c.CrawlJobs24h, &c.CrawlFailed24h, &c.ActiveRuns,
-	)
-	if err != nil {
+	); err != nil {
 		writeError(w, http.StatusInternalServerError, "overview_failed", err.Error())
 		return
 	}
 
-	// Top rejection reasons (24h, global).
+	// Top rejection reasons (24h, global) from the crawl plane.
 	reasons := map[string]int64{}
-	rows, rerr := a.db(r.Context(), true).Raw(`
+	rows, rerr := a.crawlDB(r.Context(), true).Raw(`
 		SELECT COALESCE(NULLIF(reason, ''), 'unknown') AS reason, count(*)::bigint
 		  FROM (
 		    SELECT jsonb_array_elements_text(

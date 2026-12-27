@@ -103,7 +103,7 @@ func TestSmokeTestSourceListingsAreNeverPublic(t *testing.T) {
 		"a real listing ingested the same way is served")
 
 	// An operator cannot unhide it either: a clear 409, and it stays hidden.
-	admin := &jobsAdmin{db: dbFn}
+	admin := &jobsAdmin{db: dbFn, crawlDB: dbFn}
 	req := httptest.NewRequest(http.MethodPost, "/admin/opportunities/"+smokeSlug+"/unhide", nil)
 	req.SetPathValue("slug", smokeSlug)
 	rec := httptest.NewRecorder()

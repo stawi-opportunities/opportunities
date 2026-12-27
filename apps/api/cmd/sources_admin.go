@@ -51,8 +51,10 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/crawlsettings"
 	"github.com/stawi-opportunities/opportunities/pkg/definitions"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
+	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/freshness"
 	"github.com/stawi-opportunities/opportunities/pkg/frontier"
+	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
 	"github.com/stawi-opportunities/opportunities/pkg/oidcboot"
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
 	"github.com/stawi-opportunities/opportunities/pkg/optout"
@@ -184,6 +186,18 @@ func registerSourcesAdmin(ctx context.Context, mux *http.ServeMux, cfg *apiConfi
 		crawlDB = cp.DB
 		separateCrawlDB = true
 		log.Info("source admin: crawl-plane surfaces on CRAWL_DATABASE_URL, catalog on DATABASE_URL")
+	}
+	rawCrawlDB := crawlDB
+	// The crawl request admitter reads job_ingest_queue on the crawl plane.
+	if dispatchCrawl != nil {
+		emitCrawl := dispatchCrawl
+		admit := jobqueue.NewCapacityAdmitter(jobqueue.New(rawCrawlDB), 50_000, 15*time.Minute, nil)
+		dispatchCrawl = func(emitCtx context.Context, sourceID string) (int, string, error) {
+			if granted, _ := admit.Admit(emitCtx, eventsv1.TopicCrawlRequests, 1); granted < 1 {
+				return 0, "backpressure", fmt.Errorf("ingest queue at capacity; retry shortly")
+			}
+			return emitCrawl(emitCtx, sourceID)
+		}
 	}
 	// Transaction-aware: a crawl-plane change and its audit row commit in one
 	// transaction (requireAdminTx).
@@ -328,8 +342,10 @@ func registerSourcesAdmin(ctx context.Context, mux *http.ServeMux, cfg *apiConfi
 	})
 	log.Info("source admin: /admin/settings, /admin/audit, /admin/ops/*, dry runs wired")
 
-	// Opportunity browse + sanitize (hide, clear fields/attributes).
-	registerJobsAdmin(mux, pool.DB)
+	// Opportunity browse + sanitize (hide, clear fields/attributes) and the
+	// ops overview (product + crawl planes).
+	registerJobsAdmin(mux, pool.DB, crawlDB)
+	mux.HandleFunc("GET /admin/variants/rejected", requireAdmin(variantsRejectedHandler(crawlDB)))
 	log.Info("source admin: /admin/opportunities + /admin/ops/overview wired")
 
 	// /admin/definitions/* — pluggable-definitions CRUD over R2. Reuses

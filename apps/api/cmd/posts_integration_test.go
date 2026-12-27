@@ -46,7 +46,7 @@ func TestHeldPostApprovalAndStatus(t *testing.T) {
 	var slug string
 	require.NoError(t, g.Raw(`SELECT slug FROM opportunities WHERE canonical_id = ?`, l.JobID).Scan(&slug).Error)
 
-	admin := &jobsAdmin{db: dbFn}
+	admin := &jobsAdmin{db: dbFn, crawlDB: dbFn}
 	list := httptest.NewRecorder()
 	admin.handleList(list, httptest.NewRequest(http.MethodGet, "/admin/opportunities?held=true&source_id=stawi-hire", nil))
 	require.Equal(t, http.StatusOK, list.Code, list.Body.String())
