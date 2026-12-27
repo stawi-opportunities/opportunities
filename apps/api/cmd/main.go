@@ -346,15 +346,10 @@ func main() {
 			}
 		}
 		// Operator crawl kick: emit crawl.requests.v1 with the same
-		// idempotency key shape the crawler's Trustage endpoint uses.
-		// Optional queue-depth admitter when the job_ingest_queue table exists.
-		queueStore := jobqueue.New(pool.DB)
-		admit := jobqueue.NewCapacityAdmitter(queueStore, 50_000, 15*time.Minute, nil)
+		// idempotency key shape the crawler's Trustage endpoint uses. The
+		// crawl queue-depth admitter is wired in registerSourcesAdmin,
+		// where the crawl pool exists.
 		dispatchCrawl := func(emitCtx context.Context, sourceID string) (int, string, error) {
-			granted, _ := admit.Admit(emitCtx, eventsv1.TopicCrawlRequests, 1)
-			if granted < 1 {
-				return 0, "backpressure", fmt.Errorf("ingest queue at capacity; retry shortly")
-			}
 			mgr := svc.EventsManager()
 			if mgr == nil {
 				return 0, "events_unavailable", fmt.Errorf("events manager unavailable")
@@ -403,8 +398,6 @@ func main() {
 		mountModerationAPI(ctx, mux, svc, pool, &cfg)
 	}
 	registerPostRoutes(ctx, mux, jobqueue.New(pool.DB), svc.SecurityManager())
-
-	mux.HandleFunc("GET /admin/variants/rejected", requireAdmin(variantsRejectedHandler(pool.DB)))
 
 	// Analytics beacon — view path. Increments the Valkey counters
 	// (atomic INCR + 24h-windowed key with TTL) AND ships an
