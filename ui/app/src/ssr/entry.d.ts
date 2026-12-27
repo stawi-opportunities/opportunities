@@ -4,6 +4,8 @@ export interface IslandEnv {
   pathname: string;
   search: string;
   dataset: Record<string, string | undefined>;
+  /** Server clock (E2E_NOW in tests) for the rows' first paint; unset in the browser. */
+  now?: number;
 }
 export interface Need {
   key: readonly unknown[];
