@@ -909,7 +909,7 @@ export function parseAdminError(e: unknown): AdminApiError {
 export function moderationErrorText(e: unknown): string {
   const err = parseAdminError(e);
   if (err.code === "employer_unlisted") {
-    return "The poster closed this listing, so it cannot be approved.";
+    return "This listing expired or was closed by the poster, so it cannot be approved.";
   }
   if (err.code === "listing_changed") {
     return "Another moderator already reviewed this post. Reload to see what was decided.";

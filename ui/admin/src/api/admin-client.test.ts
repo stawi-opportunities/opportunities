@@ -146,12 +146,12 @@ describe("free posts in the Jobs page", () => {
     expect(isHeld({ hidden: false, hidden_reason: "held: x" })).toBe(false);
   });
 
-  it("explains an approve the poster's close blocked", () => {
+  it("explains an approve the listing's closure or expiry blocked", () => {
     expect(
       moderationErrorText(
         new Error('API 409: {"error":{"code":"employer_unlisted","message":"the employer has taken this listing down"}}'),
       ),
-    ).toBe("The poster closed this listing, so it cannot be approved.");
+    ).toBe("This listing expired or was closed by the poster, so it cannot be approved.");
     expect(
       moderationErrorText(
         new Error('API 409: {"error":{"code":"listing_changed","message":"this post was already reviewed"}}'),
