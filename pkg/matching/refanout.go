@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/stawi-opportunities/opportunities/pkg/domain"
 )
 
 // RefanOutFilter selects the live listings to re-fan-out, in canonical_id order.
@@ -37,9 +39,10 @@ type RefanOutRow struct {
 	Embedding     []float32
 }
 
-// Live means active, visible, embedded and not past its deadline: the same
-// listings the public board shows and reverse KNN can recommend.
-const refanOutSQL = `
+// Live means active, visible, embedded and not past its deadline
+// (domain.DeadlineOpenSQL): the listings reverse KNN can recommend, which are
+// those on the public board that have an embedding.
+var refanOutSQL = `
 SELECT canonical_id, COALESCE(title,''), COALESCE(issuing_entity,''), COALESCE(description,''),
        kind, COALESCE(country,''), amount_max, posted_at,
        CASE WHEN $6::boolean THEN '[]' ELSE embedding::text END
@@ -47,7 +50,7 @@ FROM opportunities
 WHERE status = 'active'
   AND hidden = false
   AND embedding IS NOT NULL
-  AND (deadline IS NULL OR deadline > now())
+  AND ` + domain.DeadlineOpenSQL("deadline") + `
   AND canonical_id > $1
   AND ($2 = '' OR kind = $2)
   AND ($3::timestamptz IS NULL OR posted_at >= $3)

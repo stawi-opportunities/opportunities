@@ -47,6 +47,28 @@ export function onboardingRecentlyCompleted(now = Date.now()): boolean {
   }
 }
 
+const FROM_CHECKOUT_KEY = 'stawi.dashboard.from_checkout';
+
+/**
+ * True for the rest of the tab's session once it came back from paying for
+ * something. A buyer who has not told us the job they want stays on the
+ * dashboard, which asks for it, instead of being moved to onboarding when
+ * the payment finishes. Decided on arrival: call it once, before anything
+ * strips the checkout query.
+ */
+export function arrivedFromCheckout(search = window.location.search): boolean {
+  const params = new URLSearchParams(search);
+  const back =
+    params.get('billing') === 'success' ||
+    (params.get('status') === 'completed' && params.has('session'));
+  try {
+    if (back) sessionStorage.setItem(FROM_CHECKOUT_KEY, '1');
+    return sessionStorage.getItem(FROM_CHECKOUT_KEY) === '1';
+  } catch {
+    return back;
+  }
+}
+
 /**
  * Dashboard routes an incomplete seeker may still open: Settings (account,
  * notifications, sign out, delete account), the admin settings panel

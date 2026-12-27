@@ -1,20 +1,27 @@
 {{/*
-  Pricing: the plans on sale (data/plans.json, which pkg/billing tests
-  against billing.OfferedPlans(): Starter only today, a monthly subscription that
-  renews every month until cancelled), what stays free (data/free_tier.json) and the
-  one-time ATS report. The first plan is featured and centred. USD, the
-  listed price; the /billing/plans fetch below shows the visitor the price
-  checkout charges them (local currency in data/plans.json localPrices).
+  Pricing: the subscriptions on sale (data/plans.json "offers.subscriptions",
+  which pkg/billing tests against billing.OfferedPlans()), at most two, paid
+  by the month (a card renews until cancelled, mobile money pays one month at
+  a time), and what stays free
+  (data/free_tier.json). The first plan is featured. The CV report is not a
+  choice here: it is sold on the CV pages. USD, the
+  listed price; local-prices.html shows the visitor the price checkout
+  charges them.
 */}}
 {{- $free := hugo.Data.free_tier -}}
+{{- $brand := hugo.Data.brand -}}
 {{- define "partials/inline/plan-feature.html" -}}
 <li class="flex items-start gap-2.5">
   <svg class="mt-1 h-4 w-4 shrink-0 text-brand-ink" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
   <span>{{ . }}</span>
 </li>
 {{- end -}}
-<div class="mx-auto flex max-w-3xl flex-col gap-5">
-  {{ range $i, $p := hugo.Data.plans.plans }}
+{{- $offers := hugo.Data.plans.offers.subscriptions -}}
+{{- if gt (len $offers) 2 }}{{ errorf "data/plans.json offers.subscriptions: at most 2 options at a time, got %d" (len $offers) }}{{ end -}}
+{{- $shown := where hugo.Data.plans.plans "id" "in" $offers -}}
+<div class="mx-auto flex max-w-3xl flex-col gap-6">
+  <div class="grid gap-5{{ if gt (len $shown) 1 }} sm:grid-cols-2{{ end }}" data-options="subscription">
+  {{ range $i, $p := $shown }}
   {{- $featured := eq $i 0 }}
   <article class="mx-auto flex w-full max-w-md flex-col rounded-xl {{ if $featured }}border-2 border-brand shadow-sm{{ else }}border border-muted{{ end }} bg-surface p-6 sm:p-8" data-plan="{{ $p.id }}">
     <h2 class="text-xl">{{ $p.name }}</h2>
@@ -22,97 +29,21 @@
       <span class="text-4xl font-bold text-main" data-role="amount">US${{ $p.price }}</span>
       <span class="text-sm text-secondary">{{ if eq $p.interval "month" }}a month{{ else }}/{{ $p.interval }}{{ end }}</span>
     </p>
-    <p class="mt-1 hidden text-sm text-secondary" data-role="usd-note"></p>
-    <p class="mt-2 text-sm text-secondary">{{ $p.summary }}{{ if eq $p.interval "month" }} Renews monthly until you cancel.{{ end }}</p>
+    <p class="mt-1 min-h-[1lh] text-sm text-secondary" data-role="about"></p>
+    <p class="mt-2 text-sm text-secondary">{{ $p.summary }}{{ if eq $p.interval "month" }} <span data-role="terms">Renews monthly until you cancel.</span>{{ end }}</p>
     <ul class="mt-6 flex-1 space-y-2.5 border-t border-muted pt-6 text-[0.9375rem]" role="list">
       {{ range $p.features }}{{ partial "inline/plan-feature.html" . }}{{ end }}
+      {{ with $p.supportLine }}{{ partial "inline/plan-feature.html" (cond (ne $brand.supportPhone "") (printf "%s %s" .phone $brand.supportPhone) (printf "%s %s" .email $brand.supportEmail)) }}{{ end }}
     </ul>
+    {{ with $p.purchaseNote }}<p class="mt-5 text-sm text-secondary" data-testid="purchase-note">{{ . }}</p>{{ end }}
     <a href="/onboarding/?plan={{ $p.id }}" data-login-cta data-plan="{{ $p.id }}" class="{{ if $featured }}btn-primary{{ else }}btn-secondary{{ end }} btn-block mt-8">Choose {{ $p.name }}</a>
   </article>
   {{ end }}
 
-  <div class="grid gap-4 sm:grid-cols-2">
-    <article class="flex flex-col rounded-xl bg-surface-muted p-5 sm:p-6" data-plan="free">
-      <h2 class="text-lg">Free, always <span class="font-normal text-secondary">· US$0</span></h2>
-      <p class="mt-1 text-sm text-secondary">Search every job yourself.</p>
-      <ul class="mt-3 flex-1 space-y-2 text-sm" role="list">
-        {{ partial "inline/plan-feature.html" "Browse, search and apply to every listing" }}
-        {{ partial "inline/plan-feature.html" (printf "One strong match every %d days at most, %d days after members get it" (div (int $free.alertDelayHours) 24) (div (int $free.alertDelayHours) 24)) }}
-        {{ partial "inline/plan-feature.html" (printf "Save up to %d jobs" (int $free.savedJobsLimit)) }}
-        {{ partial "inline/plan-feature.html" "Free job-fit check: paste any job advert" }}
-      </ul>
-      <a href="/login/?next=/onboarding/" class="btn-secondary btn-block mt-5">Create my free account</a>
-    </article>
-    {{ with hugo.Data.plans.atsReport }}
-    <article class="flex flex-col rounded-xl bg-surface-muted p-5 sm:p-6" data-plan="{{ .id }}" aria-labelledby="ats-report-h">
-      <h2 id="ats-report-h" class="text-lg">{{ .name }} <span class="font-normal text-secondary">· <span data-role="amount">US${{ .price }}</span> once</span></h2>
-      <p class="hidden text-sm text-secondary" data-role="usd-note"></p>
-      <p class="mt-1 text-sm text-secondary">{{ .summary }} Most large employers screen CVs by software before a person reads them.</p>
-      <ul class="mt-3 flex-1 space-y-2 text-sm" role="list">
-        {{ range .features }}{{ partial "inline/plan-feature.html" . }}{{ end }}
-      </ul>
-      <a href="/login/?next=%2Fdashboard%2F%23cv" class="btn-secondary btn-block mt-5">Get my ATS report</a>
-    </article>
-    {{ end }}
   </div>
+
+  <p class="text-center text-sm text-secondary" data-testid="pricing-free"><strong class="text-main">Free, always:</strong> browse, search and apply to every listing, save up to {{ int $free.savedJobsLimit }} jobs, and get one strong match every {{ div (int $free.alertDelayHours) 24 }} days at most. <a class="link" href="/login/?next=/onboarding/">Create my free account</a></p>
 </div>
 
-<p id="pricing-provider-hint" class="mt-6 text-center text-sm text-secondary">Pay by card on a secure hosted checkout. Renews every month until you cancel.</p>
-{{- with hugo.Data.plans.localPrices }}
-<p class="mt-2 text-center text-sm text-secondary" data-testid="local-price-note">Prices shown in your local currency where available: in {{ partial "local-price-countries.html" . }} you pay in your local currency, elsewhere in US dollars. Checkout shows the amount before you pay.</p>
-{{- end }}
-
-<script>
-(function () {
-  var base = (function () {
-    var meta = document.querySelector('meta[name="site-params"]');
-    if (!meta) return "";
-    try { return (JSON.parse(meta.getAttribute("content")) || {}).candidatesAPIURL || ""; }
-    catch (e) { return ""; }
-  })();
-  if (!base) return;
-  // GET /billing/plans prices each product for the visitor's country
-  // (price: what checkout charges; prices: then card in USD where offered).
-  // Without an answer the US$ prices from data/plans.json stay.
-  var url = base.replace(/\/$/, "") + "/matching/billing/plans";
-
-  function show(id, p) {
-    if (!p || !p.price || !p.price.display) return;
-    var card = document.querySelector('article[data-plan="' + id + '"]');
-    if (!card) return;
-    var amountEl = card.querySelector('[data-role="amount"]');
-    if (amountEl) amountEl.textContent = p.price.display;
-    var usd = (p.prices || []).filter(function (x) { return x.currency === "USD"; })[0];
-    var note = card.querySelector('[data-role="usd-note"]');
-    if (note && usd && p.price.currency !== "USD") {
-      note.textContent = "or " + usd.display + " by card";
-      note.classList.remove("hidden");
-    }
-  }
-
-  fetch(url, { credentials: "omit" })
-    .then(function (r) { return r.ok ? r.json() : null; })
-    .then(function (body) {
-      if (!body || !Array.isArray(body.plans)) return;
-      body.plans.forEach(function (p) { show(p.id, p); });
-      if (body.ats_report) show("ats_report", body.ats_report);
-      var first = body.plans[0];
-      var hint = document.getElementById("pricing-provider-hint");
-      if (!hint || !first || !first.price) return;
-      // Every method the answer names ("mobile money or card"): those
-      // checkout always offers there (live-only ones are left out by the
-      // API); card when none is known.
-      var names = [];
-      (first.price.methods || []).forEach(function (m) {
-        var name = m === "mobile_money" ? "mobile money" : m === "card" ? "card" : "";
-        if (name && names.indexOf(name) < 0) names.push(name);
-      });
-      if (!names.length) names.push("card");
-      var usdCard = (first.prices || []).some(function (x) { return x.currency === "USD"; }) && first.price.currency !== "USD";
-      hint.textContent = "Pay by " + names.join(" or ") +
-        (usdCard ? ", or by card in US dollars," : "") +
-        " on a secure hosted checkout. Renews every month until you cancel.";
-    })
-    .catch(function () { /* keep the US$ prices from data/plans.json */ });
-})();
-</script>
+<p id="pricing-provider-hint" class="mt-6 text-center text-sm text-secondary">Pay by card, in US dollars, on a secure hosted checkout. Renews every month until you cancel.</p>
+{{ partial "local-prices.html" . }}

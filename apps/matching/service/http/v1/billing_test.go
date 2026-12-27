@@ -261,3 +261,23 @@ func webhookSig(secret, body string) string {
 	_, _ = mac.Write([]byte(body))
 	return hex.EncodeToString(mac.Sum(nil))
 }
+
+func TestPayPageForStatus(t *testing.T) {
+	t.Parallel()
+	const page = "https://pay.stawi.org/c/REF"
+	for _, tc := range []struct {
+		status billing.Status
+		want   string
+	}{
+		{billing.StatusPending, page},
+		{billing.StatusRedirect, page},
+		{billing.StatusPaid, ""},
+		{billing.StatusFailed, ""},
+		{billing.Status(""), ""},
+	} {
+		t.Run(string(tc.status), func(t *testing.T) {
+			t.Parallel()
+			require.Equal(t, tc.want, v1.PayPageForStatus(tc.status, page))
+		})
+	}
+}

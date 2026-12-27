@@ -13,11 +13,14 @@ import { BillingPanel } from '@/components/dashboard/BillingPanel';
 import { SavedJobsPanel } from '@/components/dashboard/SavedJobsPanel';
 import { ApplicationsPanel } from '@/components/dashboard/ApplicationsPanel';
 import { CompletePaymentPanel } from '@/components/dashboard/CompletePaymentPanel';
+import { OnHoldPanel } from '@/components/dashboard/OnHoldPanel';
 import { PendingCheckoutPoller } from '@/components/dashboard/PendingCheckoutPoller';
+import { ReportPurchaseNotice } from '@/components/dashboard/ReportPurchaseNotice';
+import { ManagedNextSteps } from '@/components/dashboard/ManagedNextSteps';
 import {
-  CardAlternativeLauncher,
-  isCardAlternativeReturn,
-} from '@/components/dashboard/CardAlternativeLauncher';
+  CardAlternativeHandoff,
+  readCardAlternative,
+} from '@/components/dashboard/CardAlternativeHandoff';
 import { MatchesPanel } from '@/components/dashboard/MatchesPanel';
 import { FreeDashboard } from '@/components/dashboard/FreeDashboard';
 import { CVPanel } from '@/components/dashboard/CVPanel';
@@ -32,7 +35,6 @@ import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { tierAccess } from '@/utils/freeTier';
 import { Spinner } from '@/components/ui/Spinner';
 import { ErrorState } from '@/components/ui/States';
-import { PlanChangeModal } from '@/components/dashboard/PlanChangeModal';
 import { CancelSubscriptionModal } from '@/components/dashboard/CancelSubscriptionModal';
 import { SettingsPage, type SettingsTab } from '@/components/settings/SettingsPage';
 import { ErrorBoundary } from '@/components/common/ErrorBoundary';
@@ -46,8 +48,12 @@ import { useRenewLink } from '@/hooks/useRenewLink';
 import { WhatsAppCard } from '@/components/whatsapp/WhatsAppJoin';
 import { UserStageBanner } from '@/components/UserStageBanner';
 import { BRAND } from '@design/brand';
-import { onboardingComplete } from '@/utils/onboardingGate';
-import { isPaidSubscriptionStatus, isPausedSubscriptionStatus } from '@/utils/userStage';
+import { arrivedFromCheckout, onboardingComplete } from '@/utils/onboardingGate';
+import {
+  isPaidSubscriptionStatus,
+  isPausedSubscriptionStatus,
+  isSuspendedSubscriptionStatus,
+} from '@/utils/userStage';
 
 /**
  * Map legacy hashes and query to canonical section + optional settings tab.
@@ -87,7 +93,6 @@ export default function Dashboard() {
     typeof window !== 'undefined' ? resolveRoute() : { section: 'matches' as SectionId };
   const [activeSection, setActiveSection] = useState<SectionId>(initial.section);
   const [settingsTab, setSettingsTab] = useState<SettingsTab | undefined>(initial.settingsTab);
-  const [showPlanChange, setShowPlanChange] = useState(false);
   const [showCancel, setShowCancel] = useState(false);
   const wide = useMediaQuery('(min-width: 1024px)');
 
@@ -98,10 +103,6 @@ export default function Dashboard() {
   // Subscription first: never paint product UI or load profile until allowed.
   // Onboarding minimum (server verdict) gates everything but Settings and
   // the subscription tab, which an incomplete seeker may still open.
-  // "Pay by card" handed back from the hosted checkout: read once (the
-  // launcher strips the query). Any seeker may switch a pending payment to
-  // card, whatever their onboarding or plan: no gate redirect, no product UI.
-  const [cardSwitch] = useState(() => isCardAlternativeReturn());
   // The admin settings panel (#stawi-admin…) opens over the dashboard for
   // its roles, onboarding or not; while the roles load, it is not gated.
   const tokenRoles = useTokenRoles();
@@ -111,9 +112,17 @@ export default function Dashboard() {
   const locationHash = useLocationHash();
   const adminPanelLink =
     isAdminPanelHash(locationHash) && (tokenRoles === null || hasAdminPanelRole(tokenRoles));
+  // A "pay by card instead" hand-back from the hosted checkout opens the
+  // card checkout from here, onboarding or not (read once: the handler
+  // drops it from the URL).
+  const [cardHandBack] = useState(
+    () => typeof window !== 'undefined' && readCardAlternative(window.location.search) !== null
+  );
+  // Back from paying: stay here whatever onboarding lacks (the page asks for it).
+  const [fromCheckout] = useState(() => typeof window !== 'undefined' && arrivedFromCheckout());
   const subscriptionGate = useSubscriptionGate({
-    onboardingExempt: activeSection === 'settings' || adminPanelLink,
-    suppressRedirect: cardSwitch,
+    onboardingExempt:
+      activeSection === 'settings' || adminPanelLink || cardHandBack || fromCheckout,
   });
   const profileGate = useMatchingProfileGate({ enabled: subscriptionGate.allowed });
   // Full journey stage (subscription + readiness) for banners / data attributes.
@@ -163,11 +172,6 @@ export default function Dashboard() {
     setActiveSection(next);
   };
 
-  const handlePlanChangeSuccess = useCallback(() => {
-    setShowPlanChange(false);
-    subQ.refetch();
-  }, [subQ]);
-
   // The modal stays open on its success step (what happens next); it closes itself.
   const handleCancelSuccess = useCallback(() => {
     subQ.refetch();
@@ -175,19 +179,6 @@ export default function Dashboard() {
 
   if (!ready) return <Skeleton />;
   if (!hasSession) return <SignedOut onSignIn={login} />;
-  if (cardSwitch) {
-    return (
-      <main className="mx-auto max-w-xl px-4 py-10" data-testid="card-switch">
-        <CardAlternativeLauncher />
-        <p className="mt-4 text-sm">
-          <a href="/dashboard/" className="link">
-            Back to your dashboard
-          </a>
-        </p>
-      </main>
-    );
-  }
-
   // Product UI only after billing entitlement is active (GET /me/subscription).
   if (!subscriptionGate.allowed) {
     if (subscriptionGate.confirmingPayment) {
@@ -218,27 +209,34 @@ export default function Dashboard() {
   // shortlist is the free one until it is renewed.
   const isPausedPlan = isPausedSubscriptionStatus(sub?.status) && sub?.kind === 'subscription';
   const subscription = sub?.status ?? 'none';
-  const subscriptionPanel =
-    (isActive || isPausedPlan) && plan ? (
-      <BillingPanel
-        plan={plan}
-        accessUntil={sub?.access_until}
-        cancelAtPeriodEnd={sub?.cancel_at_period_end}
-        kind={sub?.kind}
-        renews={sub?.renews}
-        nextChargeAt={sub?.next_charge_at}
-        pausedSince={sub?.paused_since}
-        status={sub?.status}
-        renewState={renewal.state}
-        onRenew={(p) => void renewal.renew(p)}
-        onRestored={() => void subQ.refetch()}
-        onOpenPlanChange={() => setShowPlanChange(true)}
-        onOpenCancel={() => setShowCancel(true)}
-        t={t}
-      />
-    ) : (
-      <CompletePaymentPanel plan={plan} status={subscription} />
-    );
+  // A plan on hold during a card dispute: no checkout (it would be
+  // refused), only the explanation and "Cancel renewal".
+  const isOnHold = isSuspendedSubscriptionStatus(sub?.status);
+  const subscriptionPanel = isOnHold ? (
+    <OnHoldPanel
+      renews={sub?.renews}
+      nextChargeAt={sub?.next_charge_at}
+      onOpenCancel={() => setShowCancel(true)}
+    />
+  ) : (isActive || isPausedPlan) && plan ? (
+    <BillingPanel
+      plan={plan}
+      accessUntil={sub?.access_until}
+      cancelAtPeriodEnd={sub?.cancel_at_period_end}
+      kind={sub?.kind}
+      renews={sub?.renews}
+      nextChargeAt={sub?.next_charge_at}
+      pausedSince={sub?.paused_since}
+      status={sub?.status}
+      renewState={renewal.state}
+      onRenew={(p) => void renewal.renew(p)}
+      onRestored={() => void subQ.refetch()}
+      onOpenCancel={() => setShowCancel(true)}
+      t={t}
+    />
+  ) : (
+    <CompletePaymentPanel plan={plan} status={subscription} />
+  );
 
   const tier = tierAccess(sub?.status);
   const welcome =
@@ -290,6 +288,8 @@ export default function Dashboard() {
           </p>
         )}
         <PendingCheckoutPoller />
+        <ReportPurchaseNotice />
+        <CardAlternativeHandoff />
         {/* Renew link for someone without an active plan: the billing panel
             is not shown to them, so say what is happening here. */}
         {!isActive && renewal.state.kind === 'starting' && (
@@ -328,6 +328,9 @@ export default function Dashboard() {
           >
             {activeSection === 'matches' && (
               <ErrorBoundary>
+                {plan === 'managed' && isActive && (
+                  <ManagedNextSteps onOpenCV={() => navigate('cv')} />
+                )}
                 {plan === 'managed' && sub?.agent?.email && <AgentCard agent={sub.agent} />}
                 {!tier.paid ? (
                   <FreeDashboard tier={tier} welcome={welcome} onComparePlans={goToPlans} />
@@ -383,14 +386,6 @@ export default function Dashboard() {
             )}
           </section>
         </div>
-        {showPlanChange && plan && (
-          <PlanChangeModal
-            currentPlan={plan}
-            onClose={() => setShowPlanChange(false)}
-            t={t}
-            onSuccess={handlePlanChangeSuccess}
-          />
-        )}
         {showCancel && (
           <CancelSubscriptionModal
             onClose={() => setShowCancel(false)}
@@ -454,6 +449,7 @@ function PaymentConfirmingShell() {
         </p>
         <div className="mt-6 text-left">
           <PendingCheckoutPoller />
+          <ReportPurchaseNotice />
         </div>
         <p className="mt-8 text-sm">
           <a href="/onboarding/" className="link">

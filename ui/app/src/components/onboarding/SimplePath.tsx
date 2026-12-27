@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Button } from '@/components/ui/Button';
-import { EAST_AFRICA, REMOTE_ONLY, REST_OF_AFRICA } from '@/constants/countries';
+import { REMOTE_ONLY, allCountries, onboardingCountryName } from '@/constants/countries';
 import { MAX_OCCUPATIONS, isEmploymentType, looksLikePhone } from '@/onboarding/basics';
 import {
   SIMPLE_COPY as c,
@@ -12,14 +12,19 @@ import {
   type YearsAnswer,
   type YesNo,
 } from '@/onboarding/simplePath';
+import { usePhoneReader } from '@/onboarding/usePhoneReader';
+import { useVisitorCountry } from '@/utils/visitorCountry';
 import { BigChoice, type BigChoiceOption } from './BigChoice';
 import { CountryPicker } from './CountryPicker';
+import { LanguagePicker } from './LanguagePicker';
 import { OccupationPicker } from './OccupationPicker';
 
-/** Countries offered as big buttons before "Another country". */
-const QUICK_COUNTRIES = ['KE', 'UG', 'TZ', 'RW', 'ET', 'NG', 'GH', 'ZA'];
-const COUNTRY_NAMES = new Map([...EAST_AFRICA, ...REST_OF_AFRICA].map((x) => [x.code, x.name]));
 const OTHER_COUNTRY = '__other__';
+
+/** A number that says its own country ("+254 …", "00254 …"). */
+function isInternational(phone: string): boolean {
+  return /^(\(?\s*\+|00)/.test(phone.trim());
+}
 
 function flag(code: string): string {
   return String.fromCodePoint(...[...code.toUpperCase()].map((ch) => 0x1f1a5 + ch.charCodeAt(0)));
@@ -66,11 +71,26 @@ export function SimplePath({
   const [a, setA] = useState<SimpleAnswers>(initial);
   const [index, setIndex] = useState(0);
   const [otherOpen, setOtherOpen] = useState(Boolean(initial.otherJob));
-  const [countrySearch, setCountrySearch] = useState(
-    Boolean(initial.country) &&
-      initial.country !== REMOTE_ONLY &&
-      !QUICK_COUNTRIES.includes(initial.country)
-  );
+  // The country the seeker is in is one tap; any other is found by name.
+  const visitor = useVisitorCountry();
+  const [otherCountry, setOtherCountry] = useState(false);
+  const countrySearch =
+    otherCountry ||
+    !visitor ||
+    (Boolean(a.country) && a.country !== REMOTE_ONLY && a.country !== visitor);
+  // Shown with the number, so a phone from elsewhere is one change away.
+  const phoneCountry = a.phoneCountry || visitor;
+  const { read, load } = usePhoneReader();
+  const fullPhone = read?.(a.phone, phoneCountry) ?? null;
+  const [checking, setChecking] = useState(false);
+  // The country was suggested, not chosen, and the number is no mobile there:
+  // it may well be a mobile from somewhere else.
+  const unsureCountry =
+    !a.phoneCountry &&
+    !isInternational(a.phone) &&
+    fullPhone !== null &&
+    fullPhone.country === phoneCountry &&
+    !fullPhone.mobile;
   const [searching, setSearching] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const headingRef = useRef<HTMLHeadingElement | null>(null);
@@ -79,6 +99,10 @@ export function SimplePath({
     country: useId(),
     town: useId(),
     phone: useId(),
+    phoneCountry: useId(),
+    fullPhone: useId(),
+    confirm: useId(),
+    confirmText: useId(),
     wa: useId(),
     err: useId(),
   };
@@ -139,9 +163,23 @@ export function SimplePath({
     });
   }
 
+  function phoneFault() {
+    setErr(phoneCountry ? c.phoneErrorIn(onboardingCountryName(phoneCountry)) : c.phoneError);
+    document.getElementById(ids.phone)?.focus();
+  }
+
+  /** Finish with the number as shown; one typed in full ("+254 …") shows itself. */
+  function sendPhone() {
+    advance({
+      ...a,
+      phone: fullPhone?.e164 ?? a.phone.trim(),
+      phoneCountry: phoneCountry || fullPhone?.country || '',
+    });
+  }
+
   function submit(e: FormEvent) {
     e.preventDefault();
-    if (busy) return;
+    if (busy || checking) return;
     if (step === 'job') {
       const typed = otherOpen ? a.otherJob.trim() : '';
       if (a.occupations.length === 0 && !typed) {
@@ -169,22 +207,52 @@ export function SimplePath({
       return;
     }
     if (step === 'phone') {
-      if (a.phone.trim() && !looksLikePhone(a.phone)) {
-        setErr(c.phoneError);
-        document.getElementById(ids.phone)?.focus();
+      const typed = a.phone.trim();
+      if (!typed) {
+        advance();
         return;
       }
+      const international = isInternational(typed);
+      if (!phoneCountry && !international) {
+        setErr(c.phoneCountryError);
+        document.getElementById(ids.phoneCountry)?.focus();
+        return;
+      }
+      if (!looksLikePhone(typed)) {
+        phoneFault();
+        return;
+      }
+      if (!read && !international) {
+        // Nothing local goes out unread: show the full number, then finish.
+        setChecking(true);
+        void load().then((r) => {
+          setChecking(false);
+          if (!r) {
+            setErr(c.phoneNotChecked);
+            document.getElementById(ids.phone)?.focus();
+          } else if (r(typed, phoneCountry)) setErr(c.phoneCheck);
+          else phoneFault();
+        });
+        return;
+      }
+      if (read && !fullPhone) {
+        phoneFault();
+        return;
+      }
+      if (unsureCountry) {
+        setErr(null);
+        document.getElementById(ids.confirm)?.focus();
+        return;
+      }
+      sendPhone();
+      return;
     }
     advance();
   }
 
   const remote = allowsRemote(a.occupations);
   const countryOptions: BigChoiceOption<string>[] = [
-    ...QUICK_COUNTRIES.map((code) => ({
-      value: code,
-      label: COUNTRY_NAMES.get(code) ?? code,
-      icon: flag(code),
-    })),
+    { value: visitor, label: onboardingCountryName(visitor), icon: flag(visitor) },
     ...(remote ? [{ value: REMOTE_ONLY, label: c.countryRemote, icon: '🏡' }] : []),
     { value: OTHER_COUNTRY, label: c.countryOther, icon: '🌍' },
   ];
@@ -213,6 +281,7 @@ export function SimplePath({
   const needsNext =
     step === 'job' ||
     step === 'town' ||
+    step === 'languages' ||
     step === 'phone' ||
     (step === 'country' && (countrySearch || Boolean(a.country)));
 
@@ -344,7 +413,7 @@ export function SimplePath({
           {countrySearch ? (
             <div>
               <label htmlFor={ids.country} className="field-label">
-                {c.countryOther}
+                {c.countryLabel}
               </label>
               <CountryPicker
                 id={ids.country}
@@ -354,19 +423,22 @@ export function SimplePath({
                   setErr(null);
                   setA({ ...a, country });
                 }}
-                chooseLabel={c.countryOther}
+                chooseLabel={c.countryChoose}
+                startSearching
                 onSearchingChange={setSearching}
               />
-              <button
-                type="button"
-                className="link mt-3 min-h-[2.75rem] text-sm"
-                onClick={() => {
-                  setCountrySearch(false);
-                  setA({ ...a, country: '' });
-                }}
-              >
-                Show the short list again
-              </button>
+              {visitor && (
+                <button
+                  type="button"
+                  className="link mt-3 min-h-[2.75rem] text-sm"
+                  onClick={() => {
+                    setOtherCountry(false);
+                    setA({ ...a, country: '' });
+                  }}
+                >
+                  Back to {onboardingCountryName(visitor)}
+                </button>
+              )}
             </div>
           ) : (
             <BigChoice
@@ -376,7 +448,7 @@ export function SimplePath({
               testId="country-choices"
               onPick={(country) => {
                 if (country === OTHER_COUNTRY) {
-                  setCountrySearch(true);
+                  setOtherCountry(true);
                   setA({ ...a, country: '' });
                   return;
                 }
@@ -408,9 +480,45 @@ export function SimplePath({
         </>
       )}
 
+      {step === 'languages' && (
+        <>
+          {heading(c.languagesTitle, c.languagesLead)}
+          <LanguagePicker
+            label={c.languagesTitle}
+            hideLabel
+            value={a.languages}
+            onChange={(languages) => setA({ ...a, languages })}
+            country={a.country === REMOTE_ONLY ? '' : a.country}
+          />
+        </>
+      )}
+
       {step === 'phone' && (
         <>
           {heading(c.phoneTitle, c.phoneLead)}
+          <div>
+            <label htmlFor={ids.phoneCountry} className="field-label">
+              {c.phoneCountryLabel}
+            </label>
+            <select
+              id={ids.phoneCountry}
+              className="input-field"
+              value={phoneCountry}
+              onChange={(e) => {
+                setErr(null);
+                setA({ ...a, phoneCountry: e.target.value });
+              }}
+              aria-invalid={err === c.phoneCountryError ? true : undefined}
+              aria-describedby={err === c.phoneCountryError ? ids.err : undefined}
+            >
+              <option value="">{c.countryChoose}</option>
+              {allCountries().map((x) => (
+                <option key={x.code} value={x.code}>
+                  {x.name}
+                </option>
+              ))}
+            </select>
+          </div>
           <div>
             <label htmlFor={ids.phone} className="field-label">
               {c.phoneLabel}
@@ -426,11 +534,41 @@ export function SimplePath({
                 setErr(null);
                 setA({ ...a, phone: e.target.value });
               }}
-              placeholder="+254 7…"
               maxLength={24}
-              aria-invalid={err ? true : undefined}
-              aria-describedby={err ? ids.err : undefined}
+              aria-invalid={err && err !== c.phoneCountryError ? true : undefined}
+              aria-describedby={err ? `${ids.err} ${ids.fullPhone}` : ids.fullPhone}
             />
+            <p
+              id={ids.fullPhone}
+              className="mt-2 min-h-[1.5rem] font-semibold text-main"
+              aria-live="polite"
+              data-testid="full-phone"
+            >
+              {fullPhone &&
+                c.phoneFull(fullPhone.display, onboardingCountryName(fullPhone.country))}
+            </p>
+            {unsureCountry && (
+              <div
+                className="mt-2 flex flex-wrap items-center gap-3 rounded-xl border border-muted bg-surface-muted p-3"
+                role="group"
+                aria-labelledby={ids.confirmText}
+                data-testid="confirm-phone-country"
+              >
+                <p id={ids.confirmText} className="w-full font-semibold text-main">
+                  {c.phoneConfirm(onboardingCountryName(phoneCountry))}
+                </p>
+                <Button id={ids.confirm} type="button" onClick={sendPhone} disabled={busy}>
+                  {c.phoneConfirmYes}
+                </Button>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={() => document.getElementById(ids.phoneCountry)?.focus()}
+                >
+                  {c.phoneConfirmNo}
+                </Button>
+              </div>
+            )}
           </div>
           <label htmlFor={ids.wa} className="flex min-h-[2.75rem] items-center gap-3">
             <input
@@ -454,20 +592,24 @@ export function SimplePath({
             type="submit"
             size="lg"
             block
-            loading={busy}
-            disabled={busy || (step === 'country' && searching)}
+            loading={busy || checking}
+            disabled={busy || checking || (step === 'country' && searching)}
             data-testid={last ? 'simple-finish' : 'simple-next'}
           >
             {busy ? c.saving : last ? c.finish : c.next}
           </Button>
-          {(step === 'town' || step === 'phone') && !busy && (
+          {(step === 'town' || step === 'languages' || step === 'phone') && !busy && (
             <button
               type="button"
               className="link min-h-[2.75rem] self-center text-sm"
               data-testid="simple-skip"
               onClick={() => {
                 const cleared =
-                  step === 'town' ? { ...a, town: '' } : { ...a, phone: '', whatsapp: false };
+                  step === 'town'
+                    ? { ...a, town: '' }
+                    : step === 'languages'
+                      ? { ...a, languages: [] }
+                      : { ...a, phone: '', whatsapp: false };
                 setA(cleared);
                 advance(cleared);
               }}

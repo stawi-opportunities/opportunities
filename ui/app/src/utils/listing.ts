@@ -1,5 +1,6 @@
 // Display helpers shared by every listing row and the detail header.
-import { daysUntil } from './deadline';
+import { daysFromToday, formatDay } from './day';
+import { daysUntil, isClosed, resolveDeadlineIso } from './deadline';
 
 const regionNames = (() => {
   try {
@@ -41,6 +42,7 @@ const GEO_BUCKETS = new Set([
   'south_asia',
   'southeast_asia',
   'east_asia',
+  'central_asia',
   'oceania',
   'europe',
   'americas',
@@ -123,39 +125,58 @@ export function rowDate(
   postedAt: string | null | undefined,
   now = Date.now()
 ): { label: string; tone: RowDateTone } | null {
-  if (deadline) {
-    const d = daysUntil(deadline, now);
+  const end = resolveDeadlineIso({ deadline });
+  if (end) {
+    const d = daysUntil(end, now);
     if (d !== null) {
-      if (d < 0) return { label: 'Closed', tone: 'closed' };
+      if (isClosed(end, now)) return { label: 'Closed', tone: 'closed' };
       if (d === 0) return { label: 'Closes today', tone: 'urgent' };
       if (d === 1) return { label: '1 day left', tone: 'urgent' };
       if (d <= 60) return { label: `${d} days left`, tone: d <= 3 ? 'urgent' : 'normal' };
-      return { label: `Closes ${shortDate(deadline)}`, tone: 'normal' };
+      return { label: `Closes ${shortDate(end, now)}`, tone: 'normal' };
     }
   }
   if (postedAt) {
-    const d = daysUntil(postedAt, now);
+    const d = daysFromToday(postedAt, now);
     if (d !== null) {
       const ago = -d;
       if (ago <= 0) return { label: 'Posted today', tone: 'posted' };
       if (ago === 1) return { label: 'Posted yesterday', tone: 'posted' };
       if (ago < 30) return { label: `Posted ${ago} days ago`, tone: 'posted' };
-      return { label: `Posted ${shortDate(postedAt)}`, tone: 'posted' };
+      return { label: `Posted ${shortDate(postedAt, now)}`, tone: 'posted' };
     }
   }
   return null;
 }
 
+/**
+ * How long ago a job was posted, whatever its deadline ("Posted today",
+ * "Posted 3 days ago"). `added` is for a listing whose source gave no date:
+ * the day we first saw it, so "Added", not "Posted".
+ */
+export function postedAge(
+  postedAt: string | null | undefined,
+  added = false,
+  now = Date.now()
+): string {
+  const label = rowDate(null, postedAt, now)?.label ?? '';
+  return added ? label.replace(/^Posted/, 'Added') : label;
+}
+
+const THE = new Set(['AE', 'BS', 'CF', 'DO', 'GB', 'GM', 'KM', 'MV', 'NL', 'PH', 'US']);
+
+/** A country as it reads in a sentence: "the United States", "Kenya". */
+export function countryInSentence(code: string): string {
+  return `${THE.has(code.toUpperCase()) ? 'the ' : ''}${countryName(code)}`;
+}
+
 /** "29 Dec" (adds the year when it is not this year). */
 export function shortDate(iso: string, now = Date.now()): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
-  const sameYear = d.getUTCFullYear() === new Date(now).getUTCFullYear();
-  return d.toLocaleDateString('en-GB', {
+  const year = formatDay(iso, 'en-GB', { year: 'numeric' });
+  return formatDay(iso, 'en-GB', {
     day: 'numeric',
     month: 'short',
-    ...(sameYear ? {} : { year: 'numeric' }),
-    timeZone: 'UTC',
+    ...(year === String(new Date(now).getFullYear()) ? {} : { year: 'numeric' }),
   });
 }
 

@@ -63,4 +63,7 @@ type Match struct {
 	Metadata      map[string]any
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
+
+	// Ended: the listing has closed since it was matched.
+	Ended bool
 }

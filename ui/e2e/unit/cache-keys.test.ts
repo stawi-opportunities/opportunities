@@ -97,10 +97,12 @@ describe('visitor country in the list cache key', () => {
   const req = (country?: string) =>
     new Request('https://x/jobs/', country === undefined ? {} : { headers: { 'CF-IPCountry': country } });
 
-  it('buckets CF-IPCountry: an African country is its own bucket, anything else shares one', () => {
+  it('takes any country from CF-IPCountry; an unknown one shares the plain order', () => {
     expect(visitorNear(req('KE'))).toBe('KE');
     expect(visitorNear(req('ng'))).toBe('NG');
-    expect(visitorNear(req('US'))).toBe('');
+    expect(visitorNear(req('US'))).toBe('US');
+    expect(visitorNear(req('de'))).toBe('DE');
+    expect(visitorNear(req('EU'))).toBe('');
     expect(visitorNear(req('XX'))).toBe('');
     expect(visitorNear(req('T1'))).toBe('');
     expect(visitorNear(req(''))).toBe('');
@@ -129,13 +131,13 @@ describe('visitor-ordered pages are never shared by a URL-keyed cache', () => {
     expect(await out.text()).toBe('<html></html>');
   });
 
-  it('keys the default listing by bucket, the generic order included', () => {
+  it('keys the default listing by country, the plain order included', () => {
     expect(visitorCacheKey(true, 'KE')).toBe('&__near=KE');
     expect(visitorCacheKey(true, '')).toBe('&__near=-');
     expect(visitorCacheKey(false, '')).toBe('');
     expect(visitorCacheKey(false, 'KE')).toBe('');
-    // The generic default page differs from what an African visitor sees
-    // at the same URL, so it goes out private as well.
+    // The plain default page differs from what a visitor from a known country
+    // sees at the same URL, so it goes out private as well.
     expect(forVisitor(page(), visitorCacheKey(true, '')).headers.get('Cache-Control')).toMatch(/^private/);
   });
 

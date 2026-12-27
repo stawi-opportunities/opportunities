@@ -1,7 +1,7 @@
 ---
 title: "Product"
-seoTitle: "Product management jobs in Africa and remote · {brand}"
-description: "Product manager, product owner and product operations jobs in Africa and remote, newest first, with duplicates and closed adverts removed."
+seoTitle: "Product management jobs, local and remote · {brand}"
+description: "Product manager, product owner and product operations jobs, on-site and remote, newest first, with duplicates and closed adverts removed."
 params:
   slug: "product"
 ---

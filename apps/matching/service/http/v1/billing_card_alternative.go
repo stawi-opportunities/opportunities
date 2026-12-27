@@ -85,15 +85,6 @@ func CardAlternativeHandler(deps BillingLifecycleDeps) http.HandlerFunc {
 		case product.ID == billing.ATSReportProduct().ID:
 			kind = "ats_report"
 		}
-		country := strings.TrimSpace(row.Country)
-		if country == "" {
-			country = EdgeCountry(r)
-		}
-		var usd billing.Price
-		if ok {
-			usd, err = billing.PriceIn(product, country, billing.CurrencyUSD)
-			ok = err == nil
-		}
 		if !ok {
 			httpmw.ProblemJSON(w, http.StatusConflict, "card_not_offered", "card in USD is not offered for this checkout")
 			return
@@ -103,8 +94,8 @@ func CardAlternativeHandler(deps BillingLifecycleDeps) http.HandlerFunc {
 			PromptID: row.PromptID,
 			Product:  kind,
 			PlanID:   row.PlanID,
-			Currency: usd.Currency,
-			Display:  billing.FormatPrice(usd.AmountMinor, usd.Currency),
+			Currency: billing.CurrencyUSD,
+			Display:  billing.FormatPrice(int64(product.USDCents), billing.CurrencyUSD),
 		})
 	}
 }

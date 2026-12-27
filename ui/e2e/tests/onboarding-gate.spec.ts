@@ -42,6 +42,8 @@ async function answerMinimum(page: Page) {
   await page.getByRole('button', { name: /Kenya/ }).click();
   await page.getByLabel('Town or area').fill('Kisumu');
   await page.getByTestId('simple-next').click();
+  await page.getByRole('button', { name: 'Kiswahili' }).click();
+  await page.getByTestId('simple-next').click();
   await expect(heading(page, 'Can we reach you on your phone?')).toBeVisible();
   await page.getByLabel('Phone number').fill('+254 700 111222');
   await page.getByLabel('Send me new jobs on WhatsApp').check();
@@ -77,8 +79,16 @@ test('320 px: every onboarding screen fits a small phone', async ({ page }) => {
   }
   await expect(heading(page, 'Which country do you want to work in?')).toBeVisible();
   await fits();
-  await page.getByRole('button', { name: /Tanzania/ }).click();
+  // Another country: found by name, then Next.
+  await page.getByRole('button', { name: /Another country/ }).click();
+  await fits();
+  await page.getByLabel('Search countries').fill('tanz');
+  await page.getByRole('button', { name: 'Tanzania' }).click();
+  await page.getByTestId('simple-next').click();
   await expect(heading(page, 'Which town or area?')).toBeVisible();
+  await fits();
+  await page.getByTestId('simple-skip').click();
+  await expect(heading(page, 'Which languages can you work in?')).toBeVisible();
   await fits();
   await page.getByTestId('simple-skip').click();
   await expect(heading(page, 'Can we reach you on your phone?')).toBeVisible();
@@ -137,7 +147,7 @@ test('a backend without the onboarding verdict never forces onboarding', async (
   await expect(page.getByRole('heading', { name: 'Find jobs' })).toBeVisible();
 });
 
-test('without a CV: simple questions → free or paid side by side → subscribe', async ({ page }) => {
+test('without a CV: simple questions → the two plans side by side → subscribe', async ({ page }) => {
   const state = newSeeker();
   state.checkout = { redirect_url: `${PAY_HOST}/checkout/abc` };
   await signIn(page, state, '/dashboard/', '/onboarding/');
@@ -150,8 +160,9 @@ test('without a CV: simple questions → free or paid side by side → subscribe
     job_types: ['Security guard', 'Cook'],
     country: 'KE',
     town: 'Kisumu',
-    preferred_languages: ['en', 'sw'],
-    phone: '+254 700 111222',
+    preferred_languages: ['sw'],
+    phone: '+254700111222',
+    phone_country: 'KE',
     whatsapp_alerts: true,
     work_details: { years: '3to5' },
     experience_level: '',
@@ -159,30 +170,18 @@ test('without a CV: simple questions → free or paid side by side → subscribe
   expect(state.posts['/me/cv']).toBeUndefined();
   expect(state.posts['/me/matches/refresh']?.length).toBeGreaterThanOrEqual(1);
 
-  // The end of onboarding: free and Starter side by side, one tap to pay,
-  // "Continue free" right there.
+  // The end of onboarding: Starter and Managed side by side, one tap to pay.
   const plans = page.getByTestId('plan-comparison');
   await expect(plans).toBeVisible();
-  await expect(plans.getByRole('heading', { name: 'Free' })).toBeVisible();
+  await expect(plans.getByTestId('plan-free')).toBeVisible();
   await expect(plans.getByRole('heading', { name: 'Starter' })).toBeVisible();
-  await expect(page.getByTestId('start-free')).toBeVisible();
+  await expect(plans.getByRole('heading', { name: 'Managed' })).toBeVisible();
   await page.route(`${PAY_HOST}/**`, (r) =>
     r.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Pay</title><h1>Checkout</h1>' })
   );
-  await page.getByTestId('confirm-payment').click();
+  await page.getByTestId('subscribe-starter').click();
   await page.waitForURL(`${PAY_HOST}/checkout/abc`);
   expect(state.posts['/billing/checkout']).toEqual([expect.objectContaining({ plan_id: 'starter' })]);
-});
-
-test('without a CV: "Continue free" opens the free dashboard', async ({ page }) => {
-  const state = newSeeker();
-  await signIn(page, state, '/dashboard/', '/onboarding/');
-  await answerMinimum(page);
-  await page.getByTestId('start-free').click();
-  await page.waitForURL('**/dashboard/?welcome=1#matches');
-  await expect(page.getByTestId('welcome-free')).toBeVisible();
-  await expect(page.getByTestId('free-dashboard')).toBeVisible();
-  await expect(page.getByText(/Upload (a|your) CV/)).toHaveCount(0);
 });
 
 test('with a CV: upload, confirm what was read, add only the missing country', async ({ page }) => {
@@ -258,6 +257,8 @@ test.describe('screenshots', () => {
       await page.getByRole('button', { name: /Yes, I can live in/ }).click();
       await shot('05-simple-country');
       await page.getByRole('button', { name: /Kenya/ }).click();
+      await page.getByTestId('simple-skip').click();
+      await shot('06-simple-languages');
       await page.getByTestId('simple-skip').click();
       await shot('06-simple-phone');
       await page.getByTestId('simple-finish').click();

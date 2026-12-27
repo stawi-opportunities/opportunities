@@ -8,9 +8,9 @@
 {{- $path := .RelPermalink -}}
 {{- $brand := hugo.Data.brand -}}
 {{- $public := slice
-  (dict "href" "/jobs/" "label" "Jobs")
-  (dict "href" "/categories/" "label" "Categories")
-  (dict "href" "/pricing/" "label" "Pricing")
+  (dict "href" "/jobs/" "label" "Jobs" "out" true)
+  (dict "href" "/categories/" "label" "Categories" "out" true)
+  (dict "href" "/pricing/" "label" "Pricing" "out" true)
   (dict "href" "/ats/" "label" "For employers")
 -}}
 {{- $private := slice
@@ -26,7 +26,7 @@
     <nav aria-label="Main" class="hidden lg:block">
       <ul class="flex items-center gap-0.5">
         {{- range $public }}
-        <li><a href="{{ .href }}"{{ if hasPrefix $path .href }} aria-current="page"{{ end }} class="nav-link">{{ .label }}</a></li>
+        <li{{ if .out }} data-auth="out"{{ end }}><a href="{{ .href }}"{{ if hasPrefix $path .href }} aria-current="page"{{ end }} class="nav-link">{{ .label }}</a></li>
         {{- end }}
         {{- range $private }}
         <li data-auth="in"><a href="{{ .href }}"{{ if and (eq $path .href) (not (in .href "#")) }} aria-current="page"{{ end }} class="nav-link">{{ .label }}</a></li>
@@ -55,7 +55,7 @@
         {{- end }}
         <li data-post-job-link><a href="/post-job/" class="mobile-nav-link">Post a job</a></li>
         {{- range $public }}
-        <li><a href="{{ .href }}"{{ if hasPrefix $path .href }} aria-current="page"{{ end }} class="mobile-nav-link">{{ .label }}</a></li>
+        <li{{ if .out }} data-auth="out"{{ end }}><a href="{{ .href }}"{{ if hasPrefix $path .href }} aria-current="page"{{ end }} class="mobile-nav-link">{{ .label }}</a></li>
         {{- end }}
         <li><a href="/search/" class="mobile-nav-link">Search jobs</a></li>
         <li><a href="/faq/" class="mobile-nav-link">Help and FAQ</a></li>

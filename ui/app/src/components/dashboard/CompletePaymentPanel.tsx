@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { startCheckoutAndNavigate } from '@/utils/checkout';
+import { checkoutRefusal } from '@/utils/checkoutRefusal';
 import { OFFERED_PLANS, planById, type PlanId } from '@/utils/plans';
-import { useProductPrice } from '@/utils/localPrice';
-import { UsdCardOption } from '@/components/billing/UsdCardOption';
+import { priceNote, useProductPrice } from '@/utils/localPrice';
 import { isPausedSubscriptionStatus } from '@/utils/userStage';
 import { PausedRenewAction } from '@/components/dashboard/PausedRenewAction';
 
@@ -14,7 +14,7 @@ export function CompletePaymentPanel({
   plan: PlanId | null;
   status: string;
 }) {
-  // A pending signup for a plan that is no longer offered (e.g. an abandoned Managed checkout) is
+  // A pending signup for a plan that is no longer offered is
   // finished on Starter; a paused subscriber keeps their plan.
   const paused = isPausedSubscriptionStatus(status);
   const plan: PlanId | null =
@@ -35,7 +35,7 @@ export function CompletePaymentPanel({
     : status === 'cancelled'
       ? 'Re-activate any time to start receiving matches again.'
       : plan
-        ? 'Complete checkout to unlock matches, digests, and your plan caps.'
+        ? 'Complete checkout to unlock matches, digests, and everything in your plan.'
         : 'Choose a plan to get AI matches and digests. Matching requires an active subscription.';
   return (
     <div className="rounded-lg border border-warning/30 bg-warning-soft p-6">
@@ -70,35 +70,33 @@ function RetryCheckoutButton({ plan }: { plan: PlanId }) {
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const price = useProductPrice(plan);
+  const note = planById(plan).purchaseNote;
 
-  const go = async (currency?: string) => {
+  const go = async () => {
     setBusy(true);
     setErr(null);
     try {
-      await startCheckoutAndNavigate({ plan_id: plan, currency });
+      await startCheckoutAndNavigate({ plan_id: plan });
     } catch (e) {
-      setErr(e instanceof Error ? e.message : 'Checkout failed. Please try again.');
+      setErr(
+        checkoutRefusal(e) ??
+          (e instanceof Error ? e.message : 'Checkout failed. Please try again.')
+      );
       setBusy(false);
     }
   };
 
   return (
     <div>
-      <Button
-        variant="primary"
-        size="sm"
-        type="button"
-        onClick={() => void go(price.currency || undefined)}
-        disabled={busy}
-      >
+      <Button variant="primary" size="sm" type="button" onClick={() => void go()} disabled={busy}>
         {busy ? 'Opening payment…' : `Pay ${price.display}/mo`}
       </Button>
-      <UsdCardOption
-        usd={price.usdCard}
-        disabled={busy}
-        onClick={() => void go('USD')}
-        className="mt-2 block"
-      />
+      {priceNote(price) && (
+        <p className="mt-2 text-sm text-secondary" data-testid="price-note">
+          {priceNote(price)}
+        </p>
+      )}
+      {note && <p className="mt-2 text-sm text-main">{note}</p>}
       {err && <p className="mt-2 text-xs text-danger-ink">{err}</p>}
     </div>
   );

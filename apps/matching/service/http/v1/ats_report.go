@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	notificationv1 "buf.build/gen/go/antinvestor/notification/protocolbuffers/go/notification/v1"
 	"github.com/pitabwire/util"
 
+	"github.com/stawi-opportunities/opportunities/apps/matching/service/business/cvreport"
 	"github.com/stawi-opportunities/opportunities/pkg/billing"
 	"github.com/stawi-opportunities/opportunities/pkg/cv"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
@@ -38,13 +40,21 @@ type ATSReportDeps struct {
 	// FreeTier limits an unpaid buyer's report to their free shortlist
 	// unless free_tier.json atsReportFullMatches is true (nil fails closed).
 	FreeTier *freetier.Gate
+	// Phones and Markets pick a currency a method can collect from the
+	// buyer (billing.ChoosePayerPrice); see CheckoutDeps.
+	Phones  PayerPhones
+	Markets billing.Markets
+}
+
+func (d ATSReportDeps) reports() *cvreport.Service {
+	return &cvreport.Service{DB: d.DB, Scorer: d.Scorer}
 }
 
 // DefaultTemplateATSReport is the notification template id for the paid report.
 const DefaultTemplateATSReport = "template.opportunities.cv.ats_report"
 
 // ATSReportCheckoutHandler serves POST /me/tools/ats-report.
-// Starts a $2 one-time hosted checkout; after payment, fulfillment emails
+// Starts a one-time hosted checkout at the plans.json price; after payment, fulfillment emails
 // a comprehensive ATS report vs the candidate's matched preference jobs.
 func ATSReportCheckoutHandler(deps ATSReportDeps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -64,17 +74,26 @@ func ATSReportCheckoutHandler(deps ATSReportDeps) http.HandlerFunc {
 		}
 
 		// Require some CV signal before charging.
-		cvText, _ := loadCVForScore(ctx, deps.DB, candidateID)
-		if len(strings.TrimSpace(cvText)) < 40 {
+		// Read the way the report will read it, so nobody pays for a report
+		// that cannot be written.
+		seekerCV, cerr := deps.reports().Read(ctx, candidateID)
+		if cerr != nil {
+			log.WithError(cerr).Error("ats-report: read CV failed")
+			httpmw.ProblemJSON(w, http.StatusBadGateway, "cv_read_failed", "could not read your CV; please try again")
+			return
+		}
+		if !seekerCV.Scorable() {
 			httpmw.ProblemJSON(w, http.StatusConflict, "cv_required",
 				"upload or complete your CV on the Details tab before purchasing a report")
 			return
 		}
 
-		// Optional body {"currency":"USD"}: card in USD where the caller's
-		// country offers it; empty pays the local price.
+		// Optional body {"currency":"USD"}: card in USD; empty pays the local
+		// price where mobile money can charge the caller, and rate_id is the
+		// rate of the local price they were shown.
 		var in struct {
 			Currency string `json:"currency"`
+			RateID   string `json:"rate_id"`
 		}
 		if body, rerr := io.ReadAll(io.LimitReader(r.Body, 4*1024)); rerr == nil && len(strings.TrimSpace(string(body))) > 0 {
 			if jerr := json.Unmarshal(body, &in); jerr != nil {
@@ -84,10 +103,16 @@ func ATSReportCheckoutHandler(deps ATSReportDeps) http.HandlerFunc {
 		}
 		product := billing.ATSReportProduct()
 		country := EdgeCountry(r)
-		price, perr := billing.PriceIn(product, country, in.Currency)
+		rateID := strings.TrimSpace(in.RateID)
+		reach := payerReach(ctx, country, candidateID, rateID, deps.Phones, deps.Markets)
+		choice, perr := billing.ChoosePayerPrice(product, country, billing.PriceAsk{Currency: in.Currency, RateID: rateID}, reach)
+		price := choice.Price
+		if errors.Is(perr, billing.ErrPriceChanged) {
+			writePriceChanged(w, price)
+			return
+		}
 		if perr != nil {
-			httpmw.ProblemJSON(w, http.StatusBadRequest, "currency_not_offered",
-				"pay in "+billing.PriceFor(product, country).Currency+" or, where offered, by card in USD")
+			httpmw.ProblemJSON(w, http.StatusBadRequest, "currency_not_offered", currencyNotOffered(country))
 			return
 		}
 		res, err := deps.Gateway.CreateCheckout(ctx, billing.CheckoutRequest{
@@ -95,7 +120,7 @@ func ATSReportCheckoutHandler(deps ATSReportDeps) http.HandlerFunc {
 			ProfileID:   candidateID,
 			Plan:        product,
 			Country:     country,
-			Currency:    price.Currency,
+			Price:       price,
 		})
 		if err != nil {
 			log.WithError(err).Error("ats-report: create checkout failed")
@@ -128,7 +153,7 @@ func ATSReportCheckoutHandler(deps ATSReportDeps) http.HandlerFunc {
 			Kind:              res.Kind,
 			BillingInvoiceID:  res.BillingInvoiceID,
 			BillingSessionRef: res.BillingSessionRef,
-		}); perr != nil {
+		}.PricedAt(price)); perr != nil {
 			log.WithError(perr).Error("ats-report: persist checkout failed")
 			httpmw.ProblemJSON(w, http.StatusBadGateway, "checkout_persist_failed",
 				"could not record checkout")
@@ -168,38 +193,20 @@ func (f *ATSReportFulfiller) FulfillOneTime(ctx context.Context, candidateID, pr
 		return nil
 	}
 
-	cvText, fields := loadCVForScore(ctx, deps.DB, candidateID)
-	if len(strings.TrimSpace(cvText)) < 40 {
+	overall, seekerCV, err := deps.reports().Report(ctx, candidateID)
+	if err != nil {
+		return fmt.Errorf("ats report: %w", err)
+	}
+	if overall == nil {
 		log.Warn("ats-report fulfill: no CV text")
 		return nil
 	}
-
-	targetRole := strings.TrimSpace(fields.CurrentTitle)
-	if targetRole == "" && len(fields.PreferredRoles) > 0 {
-		targetRole = strings.TrimSpace(fields.PreferredRoles[0])
-	}
-	// Prefer profile target_job_title when extract fields are sparse.
-	if deps.DB != nil {
-		var tt, ct string
-		if err := deps.DB.QueryRowContext(ctx,
-			`SELECT COALESCE(target_job_title,''), COALESCE(current_title,'') FROM candidate_profiles WHERE `+domain.CandidateKeyWhere+` `+domain.CandidateKeyPick,
-			candidateID,
-		).Scan(&tt, &ct); err == nil {
-			if strings.TrimSpace(tt) != "" {
-				targetRole = strings.TrimSpace(tt)
-			} else if targetRole == "" {
-				targetRole = strings.TrimSpace(ct)
-			}
-		}
-	}
-
-	overall := deps.Scorer.Score(ctx, cvText, fields, targetRole)
 
 	jobs, limited, locked, err := ATSReportJobs(ctx, deps, candidateID, 15)
 	if err != nil {
 		return err
 	}
-	report := cv.BuildMatchAwareReport(overall, cvText, jobs)
+	report := cv.BuildMatchAwareReport(overall, seekerCV.Text, jobs)
 	if limited {
 		report.LimitToFreeTier(locked)
 	}
@@ -325,8 +332,8 @@ func loadMatchedJobs(ctx context.Context, deps ATSReportDeps, candidateID string
 		}
 	}
 	// Fallback SQL if Match store unavailable. Like ListByCandidate, it
-	// leaves out listings the candidate marked "not for me" (the filter
-	// needs the candidate bound: feedback RLS).
+	// leaves out closed listings and those the candidate marked "not for me"
+	// (the filter needs the candidate bound: feedback RLS).
 	if deps.DB == nil {
 		return out
 	}
@@ -336,7 +343,7 @@ SELECT m.opportunity_id, m.score,
        COALESCE(o.title,''), COALESCE(o.issuing_entity,''), COALESCE(o.apply_url,''),
        COALESCE(o.description,'')
 FROM candidate_matches m
-LEFT JOIN opportunities o ON o.canonical_id = m.opportunity_id
+JOIN opportunities o ON o.canonical_id = m.opportunity_id AND `+matching.OpenListingSQL("o")+`
 WHERE m.candidate_id = $1 AND m.status NOT IN ('dismissed', 'retired')`+matching.NotForMeFilter("$1", "m.opportunity_id")+`
 ORDER BY m.score DESC
 LIMIT $2`, candidateID, limit)

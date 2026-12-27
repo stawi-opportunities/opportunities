@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/lib/pq"
+
+	"github.com/stawi-opportunities/opportunities/pkg/domain"
 )
 
 type KNN struct {
@@ -58,16 +60,26 @@ ORDER BY embedding <=> $1::vector
 LIMIT $5
 `
 
-// maxEFSearch is pgvector's hnsw.ef_search ceiling.
-const maxEFSearch = 1000
+// efSearch is how many neighbours an HNSW scan considers: pgvector's ceiling.
+// Searching only as deep as the limit (250) can miss one of the best matches;
+// this depth takes about 5 ms over 85,000 listings.
+const efSearch = 1000
 
-// knnTx opens a read-only transaction whose HNSW scans can return limit
-// neighbours: hnsw.ef_search (default 40) caps how many rows an index scan
-// yields, so a LIMIT of 250 or 1000 would otherwise get ~40, fewer still
-// after the WHERE filters. Iterative scans (pgvector >= 0.8) keep searching
-// until the filtered LIMIT is met. set_config with is_local=true scopes both
-// to this transaction (safe behind a transaction-mode pooler).
-func (k *KNN) knnTx(ctx context.Context, limit int) (*sql.Tx, error) {
+// vectorCompareCost tells the planner what comparing two embeddings costs. It
+// prices an operator at 0.0025 and leaves out the out-of-line pages each 4 KB
+// vector is read from, so it compared every listing, or every seeker, rather
+// than use the HNSW index. At this price a wide search uses the index, and one
+// that a rare kind, a country or a recent date has already narrowed stays an
+// exact comparison of those few rows; forcing the index there would lose many
+// of them (hnsw.max_scan_tuples).
+const vectorCompareCost = "0.2"
+
+// knnTx opens a read-only transaction for vector searches. hnsw.ef_search
+// (default 40) also caps how many rows an index scan yields, fewer still
+// after the WHERE filters; iterative scans (pgvector >= 0.8) keep searching
+// until the filtered LIMIT is met. set_config with is_local=true scopes all of
+// it to this transaction (safe behind a transaction-mode pooler).
+func (k *KNN) knnTx(ctx context.Context) (*sql.Tx, error) {
 	// Probe before taking the transaction's connection: the probe needs a
 	// connection of its own.
 	iterative := k.iterativeScan(ctx)
@@ -75,14 +87,13 @@ func (k *KNN) knnTx(ctx context.Context, limit int) (*sql.Tx, error) {
 	if err != nil {
 		return nil, fmt.Errorf("begin: %w", err)
 	}
-	ef := min(max(limit, 40), maxEFSearch)
-	q := `SELECT set_config('hnsw.ef_search', $1, true)`
+	q := `SELECT set_config('hnsw.ef_search', $1, true), set_config('cpu_operator_cost', $2, true)`
 	if iterative {
 		q += `, set_config('hnsw.iterative_scan', 'relaxed_order', true)`
 	}
-	if _, err := tx.ExecContext(ctx, q, strconv.Itoa(ef)); err != nil {
+	if _, err := tx.ExecContext(ctx, q, strconv.Itoa(efSearch), vectorCompareCost); err != nil {
 		_ = tx.Rollback()
-		return nil, fmt.Errorf("hnsw settings: %w", err)
+		return nil, fmt.Errorf("vector search settings: %w", err)
 	}
 	return tx, nil
 }
@@ -125,7 +136,7 @@ func (k *KNN) FanOutKNN(ctx context.Context, p FanOutKNNParams) ([]CandidateHit,
 	if p.OppSalaryMax != nil {
 		salaryMax = *p.OppSalaryMax
 	}
-	tx, err := k.knnTx(ctx, limit)
+	tx, err := k.knnTx(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("matching: fan-out knn: %w", err)
 	}
@@ -214,8 +225,9 @@ func (h OppHit) Facts() JobFacts {
 
 // reverseKNNSQL is semantic-first: ORDER BY embedding distance uses the
 // opportunities HNSW index (vector_cosine_ops). Hard filters only drop
-// inactive / non-embedded rows and optional kind/country/distance caps.
-const reverseKNNSQL = `
+// closed (inactive, hidden or past the deadline) and non-embedded rows and
+// apply optional kind/country/distance caps.
+var reverseKNNSQL = `
 SELECT canonical_id,
        embedding <=> $1::vector AS distance,
        COALESCE(kind, '')    AS kind,
@@ -232,6 +244,7 @@ FROM opportunities
 WHERE status = 'active'
   AND hidden = false
   AND embedding IS NOT NULL
+  AND ` + domain.DeadlineOpenSQL("deadline") + `
   AND first_seen_at > $2
   AND ( NOT $3::bool OR cardinality($4::text[]) = 0 OR kind = ANY($4) )
   AND ( NOT $5::bool OR cardinality($6::text[]) = 0 OR 'remote' = ANY($6) OR COALESCE(country, '') = '' OR country = ANY($6) )
@@ -259,7 +272,7 @@ func (k *KNN) ReverseKNN(ctx context.Context, p ReverseKNNParams) ([]OppHit, err
 	hardKinds := len(p.Kinds) > 0 && !p.SoftKinds
 	hardCountries := p.HardCountries
 
-	tx, err := k.knnTx(ctx, limit)
+	tx, err := k.knnTx(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("matching: reverse knn: %w", err)
 	}

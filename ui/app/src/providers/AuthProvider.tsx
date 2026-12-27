@@ -8,10 +8,13 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { clearSignedOut, markSignedOut } from '@/auth/signedOut';
+import { ensureSignedIn } from '@/auth/signIn';
 import type { AuthRuntime, AuthState } from '@stawi/auth-runtime';
 import { authRuntime } from '@/auth/runtime';
 import { isSessionPresent } from '@/auth/session';
-import { setAnalyticsUser } from '@/analytics/posthog';
+import { clearPendingPosts } from '@/postjob/pending';
+import { setAnalyticsUser, trackLoginFailed } from '@/analytics/posthog';
 
 // Thin context around the module-level runtime singleton. Every React
 // island that's wrapped in <AuthProvider> gets the same instance, and
@@ -87,9 +90,11 @@ export function AuthProvider({
       if (isSessionPresent(next)) {
         setHasSession(true);
         writeAuthedHint(true);
+        if (next === 'authenticated') clearSignedOut();
       } else if (next === 'unauthenticated') {
         setHasSession(false);
         writeAuthedHint(false);
+        clearPendingPosts();
       }
       // initializing / error: keep sticky hasSession (no flicker)
 
@@ -143,12 +148,24 @@ export function AuthProvider({
       hasSession,
       ready,
       runtime,
-      login: () => runtime.ensureAuthenticated(),
+      login: async () => {
+        try {
+          await ensureSignedIn(runtime);
+        } catch (e) {
+          trackLoginFailed(e instanceof Error ? e.message : String(e));
+          throw e;
+        }
+      },
       // Sign-out ends Hydra's session by navigating the page to its
       // end-session endpoint. The site and oauth2 are different sites, so a
       // background request would go without Hydra's cookie wherever
       // third-party cookies are blocked, and the session would survive.
-      logout: () => runtime.logout({ redirectToIdP: true }),
+      logout: async () => {
+        // /login asks before starting the flow after an intentional logout.
+        markSignedOut();
+        clearPendingPosts();
+        await runtime.logout({ redirectToIdP: true });
+      },
     }),
     [state, hasSession, ready, runtime]
   );

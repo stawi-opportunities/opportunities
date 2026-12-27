@@ -6,7 +6,7 @@
  */
 import type { OnboardingPayload, ProfileFieldsPayload } from '@/api/profile';
 import { EXPERIENCE_LEVELS, REMOTE_ONLY, isPickableCountry } from '@/constants/countries';
-import { AVAILABILITY, LANGUAGES, defaultLanguages, type Availability } from './basics';
+import { AVAILABILITY, languageCodes, type Availability } from './basics';
 
 export interface CvReview {
   job: string;
@@ -30,27 +30,6 @@ export interface CvReview {
 const MAX_SKILLS = 10;
 const MAX_ROLES = 5;
 const LEVELS = new Set(EXPERIENCE_LEVELS.map((x) => x.value));
-const LANGUAGE_WORDS: Record<string, string> = {
-  english: 'en',
-  swahili: 'sw',
-  kiswahili: 'sw',
-  french: 'fr',
-  arabic: 'ar',
-  amharic: 'am',
-};
-
-function languageCodes(raw: readonly string[] | undefined): string[] {
-  const out: string[] = [];
-  for (const l of raw ?? []) {
-    const low = l.trim().toLowerCase();
-    const code =
-      low.length === 2
-        ? low
-        : Object.entries(LANGUAGE_WORDS).find(([word]) => low.includes(word))?.[1];
-    if (code && LANGUAGES.some((x) => x.code === code) && !out.includes(code)) out.push(code);
-  }
-  return out;
-}
 
 function uniq(list: readonly (string | undefined)[]): string[] {
   const seen = new Set<string>();
@@ -89,7 +68,6 @@ export function cvReviewFrom(pf: ProfileFieldsPayload | null | undefined): CvRev
     : f.preferred_regions?.includes('remote')
       ? REMOTE_ONLY
       : '';
-  const langs = languageCodes(f.languages);
   const status = f.job_search_status as Availability | undefined;
   return {
     job,
@@ -100,7 +78,7 @@ export function cvReviewFrom(pf: ProfileFieldsPayload | null | undefined): CvRev
     years: f.years_experience ?? 0,
     country,
     town: f.preferred_locations?.[0]?.trim() ?? '',
-    languages: langs.length ? langs : defaultLanguages(country),
+    languages: languageCodes(f.languages),
     availability: status && AVAILABILITY.includes(status) ? status : 'actively_looking',
     skills: uniq([...(f.strong_skills ?? []), ...(f.skills ?? [])]).slice(0, MAX_SKILLS),
     education: educationLine(f),

@@ -15,6 +15,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/spec/schemaorgjsonld"
 	"github.com/stawi-opportunities/opportunities/pkg/content"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
+	"github.com/stawi-opportunities/opportunities/pkg/locale"
 	"github.com/stawi-opportunities/opportunities/pkg/publish"
 )
 
@@ -275,22 +276,6 @@ func parseTime(s string) *time.Time {
 	return nil
 }
 
-// countryNames maps the country names destinations commonly write to
-// ISO-2. Unknown names are left out (the location is then not merged).
-var countryNames = map[string]string{
-	"kenya": "KE", "uganda": "UG", "tanzania": "TZ", "rwanda": "RW", "ethiopia": "ET", "nigeria": "NG",
-	"ghana": "GH", "south africa": "ZA", "egypt": "EG", "morocco": "MA", "zambia": "ZM", "zimbabwe": "ZW",
-	"botswana": "BW", "namibia": "NA", "malawi": "MW", "mozambique": "MZ", "senegal": "SN", "cameroon": "CM",
-	"cote d'ivoire": "CI", "côte d'ivoire": "CI", "ivory coast": "CI", "somalia": "SO", "sudan": "SD",
-	"south sudan": "SS", "burundi": "BI", "dr congo": "CD", "democratic republic of the congo": "CD",
-	"united kingdom": "GB", "uk": "GB", "great britain": "GB", "england": "GB", "united states": "US",
-	"united states of america": "US", "usa": "US", "germany": "DE", "deutschland": "DE", "france": "FR",
-	"netherlands": "NL", "spain": "ES", "italy": "IT", "ireland": "IE", "portugal": "PT", "poland": "PL",
-	"austria": "AT", "österreich": "AT", "switzerland": "CH", "schweiz": "CH", "belgium": "BE", "sweden": "SE",
-	"denmark": "DK", "norway": "NO", "finland": "FI", "canada": "CA", "australia": "AU", "india": "IN",
-	"united arab emirates": "AE", "uae": "AE", "saudi arabia": "SA", "qatar": "QA", "israel": "IL",
-}
-
 // normCountry returns an ISO-2 code for an ISO-2 code or a known name.
 func normCountry(s string) string {
 	s = strings.TrimSpace(s)
@@ -301,7 +286,7 @@ func normCountry(s string) string {
 		}
 		return c
 	}
-	return countryNames[strings.ToLower(s)]
+	return locale.CountryCode(s)
 }
 
 func isAlpha(s string) bool {

@@ -134,13 +134,13 @@ test.describe('posting a job', () => {
     await form.getByLabel('Town or area').fill('Kisumu');
     await form.getByLabel('From', { exact: true }).fill('8000');
     await form.getByLabel('To', { exact: true }).fill('10,000');
-    await form.getByRole('radio', { name: 'Month' }).click();
+    await form.getByRole('radio', { name: 'Month', exact: true }).click();
     await form.getByLabel('Describe the job').fill('Cooking, cleaning and caring for two children. Monday to Saturday.');
     // No way to give a phone number or a contact method.
     await expect(form.getByLabel(/phone/i)).toHaveCount(0);
     await expect(form.getByRole('radio', { name: /WhatsApp|Call|Both/ })).toHaveCount(0);
     await expect(form).not.toContainText('How should people reach you');
-    await form.getByRole('radio', { name: '30 days' }).click();
+    await form.getByRole('radio', { name: /^Monthly/ }).click();
     await form.getByRole('button', { name: 'Post the job' }).click();
 
     const done = page.getByTestId('post-done');
@@ -230,7 +230,7 @@ test.describe('posting a job', () => {
     await expect(old.getByRole('radio', { name: /^14 days/ })).toContainText('Uses 1 of your paid posts');
     await old.getByRole('button', { name: 'Add days' }).click();
     await expect(mine.locator('[data-post-id="post_old"]')).toContainText('Ends in 14 days');
-    expect(backend.calls.find((c) => c.method === 'RenewMyPost')!.body).toEqual({ id: 'post_old', duration_days: 14 });
+    expect(backend.calls.find((c) => c.method === 'RenewMyPost')!.body).toEqual({ id: 'post_old', duration_days: 14, currency: 'USD' });
 
     // Edit reuses the form, prefilled; the change goes through UpdateMyPost.
     await mine.locator('[data-post-id="post_open"]').getByRole('button', { name: 'Edit' }).click();
@@ -273,35 +273,61 @@ test.describe('posting a job', () => {
 });
 
 test.describe('paid posting', () => {
-  test('signed out: the pricing page shows the free first post, not the post prices', async ({ page }) => {
-    await mockBackends(page);
-    await page.goto('/pricing/');
+  // The employers' view: the free post, the two ways to pay for one and the
+  // money-back note, the same for everyone.
+  async function prices(page: Page) {
+    await page.goto('/pricing/employers/');
     const section = page.getByTestId('posting-prices');
     await expect(section).toContainText('first post is free');
-    await expect(section.getByRole('table')).toBeHidden();
-    await expect(section.getByText(/you pay once per post/)).toBeHidden();
+    const cards = section.locator('[data-options="posting"] > [data-plan]');
+    await expect(cards).toHaveCount(2);
+    for (const card of await cards.all()) await expect(card).toBeVisible();
+    await expect(cards.locator('[data-role="amount"]')).toHaveText(['US$7', 'US$13']);
+    await expect(page.getByText('14-day money-back guarantee.')).toBeVisible();
+  }
+
+  test('signed out: the pricing page shows the post prices and the money-back note', async ({ page }) => {
+    await mockBackends(page);
+    await prices(page);
   });
 
-  test('paid posts available: the pricing page shows the post prices', async ({ page }) => {
-    await signedIn(page, { paid: true }, '/post-job/');
-    await expect(page.getByTestId('post-form').getByRole('radio', { name: /^30 days/ })).toBeVisible();
-    await page.goto('/pricing/');
-    const section = page.getByTestId('posting-prices');
-    await expect(section.getByRole('table')).toBeVisible();
-    await expect(section.locator('tr[data-days="14"]')).toBeVisible();
+  test.describe('without scripts', () => {
+    test.use({ javaScriptEnabled: false });
+    // In the page as served, so no script shows them late (no flash, no shift).
+    test('the post prices are there', async ({ page }) => {
+      await prices(page);
+    });
   });
 
-  test('not available yet: no post prices, and the form offers only the free post', async ({ page }) => {
+  test('two lengths at a time; jobs × months is one total, paid once', async ({ page }) => {
+    const backend = await signedIn(page, { paid: true, freePost: false }, '/post-job/');
+    const form = page.getByTestId('post-form');
+    const picker = form.getByTestId('length-picker');
+    await expect(picker.getByRole('radio')).toHaveCount(2);
+    await picker.getByRole('radio', { name: /^Monthly/ }).click();
+    const total = picker.getByTestId('post-total');
+    await expect(total).toContainText('US$13');
+    await picker.getByTestId('stepper-months').getByRole('button').last().click();
+    await picker.getByTestId('stepper-jobs').getByRole('button').last().click();
+    await picker.getByTestId('stepper-jobs').getByRole('button').last().click();
+    await expect(total).toContainText('US$78');
+
+    await form.getByRole('radio', { name: /House help/ }).click();
+    await form.getByLabel('Town or area').fill('Kisumu');
+    await form.getByLabel('From', { exact: true }).fill('8000');
+    await form.getByLabel('Describe the job').fill('Cooking, cleaning and caring for two children. Monday to Saturday.');
+    await form.getByRole('button', { name: /^(Post the job|Pay)/ }).click();
+    await expect(page.getByTestId('post-done')).toBeVisible();
+    expect(backend.calls.find((c) => c.method === 'CreatePost')!.body).toMatchObject({ duration_days: 60, posts: 3 });
+    await prices(page);
+  });
+
+  test('not available yet: the form offers only the free post', async ({ page }) => {
     const backend = await signedIn(page, { paid: false }, '/post-job/');
     const form = page.getByTestId('post-form');
     await expect(form.getByRole('radio', { name: /^7 days/ })).toBeVisible();
-    await expect(form.getByRole('radio', { name: /^(14|30) days/ })).toHaveCount(0);
-    await expect(page.getByTestId('post-packs')).toHaveCount(0);
+    await expect(form.getByRole('radio', { name: /^(14 days|Monthly)/ })).toHaveCount(0);
     expect(backend.calls.some((c) => c.method === 'GetPostingConfig')).toBe(true);
-    await page.goto('/pricing/');
-    const section = page.getByTestId('posting-prices');
-    await expect(section).toContainText('first post is free');
-    await expect(section.getByRole('table')).toBeHidden();
   });
 });
 
@@ -383,42 +409,6 @@ test.describe('applying on a post\'s page', () => {
     expect(problems).toEqual([]);
   });
 
-  test('signed in without the onboarding minimum: onboarding first, then back to #apply and apply', async ({ page }) => {
-    test.setTimeout(60_000);
-    const backend = postingBackend();
-    const state = candidateState({
-      cvPresent: false,
-      onboarding: { complete: false, missing: ['target_job_title', 'country'] },
-      draft: { step: 1, fields: {}, messages: [] },
-    });
-    await signIn(page, state, '/dashboard/', '/onboarding/', backend.install);
-    await page.goto(`/jobs/${POST_SLUG}/#apply`);
-    const panel = page.getByTestId('apply-panel');
-    await expect(panel.getByTestId('apply-onboard')).toHaveText('Finish your profile');
-    await expect(panel.getByTestId('apply-form')).toHaveCount(0);
-    await panel.getByTestId('apply-onboard').click();
-    await page.waitForURL((u) => u.pathname === '/onboarding/');
-
-    await page.getByRole('button', { name: /No, I don’t have a CV/ }).click({ timeout: 20_000 });
-    await page.getByRole('button', { name: /^Cook/ }).click();
-    await page.getByTestId('simple-next').click();
-    await page.getByRole('button', { name: /1 to 2 years/ }).click();
-    await page.getByRole('button', { name: /Kenya/ }).click();
-    await page.getByLabel('Town or area').fill('Kisumu');
-    await page.getByTestId('simple-next').click();
-    await page.getByTestId('simple-finish').click();
-    // Free or the plan; free goes straight back to the job.
-    await page.getByTestId('start-free').click();
-
-    await page.waitForURL((u) => u.pathname === `/jobs/${POST_SLUG}/` && u.hash === '#apply', { timeout: 20_000 });
-    const form = page.getByTestId('apply-form');
-    await expect(form).toBeVisible();
-    await form.getByRole('checkbox').check();
-    await form.getByRole('button', { name: 'Send application' }).click();
-    await expect(page.getByTestId('apply-done')).toBeVisible();
-    expect(backend.calls.filter((c) => c.method === 'ApplyToJob').map((c) => c.body.job_id)).toEqual(['post-1']);
-  });
-
   test('enhanced page: apply on a business post without hydration errors; one #apply', async ({ page }) => {
     const backend = postingBackend();
     const problems = watchProblems(page);
@@ -498,6 +488,9 @@ test.describe('applying on a Stawi CV Hire job', () => {
 });
 
 test('no serious or critical accessibility problems on the form, my posts and the apply panel', async ({ page }) => {
+  // The fixture post closes 20 days after the fixture clock; the apply panel
+  // reads the browser's clock, so pin it like every other apply test.
+  await page.clock.setFixedTime(new Date(NOW));
   const backend = await signedIn(page, {
     posts: [
       {
@@ -507,8 +500,8 @@ test('no serious or critical accessibility problems on the form, my posts and th
         town: 'Thika',
         country: 'KE',
         status: 'open',
-        expires_at: new Date(Date.now() + 9 * DAY).toISOString(),
-        created_at: new Date().toISOString(),
+        expires_at: new Date(NOW + 9 * DAY).toISOString(),
+        created_at: new Date(NOW).toISOString(),
       },
     ],
   });

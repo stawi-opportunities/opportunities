@@ -204,7 +204,7 @@ var defs = []Def{
 		Type:        TypeInt, Default: "2", Min: "1", Max: "20", Env: "RETENTION_EXPIRE_MISSED_RUNS",
 		Consumers: []string{consumerWorker}, Apply: ApplyLive, ConfirmWhen: ConfirmBelowDefault},
 	{Key: KeyExpiryMaxAge, Group: "expiry", Label: "Maximum unseen age",
-		Description: "A listing of a healthy source unseen this long is expired whatever its crawl history. 0 disables the rule.",
+		Description: "A listing unseen this long is expired whatever its crawl history, if its source is healthy or has been paused as long. 0 disables the rule.",
 		Type:        TypeDuration, Default: "720h", Min: "168h", Max: "8760h", Env: "RETENTION_EXPIRE_MAX_AGE",
 		Consumers: []string{consumerWorker}, Apply: ApplyLive, ConfirmWhen: ConfirmBelowDefault, AllowZero: true},
 	{Key: KeyExpiryMaxFraction, Group: "expiry", Label: "Breaker: max share",

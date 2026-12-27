@@ -20,11 +20,11 @@ import (
 // --- GET /billing/plans (public) ---------------------------------------
 
 // billingPlan mirrors ui/app/src/api/billing.ts BillingPlan.
-// Amount is major units (10 = US$10); USDCents is minor units (1000 = US$10).
+// Amount is major units (11 = US$11); USDCents is minor units (1100 = US$11).
 // Pricing pages must format with usd_cents/100 (or amount as-is) — never amount/100.
-// Price is what the caller's country is charged by default; Prices lists
-// every way they may pay, the default first (then card in USD where the
-// country offers it).
+// Price is what the caller is charged by default; Prices lists every way
+// they may pay, the default first. About is roughly what the US dollar price
+// is in the caller's own currency, for a card payment.
 type billingPlan struct {
 	ID          string         `json:"id"`
 	Name        string         `json:"name"`
@@ -35,19 +35,23 @@ type billingPlan struct {
 	USDCents    int            `json:"usd_cents"`
 	Price       billingPrice   `json:"price"`
 	Prices      []billingPrice `json:"prices"`
+	About       string         `json:"about,omitempty"`
 }
 
 // billingPrice mirrors ui/app/src/api/billing.ts BillingPrice: a charge in
 // one currency. AmountMinor is hundredths of the currency unit; Display is
-// the amount as the payer reads it ("KES 1,300", "US$10").
+// the amount as the payer reads it ("KES 1,433", "US$11").
 // Preferred marks the price in the signed-in caller's preferred currency
-// (when their country is offered it).
+// (when their country is offered it). RateID names the exchange rate of a
+// local amount: a checkout that sends it back is charged exactly this
+// amount, or answers price_changed.
 type billingPrice struct {
 	AmountMinor int64    `json:"amount_minor"`
 	Currency    string   `json:"currency"`
 	Display     string   `json:"display"`
 	Methods     []string `json:"methods"`
 	Preferred   bool     `json:"preferred,omitempty"`
+	RateID      string   `json:"rate_id,omitempty"`
 }
 
 func priceOf(p billing.Price) billingPrice {
@@ -55,28 +59,35 @@ func priceOf(p billing.Price) billingPrice {
 		AmountMinor: p.AmountMinor,
 		Currency:    p.Currency,
 		Display:     billing.FormatPrice(p.AmountMinor, p.Currency),
-		Methods:     p.AdvertisedMethods(),
+		Methods:     p.Methods,
+		RateID:      p.Rate.RateID,
 	}
 }
 
 // planOf prices p for a caller in country. Price is what a checkout that
-// names no currency charges: the caller's preferred currency when their
-// country is offered it, else the country's default. Prices keep the
-// default first.
-func planOf(p billing.Plan, country, preferred string) billingPlan {
-	options := billing.PriceOptions(p, country)
+// names no currency charges (billing.ChoosePayerPrice): the caller's
+// preferred currency when their country is offered it and a method can
+// collect it from them, else the country's default when one can, else USD
+// by card. Prices keep the country default first.
+func planOf(p billing.Plan, country, preferred string, reach billing.PayerReach) billingPlan {
+	options := reach.PriceOptions(p, country)
 	prices := make([]billingPrice, len(options))
 	for i, o := range options {
 		prices[i] = priceOf(o)
 	}
 	def := prices[0]
-	if choice, err := billing.ChoosePrice(p, country, "", preferred); err == nil && choice.Preferred {
+	if choice, err := billing.ChoosePayerPrice(p, country, billing.PriceAsk{Preferred: preferred}, reach); err == nil {
 		for i := range prices {
 			if prices[i].Currency == choice.Currency {
-				prices[i].Preferred = true
+				prices[i].Preferred = choice.Preferred
 				def = prices[i]
 			}
 		}
+	}
+	about := ""
+	if len(options) == 1 {
+		// Beside an exact local price a rough one would only confuse.
+		about = reach.Rates.About(country, int64(p.USDCents))
 	}
 	return billingPlan{
 		ID:          string(p.ID),
@@ -88,14 +99,16 @@ func planOf(p billing.Plan, country, preferred string) billingPlan {
 		USDCents:    p.USDCents,
 		Price:       def,
 		Prices:      prices,
+		About:       about,
 	}
 }
 
 // billingPlansResponse mirrors ui/app/src/api/billing.ts BillingPlansResponse.
 // Currency is the caller's default charge currency; ATSReport is the
-// one-time CV report priced for the caller. PreferredCurrency is the
-// signed-in caller's preferred currency when their country is offered it
-// (and then Currency too), else empty.
+// one-time CV report and Posts the job post products (one post of each
+// length on sale) priced for the caller. PreferredCurrency is the signed-in
+// caller's preferred currency when their country is offered it (and then
+// Currency too), else empty.
 type billingPlansResponse struct {
 	Country           string        `json:"country"`
 	Currency          string        `json:"currency"`
@@ -103,6 +116,7 @@ type billingPlansResponse struct {
 	Route             string        `json:"route"`
 	Plans             []billingPlan `json:"plans"`
 	ATSReport         billingPlan   `json:"ats_report"`
+	Posts             []billingPlan `json:"posts"`
 }
 
 // CurrencyPreference is the signed-in caller's preferred currency: "" when
@@ -120,6 +134,47 @@ type PlansDeps struct {
 	// route is public: wrap it in httpmw.OptionalCandidateAuth so a caller
 	// with a token is known. nil: country prices only.
 	Preferences CurrencyPreference
+	// Phones and Markets decide whether the local price is one a method can
+	// collect from the caller (see payerReach). Markets' rates also give the
+	// approximate local value of a card price.
+	Phones  PayerPhones
+	Markets billing.Markets
+}
+
+// PayerPhones reads the phone numbers on the signed-in caller's own
+// profile (nil when none or unreadable). *preferences.Store implements it.
+type PayerPhones interface {
+	PayerPhones(ctx context.Context, profileID string) []string
+}
+
+// payerReach is what decides which methods can charge the caller in
+// country: the phones on their profile (anonymous when profileID is empty),
+// where mobile money collects now and at what rates. rateID is the rate of
+// the amount they were shown, if any.
+func payerReach(ctx context.Context, country, profileID, rateID string, phones PayerPhones, markets billing.Markets) billing.PayerReach {
+	reach := billing.PayerReach{Anonymous: profileID == "", Market: markets.For(ctx, country, rateID)}
+	if _, ok := reach.LocalRate(country); ok && profileID != "" && phones != nil {
+		reach.Phones = phones.PayerPhones(ctx, profileID)
+	}
+	return reach
+}
+
+// writePriceChanged answers a purchase whose shown local amount can no
+// longer be charged (billing.ErrPriceChanged): nothing was started, and the
+// body holds the price to show before the buyer confirms. The detail starts
+// with the code: clients may keep only the first bytes of a problem.
+func writePriceChanged(w http.ResponseWriter, price billing.Price) {
+	httpmw.ProblemJSONExtra(w, http.StatusConflict, "price_changed",
+		"price_changed: the price is now "+billing.FormatPrice(price.AmountMinor, price.Currency),
+		map[string]any{"price": priceOf(price)})
+}
+
+// currencyNotOffered is the detail of a refused currency.
+func currencyNotOffered(country string) string {
+	if local := billing.LocalCurrency(country); local != "" {
+		return "pay in " + local + " by mobile money, or by card in USD"
+	}
+	return "pay by card in USD"
 }
 
 // preferredCurrency is the signed-in caller's preferred currency ("" for
@@ -152,8 +207,13 @@ func PlansHandler(deps PlansDeps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		country := EdgeCountry(r)
 		preferred := preferredCurrency(r.Context(), deps.Preferences)
+		profileID, _ := httpmw.ProfileIDFromContextOptional(r.Context())
+		reach := payerReach(r.Context(), country, profileID, "", deps.Phones, deps.Markets)
 		plans := billing.Catalog()
-		ats := planOf(billing.ATSReportProduct(), country, preferred)
+		priced := func(p billing.Plan) billingPlan {
+			return planOf(p, country, preferred, reach)
+		}
+		ats := priced(billing.ATSReportProduct())
 		out := billingPlansResponse{
 			Country:   country,
 			Route:     string(billing.RouteCheckout),
@@ -161,7 +221,10 @@ func PlansHandler(deps PlansDeps) http.HandlerFunc {
 			ATSReport: ats,
 		}
 		for _, p := range plans {
-			out.Plans = append(out.Plans, planOf(p, country, preferred))
+			out.Plans = append(out.Plans, priced(p))
+		}
+		for _, p := range billing.Posting().Products() {
+			out.Posts = append(out.Posts, priced(p.Plan))
 		}
 		out.Currency = ats.Price.Currency
 		if len(out.Plans) > 0 {
@@ -202,6 +265,19 @@ type CheckoutDeps struct {
 	// checkout that names none (when their country is offered it). nil:
 	// the country default.
 	Preferences CurrencyPreference
+	// Phones and Markets pick the currency a method can collect from the
+	// caller (billing.ChoosePayerPrice). The zero Markets: mobile money
+	// counts as unavailable and everyone pays by card in USD.
+	Phones  PayerPhones
+	Markets billing.Markets
+	// Starter starts a monthly plan's payment on the hosted checkout as
+	// soon as the payer taps Upgrade (billing.StartsDirect): the mobile
+	// money prompt goes out, or the card processor's page opens, without
+	// a tap on the checkout page. CheckoutPublicBaseURL is the checkout
+	// page origin its session refs are read from ("" = any host). nil:
+	// the payer starts the payment on the checkout page.
+	Starter               billing.SessionStarter
+	CheckoutPublicBaseURL string
 }
 
 // CandidateEnsurer returns the job-seeker row for a profile, creating it
@@ -219,6 +295,11 @@ type checkoutInput struct {
 	Email    string `json:"email"`
 	Phone    string `json:"phone"`
 	Currency string `json:"currency"`
+	// RateID is the rate_id of the local price the caller was shown. With
+	// it the amount shown is charged, or the answer is price_changed and
+	// nothing starts. Without it a local payment is never started at once:
+	// the caller sees its amount on the pay page first.
+	RateID string `json:"rate_id"`
 }
 
 // checkoutResponse is the SPA envelope for POST /billing/checkout.
@@ -276,6 +357,13 @@ func CheckoutHandler(deps CheckoutDeps) http.HandlerFunc {
 					"your plan is paused; renew it from your dashboard to continue")
 				return
 			}
+			if cand.HasBillingSubscription() && billing.Suspended(string(cand.Subscription)) {
+				// A card dispute is open on the subscription: access comes
+				// back when it is resolved; a new purchase would sidestep it.
+				httpmw.ProblemJSON(w, http.StatusConflict, "plan_suspended",
+					"your plan is on hold while a card dispute on your payment is open")
+				return
+			}
 			if cand.HasBillingSubscription() && billing.Entitled(string(cand.Subscription)) {
 				httpmw.ProblemJSON(w, http.StatusConflict, "already_subscribed",
 					"your plan renews every month; manage it under Billing on your dashboard")
@@ -313,11 +401,17 @@ func CheckoutHandler(deps CheckoutDeps) http.HandlerFunc {
 		if strings.TrimSpace(in.Currency) == "" {
 			preferred = preferredCurrency(ctx, deps.Preferences)
 		}
-		choice, perr := billing.ChoosePrice(plan, country, in.Currency, preferred)
+		rateID := strings.TrimSpace(in.RateID)
+		reach := payerReach(ctx, country, profileID, rateID, deps.Phones, deps.Markets)
+		choice, perr := billing.ChoosePayerPrice(plan, country,
+			billing.PriceAsk{Currency: in.Currency, Preferred: preferred, RateID: rateID}, reach)
 		price := choice.Price
+		if errors.Is(perr, billing.ErrPriceChanged) {
+			writePriceChanged(w, price)
+			return
+		}
 		if perr != nil {
-			httpmw.ProblemJSON(w, http.StatusBadRequest, "currency_not_offered",
-				"pay in "+billing.PriceFor(plan, country).Currency+" or, where offered, by card in USD")
+			httpmw.ProblemJSON(w, http.StatusBadRequest, "currency_not_offered", currencyNotOffered(country))
 			return
 		}
 		creq := billing.CheckoutRequest{
@@ -325,19 +419,19 @@ func CheckoutHandler(deps CheckoutDeps) http.HandlerFunc {
 			ProfileID:   profileID,   // JWT sub → ProfileService contacts
 			Plan:        plan,
 			Country:     country,
-			Currency:    price.Currency,
+			Price:       price,
 		}
 		var res billing.CheckoutResult
-		if plan.Recurring() && deps.Subscriptions != nil {
-			// Monthly plan: billing owns the subscription; the first month
-			// is paid on the hosted checkout page billing opens.
+		subscription := plan.Recurring() && deps.Subscriptions != nil
+		if subscription {
+			// By card, a subscription in billing; by mobile money, one month.
 			res, err = deps.Subscriptions.Start(ctx, creq)
 		} else {
 			res, err = deps.Gateway.CreateCheckout(ctx, creq)
 		}
 		if errors.Is(err, billing.ErrPaymentInProgress) {
 			httpmw.ProblemJSON(w, http.StatusConflict, "payment_in_progress",
-				"your payment is being confirmed; your plan starts in a moment")
+				"a payment is already in progress: approve or decline the request on your phone, then try again; if you have paid, your plan starts in a moment")
 			return
 		}
 		if errors.Is(err, billing.ErrGatewayUnavailable) {
@@ -384,13 +478,17 @@ func CheckoutHandler(deps CheckoutDeps) http.HandlerFunc {
 				BillingInvoiceID:      res.BillingInvoiceID,
 				BillingSessionRef:     res.BillingSessionRef,
 				BillingSubscriptionID: billingSubscriptionOf(res),
-			}); perr != nil {
+			}.PricedAt(price)); perr != nil {
 				log.WithError(perr).WithField("prompt_id", res.PromptID).
 					Error("billing/checkout: persist pending checkout failed")
 				httpmw.ProblemJSON(w, http.StatusBadGateway, "checkout_persist_failed",
 					"could not record checkout — try again shortly")
 				return
 			}
+		}
+
+		if currency == billing.CurrencyUSD || rateID != "" {
+			startDirect(ctx, deps, res)
 		}
 
 		w.Header().Set("Content-Type", "application/json")
@@ -408,6 +506,32 @@ func CheckoutHandler(deps CheckoutDeps) http.HandlerFunc {
 			Country:        country,
 		})
 	}
+}
+
+// startDirect asks the hosted checkout to start the payment of a monthly
+// plan's checkout now, from the payer's own tap (billing.StartsDirect).
+// Best effort: whatever checkout answers, the payer is sent to the same
+// page, which shows the started payment, or lets them start it.
+func startDirect(ctx context.Context, deps CheckoutDeps, res billing.CheckoutResult) {
+	if deps.Starter == nil || !billing.StartsDirect(res) {
+		return
+	}
+	log := util.Log(ctx).WithField("prompt_id", res.PromptID)
+	ref, ok := billing.HostedSessionRef(res.RedirectURL, deps.CheckoutPublicBaseURL)
+	if !ok {
+		log.Warn("billing/checkout: pay page is not a checkout session page; payment not started")
+		return
+	}
+	log = log.WithField("session_ref", ref)
+	started, err := deps.Starter.StartSession(ctx, ref)
+	if errors.Is(err, billing.ErrStartNotConfigured) {
+		return // StartSession logged it once
+	}
+	if err != nil {
+		log.WithError(err).Warn("billing/checkout: could not start the payment; the pay page starts it")
+		return
+	}
+	log.WithField("outcome", started.Outcome).Info("billing/checkout: payment started on the hosted checkout")
 }
 
 // charged is what a checkout charges: the gateway's amount, else the price
@@ -529,7 +653,7 @@ func CheckoutStatusHandler(deps CheckoutStatusDeps) http.HandlerFunc {
 					Warn("billing/status: gateway poll failed; serving stored status")
 				writeStatus(w, checkoutStatusResponse{
 					Status:         string(stored.Status),
-					RedirectURL:    stored.RedirectURL,
+					RedirectURL:    PayPageForStatus(stored.Status, stored.RedirectURL),
 					SubscriptionID: stored.SubscriptionID,
 					Error:          stored.Error,
 				})
@@ -562,11 +686,22 @@ func CheckoutStatusHandler(deps CheckoutStatusDeps) http.HandlerFunc {
 		}
 		writeStatus(w, checkoutStatusResponse{
 			Status:         string(st.Status),
-			RedirectURL:    redirect,
+			RedirectURL:    PayPageForStatus(st.Status, redirect),
 			SubscriptionID: subID,
 			Error:          st.Error,
 		})
 	}
+}
+
+// PayPageForStatus is the pay page a status answer may carry: only while
+// the checkout still waits for its payment. A paid or failed checkout's pay
+// page is its receipt, which returns the payer to the dashboard; handing it
+// back made the dashboard open it again, an endless loop.
+func PayPageForStatus(status billing.Status, redirect string) string {
+	if status == billing.StatusPending || status == billing.StatusRedirect {
+		return redirect
+	}
+	return ""
 }
 
 func writeStatus(w http.ResponseWriter, resp checkoutStatusResponse) {

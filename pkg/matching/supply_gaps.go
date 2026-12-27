@@ -70,7 +70,7 @@ SELECT COALESCE(p.target_job_title, ''), COALESCE(p.current_title, ''),
        COALESCE(p.preferred_countries, ''), COALESCE(p.preferred_locations, ''),
        (SELECT count(*) FROM candidate_matches m
           JOIN opportunities o ON o.canonical_id = m.opportunity_id
-           AND COALESCE(o.status, 'active') = 'active' AND COALESCE(o.hidden, false) = false
+           AND `+OpenListingSQL("o")+`
          WHERE m.candidate_id = i.candidate_id
            AND m.status NOT IN ('overflow', 'dismissed', 'retired')
            AND COALESCE(m.rerank_score, m.score) >= $1`+notForMeFilter("i.candidate_id", "m.opportunity_id")+`) AS shortlist

@@ -4,7 +4,7 @@ seoTitle: "Refund policy · {brand}"
 description: "{brand}'s 14-day money-back guarantee on plans, CV reports and job posts: how to get a full refund, and how card and mobile money refunds are paid."
 ---
 
-_Last updated: 3 December 2026._
+_Last updated: 19 December 2026._
 
 This policy covers paid purchases on {{< brand >}}, a service of
 Stawi Labs Limited ("Stawi", "we", "us"). It forms part of our
@@ -17,16 +17,16 @@ Stawi Labs Limited ("Stawi", "we", "us"). It forms part of our
   14 days of a payment, we refund that payment in full. You do not have
   to give a reason.
 - **Every payment is covered.** This applies to your first purchase and
-  to each further payment: every monthly Starter payment, including
+  to each further payment: every monthly plan payment, including
   each renewal, the one-time CV ATS report, and every job post payment
-  (a single post, a pack of posts, or days added to a post).
-- **When we refund a Starter payment,** the paid month ends, the
+  (one post or several, for any length, or days added to a post).
+- **When we refund a plan payment,** the paid month ends, the
   subscription stops renewing and your account goes back to the free
   plan. Your CV and profile stay.
 - **When we refund a job post payment,** a post it put up comes off the
   board; days it added to a post are taken off again (the post stays up
   until its earlier end, or comes down if that has passed); and any posts
-  of a pack you have not used yet are cancelled. The applicants you already have
+  from that payment you have not used yet are cancelled. The applicants you already have
   stay in your list. Your one free post is not a payment and is not
   affected.
 - **It does not depend on results.** {{< brand >}} is not an employer or
@@ -38,7 +38,8 @@ Stawi Labs Limited ("Stawi", "we", "us"). It forms part of our
 
 - Once 14 days have passed since a payment, that payment is not
   refunded, in full or pro rata.
-- Starter renews every month until you cancel. You can cancel any time
+- A plan paid by card renews every month until you cancel; one paid by
+  mobile money is paid one month at a time. You can cancel any time
   from your dashboard (Settings, Subscription, "Cancel renewal"). You
   keep access until the end of the month you paid for, and you are not
   charged again after cancelling.
@@ -70,7 +71,7 @@ Subscription). Within the 14 days that is all we need. We reply within
 - **Mobile money payments** are collected through our payment partner.
   Stawi refunds them to the mobile money number that made the payment.
 - Refunds go only to the original card or mobile money number, in the
-  currency you paid. We cannot send them to a different card, account,
+  currency and the amount you paid. We cannot send them to a different card, account,
   number or person, and we are not responsible for exchange-rate
   differences or charges applied by your bank or mobile money operator.
 

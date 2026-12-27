@@ -69,30 +69,45 @@ func TestSearch_DefaultListingIsLocalFirst(t *testing.T) {
 	jm, db := apiBackend(t, ctx)
 	seedLocalFirst(t, ctx, db)
 
-	t.Run("a Kenyan visitor sees Kenya, then the rest of Africa, then the rest", func(t *testing.T) {
-		got, _ := listingPage(t, jm, "/api/search?kind=job&sort=recent&near=KE")
-		require.Equal(t, []string{"ke-1", "ke-2", "ng-1", "ug-1", "us-1", "de-1", "ve-1", "us-old", "ke-old"}, got)
-	})
-
-	t.Run("a Nigerian visitor sees Nigeria first", func(t *testing.T) {
-		got, _ := listingPage(t, jm, "/api/search?kind=job&near=ng")
-		require.Equal(t, []string{"ng-1", "ke-1", "ug-1", "ke-2", "us-1", "de-1", "ve-1", "us-old", "ke-old"}, got)
-	})
-
-	africaFirst := []string{"ng-1", "ke-1", "ug-1", "ke-2", "us-1", "de-1", "ve-1", "us-old", "ke-old"}
-	for name, target := range map[string]string{
-		"unknown visitor":           "/api/search?kind=job&sort=recent",
-		"no kind":                   "/api/search",
-		"non-African visitor":       "/api/search?kind=job&near=US",
-		"Cloudflare unknown (XX)":   "/api/search?kind=job&near=XX",
-		"Tor (T1)":                  "/api/search?kind=job&near=T1",
-		"malformed visitor country": "/api/search?kind=job&near=%27%3B--",
+	for near, want := range map[string][]string{
+		"KE": {"ke-1", "ke-2", "us-1", "de-1", "ng-1", "ug-1", "ve-1", "us-old", "ke-old"},
+		"ng": {"ng-1", "us-1", "de-1", "ke-1", "ug-1", "ke-2", "ve-1", "us-old", "ke-old"},
+		"DE": {"de-1", "us-1", "ng-1", "ke-1", "ug-1", "ke-2", "ve-1", "us-old", "ke-old"},
+		"VE": {"ve-1", "us-1", "de-1", "ng-1", "ke-1", "ug-1", "ke-2", "us-old", "ke-old"},
 	} {
-		t.Run(name+" sees Africa first", func(t *testing.T) {
-			got, _ := listingPage(t, jm, target)
-			require.Equal(t, africaFirst, got)
+		t.Run("a visitor from "+near+" sees that country, then everywhere newest first", func(t *testing.T) {
+			got, _ := listingPage(t, jm, "/api/search?kind=job&sort=recent&near="+near)
+			require.Equal(t, want, got)
 		})
 	}
+
+	for name, target := range map[string]string{
+		"unknown visitor":            "/api/search?kind=job&sort=recent",
+		"no kind":                    "/api/search",
+		"a country with no listings": "/api/search?kind=job&near=BR",
+		"Cloudflare unknown (XX)":    "/api/search?kind=job&near=XX",
+		"Tor (T1)":                   "/api/search?kind=job&near=T1",
+		"malformed visitor country":  "/api/search?kind=job&near=%27%3B--",
+	} {
+		t.Run(name+" sees the newest first, no country preferred", func(t *testing.T) {
+			got, _ := listingPage(t, jm, target)
+			require.Equal(t, recencyOrder, got)
+		})
+	}
+
+	t.Run("an unknown visitor pages the plain order", func(t *testing.T) {
+		var all []string
+		target := "/api/search?kind=job&limit=4"
+		for range 4 {
+			page, wire := listingPage(t, jm, target)
+			all = append(all, page...)
+			if !wire.HasMore {
+				break
+			}
+			target = "/api/search?kind=job&limit=4&cursor=" + url.QueryEscape(wire.CursorNext)
+		}
+		require.Equal(t, recencyOrder, all)
+	})
 
 	t.Run("listings older than the window keep plain recency, wherever they are", func(t *testing.T) {
 		got, _ := listingPage(t, jm, "/api/search?kind=job&near=KE")
@@ -135,7 +150,7 @@ func TestSearch_DefaultListingIsLocalFirst(t *testing.T) {
 			// carries the visitor's order.
 			target = "/api/search?kind=job&limit=3&cursor=" + url.QueryEscape(wire.CursorNext)
 		}
-		require.Equal(t, []string{"ke-1", "ke-2", "ng-1", "ug-1", "us-1", "de-1", "ve-1", "us-old", "ke-old"}, all)
+		require.Equal(t, []string{"ke-1", "ke-2", "us-1", "de-1", "ng-1", "ug-1", "ve-1", "us-old", "ke-old"}, all)
 	})
 
 	t.Run("offset paging keeps plain recency on every page", func(t *testing.T) {

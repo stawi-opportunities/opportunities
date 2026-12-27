@@ -1,8 +1,7 @@
-import { describe, expect, it } from 'vitest';
-import { RpcError, toPost, type PostingConfig } from '@/api/posts';
+import { describe, expect, it, vi } from 'vitest';
+import { RpcError, toPost, type PostPrice, type PostingConfig } from '@/api/posts';
 import {
   contactLeak,
-  daysLeft,
   displayState,
   emptyForm,
   expiryLabel,
@@ -19,10 +18,15 @@ import {
   formatUsd,
   isPaid,
   needsVerification,
-  packPrices,
+  cartPrice,
+  shownPay,
+  totalNote,
+  lengthLabel,
+  lengthOptions,
+  parsePostingProductId,
+  postingProductId,
   priceText,
   takeParam,
-  usdCardText,
   toPostInput,
   validate,
   type PostForm,
@@ -30,21 +34,10 @@ import {
 
 const PRICES = [
   {
-    productId: 'post_7d',
-    days: 7,
-    posts: 1,
-    usdCents: 500,
-    discountPercent: 0,
-    amountMinor: 0,
-    currency: '',
-    display: '',
-  },
-  {
     productId: 'post_14d',
     days: 14,
     posts: 1,
-    usdCents: 800,
-    discountPercent: 0,
+    usdCents: 700,
     amountMinor: 0,
     currency: '',
     display: '',
@@ -53,39 +46,38 @@ const PRICES = [
     productId: 'post_30d',
     days: 30,
     posts: 1,
-    usdCents: 1200,
-    discountPercent: 0,
+    usdCents: 1300,
     amountMinor: 0,
     currency: '',
     display: '',
   },
   {
-    productId: 'post_14d_x5',
-    days: 14,
-    posts: 5,
-    usdCents: 3400,
-    discountPercent: 15,
+    productId: 'post_60d',
+    days: 60,
+    posts: 1,
+    usdCents: 2600,
     amountMinor: 0,
     currency: '',
     display: '',
   },
   {
-    productId: 'post_7d_x10',
-    days: 7,
-    posts: 10,
-    usdCents: 3750,
-    discountPercent: 25,
+    productId: 'post_90d',
+    days: 90,
+    posts: 1,
+    usdCents: 3900,
     amountMinor: 0,
     currency: '',
     display: '',
   },
 ];
 
+const KES_RATE = { currency: 'KES', micros: 130_230_000, id: 'r1' };
+
 const CONFIG: PostingConfig = {
   enabled: true,
   blocker: '',
   workspaceId: '',
-  durationDays: [7, 14, 30],
+  durationDays: [7, 14, 30, 60, 90],
   defaultDurationDays: 7,
   postsPerDay: 3,
   openPostsMax: 10,
@@ -94,16 +86,19 @@ const CONFIG: PostingConfig = {
   freePostAvailable: true,
   freePostDays: 7,
   prices: PRICES,
+  maxPostsPerPurchase: 10,
   credits: [],
   currency: 'USD',
   usdCard: false,
   paidAvailable: true,
+  rate: null,
 };
 const NOW = new Date('2026-12-02T10:00:00');
 
 function filled(over: Partial<PostForm> = {}): PostForm {
   return {
     ...emptyForm(CONFIG),
+    country: 'KE',
     occupation: 'House help',
     town: 'Kisumu',
     description: 'Cooking, cleaning and caring for two children, Monday to Saturday.',
@@ -112,11 +107,11 @@ function filled(over: Partial<PostForm> = {}): PostForm {
 }
 
 describe('emptyForm', () => {
-  it('prefills Kenya, asap and the default run, and has no contact fields', () => {
+  it('leaves the country to the poster, prefills asap and the default run, and has no contact fields', () => {
     const f = emptyForm(CONFIG);
     expect(Object.keys(f).filter((k) => /contact|phone/i.test(k))).toEqual([]);
     expect(f).toMatchObject({
-      country: 'KE',
+      country: '',
       startMode: 'asap',
       durationDays: 7,
       payPeriod: 'month',
@@ -131,7 +126,7 @@ describe('validate', () => {
 
   it('names every missing required field', () => {
     const e = validate(emptyForm(CONFIG), CONFIG, NOW);
-    expect(Object.keys(e).sort()).toEqual(['description', 'job', 'town']);
+    expect(Object.keys(e).sort()).toEqual(['country', 'description', 'job', 'town']);
   });
 
   it('accepts a typed job instead of a pick, within 80 letters', () => {
@@ -309,8 +304,6 @@ describe('displayState', () => {
 describe('labels', () => {
   const now = Date.parse('2026-12-02T10:00:00Z');
   it('counts days left in words', () => {
-    expect(daysLeft('2026-12-23T10:00:00Z', now)).toBe(21);
-    expect(daysLeft('nope', now)).toBeNull();
     expect(expiryLabel(toPost({ status: 'open', expiresAt: '2026-12-23T10:00:00Z' }), now)).toBe(
       'Ends in 21 days'
     );
@@ -320,6 +313,36 @@ describe('labels', () => {
     expect(
       expiryLabel(toPost({ status: 'expired', expiresAt: '2026-11-20T10:00:00Z' }), now)
     ).toMatch(/^Ended 20 Nov/);
+  });
+
+  it.each([
+    ['2026-12-02T07:00:00Z', 'Ended 2 Dec'], // three hours ago, not swept yet
+    ['2026-12-02T10:00:00Z', 'Ended 2 Dec'],
+    ['2026-12-02T10:00:01Z', 'Ends today'],
+    ['2026-12-02T23:59:59Z', 'Ends today'],
+    ['2026-12-03T00:00:01Z', 'Ends tomorrow'],
+    ['2026-12-04T10:00:00Z', 'Ends in 2 days'],
+    ['nope', ''],
+  ])('an open post that ends at %s reads "%s"', (expiresAt, label) => {
+    expect(expiryLabel(toPost({ status: 'open', expiresAt }), now)).toBe(label);
+  });
+
+  // A post ends at a time of day, so it ends on the poster's own day.
+  it.each([
+    ['UTC', 2, 1],
+    ['Africa/Nairobi', 2, 2],
+    ['America/Los_Angeles', 1, 1],
+    ['Pacific/Auckland', 2, 2],
+  ])('names the day a post ended for a reader in %s', (zone, early, late) => {
+    vi.stubEnv('TZ', zone);
+    try {
+      const ended = (expiresAt: string) =>
+        expiryLabel(toPost({ status: 'expired', expiresAt }), now);
+      expect(ended('2026-12-02T00:30:00Z')).toBe(`Ended ${early} Dec`);
+      expect(ended('2026-12-01T23:30:00Z')).toBe(`Ended ${late} Dec`);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("links a post's applicants in its personal Hire workspace", () => {
@@ -352,73 +375,33 @@ describe('paying for posts', () => {
     expect(costOf(CONFIG, 7, { newPost: true })).toEqual({ kind: 'free' });
     expect(costOf(CONFIG, 14, { newPost: true })).toEqual({
       kind: 'price',
-      price: 'US$8',
-      usdCard: '',
+      price: 'US$7',
     });
     const used = { ...CONFIG, freePostAvailable: false, credits: [{ days: 30, count: 2 }] };
-    expect(costOf(used, 7, { newPost: true })).toEqual({
-      kind: 'price',
-      price: 'US$5',
-      usdCard: '',
-    });
+    // 7 days is the free length only: it is not sold.
+    expect(costOf(used, 7, { newPost: true })).toEqual({ kind: 'unknown' });
     expect(costOf(used, 30, { newPost: true })).toEqual({ kind: 'credit', left: 2 });
+    expect(costOf(used, 90, { newPost: true })).toEqual({ kind: 'price', price: 'US$39' });
     // More days are never the free post.
-    expect(costOf(CONFIG, 7, { newPost: false })).toEqual({
-      kind: 'price',
-      price: 'US$5',
-      usdCard: '',
-    });
+    expect(costOf(CONFIG, 7, { newPost: false })).toEqual({ kind: 'unknown' });
     expect(costOf({ ...CONFIG, prices: [] }, 14, { newPost: true })).toEqual({ kind: 'unknown' });
   });
 
-  it('prices in the local currency with a USD card option where offered (Kenya)', () => {
-    const kenya: PostingConfig = {
-      ...CONFIG,
-      freePostAvailable: false,
-      currency: 'KES',
-      usdCard: true,
-      prices: PRICES.map((p) =>
-        p.productId === 'post_14d'
-          ? { ...p, amountMinor: 105000, currency: 'KES', display: 'KES 1,050' }
-          : p.productId === 'post_7d'
-            ? { ...p, amountMinor: 65000, currency: 'KES', display: '' }
-            : p
-      ),
-    };
-    expect(costOf(kenya, 14, { newPost: true })).toEqual({
-      kind: 'price',
-      price: 'KES 1,050',
-      usdCard: 'US$8',
-    });
-    // No display from the server: formatted from amount_minor, whole units without decimals.
-    expect(costOf(kenya, 7, { newPost: false })).toEqual({
-      kind: 'price',
-      price: 'KES 650',
-      usdCard: 'US$5',
-    });
-    // Nigeria: local price, card in NGN, no USD option.
-    const nigeria = { ...kenya, currency: 'NGN', usdCard: false };
-    expect(costOf(nigeria, 14, { newPost: true })).toMatchObject({ usdCard: '' });
-  });
-
-  it('shows the local price, falling back to US$ (priceText, usdCardText)', () => {
-    const p = PRICES[1]!;
-    expect(priceText(p)).toBe('US$8');
+  it('shows the local price, falling back to US$ (priceText)', () => {
+    const p = PRICES[0]!;
+    expect(priceText(p)).toBe('US$7');
     expect(priceText({ ...p, amountMinor: 3700000, currency: 'UGX' })).toBe('UGX 37,000');
     expect(priceText({ ...p, display: 'GHS 120' })).toBe('GHS 120');
-    expect(usdCardText({ usdCard: true }, { currency: 'KES', usdCents: 800 })).toBe('US$8');
-    expect(usdCardText({ usdCard: true }, { currency: 'USD', usdCents: 800 })).toBe('');
-    expect(usdCardText({ usdCard: false }, { currency: 'KES', usdCents: 800 })).toBe('');
   });
 
   it('labels each choice in plain words', () => {
     expect(costLabel({ kind: 'free' })).toBe('Free');
     expect(costLabel({ kind: 'credit', left: 1 })).toBe('Uses 1 of your paid posts');
-    expect(costLabel({ kind: 'price', price: 'US$12', usdCard: '' })).toBe('US$12');
+    expect(costLabel({ kind: 'price', price: 'US$13' })).toBe('US$13');
     expect(costLabel({ kind: 'unknown' })).toBe('');
-    expect(costNote({ kind: 'price', price: 'US$8', usdCard: '' }, 14)).toMatch(/US\$8 once/);
+    expect(costNote({ kind: 'price', price: 'US$7' }, 14)).toMatch(/pay once/);
     expect(costNote({ kind: 'free' }, 7)).toMatch(/free for 7 days/);
-    expect(isPaid({ kind: 'price', price: 'US$1', usdCard: '' })).toBe(true);
+    expect(isPaid({ kind: 'price', price: 'US$1' })).toBe(true);
     expect(isPaid({ kind: 'credit', left: 1 })).toBe(false);
   });
 
@@ -430,7 +413,19 @@ describe('paying for posts', () => {
       newPost: boolean;
       want: number[];
     }[] = [
-      { name: 'paid on', cfg: CONFIG, newPost: true, want: [7, 14, 30] },
+      { name: 'paid on', cfg: CONFIG, newPost: true, want: [7, 14, 30, 60, 90] },
+      {
+        name: 'paid on, free post used: 7 days is not sold',
+        cfg: { ...CONFIG, freePostAvailable: false },
+        newPost: true,
+        want: [14, 30, 60, 90],
+      },
+      {
+        name: 'paid on, a legacy 7-day paid post left',
+        cfg: { ...CONFIG, freePostAvailable: false, credits: [{ days: 7, count: 1 }] },
+        newPost: true,
+        want: [7, 14, 30, 60, 90],
+      },
       { name: 'paid off, free post left', cfg: off, newPost: true, want: [7] },
       {
         name: 'paid off, free post used, a 14-day paid post left',
@@ -454,8 +449,149 @@ describe('paying for posts', () => {
     expect(offeredOr(7, [])).toBe(7);
   });
 
-  it('lists only packs', () => {
-    expect(packPrices(CONFIG).map((p) => p.productId)).toEqual(['post_14d_x5', 'post_7d_x10']);
+  it('prices jobs × length as one payment, with no volume discount', () => {
+    const thirty = { ...PRICES[1]!, amountMinor: 169300, currency: 'KES' };
+    const cases: {
+      name: string;
+      one: PostPrice;
+      posts: number;
+      id: string;
+      usd: number;
+      shown: string;
+    }[] = [
+      {
+        name: '1 job × 1 month',
+        one: PRICES[1]!,
+        posts: 1,
+        id: 'post_30d',
+        usd: 1300,
+        shown: 'US$13',
+      },
+      {
+        name: '1 job × 3 months',
+        one: PRICES[3]!,
+        posts: 1,
+        id: 'post_90d',
+        usd: 3900,
+        shown: 'US$39',
+      },
+      {
+        name: '3 jobs × 1 month',
+        one: PRICES[1]!,
+        posts: 3,
+        id: 'post_30d_x3',
+        usd: 3900,
+        shown: 'US$39',
+      },
+      {
+        name: '5 jobs × 14 days',
+        one: PRICES[0]!,
+        posts: 5,
+        id: 'post_14d_x5',
+        usd: 3500,
+        shown: 'US$35',
+      },
+      {
+        name: '3 jobs × 1 month in KES',
+        one: thirty,
+        posts: 3,
+        id: 'post_30d_x3',
+        usd: 3900,
+        shown: 'KES 5,079',
+      },
+    ];
+    for (const tc of cases) {
+      const cart = cartPrice(tc.one, tc.posts, KES_RATE);
+      expect(cart.productId, tc.name).toBe(tc.id);
+      expect(cart.usdCents, tc.name).toBe(tc.usd);
+      expect(cart.posts, tc.name).toBe(tc.posts);
+      expect(priceText(cart), tc.name).toBe(tc.shown);
+    }
+    expect(postingProductId(14, 1)).toBe('post_14d');
+    expect(postingProductId(30, 10)).toBe('post_30d_x10');
+    expect(cartPrice(PRICES[1]!, 0).productId, 'at least one post').toBe('post_30d');
+  });
+
+  // The same totals as pkg/billing: the dollar total at the rate, never units added up.
+  it.each([
+    ['KES', 130.23, 700, 3, 'KES 2,735'], // 3 × KES 912 would be 2,736
+    ['GHS', 11.902, 1300, 10, 'GHS 1,547'], // 10 × GHS 155 would be 1,550
+    ['UGX', 4342.73, 700, 2, 'UGX 60,798'],
+    ['NGN', 1393.09, 1300, 1, 'NGN 18,110'],
+  ])('converts the total in %s', (currency, perDollar, usdCents, posts, shown) => {
+    const one = { ...PRICES[0]!, usdCents, amountMinor: 100, currency };
+    const rate = { currency, micros: Math.round(perDollar * 1e6), id: 'r1' };
+    expect(priceText(cartPrice(one, posts, rate))).toBe(shown);
+  });
+
+  it('notes dollars under a local total, and roughly the local value under a card total', () => {
+    const local = { ...CONFIG, currency: 'KES', rate: KES_RATE };
+    const kes = cartPrice({ ...PRICES[0]!, amountMinor: 91200, currency: 'KES' }, 3, KES_RATE);
+    expect(totalNote(local, kes)).toBe("US$21 at today's rate");
+    expect(shownPay(local)).toEqual({ rateId: 'r1' });
+    expect(shownPay(local, 'USD')).toEqual({ currency: 'USD' });
+
+    const germany = { ...CONFIG, rate: { currency: 'EUR', micros: 933670, id: 'r1' } };
+    const usd = cartPrice({ ...PRICES[0]!, amountMinor: 700, currency: 'USD' }, 3, germany.rate);
+    expect(priceText(usd)).toBe('US$21');
+    expect(totalNote(germany, usd)).toBe('about €20. Card is charged in US dollars.');
+    expect(shownPay(germany)).toEqual({ currency: 'USD' });
+    expect(totalNote(CONFIG, usd)).toBe('');
+  });
+
+  it('offers at most two lengths, whatever is sold, free or already paid', () => {
+    const used = { ...CONFIG, freePostAvailable: false };
+    const keys = (cfg: PostingConfig, newPost = true) =>
+      lengthOptions(cfg, { newPost }).map((o) => o.key);
+    const cases: { name: string; got: string[]; want: string[] }[] = [
+      { name: 'free post left: it and the month', got: keys(CONFIG), want: ['7d', 'month'] },
+      { name: 'free post used: 14 days or monthly', got: keys(used), want: ['14d', 'month'] },
+      { name: 'adding days: 14 days or monthly', got: keys(CONFIG, false), want: ['14d', 'month'] },
+      {
+        name: 'paid posts of 7 and 14 days left: those first',
+        got: keys({
+          ...used,
+          credits: [
+            { days: 7, count: 1 },
+            { days: 14, count: 1 },
+          ],
+        }),
+        want: ['7d', '14d'],
+      },
+      {
+        name: 'a server that sells more lengths',
+        got: keys({
+          ...used,
+          durationDays: [7, 14, 21, 30, 45, 60],
+          prices: [...PRICES, { ...PRICES[0]!, days: 21 }, { ...PRICES[0]!, days: 45 }],
+        }),
+        want: ['14d', 'month'],
+      },
+    ];
+    for (const tc of cases) {
+      expect(tc.got, tc.name).toEqual(tc.want);
+      expect(tc.got.length, tc.name).toBeLessThanOrEqual(2);
+    }
+    expect(lengthOptions(used, { newPost: true })[1]!.days).toEqual([30, 60, 90]);
+  });
+
+  it('reads what a posting product id bought, legacy ones included', () => {
+    expect(parsePostingProductId('post_30d_x3')).toEqual({ days: 30, posts: 3 });
+    expect(parsePostingProductId('post_90d')).toEqual({ days: 90, posts: 1 });
+    expect(parsePostingProductId('post_7d_x10')).toEqual({ days: 7, posts: 10 });
+    for (const bad of ['', 'ats_report', 'post_0d', 'post_30d_x0', 'post_30d_x100', 'post_1000d']) {
+      expect(parsePostingProductId(bad), bad).toBeNull();
+    }
+  });
+
+  it('names a length in days or months', () => {
+    expect([7, 14, 30, 60, 90].map(lengthLabel)).toEqual([
+      '7 days',
+      '14 days',
+      '1 month',
+      '2 months',
+      '3 months',
+    ]);
   });
 
   it('says paid posts are off only for a paid action the server answered', () => {

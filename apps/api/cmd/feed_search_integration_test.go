@@ -22,6 +22,8 @@ type fixtureListing struct {
 	id, title, description, country, employmentType string
 	categories                                      []string
 	postedDaysAgo                                   int
+	// employer defaults to one employer per listing.
+	employer string
 }
 
 // seedListings inserts serving rows the way the worker leaves them. SQL is
@@ -35,12 +37,16 @@ func seedListings(t *testing.T, ctx context.Context, db *sql.DB, rows []fixtureL
 		}
 		raw, err := json.Marshal(attrs)
 		require.NoError(t, err)
+		employer := r.employer
+		if employer == "" {
+			employer = "Acme " + r.id
+		}
 		_, err = db.ExecContext(ctx, `INSERT INTO opportunities
 			(canonical_id, slug, kind, title, description, issuing_entity, country, employment_type,
 			 apply_url, posted_at, status, attributes)
-			VALUES ($1::text, $1::text, 'job', $2, $3, 'Acme '||$1::text, NULLIF($4,''), NULLIF($5,''),
+			VALUES ($1::text, $1::text, 'job', $2, $3, $8, NULLIF($4,''), NULLIF($5,''),
 			 'https://x.test/'||$1::text, now() - make_interval(days => $6), 'active', $7::jsonb)`,
-			r.id, r.title, r.description, r.country, r.employmentType, r.postedDaysAgo, string(raw))
+			r.id, r.title, r.description, r.country, r.employmentType, r.postedDaysAgo, string(raw), employer)
 		require.NoError(t, err)
 	}
 }

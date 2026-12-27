@@ -35,6 +35,18 @@ const (
 	// entitled row keeps its paid period (the sweep pauses it at its end,
 	// and the next read releases it).
 	ChangeGone ChangeKind = "gone"
+	// ChangeSuspended: a card dispute (DisputeID) was opened on a payment
+	// of the subscription. An entitled row on it is suspended now (free
+	// tier; plan, period and billing ids kept). A dispute already closed
+	// (its reinstated event arrived first) changes nothing. While any
+	// dispute on the subscription is open, no paid change grants access.
+	ChangeSuspended ChangeKind = "suspended"
+	// ChangeReinstated: the dispute DisputeID was closed in the payer's
+	// favour. A suspended row on the subscription is restored when no other
+	// dispute on it is open and it was not refunded: paid again while its
+	// period runs, else what the period-end sweep would have made it
+	// (paused, or cancelled when it was opted out).
+	ChangeReinstated ChangeKind = "reinstated"
 )
 
 // SubscriptionChange is one billing subscription change mirrored onto the
@@ -58,6 +70,8 @@ type SubscriptionChange struct {
 	// (CheckoutRecord.PaidPeriodEnd), which the missed-refund fallback
 	// reads.
 	PaidInvoiceID string
+	// DisputeID is the dispute a suspended / reinstated change is about.
+	DisputeID string
 	// Receipt, when its Key is set, makes the change at most once: the
 	// receipt is inserted in the same transaction and a replay is a no-op.
 	Receipt Receipt

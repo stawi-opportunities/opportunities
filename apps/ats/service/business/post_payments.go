@@ -17,6 +17,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/models"
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/repository"
 	"github.com/stawi-opportunities/opportunities/pkg/billing"
+	"github.com/stawi-opportunities/opportunities/pkg/fx"
 	"github.com/stawi-opportunities/opportunities/pkg/notify"
 )
 
@@ -89,7 +90,7 @@ func (s *Service) freeClaimKeys(ctx context.Context, profileID string) ([]string
 			}
 		}
 		for _, p := range v.Phones {
-			if n, ok := NormalizePhone(p, "KE"); ok {
+			if n, ok := claimPhone(p); ok {
 				raw = append(raw, "phone:"+n)
 			}
 		}
@@ -112,6 +113,36 @@ func (s *Service) freeClaimKeys(ctx context.Context, profileID string) ([]string
 	return out, nil
 }
 
+// claimPhone is a verified number as a free-post key holds it. The keys of
+// the posts already made were hashed from this form, so it never changes,
+// whatever NormalizePhone learns: a number that read differently would get
+// its poster a second free post.
+func claimPhone(raw string) (string, bool) {
+	s := strings.TrimSpace(raw)
+	if strings.Trim(s, "+0123456789 -().") != "" {
+		return "", false
+	}
+	d := strings.Map(func(r rune) rune {
+		if r < '0' || r > '9' {
+			return -1
+		}
+		return r
+	}, s)
+	switch {
+	case strings.HasPrefix(s, "+"):
+	case strings.HasPrefix(d, "00"):
+		d = d[2:]
+	case strings.HasPrefix(d, "0"):
+		d = "254" + d[1:]
+	case len(d) == 9 && !strings.HasPrefix(d, "254"):
+		d = "254" + d
+	}
+	if len(d) < 8 || len(d) > 15 || d[0] == '0' {
+		return "", false
+	}
+	return "+" + d, true
+}
+
 // freePostAvailable reports whether the caller may still post for free.
 func (s *Service) freePostAvailable(ctx context.Context, profileID string) (bool, []string, error) {
 	keys, err := s.freeClaimKeys(ctx, profileID)
@@ -125,21 +156,84 @@ func (s *Service) freePostAvailable(ctx context.Context, profileID string) (bool
 	return !used, keys, nil
 }
 
+// payerReach is what poster profileID can be charged where they are: the
+// day's rates, where mobile money collects, and the phones it could charge.
+// A poster with an email and no phone mobile money serves is charged by card
+// in USD in one tap, not sent to a mobile money page they cannot pay on.
+func (s *Service) payerReach(ctx context.Context, profileID, country, rateID string) (billing.PayerReach, error) {
+	reach := billing.PayerReach{Market: s.Markets.For(ctx, country, rateID), Anonymous: profileID == ""}
+	if _, ok := reach.LocalRate(country); !ok || s.Emails == nil || profileID == "" {
+		return reach, nil
+	}
+	v, err := s.Emails.VerifiedContacts(ctx, profileID)
+	if err != nil {
+		return reach, err
+	}
+	for _, ph := range v.Phones {
+		if n, ok := NormalizePhone(ph, country); ok {
+			reach.Phones = append(reach.Phones, n)
+		}
+	}
+	return reach, nil
+}
+
+// postPrice is what poster profileID is charged for plan (the payer on ctx,
+// billing.ChoosePayerPrice). The rate of the amount they were shown is
+// honoured while it may be; otherwise the new amount comes back with the
+// payment, and the page shows it for one more tap before they pay.
+func (s *Service) postPrice(ctx context.Context, profileID string, plan billing.Plan) (billing.Price, error) {
+	payer := billing.PayerFromContext(ctx)
+	reach, err := s.payerReach(ctx, profileID, payer.Country, payer.RateID)
+	if err != nil {
+		return billing.Price{}, err
+	}
+	choice, err := billing.ChoosePayerPrice(plan, payer.Country,
+		billing.PriceAsk{Currency: payer.Currency, RateID: payer.RateID}, reach)
+	if errors.Is(err, billing.ErrPriceChanged) {
+		err = nil
+	}
+	return choice.Price, err
+}
+
+// PostingPrices are the caller's prices for the posting products on sale
+// (what startPostCheckout would charge them), keyed by product id, and
+// the day's rate of their own currency (zero without a usable one): what a
+// purchase's total is charged at when those prices are local, and what its
+// US dollar price is roughly worth to them when they are not.
+func (s *Service) PostingPrices(ctx context.Context, country string) (map[billing.PlanID]billing.Price, fx.Quote) {
+	profileID, _ := callerProfile(ctx)
+	reach, err := s.payerReach(ctx, profileID, country, "")
+	if err != nil {
+		util.Log(ctx).WithError(err).Warn("ats: poster's phones unread; prices shown in USD")
+		reach.MobileMoney = nil
+	}
+	out := map[billing.PlanID]billing.Price{}
+	rate, _ := reach.Rates.Rate(fx.CurrencyOf(country))
+	for _, p := range billing.Posting().Products() {
+		choice, _ := billing.ChoosePayerPrice(p.Plan, country, billing.PriceAsk{}, reach)
+		out[p.ID] = choice.Price
+		if choice.Rate.RateID != "" {
+			rate = choice.Rate
+		}
+	}
+	return out, rate
+}
+
 // startPostCheckout opens a hosted checkout for product and records it in
-// the ledger (keyed by the poster's profile id). The price is the local
-// price of the payer's country, or USD (the payer on ctx: billing.WithPayer).
+// the ledger (keyed by the poster's profile id). The price is postPrice's
+// for the payer on ctx (billing.WithPayer).
 func (s *Service) startPostCheckout(ctx context.Context, profileID string, product billing.PostingProduct) (*PostPayment, error) {
 	if !s.paymentsOn() {
 		return nil, fmt.Errorf("%w: paid posts are not available yet", models.ErrUnavailable)
 	}
 	payer := billing.PayerFromContext(ctx)
-	price, err := billing.PriceIn(product.Plan, payer.Country, payer.Currency)
+	price, err := s.postPrice(ctx, profileID, product.Plan)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", models.ErrInvalid, err)
 	}
 	res, err := s.PostCheckout.CreateCheckout(ctx, billing.CheckoutRequest{
 		CandidateID: profileID, ProfileID: profileID, Plan: product.Plan,
-		Country: payer.Country, Currency: price.Currency,
+		Country: payer.Country, Price: price,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("%w: could not start checkout: %w", models.ErrUnavailable, err)
@@ -157,7 +251,7 @@ func (s *Service) startPostCheckout(ctx context.Context, profileID string, produ
 		Country:     payer.Country,
 		RedirectURL: res.RedirectURL,
 		Kind:        res.Kind, BillingInvoiceID: res.BillingInvoiceID, BillingSessionRef: res.BillingSessionRef,
-	}); err != nil {
+	}.PricedAt(price)); err != nil {
 		return nil, err
 	}
 	return &PostPayment{
@@ -263,7 +357,9 @@ func (s *Service) ReconcilePostPayments(ctx context.Context) (billing.ReconcileR
 // credit is granted once per (checkout, seq) and the waiting post is
 // cleared in the transaction that spends one.
 func (s *Service) FulfillOneTime(ctx context.Context, posterProfileID, productID, promptID string) error {
-	product, ok := billing.PostingProductByID(billing.PlanID(productID))
+	// What the checkout bought is read from its product id, on sale or not
+	// (a purchase from an earlier price list is granted all the same).
+	days, posts, ok := billing.ParsePostingProductID(billing.PlanID(productID))
 	if !ok || s.Posts == nil {
 		return nil
 	}
@@ -274,10 +370,10 @@ func (s *Service) FulfillOneTime(ctx context.Context, posterProfileID, productID
 	if ws == nil {
 		return fmt.Errorf("ats: paid checkout %s: poster %s has no personal workspace", promptID, posterProfileID)
 	}
-	credits := make([]*models.PostCredit, product.Posts)
+	credits := make([]*models.PostCredit, posts)
 	for i := range credits {
 		credits[i] = &models.PostCredit{
-			PosterProfileID: posterProfileID, PromptID: promptID, Seq: i, ProductID: string(product.ID), Days: product.Days,
+			PosterProfileID: posterProfileID, PromptID: promptID, Seq: i, ProductID: productID, Days: days,
 		}
 	}
 	if err := s.Posts.GrantCredits(ctx, part, credits); err != nil {
@@ -295,7 +391,7 @@ func (s *Service) FulfillOneTime(ctx context.Context, posterProfileID, productID
 		return s.Posts.Save(ctx, *pj, nil, []string{"pending_prompt_id"}, nil, 0, nil)
 	}
 	// Paid: no running-posts limit (the poster was sent to pay for it).
-	_, err = s.addDays(ctx, *pj, product.Days, time.Now().UTC(), 0, &repository.CreditUse{PromptID: promptID})
+	_, err = s.addDays(ctx, *pj, days, time.Now().UTC(), 0, &repository.CreditUse{PromptID: promptID})
 	return err
 }
 
@@ -683,7 +779,8 @@ func postExpiringMessage(siteBaseURL string, pj repository.PostedJob) (*models.O
 	raw, err := json.Marshal(map[string]any{
 		"profile_id": pj.Post.PosterProfileID,
 		"job_title":  title,
-		"expires_at": pj.Post.ExpiresAt.UTC().Format("2 January 2006"),
+		// With its time and zone: the day alone is wrong for part of the world.
+		"expires_at": pj.Post.ExpiresAt.UTC().Format("2 January 2006, 15:04 MST"),
 		"extend_url": ExtendPostURL(siteBaseURL, pj.Job.ID),
 	})
 	if err != nil {

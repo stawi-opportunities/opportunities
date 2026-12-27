@@ -82,17 +82,19 @@ async function paywall() {
   return screen.findByTestId('plan-comparison');
 }
 
-const confirm = () => screen.getByTestId('confirm-payment');
+const confirm = (plan = 'starter') => screen.getByTestId(`subscribe-${plan}`);
 
 describe('onboarding paywall', () => {
-  it('shows free and the paid plan side by side; nothing is paid or saved until Subscribe', async () => {
+  it('shows exactly the two plans, free as a line; nothing is paid or saved until a tap', async () => {
     await paywall();
-    expect(screen.getByRole('heading', { name: 'Free' })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Starter' })).toBeInTheDocument();
-    // Starter is the only plan offered (owner decision 2026-11-29).
-    expect(screen.queryByRole('heading', { name: /managed/i })).toBeNull();
-    expect(confirm()).toHaveTextContent('Subscribe: US$10 a month');
-    expect(screen.getByTestId('start-free')).toHaveTextContent('Continue free');
+    const shown = Array.from(
+      document.querySelectorAll('[data-options="subscription"] [data-plan]')
+    ).map((e) => e.getAttribute('data-plan'));
+    expect(shown, 'never a third option (owner, 2026-12-19)').toEqual(['starter', 'managed']);
+    expect(document.querySelectorAll('[data-plan]')).toHaveLength(2);
+    expect(screen.getByTestId('plan-free')).toHaveTextContent('Without a plan:');
+    expect(confirm()).toHaveAccessibleName('Subscribe to Starter: US$11 a month');
+    expect(confirm('managed')).toHaveAccessibleName('Subscribe to Managed: US$97 a month');
     await act(async () => {
       await new Promise((r) => setTimeout(r, 0));
     });
@@ -111,16 +113,16 @@ describe('onboarding paywall', () => {
     );
   });
 
-  it('an old draft that chose Managed lands on Starter and checks out Starter', async () => {
+  it('Managed checks out Managed, whatever the draft or the link chose', async () => {
     fetchDraft.mockResolvedValue({
       step: 2,
-      fields: { target_job_title: 'Registered nurse', country: 'KE', plan: 'managed' },
+      fields: { target_job_title: 'Registered nurse', country: 'KE', plan: 'starter' },
       messages: [],
     });
     await paywall();
-    expect(screen.queryByRole('heading', { name: /managed/i })).toBeNull();
-    fireEvent.click(confirm());
-    await waitFor(() => expect(startCheckout).toHaveBeenCalledWith({ plan_id: 'starter' }));
+    fireEvent.click(confirm('managed'));
+    await waitFor(() => expect(startCheckout).toHaveBeenCalledWith({ plan_id: 'managed' }));
+    expect(submit).toHaveBeenCalledWith(expect.objectContaining({ plan: 'managed' }));
   });
 
   it('a failed profile save is shown and checkout is not opened', async () => {
@@ -139,10 +141,19 @@ describe('onboarding paywall', () => {
     await paywall();
     fireEvent.click(confirm());
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      "We couldn't start checkout (gateway timeout). You have not been charged."
+      "We couldn't start checkout (gateway timeout). Check your phone or your dashboard before trying again."
     );
     fireEvent.click(confirm());
     await waitFor(() => expect(startCheckout).toHaveBeenCalledTimes(2));
+  });
+
+  it('a payment already under way is never called not charged', async () => {
+    startCheckout.mockRejectedValueOnce(new Error('409 payment_in_progress'));
+    await paywall();
+    fireEvent.click(confirm());
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(/approve or decline it there/);
+    expect(alert).not.toHaveTextContent(/not been charged/);
   });
 
   it('a failed draft autosave does not block payment', async () => {
@@ -155,32 +166,6 @@ describe('onboarding paywall', () => {
     warn.mockRestore();
   });
 
-  it('"Continue free" saves the profile and opens the free dashboard (free tier on)', async () => {
-    const assign = vi.fn();
-    const original = window.location;
-    Object.defineProperty(window, 'location', {
-      configurable: true,
-      value: {
-        ...window.location,
-        assign,
-        pathname: '/onboarding/',
-        search: '?plan=starter',
-        href: 'http://localhost/onboarding/?plan=starter',
-      },
-    });
-    try {
-      await paywall();
-      fireEvent.click(screen.getByTestId('start-free'));
-      await waitFor(() => expect(assign).toHaveBeenCalledWith('/dashboard/?welcome=1#matches'));
-      expect(submit).toHaveBeenCalled();
-      expect(startCheckout).not.toHaveBeenCalled();
-    } finally {
-      Object.defineProperty(window, 'location', { configurable: true, value: original });
-    }
-  });
-});
-
-describe('onboarding draft load', () => {
   it('a failed load is shown instead of spinning forever', async () => {
     fetchDraft.mockRejectedValue(new Error('HTTP 500'));
     render(<Onboarding />);

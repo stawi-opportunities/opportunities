@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useState } from 'react';
 import clsx from 'clsx';
 import { boardLinks, clean, countryFromPlace } from '@/utils/externalBoards';
 import { getVisitorLocale } from '@/utils/locale';
+import { useVisitorCountry } from '@/utils/visitorCountry';
 import { countryName } from '@/utils/countryName';
 import { trackExternalBoardClick, type ExternalBoardPlacement } from '@/analytics/posthog';
 
@@ -34,10 +35,11 @@ export function ExternalBoardLinks({
   // It is only known in the browser, so the server and the first client
   // render agree on the list without it.
   const needsFallback = countries.length === 0 && !countryFromPlace(town);
-  const [visitorCountry, setVisitorCountry] = useState('');
-  useEffect(() => {
-    setVisitorCountry(needsFallback ? getVisitorLocale().country : '');
-  }, [needsFallback]);
+  // The page's own country (a country page, ?country=) before where they are.
+  const detected = useVisitorCountry(needsFallback);
+  const [pageCountry, setPageCountry] = useState('');
+  useEffect(() => setPageCountry(getVisitorLocale().country), []);
+  const visitorCountry = needsFallback ? pageCountry || detected : '';
 
   const countryKey = countries.join(',');
   const effective = useMemo(

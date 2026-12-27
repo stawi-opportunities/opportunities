@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { FREE_TIER } from '@design/brand';
 import {
   SavedJobsLimitError,
-  fetchOpportunities,
   setApplicationStage,
   starOpportunity,
   unstarOpportunity,
@@ -11,7 +10,7 @@ import {
 import { fetchSnapshot } from '@/api/snapshot';
 import type { OpportunitySnapshot as ApiSnapshot } from '@/types/snapshot';
 import { OpportunityCard, type OpportunitySnapshot } from '@/components/OpportunityCard';
-import { feedItemToSnapshot, toCardSnapshot } from './cardSnapshot';
+import { feedItemToSnapshot, fetchWholeFeed, toCardSnapshot } from './cardSnapshot';
 import { useI18n } from '@/i18n/I18nProvider';
 import { useToast } from '@/hooks/useToast';
 import { openApplyAndTrack } from '@/utils/apply';
@@ -80,11 +79,11 @@ function FeedApplications() {
       setHasError(false);
       try {
         await migrateOnce();
-        const page = await fetchOpportunities({ filter: 'applied' });
+        const applied = await fetchWholeFeed('applied');
         if (!mounted) return;
-        setItems(page.items);
+        setItems(applied);
         const map: Record<string, OpportunitySnapshot | null> = {};
-        for (const it of page.items) {
+        for (const it of applied) {
           map[it.opportunity_id] = feedItemToSnapshot(it);
         }
         setSnapshots(map);

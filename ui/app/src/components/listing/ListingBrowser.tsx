@@ -10,7 +10,6 @@ import { EmptyState, ErrorState, SkeletonRows } from '@/components/ui/States';
 import { employmentTypeLabel, enumKey, remoteTypeLabel, seniorityLabel } from '@/utils/labels';
 import { categoryLabel } from '@/utils/format';
 import { countryName } from '@/utils/listing';
-import { isAfricanCountry } from '@/constants/countries';
 import { KINDS, kindMeta, type KindMeta } from '@design/kinds';
 import { useIsland, type IslandEnv } from '@/ssr/island';
 import { ExternalBoardLinks } from '@/components/external/ExternalBoardLinks';
@@ -45,13 +44,13 @@ export interface ListingBrowserProps {
   /** The page's query string and path (from the island environment, so SSR works). */
   search?: string;
   pathname?: string;
-  /** Visitor's African country the server rendered the default listing for (data-near). */
+  /** Visitor's country the server rendered the default listing for (data-near). */
   near?: string;
 }
 
 /**
  * The /api/search request for a list state: one definition for the island and
- * the server renderer. near (the visitor's African country) goes only with
+ * the server renderer. near (the visitor's country) goes only with
  * the default listing, the one the API orders by it.
  */
 export function searchParamsFor(kind: string, state: ListingState, near = ''): SearchParams {
@@ -156,8 +155,8 @@ export function ListingBrowser({
   const total = query.data?.total ?? query.data?.results.length ?? 0;
   const results = query.data?.results ?? [];
   const groups = useMemo(
-    () => buildGroups(query.data?.facets, state, fixedStable),
-    [query.data?.facets, state, fixedStable]
+    () => buildGroups(query.data?.facets, state, fixedStable, near),
+    [query.data?.facets, state, fixedStable, near]
   );
   const filterCount = activeFilterCount(state, fixedStable);
   const firstLoad = query.isLoading && !query.data;
@@ -427,11 +426,16 @@ interface Group {
   options: { value: string; label: string; count: number }[];
 }
 
-/** Facet groups with at least one option; variants like "full time" and "full_time" merge. */
+/**
+ * Facet groups with at least one option; variants like "full time" and
+ * "full_time" merge. near is the visitor's country, listed first when it has
+ * jobs.
+ */
 export function buildGroups(
   facets: Facets | undefined,
   state: ListingState,
-  fixed: Partial<Record<FilterKey, string>>
+  fixed: Partial<Record<FilterKey, string>>,
+  near = ''
 ): Group[] {
   const out: Group[] = [];
   for (const g of GROUPS) {
@@ -456,7 +460,12 @@ export function buildGroups(
     const selected = state.filters[g.key];
     const options = [...merged.values()]
       .filter((o) => o.count > 0)
-      .sort(g.key === 'country' ? africaFirst : (a, b) => b.count - a.count);
+      .sort((a, b) => b.count - a.count);
+    if (g.key === 'country' && near) {
+      // The visitor's own country first, then the countries with most jobs.
+      const i = options.findIndex((o) => normOf(o.value) === normOf(near));
+      if (i > 0) options.unshift(...options.splice(i, 1));
+    }
     if (selected) {
       // The selected option leads its group (never hidden under "more"),
       // matched by the same key the spellings merge on.
@@ -473,20 +482,6 @@ export function buildGroups(
     if (options.length) out.push({ key: g.key, label: g.label, options });
   }
   return out;
-}
-
-/** Countries the facet always lists first, in this order, when they have listings. */
-export const PINNED_COUNTRIES = ['KE', 'UG', 'TZ', 'RW', 'NG', 'GH', 'ZA', 'ET'];
-
-/** African countries first (the pinned ones in order, then by count), then the rest by count. */
-function africaFirst(a: { value: string; count: number }, b: { value: string; count: number }) {
-  const rank = (code: string) => {
-    const c = code.toUpperCase();
-    const pin = PINNED_COUNTRIES.indexOf(c);
-    if (pin >= 0) return pin;
-    return isAfricanCountry(c) ? PINNED_COUNTRIES.length : PINNED_COUNTRIES.length + 1;
-  };
-  return rank(a.value) - rank(b.value) || b.count - a.count;
 }
 
 /** Options shown before "More": the rest stay one click away. */

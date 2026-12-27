@@ -38,6 +38,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/apps/matching/service/alerts"
 	"github.com/stawi-opportunities/opportunities/apps/matching/service/business/account"
 	"github.com/stawi-opportunities/opportunities/apps/matching/service/business/cvfixes"
+	"github.com/stawi-opportunities/opportunities/apps/matching/service/business/cvreport"
 	"github.com/stawi-opportunities/opportunities/apps/matching/service/business/cvupload"
 	eventv1 "github.com/stawi-opportunities/opportunities/apps/matching/service/events/v1"
 	meV1 "github.com/stawi-opportunities/opportunities/apps/matching/service/http/me/v1"
@@ -65,6 +66,7 @@ import (
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/extraction"
 	"github.com/stawi-opportunities/opportunities/pkg/freetier"
+	"github.com/stawi-opportunities/opportunities/pkg/fx"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
@@ -260,7 +262,11 @@ func main() {
 		// Monthly seeker plans → service-billing catalog (when configured).
 		// A failure fails the Job: checkout cannot sell a plan billing does
 		// not know.
-		return syncBillingCatalog(sctx, &cfg, dbFn)
+		if err := syncBillingCatalog(sctx, &cfg, dbFn); err != nil {
+			return err
+		}
+		seedRates(sctx, dbFn)
+		return nil
 	})
 	if setupmode.ShouldMigrate(&cfg) {
 		if err := svc.RunSetupForProcess(ctx, &cfg); err != nil {
@@ -516,7 +522,18 @@ func main() {
 		ok, err := candidatestore.AcceptsEmail(ctx, sqlDB, candidateID)
 		return err == nil && ok
 	}
+	// What can be charged now besides card in USD: the day's exchange rates
+	// (pkg/fx, refreshed by Trustage) and where mobile money collects.
+	fxStore := fx.NewStore(dbFn)
+	fxReader := fx.NewReader(fxStore)
+	markets := billing.Markets{Rates: fxReader}
+	if mmc := billing.NewHTTPMobileMoneyCapability(cfg.MobileMoneyCapabilityURL); mmc != nil {
+		markets.MobileMoney = mmc
+	} else {
+		log.Warn("billing: MOBILE_MONEY_CAPABILITY_URL unset — everyone is charged in USD by card")
+	}
 	matchAlerts := &alerts.Dispatcher{
+		Markets:   markets,
 		Notify:    notificationCli,
 		Templates: notifyTemplates,
 		ProfileID: profileIDForCandidate,
@@ -566,11 +583,9 @@ func main() {
 		Alerts:          matchAlerts,
 		Paid:            freeGate.Paid,
 	})
-	// CV scorer is free tools + pipeline (works when embedding/inference is configured).
-	var cvScorer *cv.Scorer
-	if extractor != nil {
-		cvScorer = cv.NewScorer(extractor)
-	}
+	// The CV pipeline, the paid report and the advice on the site share one
+	// scorer; it makes no AI call.
+	cvScorer := cv.NewScorer()
 	// cvService is the CV upload business layer: the upload handlers and
 	// the queued sectioning share it. Its collaborators are assembled
 	// further down; the queue consumers only start with svc.Run.
@@ -593,13 +608,11 @@ func main() {
 			Extractor:             cvExtractorAdapter{extractor},
 			Scorer:                cvScorerAdapter{cvScorer},
 			ExtractorModelVersion: cfg.InferenceModel,
-			ScorerModelVersion:    "cv-scorer-v1",
+			ScorerModelVersion:    "cv-scorer-v2",
 		})
 		improveH := eventv1.NewCVImproveHandler(eventv1.CVImproveDeps{
-			Svc: svc,
-			// No embedder: cv-extract already scored role fit; the fixes stay
-			// deterministic and cost no second pair of embedding calls.
-			Fixes:        eventv1.ScorerFixes{Scorer: cv.NewScorer(nil)},
+			Svc:          svc,
+			Fixes:        eventv1.ScorerFixes{Scorer: cvScorer},
 			ModelVersion: cfg.InferenceModel,
 		})
 		embedH := eventv1.NewCVEmbedHandler(eventv1.CVEmbedDeps{
@@ -929,7 +942,8 @@ func main() {
 	mux.Handle("PUT /me/cv", authMW(httpv1.MeCVHandler(uploadDeps)))
 	mux.Handle("GET /me/cv", authMW(httpv1.MeCVGetHandler(uploadDeps)))
 	// The seeker's latest CV fixes; the free plan sees the first in full.
-	mux.Handle("GET /me/cv/fixes", authMW(httpv1.MeCVFixesHandler(&cvfixes.Service{Store: cvFixesRepo, Tier: freeGate, Uploads: cvJobs})))
+	mux.Handle("GET /me/cv/fixes", authMW(httpv1.MeCVFixesHandler(&cvfixes.Service{Store: cvFixesRepo, Tier: freeGate, Uploads: cvJobs,
+		Advisor: &cvreport.Service{DB: sqlDB, Scorer: cvScorer}})))
 	mux.Handle("POST /candidates/preferences", authMW(httpv1.PreferencesHandler(svc, sqlDB)))
 	mux.Handle("GET /candidates/match", authMW(httpv1.MatchHandler(httpv1.MatchDeps{
 		Svc:             svc,
@@ -980,7 +994,7 @@ func main() {
 		Index:    matchIndexStore,
 	}
 	mux.Handle("POST /me/tools/job-fit", authMW(httpv1.JobFitHandler(toolsDeps)))
-	// Paid $2 ATS report is registered after billingActivator is built (below).
+	// The paid CV ATS report is registered after billingActivator is built (below).
 
 	// /me/onboarding ΓÇö resumable wizard. Same handler serves GET +
 	// PUT; the underlying repo type implements both interfaces.
@@ -1232,11 +1246,33 @@ func main() {
 		}
 	}
 
+	// Payment currency + message language on the caller's own profile,
+	// read and written with matching's own service-account credentials (a
+	// seeker token lacks the profile audience) on a short-timeout client:
+	// the read sits on the checkout path. Without PROFILE_SERVICE_URI prices
+	// follow the country only and /me/preferences answers 503.
+	var prefs httpv1.CurrencyPreference
+	prefStore, prefErr := preferences.NewServiceStore(ctx, &cfg, cfg.ProfileServiceURI)
+	switch {
+	case prefErr != nil:
+		log.WithError(prefErr).Warn("preferences: profile client unavailable — prices follow the country only")
+	case prefStore == nil:
+		log.Info("preferences: PROFILE_SERVICE_URI unset — prices follow the country only")
+	}
+	// The phones on the caller's profile: whether mobile money can charge
+	// them (the checkout currency).
+	var payerPhones httpv1.PayerPhones
+	if prefStore != nil {
+		prefs = prefStore
+		payerPhones = prefStore
+	}
+
 	var subscriptionCheckout *billing.SubscriptionCheckout
 	var billingCollection billing.CollectionClient
 	if billingSubs != nil {
 		billingCollection = billingSubs
-		subscriptionCheckout = billing.NewSubscriptionCheckout(billingSubs, billing.NewBindingStore(dbFn), cfg.PublicSiteURL)
+		subscriptionCheckout = billing.NewSubscriptionCheckout(billingSubs, billing.NewBindingStore(dbFn), cfg.PublicSiteURL).
+			WithPublicBaseURL(cfg.CheckoutPublicBaseURL)
 		log.WithField("billing_uri", redact.URL(cfg.BillingSubscriptionsURI)).
 			Info("billing: seeker plans sold as monthly subscriptions in service-billing")
 	} else {
@@ -1253,14 +1289,20 @@ func main() {
 		if sqlDB, dbErr := gdb.DB(); dbErr == nil {
 			checkoutStore = billing.NewStore(sqlDB)
 			// A second click on Subscribe reopens the open checkout instead
-			// of starting a second billing subscription.
+			// of starting a second one.
 			subscriptionCheckout.WithPending(checkoutStore)
+			if billingSubs != nil && strings.TrimSpace(cfg.CheckoutServiceURI) != "" {
+				subscriptionCheckout.WithMonths(billingGateway, billingSubs, billing.NewHTTPCheckoutClient(
+					cfg.CheckoutServiceURI, cfg.CheckoutInternalToken, cfg.CheckoutPublicBaseURL))
+			}
 			billingActivator = billing.NewActivator(checkoutStore, candidateRepo)
 			if billingSubs != nil {
 				billingActivator = billingActivator.WithSubscriptions(billingSubs, billingSubs, candidateRepo)
 			}
 			// $2 one-time CV ATS report vs matched jobs → email HTML attachment.
 			atsReportDeps := httpv1.ATSReportDeps{
+				Markets:       markets,
+				Phones:        payerPhones,
 				DB:            sqlDB,
 				Scorer:        cvScorer,
 				Gateway:       billingGateway,
@@ -1286,22 +1328,6 @@ func main() {
 		log.Fatal("billing: payment gateway enabled but BILLING_WEBHOOK_SECRET is empty ΓÇö refusing to start (the activation webhook would be unauthenticated)")
 	}
 
-	// Payment currency + message language on the caller's own profile,
-	// read and written with matching's own service-account credentials (a
-	// seeker token lacks the profile audience) on a short-timeout client:
-	// the read sits on the checkout path. Without PROFILE_SERVICE_URI prices
-	// follow the country only and /me/preferences answers 503.
-	var prefs httpv1.CurrencyPreference
-	prefStore, prefErr := preferences.NewServiceStore(ctx, &cfg, cfg.ProfileServiceURI)
-	switch {
-	case prefErr != nil:
-		log.WithError(prefErr).Warn("preferences: profile client unavailable — prices follow the country only")
-	case prefStore == nil:
-		log.Info("preferences: PROFILE_SERVICE_URI unset — prices follow the country only")
-	}
-	if prefStore != nil {
-		prefs = prefStore
-	}
 	var prefHandlerStore httpv1.PreferenceStore
 	if prefStore != nil {
 		prefHandlerStore = prefStore
@@ -1314,14 +1340,28 @@ func main() {
 	// Public: the catalog answers anyone; a signed-in caller's preferred
 	// currency is the default where their country is offered it.
 	mux.Handle("GET /billing/plans", httpmw.OptionalCandidateAuth(authenticator)(
-		httpv1.PlansHandler(httpv1.PlansDeps{Preferences: prefs})))
+		httpv1.PlansHandler(httpv1.PlansDeps{Preferences: prefs, Phones: payerPhones, Markets: markets})))
+	// The day's rates, for the other services that price in them.
+	mux.Handle("GET /billing/rates", httpv1.RatesHandler(fxReader))
+	// Upgrade starts the payment on the hosted checkout at once (the prompt
+	// or the card page, no tap on the checkout page). nil without a
+	// checkout service: the payer starts it on the page.
+	var checkoutStarter billing.SessionStarter
+	if strings.TrimSpace(cfg.CheckoutServiceURI) != "" {
+		checkoutStarter = billing.NewHTTPCheckoutClient(
+			cfg.CheckoutServiceURI, cfg.CheckoutInternalToken, cfg.CheckoutPublicBaseURL)
+	}
 	mux.Handle("POST /billing/checkout", authMW(
 		httpv1.CheckoutHandler(httpv1.CheckoutDeps{
-			Gateway:       billingGateway,
-			Store:         checkoutStore,
-			Candidates:    candidateRepo,
-			Subscriptions: subscriptionCheckout,
-			Preferences:   prefs,
+			Starter:               checkoutStarter,
+			CheckoutPublicBaseURL: cfg.CheckoutPublicBaseURL,
+			Gateway:               billingGateway,
+			Store:                 checkoutStore,
+			Candidates:            candidateRepo,
+			Subscriptions:         subscriptionCheckout,
+			Preferences:           prefs,
+			Phones:                payerPhones,
+			Markets:               markets,
 		}),
 	))
 	// Status enforces ownership via the stored checkout, so it requires the
@@ -1354,11 +1394,12 @@ func main() {
 	renewDeps := httpv1.RenewDeps{Candidates: candidateRepo}
 	if billingSubs != nil {
 		renewer := &billing.Renewer{
-			Reader:     billingSubs,
-			Collection: billingSubs,
-			Mirror:     candidateRepo,
-			Plans:      billing.NewBindingStore(dbFn),
-			ReturnURL:  subscriptionCheckout.ReturnURL(),
+			Reader:        billingSubs,
+			Collection:    billingSubs,
+			Mirror:        candidateRepo,
+			Plans:         billing.NewBindingStore(dbFn),
+			ReturnURL:     subscriptionCheckout.ReturnURL(),
+			PublicBaseURL: cfg.CheckoutPublicBaseURL,
 		}
 		if checkoutStore != nil {
 			renewer.Ledger, renewer.Pending = checkoutStore, checkoutStore
@@ -1417,10 +1458,11 @@ func main() {
 	// payment_failed, past_due, cancelled) → candidate_profiles.
 	if billingSubs != nil && strings.TrimSpace(cfg.BillingLifecycleQueueURI) != "" {
 		lifecycleHandler := &billing.LifecycleHandler{
-			Mirror:     candidateRepo,
-			Plans:      billing.NewBindingStore(dbFn),
-			Collection: billingSubs,
-			ReturnURL:  subscriptionCheckout.ReturnURL(),
+			Mirror:        candidateRepo,
+			Plans:         billing.NewBindingStore(dbFn),
+			Collection:    billingSubs,
+			ReturnURL:     subscriptionCheckout.ReturnURL(),
+			PublicBaseURL: cfg.CheckoutPublicBaseURL,
 		}
 		if checkoutStore != nil {
 			lifecycleHandler.Ledger = checkoutStore
@@ -1440,6 +1482,11 @@ func main() {
 		log.Warn("billing: BILLING_LIFECYCLE_QUEUE_URI unset — subscriptions are mirrored by the reconciler only")
 	}
 
+	// Trustage fires this daily: fetch, check and store the exchange rates.
+	fxRefresher := newRatesRefresher(fxStore)
+	mux.Handle("POST /_admin/billing/rates/refresh", httpmw.RequireAdmin(adminAuth,
+		adminv1.RatesRefreshHandler(fxRefresher, fxReader.Forget)))
+
 	// One-month passes never renew on their own: Trustage fires this hourly
 	// to email holders 3 days before and after their pass ends.
 	mux.Handle("POST /_admin/billing/pass_reminders", httpmw.RequireAdmin(adminAuth,
@@ -1448,6 +1495,7 @@ func main() {
 			Send:          adminv1.NotifySender(notificationCli),
 			Templates:     notifyTemplates,
 			PublicSiteURL: cfg.PublicSiteURL,
+			Markets:       markets,
 		})))
 
 	// POST /_admin/matches/refanout — operator re-fan-out of the live

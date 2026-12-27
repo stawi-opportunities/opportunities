@@ -29,6 +29,10 @@ const (
 	// paid period ended without a renewal (free tier until it is renewed;
 	// plan and billing ids kept). billing.Paused.
 	SubscriptionPastDue SubscriptionTier = "past_due"
+	// SubscriptionSuspended: a card dispute is open on a payment of the
+	// billing subscription (free tier until it is reinstated; plan, period
+	// and billing ids kept). billing.Suspended.
+	SubscriptionSuspended SubscriptionTier = "suspended"
 )
 
 // MatchStatus tracks the delivery and engagement state of a job match.
@@ -255,6 +259,9 @@ type PassNotice struct {
 	ProfileID   string    `gorm:"column:profile_id"`
 	PlanID      string    `gorm:"column:plan_id"`
 	PeriodEnd   time.Time `gorm:"column:current_period_end"`
+	// Country is where the pass was paid from ("" unknown), which decides
+	// whether the next month's price is also stated in mobile money.
+	Country string `gorm:"column:country"`
 }
 
 // MatchKey is the key the candidate's match index, matches and receipts

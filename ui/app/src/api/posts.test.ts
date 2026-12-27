@@ -60,7 +60,11 @@ describe('wire mapping', () => {
       durationDays: [14, 30],
       descriptionMin: 30,
     });
-    expect(CONFIG_DEFAULTS).toMatchObject({ durationDays: [7, 14, 30], defaultDurationDays: 7 });
+    expect(CONFIG_DEFAULTS).toMatchObject({
+      durationDays: [7, 14, 30, 60, 90],
+      defaultDurationDays: 7,
+      maxPostsPerPurchase: 10,
+    });
   });
   it('reads the free post, prices and paid posts left (ints as numbers or strings)', () => {
     const c = toConfig({
@@ -69,36 +73,36 @@ describe('wire mapping', () => {
       freePostAvailable: true,
       freePostDays: 7,
       prices: [
-        { productId: 'post_7d', days: 7, posts: 1, usdCents: 500 },
-        { productId: 'post_14d_x5', days: '14', posts: '5', usdCents: '3400', discountPercent: 15 },
+        { productId: 'post_14d', days: 14, posts: 1, usdCents: 700 },
+        { productId: 'post_90d', days: '90', posts: '1', usdCents: '3900' },
         { productId: '', days: 7, usdCents: 500 },
       ],
+      maxPostsPerPurchase: '5',
       credits: [{ days: 14, count: 2 }, { days: 30 }],
     });
     expect(c.freePostAvailable).toBe(true);
     expect(c.freePostDays).toBe(7);
     expect(c.prices).toEqual([
       {
-        productId: 'post_7d',
-        days: 7,
+        productId: 'post_14d',
+        days: 14,
         posts: 1,
-        usdCents: 500,
-        discountPercent: 0,
+        usdCents: 700,
         amountMinor: 0,
         currency: '',
         display: '',
       },
       {
-        productId: 'post_14d_x5',
-        days: 14,
-        posts: 5,
-        usdCents: 3400,
-        discountPercent: 15,
+        productId: 'post_90d',
+        days: 90,
+        posts: 1,
+        usdCents: 3900,
         amountMinor: 0,
         currency: '',
         display: '',
       },
     ]);
+    expect(c.maxPostsPerPurchase).toBe(5);
     expect(c.credits).toEqual([{ days: 14, count: 2 }]);
     expect(c.paidAvailable).toBe(true);
     expect(toConfig({ enabled: true })).toMatchObject({
@@ -108,7 +112,6 @@ describe('wire mapping', () => {
       prices: [],
       credits: [],
       currency: 'USD',
-      usdCard: false,
     });
   });
   it('sells nothing while paid posting is off or not said (an older backend)', () => {
@@ -127,12 +130,11 @@ describe('wire mapping', () => {
     }
     expect(toConfig({ ...wire, paidAvailable: true }).prices).toHaveLength(1);
   });
-  it('reads local prices (int64 amount_minor as a string) and the USD card option', () => {
-    const c = toConfig({
+  it('reads local prices (int64 amount_minor as a string)', () => {
+    const wire = {
       enabled: true,
       paidAvailable: true,
       currency: 'KES',
-      usdCard: true,
       prices: [
         {
           productId: 'post_7d',
@@ -144,9 +146,15 @@ describe('wire mapping', () => {
           display: 'KES 650',
         },
       ],
-    } as Parameters<typeof toConfig>[0]);
-    expect(c).toMatchObject({ currency: 'KES', usdCard: true });
+    };
+    const config = (w: object) => toConfig(w as Parameters<typeof toConfig>[0]);
+    const c = config({ ...wire, rate: { currency: 'KES', micros: '130000000', id: 'r1' } });
+    expect(c).toMatchObject({ currency: 'KES' });
     expect(c.prices[0]).toMatchObject({ amountMinor: 65000, currency: 'KES', display: 'KES 650' });
+    // An API from before day rates: card in US dollars.
+    const older = config(wire);
+    expect(older).toMatchObject({ currency: 'USD', rate: null });
+    expect(older.prices[0]).toMatchObject({ amountMinor: 500, currency: 'USD', display: '' });
     expect(
       toPayment({ redirectUrl: 'https://pay.test/1', amountMinor: '65000', currency: 'KES' })
     ).toMatchObject({ amountMinor: 65000, currency: 'KES', display: '' });
@@ -158,14 +166,14 @@ describe('wire mapping', () => {
       toPayment({
         paymentId: 'pay_1',
         redirectUrl: 'https://pay.test/c/1',
-        usdCents: 800,
+        usdCents: 700,
         days: 14,
       })
     ).toEqual({
       paymentId: 'pay_1',
       productId: '',
       redirectUrl: 'https://pay.test/c/1',
-      usdCents: 800,
+      usdCents: 700,
       days: 14,
       posts: 1,
       amountMinor: 0,
@@ -186,6 +194,7 @@ describe('postsApi', () => {
         country: 'KE',
       },
       7,
+      1,
       'key-1'
     );
     expect(p.id).toBe('p9');
@@ -202,6 +211,7 @@ describe('postsApi', () => {
       post: { occupation: 'Cook' },
     });
     expect(JSON.parse(init.body)).not.toHaveProperty('draft_token');
+    expect(JSON.parse(init.body), 'one job: as before').not.toHaveProperty('posts');
   });
 
   it('sends the draft token and returns the checkout of a post that waits for payment', async () => {
@@ -211,7 +221,7 @@ describe('postsApi', () => {
         paymentId: 'pay_1',
         productId: 'post_14d',
         redirectUrl: 'https://pay.test/1',
-        usdCents: 800,
+        usdCents: 700,
         days: 14,
         posts: 1,
       },
@@ -219,6 +229,7 @@ describe('postsApi', () => {
     const r = await postsApi.createPost(
       { occupation: 'Cook', description: 'd', town: 't', country: 'KE' },
       14,
+      3,
       'key-2',
       'dr_token123'
     );
@@ -226,24 +237,31 @@ describe('postsApi', () => {
     expect(r.payment).toMatchObject({ paymentId: 'pay_1', redirectUrl: 'https://pay.test/1' });
     expect(JSON.parse(fetchMock.mock.calls[0]![1].body)).toMatchObject({
       duration_days: 14,
+      posts: 3,
       draft_token: 'dr_token123',
     });
   });
 
-  it('adds days, buys a pack and reads a payment', async () => {
+  it('adds days, for several jobs too, and reads a payment', async () => {
     fetchMock.mockResolvedValueOnce({ post: { id: 'p1' } });
-    expect((await postsApi.renewMyPost('p1', 30)).payment).toBeNull();
+    expect((await postsApi.renewMyPost('p1', 30, 1, undefined, 'key_r')).payment).toBeNull();
+    expect(fetchMock.mock.calls[0]![1].headers).toMatchObject({ 'Idempotency-Key': 'key_r' });
     expect(JSON.parse(fetchMock.mock.calls[0]![1].body)).toEqual({ id: 'p1', duration_days: 30 });
 
     fetchMock.mockResolvedValueOnce({
+      post: { id: 'p1' },
       payment: { paymentId: 'pay_2', redirectUrl: 'https://pay.test/2', posts: 5 },
     });
-    expect(await postsApi.buyPostPack('post_14d_x5')).toMatchObject({
+    expect((await postsApi.renewMyPost('p1', 14, 5, undefined, 'key_s')).payment).toMatchObject({
       paymentId: 'pay_2',
       posts: 5,
     });
-    expect(fetchMock.mock.calls[1]![0]).toBe('/ats/ats.v1.AtsService/BuyPostPack');
-    expect(JSON.parse(fetchMock.mock.calls[1]![1].body)).toEqual({ product_id: 'post_14d_x5' });
+    expect(fetchMock.mock.calls[1]![0]).toBe('/ats/ats.v1.AtsService/RenewMyPost');
+    expect(JSON.parse(fetchMock.mock.calls[1]![1].body)).toEqual({
+      id: 'p1',
+      duration_days: 14,
+      posts: 5,
+    });
 
     fetchMock.mockResolvedValueOnce({ status: 'paid', productId: 'post_14d', postId: 'p1' });
     expect(await postsApi.getPostPayment('pay_2')).toEqual({

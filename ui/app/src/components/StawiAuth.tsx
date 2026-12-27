@@ -3,6 +3,7 @@ import { mount, type MountHandle } from '@stawi/profile';
 import { getConfig } from '@/utils/config';
 import { openAdminPanel, setAdminPanelTheme, watchAdminPanelHash } from '@/admin/admin-panel';
 import { authRuntime } from '@/auth/runtime';
+import { ensureSignedIn } from '@/auth/signIn';
 import { profileWidgetTokens, profileWidgetCSS } from '@/theme/profile-widget';
 import { relabelProfileSignIn } from '@/theme/profile-labels';
 import { useTheme } from '@/providers/ThemeProvider';
@@ -37,11 +38,18 @@ export function StawiAuth() {
     host.replaceChildren();
 
     const cfg = getConfig();
+    const runtime = authRuntime();
+    // @stawi/profile's sign-in button calls runtime.ensureAuthenticated();
+    // wrap it so a post-logout click still asks the IdP for an account.
+    const profileRuntime = {
+      ...runtime,
+      ensureAuthenticated: () => ensureSignedIn(runtime),
+    };
     let stopRelabel: () => void = () => undefined;
     try {
       handleRef.current = mount({
         target: host,
-        runtime: authRuntime(),
+        runtime: profileRuntime,
         installationId: cfg.oidcInstallationID,
         clientId: cfg.oidcClientID,
         idpBaseUrl: cfg.oidcIssuer,

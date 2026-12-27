@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  countryInSentence,
+  postedAge,
   applyHost,
   countryName,
   displayTitle,
@@ -58,14 +60,44 @@ describe('placeLabel', () => {
   });
 });
 
+describe('home row wording', () => {
+  it('says added, not posted, when the source gave no date', () => {
+    const now = Date.parse('2026-12-19T12:00:00Z');
+    expect(postedAge('2026-12-18T09:00:00Z', false, now)).toBe('Posted yesterday');
+    expect(postedAge('2026-12-18T09:00:00Z', true, now)).toBe('Added yesterday');
+    expect(postedAge(null, false, now)).toBe('');
+  });
+
+  it('reads country names as a sentence does', () => {
+    expect(['US', 'GB', 'DE', 'KE'].map(countryInSentence)).toEqual([
+      'the United States',
+      'the United Kingdom',
+      'Germany',
+      'Kenya',
+    ]);
+  });
+});
+
 describe('rowDate', () => {
   it('prefers a real deadline', () => {
     expect(rowDate(day(11), day(-2), NOW)).toEqual({ label: '11 days left', tone: 'normal' });
     expect(rowDate(day(2), null, NOW)).toEqual({ label: '2 days left', tone: 'urgent' });
     expect(rowDate(day(1), null, NOW)).toEqual({ label: '1 day left', tone: 'urgent' });
-    expect(rowDate(day(0), null, NOW)).toEqual({ label: 'Closes today', tone: 'urgent' });
+    expect(rowDate('2026-11-29T00:00:00Z', null, NOW)).toEqual({
+      label: 'Closes today',
+      tone: 'urgent',
+    });
+    expect(rowDate(day(0.25), null, NOW)).toEqual({ label: 'Closes today', tone: 'urgent' });
+    expect(rowDate(day(-0.25), null, NOW)).toEqual({ label: 'Closed', tone: 'closed' });
     expect(rowDate(day(-1), null, NOW)).toEqual({ label: 'Closed', tone: 'closed' });
     expect(rowDate(day(90), null, NOW)?.label).toBe(`Closes ${shortDate(day(90), NOW)}`);
+  });
+
+  it('adds the year by the given clock, not the real one', () => {
+    const now = Date.parse('2027-01-05T09:00:00Z');
+    expect(rowDate('2027-04-01T00:00:00Z', null, now)?.label).toBe('Closes 1 Apr');
+    expect(rowDate('2028-01-01T00:00:00Z', null, now)?.label).toBe('Closes 1 Jan 2028');
+    expect(rowDate(null, '2026-11-20T00:00:00Z', now)?.label).toBe('Posted 20 Nov 2026');
   });
 
   it('falls back to posting age, never inventing a deadline', () => {

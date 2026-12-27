@@ -23,6 +23,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/stawi-opportunities/opportunities/pkg/attribution"
+	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/geocode"
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
 	"github.com/stawi-opportunities/opportunities/pkg/roles"
@@ -129,6 +130,9 @@ type JobsBackend interface {
 	// SitemapPage lists live listings for sitemaps, in canonical-id keyset
 	// pages (after "" starts at the beginning).
 	SitemapPage(ctx context.Context, after string, limit int, withTotal bool) (sitemapPage, error)
+
+	// FreshJobs returns a pool of recent jobs, newest first (fresh.go).
+	FreshJobs(ctx context.Context, f freshPool) ([]searchResult, error)
 
 	// SearchPage is Search one keyset page at a time.
 	SearchPage(ctx context.Context, r searchRequest) (searchPage, error)
@@ -249,7 +253,7 @@ func defaultSince() time.Time {
 func activePred() string {
 	return `hidden = false
 	  AND status = 'active'
-	  AND (deadline IS NULL OR deadline > now())`
+	  AND ` + domain.DeadlineOpenSQL("deadline")
 }
 
 // scanJob reads a row from the standard column-select used by every
@@ -352,7 +356,7 @@ const (
 // (as the sitemap does), so every live listing has the datePosted its
 // JobPosting needs. The output is not named posted_at: ORDER BY posted_at
 // must keep meaning the column (keyset paging and its indexes).
-const selectColumns = `canonical_id, slug, kind,
+var selectColumns = `canonical_id, slug, kind,
 	title, description,
 	(how_to_apply IS NOT NULL AND btrim(how_to_apply) <> '') AS has_how_to_apply,
 	issuing_entity,
@@ -362,7 +366,7 @@ const selectColumns = `canonical_id, slug, kind,
 	currency, amount_min, amount_max,
 	quality_score, attributes, NULL::text AS categories_placeholder,
 	CASE WHEN hidden THEN 'hidden'
-	     WHEN status <> 'active' OR (deadline IS NOT NULL AND deadline <= now()) THEN 'closed'
+	     WHEN status <> 'active' OR NOT ` + domain.DeadlineOpenSQL("deadline") + ` THEN 'closed'
 	     ELSE 'live' END AS visibility`
 
 // SourceCredit returns the credit a listing's page owes its source
@@ -749,6 +753,10 @@ type searchRequest struct {
 	// visitor's geography before recency (local_first.go). A cursor cut
 	// from a local-first order resumes that order, whatever LocalFirst says.
 	LocalFirst *localFirst
+	// Varied, when set and Q is empty, deals recent listings in rounds of
+	// one per country and employer (varied.go). A cursor cut from that order
+	// keeps its window.
+	Varied *variedOrder
 }
 
 // searchPage is one page of results. Next is the cursor of the page after
@@ -807,20 +815,34 @@ func (p *jobsPostgres) planSearch(ctx context.Context, db *sql.DB, r searchReque
 
 	textSearch := q != "" && p.searchBackend != searchBackendPlain
 	var keys []sortKey
-	order := ""
+	order, join := "", ""
 	// The count shares the match but not the ranking, so its arguments are
 	// taken before the ranking-only ones.
 	countWhere, countArgs, counted := "", []any(nil), false
 	snapshotCount := func() {
 		countWhere, countArgs, counted = where, append([]any{}, args...), true
 	}
+	// A cursor cut before its listing had the order it has now resumes plain
+	// recency, so a tab open across a release keeps paging.
+	resumed, plain := "", false
+	if q == "" && (r.LocalFirst != nil || r.Varied != nil) {
+		resumed, plain = plainCursor(r.After)
+	}
 	switch {
+	case plain:
+		keys, r.After = browseKeys("recent"), resumed
 	case q == "" && r.LocalFirst != nil:
 		lf := *r.LocalFirst
 		if c, ok := cursorLocalFirst(r.After); ok {
 			lf = c
 		}
 		keys, order = lf.keys(), lf.String()
+	case q == "" && r.Varied != nil:
+		v := *r.Varied
+		if c, ok := cursorVariedOrder(r.After); ok {
+			v = c
+		}
+		keys, order, join = v.keys(), v.String(), v.join(where)
 	case q == "":
 		keys = browseKeys(r.Sort)
 	case !textSearch:
@@ -950,7 +972,7 @@ func (p *jobsPostgres) planSearch(ctx context.Context, db *sql.DB, r searchReque
 		}
 	}
 	query := `SELECT ` + selectColumns + `, ` + selectKeysSQL(keys) + `
-	          FROM opportunities
+	          FROM opportunities` + join + `
 	          WHERE ` + activePred() + where + `
 	          ORDER BY ` + orderBySQL(keys) + `
 	          ` + page
@@ -970,8 +992,19 @@ func (p *jobsPostgres) planSearch(ctx context.Context, db *sql.DB, r searchReque
 //	plain:  ILIKE substring fallback (SEARCH_BACKEND=plain)
 //
 // Every order ends with canonical_id, and the next page starts strictly
-// after the last row's sort tuple, so pages never repeat or skip rows.
+// after the last row's sort tuple, so pages of unchanged rows never repeat or
+// skip one. The varied order (varied.go) is the exception to what happens
+// under writes: a listing's place there depends on its neighbours, so one
+// that closes mid-walk can make a few others repeat or be skipped.
 func (p *jobsPostgres) SearchPage(ctx context.Context, r searchRequest) (searchPage, error) {
+	if p.aggs != nil && sharesVariedPage(r) {
+		return p.sharedVariedPage(ctx, r)
+	}
+	return p.readPage(ctx, r)
+}
+
+// readPage is SearchPage read from the database.
+func (p *jobsPostgres) readPage(ctx context.Context, r searchRequest) (searchPage, error) {
 	db, err := p.sqlDB(ctx, true)
 	if err != nil {
 		return searchPage{}, err

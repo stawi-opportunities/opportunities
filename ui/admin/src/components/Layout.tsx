@@ -130,23 +130,66 @@ function useAuthUser() {
   return email;
 }
 
-const NAV: { to: string; label: string; match: (p: string) => boolean }[] = [
-  { to: "/", label: "Ops", match: (p) => p === "/" },
-  { to: "/sources", label: "Sources", match: (p) => p.startsWith("/sources") },
-  { to: "/jobs", label: "Jobs", match: (p) => p.startsWith("/jobs") },
-  { to: "/rejections", label: "Rejections", match: (p) => p.startsWith("/rejections") },
-  { to: "/definitions", label: "Definitions", match: (p) => p.startsWith("/definitions") },
-  { to: "/settings", label: "Crawl settings", match: (p) => p.startsWith("/settings") },
-  { to: "/opt-outs", label: "Opt-outs", match: (p) => p.startsWith("/opt-outs") },
-  { to: "/operations", label: "Operations", match: (p) => p.startsWith("/operations") },
-  { to: "/audit", label: "Audit log", match: (p) => p.startsWith("/audit") },
-  { to: "/payer-reviews", label: "Payer names", match: (p) => p.startsWith("/payer-reviews") },
-  { to: "/users", label: "Users & settings", match: (p) => p.startsWith("/users") },
+interface NavItemDef {
+  to: string;
+  label: string;
+  match: (p: string) => boolean;
+}
+
+interface NavGroupDef {
+  title: string;
+  items: NavItemDef[];
+}
+
+// Grouped by what an operator is doing, so the sidebar reads as a map of the
+// system: day-to-day operations, the content directory, people and money,
+// platform configuration, and the shared admin that every partition uses.
+const NAV: NavGroupDef[] = [
+  {
+    title: "Operations",
+    items: [
+      { to: "/", label: "Ops overview", match: (p) => p === "/" },
+      { to: "/operations", label: "Operations", match: (p) => p.startsWith("/operations") },
+      { to: "/jobs", label: "Jobs", match: (p) => p.startsWith("/jobs") },
+      { to: "/rejections", label: "Rejections", match: (p) => p.startsWith("/rejections") },
+    ],
+  },
+  {
+    title: "Directory",
+    items: [
+      { to: "/sources", label: "Sources", match: (p) => p.startsWith("/sources") },
+      { to: "/definitions", label: "Definitions", match: (p) => p.startsWith("/definitions") },
+    ],
+  },
+  {
+    title: "People and money",
+    items: [
+      { to: "/payer-reviews", label: "Payer names", match: (p) => p.startsWith("/payer-reviews") },
+      { to: "/opt-outs", label: "Opt-outs", match: (p) => p.startsWith("/opt-outs") },
+      { to: "/users", label: "Users & settings", match: (p) => p.startsWith("/users") },
+    ],
+  },
+  {
+    title: "Platform",
+    items: [
+      { to: "/settings", label: "Crawl settings", match: (p) => p.startsWith("/settings") },
+      { to: "/audit", label: "Audit log", match: (p) => p.startsWith("/audit") },
+    ],
+  },
+  {
+    title: "Shared admin",
+    items: [
+      { to: "/thesa", label: "Thesa admin", match: (p) => p.startsWith("/thesa") },
+    ],
+  },
 ];
 
 // A moderator reviews held posts and nothing else.
-const MODERATOR_NAV: typeof NAV = [
-  { to: POSTS_TO_REVIEW, label: "Posts to review", match: (p) => p.startsWith("/jobs") },
+const MODERATOR_NAV: NavGroupDef[] = [
+  {
+    title: "Moderation",
+    items: [{ to: POSTS_TO_REVIEW, label: "Posts to review", match: (p) => p.startsWith("/jobs") }],
+  },
 ];
 
 export function Layout() {
@@ -276,24 +319,31 @@ export function Layout() {
         </div>
 
         <nav aria-label="Admin sections" className="flex-1 px-3 pt-4">
-          <ul className="flex flex-col gap-0.5">
-            {nav.map((n) => {
-              const active = n.match(location.pathname);
-              return (
-                <li key={n.to}>
-                  <Link
-                    to={n.to}
-                    aria-current={active ? "page" : undefined}
-                    className={`flex min-h-[40px] items-center rounded-full px-3.5 text-sm ${
-                      active ? "bg-brand-soft font-semibold text-brand-ink" : "text-main hover:bg-surface-muted"
-                    }`}
-                  >
-                    {n.label}
-                  </Link>
-                </li>
-              );
-            })}
-          </ul>
+          {nav.map((group) => (
+            <div key={group.title} className="mt-5 first:mt-0">
+              <p className="mb-2 px-1 text-xs font-semibold uppercase tracking-wide text-secondary">
+                {group.title}
+              </p>
+              <ul className="flex flex-col gap-0.5">
+                {group.items.map((n) => {
+                  const active = n.match(location.pathname);
+                  return (
+                    <li key={n.to}>
+                      <Link
+                        to={n.to}
+                        aria-current={active ? "page" : undefined}
+                        className={`flex min-h-[40px] items-center rounded-full px-3.5 text-sm ${
+                          active ? "bg-brand-soft font-semibold text-brand-ink" : "text-main hover:bg-surface-muted"
+                        }`}
+                      >
+                        {n.label}
+                      </Link>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          ))}
 
           {access === "admin" && (
           <div className="mt-6 border-t border-muted pt-4">

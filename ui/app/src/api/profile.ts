@@ -36,6 +36,8 @@ export interface OnboardingPayload {
   town?: string;
   /** Optional phone; stored as a ProfileService contact, never on the row. */
   phone?: string;
+  /** The country the seeker said the number is from (ISO-2). */
+  phone_country?: string;
   /** Opt in to match alerts on WhatsApp. */
   whatsapp_alerts?: boolean;
   /**
@@ -418,7 +420,7 @@ export interface MeSubscription {
    * /billing/renew) restores it at once. Older servers sent "past_due" for
    * it; fetchMeSubscription reads that as "paused".
    */
-  status: 'none' | 'active' | 'paused' | 'cancelled' | 'trial';
+  status: 'none' | 'active' | 'paused' | 'suspended' | 'cancelled' | 'trial';
   /** End of the current paid period (a subscription renews then; a legacy pass ends then). */
   access_until?: string;
   /**

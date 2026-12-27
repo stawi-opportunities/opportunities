@@ -26,13 +26,13 @@ for (const legacy of [false, true]) {
     const state = candidateState({ subscription: 'active', plan: 'starter', passDaysLeft: 20, legacyPassShape: legacy });
     await signIn(page, state, '/dashboard/#billing');
     await expect(page.getByTestId('access-until')).toContainText(/Access until .*\d{4}/);
-    await expect(page.getByText('Passes do not renew on their own')).toBeVisible();
+    await expect(page.getByText('nothing renews by itself')).toBeVisible();
     await expect(page.getByTestId('buy-next-month')).toHaveCount(0);
     await expect(page.getByText(/Renews on|Next billing/)).toHaveCount(0);
   });
 }
 
-test('last week of a pass: "Buy next month" opens checkout, for Starter (the only plan offered)', async ({ page }) => {
+test('last week of a pass: "Buy next month" opens checkout for the plan held', async ({ page }) => {
   const state = candidateState({
     subscription: 'active',
     plan: 'managed',
@@ -43,8 +43,7 @@ test('last week of a pass: "Buy next month" opens checkout, for Starter (the onl
   await stubPay(page);
   await page.getByTestId('buy-next-month').click();
   await page.waitForURL(`${PAY}/checkout/next`);
-  // A holder of the retired Managed plan renews as Starter.
-  expect(state.posts['/billing/checkout']).toEqual([expect.objectContaining({ plan_id: 'starter' })]);
+  expect(state.posts['/billing/checkout']).toEqual([expect.objectContaining({ plan_id: 'managed' })]);
 });
 
 test('renew link from the email opens checkout once, then leaves the URL clean', async ({ page }) => {

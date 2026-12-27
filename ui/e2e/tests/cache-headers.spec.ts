@@ -45,9 +45,9 @@ test('server-rendered pages preload the stylesheet in a Link header (Early Hints
 });
 
 // The default listing is ordered by the visitor's country: every copy of
-// it (an African bucket, or the generic order) goes out private, so no
-// URL-keyed shared cache serves one order to everyone. Only an African
-// visitor's copy carries data-near; a filtered page stays public.
+// it (a visitor's country, or the plain order) goes out private, so no
+// URL-keyed shared cache serves one order to everyone. Only a copy for a
+// known country carries data-near; a filtered page stays public.
 test('the visitor-ordered listing is private; filtered pages stay public', async ({ request }) => {
   const generic = await request.get('/jobs/', { headers: { 'x-e2e-cache-ns': `near-${Date.now()}` } });
   expect(generic.status()).toBe(200);

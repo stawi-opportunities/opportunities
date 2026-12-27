@@ -51,7 +51,9 @@ describe('useRenewLink', () => {
   it('a legacy pass in its last week opens checkout for the next month', async () => {
     const until = new Date(Date.now() + 2 * DAY).toISOString();
     renderHook(() => useRenewLink(sub({ kind: 'pass', access_until: until })));
-    await waitFor(() => expect(startCheckout).toHaveBeenCalledWith({ plan_id: 'starter' }));
+    await waitFor(() =>
+      expect(startCheckout).toHaveBeenCalledWith({ plan_id: 'starter' }, { priceShown: false })
+    );
   });
 
   it('a legacy pass with weeks left is told it is too early', async () => {
@@ -63,6 +65,8 @@ describe('useRenewLink', () => {
 
   it('a lapsed subscriber (no longer entitled) can pay again', async () => {
     renderHook(() => useRenewLink(sub({ kind: 'subscription', status: 'cancelled' })));
-    await waitFor(() => expect(startCheckout).toHaveBeenCalledWith({ plan_id: 'starter' }));
+    await waitFor(() =>
+      expect(startCheckout).toHaveBeenCalledWith({ plan_id: 'starter' }, { priceShown: false })
+    );
   });
 });

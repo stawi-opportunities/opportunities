@@ -1,0 +1,44 @@
+{
+  "version": "1.0",
+  "name": "opportunities.billing.rates_refresh",
+  "description": "Daily: fetch the exchange rates against the US dollar from two public sources, check them and store them. Local prices (mobile money) and approximate amounts come from these rates; after 72 hours without a good refresh they stop and everyone pays by card in US dollars.",
+  "input": {},
+  "config": {},
+  "timeout": "55m",
+  "on_error": {
+    "action": "abort"
+  },
+  "steps": [
+    {
+      "id": "rates_refresh",
+      "type": "call",
+      "name": "Refresh exchange rates",
+      "timeout": "2m",
+      "retry": {
+        "max_attempts": 5,
+        "backoff_strategy": "exponential",
+        "initial_backoff": "2m"
+      },
+      "call": {
+        "action": "http.request",
+        "input": {
+          "url": "http://opportunities-matching.${NAMESPACE}.svc/_admin/billing/rates/refresh",
+          "method": "POST",
+          "auth": {"mode": "service"},
+          "headers": {
+            "Content-Type": "application/json"
+          },
+          "body": {}
+        },
+        "output_var": "rates_result"
+      }
+    }
+  ],
+  "schedules": [
+    {
+      "name": "opportunities.billing.rates_refresh.default",
+      "cron_expr": "23 16 * * *",
+      "timezone": "UTC"
+    }
+  ]
+}

@@ -195,7 +195,14 @@ const role = (v: string | undefined): Role => (ROLES.includes(v as Role) ? (v as
 
 export function toWorkspace(w: WireWorkspace | undefined): Workspace {
   const x = w ?? {};
-  return { id: s(x.id), name: s(x.name), role: role(x.role), kind: x.kind === "personal" ? "personal" : "company", created_at: opt(x.createdAt) };
+  return {
+    id: s(x.id),
+    name: s(x.name),
+    partition_id: s(x.partitionId),
+    role: role(x.role),
+    kind: x.kind === "personal" ? "personal" : "company",
+    created_at: opt(x.createdAt),
+  };
 }
 
 export function toMember(w: WireMember | undefined): Member {

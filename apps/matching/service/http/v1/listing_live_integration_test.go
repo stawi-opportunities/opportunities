@@ -28,11 +28,16 @@ func TestListingLiveHandler(t *testing.T) {
 		('held1', 'held-1', 'job', 'Cook', 'https://x.test/a', 'active', true, 'held: new poster review', NULL),
 		('gone1', 'gone-1', 'job', 'Cook', 'https://x.test/a', 'active', true, 'operator_removed', NULL),
 		('expd1', 'expired-1', 'job', 'Cook', 'https://x.test/a', 'active', false, NULL, now() - interval '1 day'),
+		('today', 'today', 'job', 'Cook', 'https://x.test/a', 'active', false, NULL, date_trunc('day', now(), 'UTC')),
+		('yday1', 'yesterday', 'job', 'Cook', 'https://x.test/a', 'active', false, NULL, date_trunc('day', now(), 'UTC') - interval '1 day'),
+		('timed', 'timed', 'job', 'Cook', 'https://x.test/a', 'active', false, NULL, now() - interval '1 second'),
 		('clsd1', 'closed-1', 'job', 'Cook', 'https://x.test/a', 'expired', false, NULL, NULL)`)
 	require.NoError(t, err)
 
 	h := v1.ListingLiveHandler(db)
-	cases := map[string]bool{"live1": true, "nodl": true, "held1": false, "gone1": false, "expd1": false, "clsd1": false, "nope": false}
+	cases := map[string]bool{"live1": true, "nodl": true, "held1": false, "gone1": false, "expd1": false, "clsd1": false, "nope": false,
+		// A date-only deadline (midnight UTC) is open through that day.
+		"today": true, "yday1": false, "timed": false}
 	for id, want := range cases {
 		rec := httptest.NewRecorder()
 		h(rec, httptest.NewRequest(http.MethodGet, "/_internal/listings/live?id="+id, nil))

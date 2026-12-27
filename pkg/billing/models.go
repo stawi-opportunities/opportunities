@@ -3,19 +3,27 @@ package billing
 import "time"
 
 type CheckoutRecord struct {
-	PromptID       string    `gorm:"primaryKey;type:text"`
-	CandidateID    string    `gorm:"type:text;not null;index:idx_candidate_checkouts_candidate_created,priority:1"`
-	PlanID         string    `gorm:"type:text;not null"`
-	Route          string    `gorm:"type:text;not null;default:''"`
-	Status         string    `gorm:"type:text;not null;default:pending;index:idx_candidate_checkouts_status,priority:1,where:status = 'pending'"`
-	SubscriptionID string    `gorm:"type:text;not null;default:''"`
-	AmountCents    int64     `gorm:"not null;default:0"`
-	Currency       string    `gorm:"type:text;not null;default:''"`
-	Country        string    `gorm:"type:text;not null;default:''"`
-	RedirectURL    string    `gorm:"type:text;not null;default:''"`
-	Error          string    `gorm:"type:text;not null;default:''"`
-	CreatedAt      time.Time `gorm:"not null;default:now();index:idx_candidate_checkouts_candidate_created,priority:2,sort:desc;index:idx_candidate_checkouts_status,priority:2,where:status = 'pending'"`
-	UpdatedAt      time.Time `gorm:"not null;default:now()"`
+	PromptID       string `gorm:"primaryKey;type:text"`
+	CandidateID    string `gorm:"type:text;not null;index:idx_candidate_checkouts_candidate_created,priority:1"`
+	PlanID         string `gorm:"type:text;not null"`
+	Route          string `gorm:"type:text;not null;default:''"`
+	Status         string `gorm:"type:text;not null;default:pending;index:idx_candidate_checkouts_status,priority:1,where:status = 'pending'"`
+	SubscriptionID string `gorm:"type:text;not null;default:''"`
+	AmountCents    int64  `gorm:"not null;default:0"`
+	Currency       string `gorm:"type:text;not null;default:''"`
+	// USDCents is the product's price in US cents, and the FX columns the
+	// exchange rate AmountCents was worked out at (pkg/fx): units per US
+	// dollar in millionths, the daily table it is from and when that was
+	// fetched. Empty for a charge in US dollars.
+	USDCents     int64      `gorm:"column:usd_cents;not null;default:0"`
+	FxRateMicros int64      `gorm:"not null;default:0"`
+	FxRateID     string     `gorm:"type:text;not null;default:''"`
+	FxRateAt     *time.Time `gorm:"type:timestamptz"`
+	Country      string     `gorm:"type:text;not null;default:''"`
+	RedirectURL  string     `gorm:"type:text;not null;default:''"`
+	Error        string     `gorm:"type:text;not null;default:''"`
+	CreatedAt    time.Time  `gorm:"not null;default:now();index:idx_candidate_checkouts_candidate_created,priority:2,sort:desc;index:idx_candidate_checkouts_status,priority:2,where:status = 'pending'"`
+	UpdatedAt    time.Time  `gorm:"not null;default:now()"`
 	// ActivatedAt marks a paid checkout whose entitlement was granted.
 	ActivatedAt *time.Time `gorm:"type:timestamptz;index:idx_candidate_checkouts_paid_unactivated,where:status = 'paid' AND activated_at IS NULL"`
 	// ActivationClaimedAt is the lease taken before granting the entitlement,

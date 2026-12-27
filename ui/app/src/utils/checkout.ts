@@ -1,4 +1,5 @@
 import { createCheckout, type CheckoutCreateInput, type CheckoutResponse } from '@/api/billing';
+import { assertShownPrice, atShownPrice, shownCharge } from '@/utils/priceChanged';
 
 export const PENDING_PROMPT_KEY = 'stawi.billing.pending_prompt_id';
 
@@ -36,17 +37,30 @@ export function clearPendingPrompt(): void {
  *   2. paid → dashboard success
  *   3. failed / missing URL → throw so the caller can show the error
  *   4. pending without URL → dashboard poller (last-resort recovery only)
+ *
+ * The checkout names the currency and the rate of the price on screen, so the
+ * amount shown is the amount charged. A checkout for another amount than the
+ * page shows is not opened (PriceChangedError); the next tap, knowing the
+ * price, opens it. Where the tap (or the link that led here) did not show the
+ * price, pass priceShown false: the pay page then shows it first, and nothing
+ * is sent to the payer's phone before that.
  */
 export async function startCheckoutAndNavigate(
-  input: CheckoutCreateInput
+  input: CheckoutCreateInput,
+  { priceShown = true }: { priceShown?: boolean } = {}
 ): Promise<CheckoutResponse> {
   // Omit invented email/phone — pay.stawi.org loads contacts from the profile.
   const rest = { ...input };
   delete rest.email;
   delete rest.phone;
+  // A rate named by the caller is the one of the price the buyer saw.
+  if (!rest.rate_id) {
+    const shown = await shownCharge(input.plan_id, input.currency);
+    if (priceShown || !shown.rate_id) Object.assign(rest, shown);
+  }
   let res: CheckoutResponse;
   try {
-    res = await createCheckout(rest);
+    res = await atShownPrice(input.plan_id, () => createCheckout(rest));
   } catch (e) {
     // Already subscribed → send them to the dashboard, not a new pay page.
     const msg = e instanceof Error ? e.message : String(e);
@@ -56,6 +70,10 @@ export async function startCheckoutAndNavigate(
       throw e;
     }
     throw e;
+  }
+
+  if (!res.error && !input.rate_id && (res.status === 'redirect' || res.status === 'pending')) {
+    await assertShownPrice(input.plan_id, res, input.currency);
   }
 
   if (res.prompt_id) {

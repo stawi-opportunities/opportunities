@@ -91,7 +91,7 @@ func TestWhatsAppTemplates_NewJobsOnlyWhileDigestEnabled(t *testing.T) {
 }
 
 // The renewal notice (a subscription that could not be charged) and the pass
-// reminder (passes never renew) are separate notifications now: each body
+// reminder of a month paid by mobile money (nothing renews) are separate notifications now: each body
 // says only its own thing.
 func TestCatalog_RenewalDueAndPassEndingAreSeparate(t *testing.T) {
 	defs := catalogByName(notify.Templates{})
@@ -108,10 +108,10 @@ func TestCatalog_RenewalDueAndPassEndingAreSeparate(t *testing.T) {
 		due := render(notify.DefaultTemplateRenewalDue, part)
 		require.Contains(t, due, "https://pay.test/c/sess_1")
 		require.Contains(t, due, "could not take this month's payment")
-		require.NotContains(t, due, "do not renew")
+		require.NotContains(t, due, "Nothing is taken from your phone")
 
 		ending := render(notify.DefaultTemplatePassEndingSoon, part)
-		require.Contains(t, ending, "do not renew automatically")
+		require.Contains(t, ending, "Nothing is taken from your phone automatically")
 		require.NotContains(t, ending, "pay.test")
 	}
 	require.Equal(t, "Your Starter renewal is due", render(notify.DefaultTemplateRenewalDue, "subject"))

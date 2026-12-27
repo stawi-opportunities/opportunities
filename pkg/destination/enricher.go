@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
 )
 
@@ -384,7 +385,7 @@ func (e *Enricher) fromPage(ctx context.Context, l Listing, d *doc) *Posting {
 	enough := func(p *Posting) bool {
 		return p != nil && utf8Len(p.DescriptionText()) >= e.cfg.MinDescriptionRunes
 	}
-	if p := fromJSONLD(d.raw, l.Title); enough(p) || (p != nil && p.Deadline != nil && p.Deadline.Before(e.now())) {
+	if p := fromJSONLD(d.raw, l.Title); enough(p) || (p != nil && !domain.DeadlineOpen(p.Deadline, e.now())) {
 		return p
 	}
 	if p := fromMicrodata(d); enough(p) {

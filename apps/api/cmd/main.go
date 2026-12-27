@@ -461,6 +461,10 @@ func registerPublicReads(mux *http.ServeMux, jm *jobsPostgres, reg *opportunity.
 	mux.HandleFunc("GET /api/sitemap/opportunities", sitemapHandler(jm))
 	mux.HandleFunc("GET /api/feed", countryKeyedCache(listingCache, feedHandler(jm)))
 	mux.HandleFunc("GET /api/feed/tier", publicCache(listingCache, feedTierHandler(jm)))
+	// One company's open Hire jobs, plus the script and iframe that render
+	// them on an employer site. CORS and frame-ancestors stay on those
+	// routes (registerEmbed); the reads above are unchanged.
+	registerEmbed(mux, jm)
 }
 
 // analyticsCloseBound caps the final analytics flush on shutdown. Frame hands

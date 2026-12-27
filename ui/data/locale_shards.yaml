@@ -8,28 +8,141 @@
 #     with the correct country on first render, without waiting on
 #     navigator.languages
 #
-# The shard set is deliberately focused — 15 countries covering ~80%
-# of our crawler output. Adding a country here also needs a matching
-# entry under `shards:` plus a layout include: Hugo regenerates all
-# shards from this file on every build.
+# One page per country with a few hundred open jobs or more, plus those that
+# had one already. Most open jobs first (public API, 2026-12-19): the footer
+# links the first eight. Adding a country also needs its ui/content/l/<cc>/
+# page and its code in ui/app/src/utils/countryPage.ts. Every other country
+# is served by /jobs/?country=<CC>.
 #
 # Languages are the top spoken languages on our source feeds for that
 # market (base BCP-47 tags). Ordering matters — first entry drives
 # the "preferred language" hint on the feed endpoint.
 
 shards:
+  - country: US
+    name: the United States
+    languages: [en, es]
+    region: north_america
+  - country: NG
+    name: Nigeria
+    languages: [en]
+    region: west_africa
+  - country: ZA
+    name: South Africa
+    languages: [en]
+    region: southern_africa
+  - country: DE
+    name: Germany
+    languages: [de, en]
+    region: western_europe
   - country: KE
     name: Kenya
     languages: [en, sw]
     region: east_africa
+  - country: GB
+    name: the United Kingdom
+    languages: [en]
+    region: western_europe
+  - country: BR
+    name: Brazil
+    languages: [pt, en]
+    region: latin_america
+  - country: IN
+    name: India
+    languages: [en, hi]
+    region: south_asia
+  - country: CA
+    name: Canada
+    languages: [en, fr]
+    region: north_america
+  - country: FR
+    name: France
+    languages: [fr, en]
+    region: western_europe
+  - country: PH
+    name: the Philippines
+    languages: [en, tl]
+    region: southeast_asia
+  - country: NL
+    name: the Netherlands
+    languages: [nl, en]
+    region: western_europe
+  - country: TN
+    name: Tunisia
+    languages: [ar, fr]
+    region: north_africa
+  - country: CH
+    name: Switzerland
+    languages: [de, fr, it, en]
+    region: western_europe
+  - country: AE
+    name: the United Arab Emirates
+    languages: [en, ar]
+    region: middle_east
+  - country: ES
+    name: Spain
+    languages: [es, en]
+    region: southern_europe
+  - country: PL
+    name: Poland
+    languages: [pl, en]
+    region: eastern_europe
+  - country: MX
+    name: Mexico
+    languages: [es, en]
+    region: latin_america
+  - country: SA
+    name: Saudi Arabia
+    languages: [ar, en]
+    region: middle_east
+  - country: CO
+    name: Colombia
+    languages: [es, en]
+    region: latin_america
+  - country: PE
+    name: Peru
+    languages: [es, en]
+    region: latin_america
+  - country: ZM
+    name: Zambia
+    languages: [en]
+    region: southern_africa
+  - country: AR
+    name: Argentina
+    languages: [es, en]
+    region: latin_america
   - country: UG
     name: Uganda
     languages: [en, sw]
     region: east_africa
+  - country: AU
+    name: Australia
+    languages: [en]
+    region: oceania
+  - country: IT
+    name: Italy
+    languages: [it, en]
+    region: southern_europe
+  - country: EG
+    name: Egypt
+    languages: [ar, en]
+    region: north_africa
+  - country: PT
+    name: Portugal
+    languages: [pt, en]
+    region: southern_europe
+  - country: GH
+    name: Ghana
+    languages: [en]
+    region: west_africa
   - country: TZ
     name: Tanzania
     languages: [en, sw]
     region: east_africa
+  - country: MA
+    name: Morocco
+    languages: [ar, fr, en]
+    region: north_africa
   - country: RW
     name: Rwanda
     languages: [en, fr, rw]
@@ -38,47 +151,3 @@ shards:
     name: Ethiopia
     languages: [en, am]
     region: east_africa
-  - country: NG
-    name: Nigeria
-    languages: [en]
-    region: west_africa
-  - country: GH
-    name: Ghana
-    languages: [en]
-    region: west_africa
-  - country: ZA
-    name: South Africa
-    languages: [en]
-    region: southern_africa
-  - country: EG
-    name: Egypt
-    languages: [ar, en]
-    region: north_africa
-  - country: MA
-    name: Morocco
-    languages: [ar, fr, en]
-    region: north_africa
-  - country: US
-    name: the United States
-    languages: [en, es]
-    region: north_america
-  - country: GB
-    name: the United Kingdom
-    languages: [en]
-    region: western_europe
-  - country: DE
-    name: Germany
-    languages: [de, en]
-    region: western_europe
-  - country: IN
-    name: India
-    languages: [en, hi]
-    region: south_asia
-  - country: PH
-    name: the Philippines
-    languages: [en, tl]
-    region: southeast_asia
-  - country: BR
-    name: Brazil
-    languages: [pt, en]
-    region: latin_america

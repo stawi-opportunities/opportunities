@@ -18,6 +18,7 @@ import { AuditLog } from "@/pages/AuditLog";
 import { PayerReviews } from "@/pages/PayerReviews";
 import { OptOuts } from "@/pages/OptOuts";
 import { UsersSettings } from "@/pages/UsersSettings";
+import { ThesaAdmin } from "@/pages/ThesaAdmin";
 
 /**
  * The Jobs page pinned to Posts to review: the only view a moderator has
@@ -58,6 +59,7 @@ export function AdminRoutes() {
         <Route path="settings" element={<Settings />} />
         <Route path="operations" element={<Operations />} />
         <Route path="audit" element={<AuditLog />} />
+        <Route path="thesa" element={<ThesaAdmin />} />
         <Route path="payer-reviews" element={<PayerReviews />} />
         <Route path="opt-outs" element={<OptOuts />} />
         <Route path="users" element={<UsersSettings />} />

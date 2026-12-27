@@ -14,6 +14,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
 	"github.com/stawi-opportunities/opportunities/pkg/postreview"
@@ -59,9 +60,9 @@ func (EmployerListingRecord) TableName() string { return "employer_listings" }
 
 // Hidden reasons an employer listing can carry.
 const (
-	HiddenEmployerUnlisted = "employer unlisted"
-	HiddenEmployerClosed   = "employer closed the job"
-	HiddenEmployerExpired  = "employer listing expired"
+	HiddenEmployerUnlisted = domain.HiddenEmployerUnlisted
+	HiddenEmployerClosed   = domain.HiddenEmployerClosed
+	HiddenEmployerExpired  = domain.HiddenEmployerExpired
 	// PostReviewHiddenReason holds a free post from a poster who is not
 	// trusted yet until a moderator approves it (admin unhide).
 	PostReviewHiddenReason = "held: new poster review"
@@ -133,7 +134,8 @@ func validatePost(p *eventsv1.PostListingV1) (time.Time, error) {
 	if err != nil {
 		return time.Time{}, fmt.Errorf("%w: expires_at must be RFC3339", ErrInvalidEmployerListing)
 	}
-	return expires.UTC(), nil
+	// A post ends at its exact instant, never at the end of the day.
+	return domain.ExactDeadline(expires.UTC()), nil
 }
 
 // employerOpportunity is the opportunities row of an employer listing as

@@ -1,6 +1,7 @@
 import { useId, useState } from 'react';
 import type { ProfileFieldsPayload } from '@/api/profile';
 import { Panel } from '@/components/dashboard/Panel';
+import { LanguageSuggestions } from '@/components/onboarding/LanguagePicker';
 import { SIMPLE_COPY as c } from '@/onboarding/simplePath';
 import { basicsCopy } from '@/onboarding/basics';
 import { workQuestionsFor, type WorkQuestion } from '@/utils/occupation';
@@ -109,11 +110,11 @@ export function WorkPreferences({
       <Panel title="Where and when">
         <div className="grid gap-4 sm:grid-cols-2">
           <label className="block text-sm">
-            <span className="font-medium text-main">Countries (codes, like KE)</span>
+            <span className="font-medium text-main">Countries (two-letter codes)</span>
             <ListInput
               value={pf.preferred_countries ?? []}
               onChange={(v) => onChange({ preferred_countries: v })}
-              placeholder="KE"
+              placeholder="BR, DE"
               upper
             />
           </label>
@@ -122,17 +123,24 @@ export function WorkPreferences({
             <ListInput
               value={pf.preferred_locations ?? []}
               onChange={(v) => onChange({ preferred_locations: v })}
-              placeholder="For example: Kisumu, Westlands"
+              placeholder="Your town or neighbourhood"
             />
           </label>
-          <label className="block text-sm">
-            <span className="font-medium text-main">Languages you can work in</span>
-            <ListInput
+          <div>
+            <label className="block text-sm">
+              <span className="font-medium text-main">Languages you can work in</span>
+              <ListInput
+                value={pf.languages ?? []}
+                onChange={(v) => onChange({ languages: v })}
+                placeholder="English, Spanish"
+              />
+            </label>
+            <LanguageSuggestions
               value={pf.languages ?? []}
-              onChange={(v) => onChange({ languages: v })}
-              placeholder="English, Kiswahili"
+              countries={pf.preferred_countries ?? []}
+              onAdd={(l) => onChange({ languages: [...(pf.languages ?? []), l] })}
             />
-          </label>
+          </div>
           <label className="block text-sm">
             <span className="font-medium text-main">When can you start?</span>
             <select

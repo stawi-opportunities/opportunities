@@ -3,7 +3,10 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import PostJob, { paymentNav, paymentPoll } from '../PostJob';
 import { DRAFT_KEY } from '@/postjob/draft';
+import { ToastProvider } from '@/providers/ToastProvider';
 
+// The visitor is in Kenya in these tests.
+vi.mock('@/utils/visitorCountry', () => ({ useVisitorCountry: () => 'KE' }));
 vi.mock('@/providers/AuthProvider', () => ({
   useAuth: () => ({
     state: 'authenticated',
@@ -17,14 +20,15 @@ vi.mock('@/providers/AuthProvider', () => ({
 // The ATS (Connect JSON) and the board status route, answered per method.
 type Handler = (body: Record<string, unknown>) => unknown;
 let handlers: Record<string, Handler> = {};
-const calls: { method: string; body: Record<string, unknown> }[] = [];
+const calls: { method: string; body: Record<string, unknown>; key?: string }[] = [];
 vi.mock('@/auth/runtime', () => ({
   authRuntime: () => ({
-    fetch: async (path: string, init?: { body?: string }) => {
+    getClaims: async () => ({ sub: 'poster_1' }),
+    fetch: async (path: string, init?: { body?: string; headers?: Record<string, string> }) => {
       if (path.startsWith('/opportunities/posts/status')) return { posts: [] };
       const method = path.split('/').pop()!;
       const body = JSON.parse(init?.body ?? '{}') as Record<string, unknown>;
-      calls.push({ method, body });
+      calls.push({ method, body, key: init?.headers?.['Idempotency-Key'] });
       const h = handlers[method];
       if (!h) throw new Error(`API 501: {"code":"unimplemented","message":"${method}"}`);
       return h(body);
@@ -33,18 +37,18 @@ vi.mock('@/auth/runtime', () => ({
 }));
 
 const PRICES = [
-  { productId: 'post_7d', days: 7, posts: 1, usdCents: 500 },
-  { productId: 'post_14d', days: 14, posts: 1, usdCents: 800 },
-  { productId: 'post_30d', days: 30, posts: 1, usdCents: 1200 },
-  { productId: 'post_14d_x5', days: 14, posts: 5, usdCents: 3400, discountPercent: 15 },
-  { productId: 'post_30d_x10', days: 30, posts: 10, usdCents: 9000, discountPercent: 25 },
+  { productId: 'post_14d', days: 14, posts: 1, usdCents: 700 },
+  { productId: 'post_30d', days: 30, posts: 1, usdCents: 1300 },
+  { productId: 'post_60d', days: 60, posts: 1, usdCents: 2600 },
+  { productId: 'post_90d', days: 90, posts: 1, usdCents: 3900 },
 ];
 
 function config(over: Record<string, unknown> = {}) {
   return {
     enabled: true,
-    durationDays: [7, 14, 30],
+    durationDays: [7, 14, 30, 60, 90],
     defaultDurationDays: 7,
+    maxPostsPerPurchase: 10,
     postsPerDay: 3,
     openPostsMax: 10,
     descriptionMin: 20,
@@ -62,7 +66,7 @@ const checkout = (id: string, productId = 'post_14d') => ({
   paymentId: id,
   productId,
   redirectUrl: `https://pay.test/${id}`,
-  usdCents: 800,
+  usdCents: 700,
   days: 14,
   posts: 1,
 });
@@ -74,7 +78,9 @@ function renderAt(url: string) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={qc}>
-      <PostJob />
+      <ToastProvider>
+        <PostJob />
+      </ToastProvider>
     </QueryClientProvider>
   );
 }
@@ -139,11 +145,11 @@ describe('PostJob: paying for posts', () => {
     renderAt('/post-job/');
     await screen.findByTestId('draft-note');
     const form = await screen.findByTestId('post-form');
-    fireEvent.click(within(form).getByRole('radio', { name: '14 days US$8' }));
-    fireEvent.click(within(form).getByRole('button', { name: 'Post the job and pay US$8' }));
+    fireEvent.click(within(form).getByRole('radio', { name: 'Monthly US$13 a month' }));
+    fireEvent.click(within(form).getByRole('button', { name: 'Post the job and pay US$13' }));
     await waitFor(() => expect(go).toHaveBeenCalledWith('https://pay.test/pay_1'));
     expect(calls.find((c) => c.method === 'CreatePost')!.body).toMatchObject({
-      duration_days: 14,
+      duration_days: 30,
       draft_token: 'dr_token12345',
     });
     expect(screen.queryByTestId('post-done')).toBeNull();
@@ -158,17 +164,26 @@ describe('PostJob: paying for posts', () => {
     };
     renderAt('/post-job/');
     const form = await fillForm();
-    fireEvent.click(within(form).getByRole('radio', { name: /^30 days/ }));
+    fireEvent.click(within(form).getByRole('radio', { name: /^Monthly/ }));
     fireEvent.click(within(form).getByRole('button', { name: /Post the job and pay/ }));
     expect(await screen.findByTestId('post-form-error')).toHaveTextContent(
       'Paid posts are not available yet. Your first post is free.'
     );
   });
 
-  it('shows "Post a job" and prices 7 days once the free post is used', async () => {
-    handlers.GetPostingConfig = () => config({ freePostAvailable: false });
+  it('shows "Post a job" and the lengths sold once the free post is used', async () => {
+    handlers.GetPostingConfig = () => config({ freePostAvailable: false, defaultDurationDays: 30 });
     renderAt('/post-job/');
-    expect(await screen.findByRole('radio', { name: '7 days US$5' })).toBeInTheDocument();
+    const form = await screen.findByTestId('post-form');
+    expect(within(form).getByRole('radio', { name: 'Monthly US$13 a month' })).toHaveAttribute(
+      'aria-checked',
+      'true'
+    );
+    expect(within(form).getByRole('radio', { name: '14 days US$7' })).toBeInTheDocument();
+    expect(
+      within(form).queryByRole('radio', { name: /^7 days/ }),
+      '7 days is the free post only'
+    ).toBeNull();
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/^Post a job$/);
   });
 
@@ -192,6 +207,13 @@ describe('PostJob: paying for posts', () => {
     expect(screen.queryByTestId('payment-return')).toBeNull();
   });
 
+  it('says posts bought on their own are ready to use', async () => {
+    handlers.GetPostPayment = () => ({ status: 'paid', productId: 'post_90d' });
+    renderAt('/post-job/?payment=pay_8');
+    const one = await screen.findByTestId('payment-return');
+    await waitFor(() => expect(one).toHaveTextContent('Your paid post is ready to use'));
+  });
+
   it('says a pack is ready to use', async () => {
     handlers.GetPostPayment = () => ({ status: 'paid', productId: 'post_14d_x5' });
     renderAt('/post-job/?payment=pay_9');
@@ -211,6 +233,7 @@ describe('PostJob: paying for posts', () => {
     expect(calls.find((c) => c.method === 'RenewMyPost')!.body).toEqual({
       id: 'p2',
       duration_days: 30,
+      currency: 'USD',
     });
   });
 
@@ -255,16 +278,17 @@ describe('PostJob: paying for posts', () => {
     expect(row).toHaveAttribute('data-post-id', 'p1');
     expect(screen.getAllByTestId('renew-panel')).toHaveLength(1);
     // More days are never free; a paid post of that length is used first.
-    expect(within(panel).getByRole('radio', { name: '7 days US$5' })).toBeInTheDocument();
+    expect(within(panel).queryByRole('radio', { name: /^7 days/ })).toBeNull();
     expect(
       within(panel).getByRole('radio', { name: '14 days Uses 1 of your paid posts' })
     ).toBeInTheDocument();
-    fireEvent.click(within(panel).getByRole('radio', { name: '30 days US$12' }));
-    fireEvent.click(within(panel).getByRole('button', { name: 'Pay US$12' }));
+    fireEvent.click(within(panel).getByRole('radio', { name: 'Monthly US$13 a month' }));
+    fireEvent.click(within(panel).getByRole('button', { name: 'Pay US$13' }));
     await waitFor(() => expect(go).toHaveBeenCalledWith('https://pay.test/pay_3'));
     expect(calls.find((c) => c.method === 'RenewMyPost')!.body).toEqual({
       id: 'p1',
       duration_days: 30,
+      currency: 'USD',
     });
   });
 
@@ -281,6 +305,44 @@ describe('PostJob: paying for posts', () => {
     fireEvent.click(within(row).getByRole('button', { name: 'Add days' }));
     await waitFor(() => expect(calls.some((c) => c.method === 'RenewMyPost')).toBe(true));
     expect(go).not.toHaveBeenCalled();
+  });
+
+  it('tells the poster when an earlier lost request added other days', async () => {
+    handlers.GetPostingConfig = () =>
+      config({
+        credits: [
+          { days: 14, count: 1 },
+          { days: 30, count: 1 },
+        ],
+      });
+    handlers.ListMyPosts = () => ({
+      posts: [{ id: 'p1', occupation: 'Cook', status: 'expired', renewable: true }],
+    });
+    let n = 0;
+    handlers.RenewMyPost = () => {
+      if (++n === 1) throw new TypeError('Failed to fetch');
+      return { post: { id: 'p1', status: 'open' } };
+    };
+    renderAt('/post-job/');
+    const row = (await screen.findByTestId('my-posts')).querySelector('li')!;
+    fireEvent.click(within(row).getByRole('button', { name: 'Add days' }));
+    fireEvent.click(within(row).getByRole('radio', { name: /^14 days/ }));
+    fireEvent.click(within(row).getByRole('button', { name: 'Add days' }));
+    await waitFor(() => expect(n).toBe(1));
+    const monthly = within(row).getByRole('radio', { name: /^Monthly/ });
+    await waitFor(() => expect(monthly).toBeEnabled());
+    fireEvent.click(monthly);
+    fireEvent.click(within(row).getByRole('button', { name: 'Add days' }));
+    expect(
+      await screen.findByText(
+        'Your earlier request went through: 14 days were added, not 30. To add more, choose again.'
+      )
+    ).toBeInTheDocument();
+    const sent = calls.filter((c) => c.method === 'RenewMyPost').map((c) => c.body);
+    expect(sent).toEqual([
+      { id: 'p1', duration_days: 14, currency: 'USD' },
+      { id: 'p1', duration_days: 14, currency: 'USD' },
+    ]);
   });
 
   it('shows a post waiting for payment, refunded posts and the free badge', async () => {
@@ -308,7 +370,7 @@ describe('PostJob: paying for posts', () => {
   });
 
   it('charges a waiting post once the free post is used', async () => {
-    handlers.GetPostingConfig = () => config({ freePostAvailable: false });
+    handlers.GetPostingConfig = () => config({ freePostAvailable: false, defaultDurationDays: 30 });
     handlers.ListMyPosts = () => ({
       posts: [{ id: 'p1', occupation: 'Cook', status: 'awaiting_payment', renewable: true }],
     });
@@ -316,29 +378,33 @@ describe('PostJob: paying for posts', () => {
     const list = await screen.findByTestId('my-posts');
     const unpaid = list.querySelector('li')!;
     fireEvent.click(within(unpaid).getByRole('button', { name: 'Pay now' }));
-    expect(within(unpaid).getByRole('button', { name: 'Pay US$5' })).toBeInTheDocument();
+    expect(within(unpaid).getByRole('button', { name: 'Pay US$13' })).toBeInTheDocument();
   });
 
-  it('sells packs from the server prices and lists the paid posts left', async () => {
-    handlers.GetPostingConfig = () => config({ credits: [{ days: 30, count: 3 }] });
-    handlers.BuyPostPack = () => ({ payment: checkout('pay_4', 'post_14d_x5') });
-    renderAt('/post-job/');
-    const packs = await screen.findByTestId('post-packs');
-    expect(within(packs).getByTestId('post-credits')).toHaveTextContent(
-      'Posts you have paid for: 3 of 30 days'
-    );
-    const items = packs.querySelectorAll('[data-product]');
-    expect(Array.from(items).map((i) => i.getAttribute('data-product'))).toEqual([
-      'post_14d_x5',
-      'post_30d_x10',
-    ]);
-    expect(items[0]).toHaveTextContent('5 posts of 14 days');
-    expect(items[0]).toHaveTextContent('Save 15%');
-    fireEvent.click(within(packs).getByRole('button', { name: 'Buy for US$34' }));
-    await waitFor(() => expect(go).toHaveBeenCalledWith('https://pay.test/pay_4'));
-    expect(calls.find((c) => c.method === 'BuyPostPack')!.body).toEqual({
-      product_id: 'post_14d_x5',
+  it('sells several jobs with the post in one payment and lists the paid posts left', async () => {
+    handlers.GetPostingConfig = () =>
+      config({ freePostAvailable: false, credits: [{ days: 7, count: 2 }] });
+    handlers.CreatePost = () => ({
+      post: { id: 'p4', status: 'awaiting_payment', pendingPaymentId: 'pay_4' },
+      payment: checkout('pay_4', 'post_30d_x3'),
     });
+    renderAt('/post-job/');
+    expect(await screen.findByTestId('post-credits')).toHaveTextContent(
+      'Posts you have paid for: 2 of 7 days'
+    );
+    const form = await fillForm();
+    fireEvent.click(within(form).getByRole('radio', { name: /^Monthly/ }));
+    const more = () =>
+      within(within(form).getByTestId('stepper-jobs')).getByRole('button', { name: /^More/ });
+    fireEvent.click(more());
+    fireEvent.click(more());
+    expect(within(form).getByTestId('post-total')).toHaveTextContent('3 jobs × 1 month');
+    expect(within(form).getByTestId('post-total')).toHaveTextContent('US$39');
+    fireEvent.click(within(form).getByRole('button', { name: 'Post the job and pay US$39' }));
+    await waitFor(() => expect(go).toHaveBeenCalledWith('https://pay.test/pay_4'));
+    const sent = calls.filter((c) => c.method === 'CreatePost');
+    expect(sent, 'one payment for all three').toHaveLength(1);
+    expect(sent[0]!.body).toMatchObject({ duration_days: 30, posts: 3 });
   });
 });
 
@@ -353,7 +419,7 @@ describe('PostJob: paid posting not available yet', () => {
     const runs = within(form).getAllByRole('radio', { name: /^\d+ days/ });
     expect(runs).toHaveLength(1);
     expect(runs[0]).toHaveAccessibleName(/^7 days/);
-    expect(screen.queryByTestId('post-packs')).toBeNull();
+    expect(within(form).queryByTestId('stepper-jobs')).toBeNull();
     fireEvent.click(within(form).getByRole('button', { name: /Post the job/ }));
     await waitFor(() => expect(calls.some((c) => c.method === 'CreatePost')).toBe(true));
     expect(calls.find((c) => c.method === 'CreatePost')!.body).toMatchObject({
@@ -368,7 +434,7 @@ describe('PostJob: paid posting not available yet', () => {
     renderAt('/post-job/');
     const form = await screen.findByTestId('post-form');
     expect(within(form).queryByRole('radio', { name: /^30 days/ })).toBeNull();
-    expect(screen.queryByTestId('post-packs')).toBeNull();
+    expect(within(form).queryByTestId('stepper-jobs')).toBeNull();
   });
 
   it('says so up front once the free post is used, instead of showing the form', async () => {
@@ -411,16 +477,16 @@ describe('PostJob: local prices', () => {
   // GetPostingConfig for a Kenyan caller: KES prices (int64 amountMinor as
   // a string, as protojson writes it) and card in USD offered.
   const KES: Record<string, [string, string]> = {
-    post_7d: ['65000', 'KES 650'],
-    post_14d: ['105000', 'KES 1,050'],
-    post_30d: ['155000', 'KES 1,550'],
-    post_14d_x5: ['445000', 'KES 4,450'],
-    post_30d_x10: ['1165000', 'KES 11,650'],
+    post_14d: ['91200', 'KES 912'],
+    post_30d: ['169300', 'KES 1,693'],
+    post_60d: ['338600', 'KES 3,386'],
+    post_90d: ['507900', 'KES 5,079'],
   };
   const kenya = (over: Record<string, unknown> = {}) =>
     config({
       currency: 'KES',
       usdCard: true,
+      rate: { currency: 'KES', micros: 130230000, id: 'r1' },
       prices: PRICES.map((p) => ({
         ...p,
         amountMinor: KES[p.productId]![0],
@@ -430,65 +496,373 @@ describe('PostJob: local prices', () => {
       ...over,
     });
 
-  it('shows a Kenyan poster KES prices and posts with card in USD on request', async () => {
-    handlers.GetPostingConfig = () => kenya();
+  it('shows a Kenyan poster KES prices and posts at the local price', async () => {
+    handlers.GetPostingConfig = () => kenya({ freePostAvailable: false });
     handlers.CreatePost = () => ({
       post: { id: 'p5', status: 'awaiting_payment', pendingPaymentId: 'pay_5' },
       payment: checkout('pay_5'),
     });
     renderAt('/post-job/');
     const form = await fillForm();
-    expect(within(form).getByRole('radio', { name: '14 days KES 1,050' })).toBeInTheDocument();
-    fireEvent.click(within(form).getByRole('radio', { name: '14 days KES 1,050' }));
+    expect(within(form).getByRole('radio', { name: '14 days KES 912' })).toBeInTheDocument();
+    fireEvent.click(within(form).getByRole('radio', { name: '14 days KES 912' }));
+    const pay = within(form).getByRole('button', { name: 'Post the job and pay KES 912' });
+    expect(pay).toBeInTheDocument();
+    fireEvent.click(pay);
+    await waitFor(() => expect(go).toHaveBeenCalledWith('https://pay.test/pay_5'));
+    const body = calls.find((c) => c.method === 'CreatePost')!.body;
+    expect(body).toMatchObject({ duration_days: 14 });
+    expect(body).not.toHaveProperty('currency');
+  });
+
+  it('pays for a new post by card in US dollars instead: two ways to pay, the total in each', async () => {
+    handlers.GetPostingConfig = () => kenya({ freePostAvailable: false });
+    handlers.CreatePost = () => ({
+      post: { id: 'p6', status: 'awaiting_payment', pendingPaymentId: 'pay_6' },
+      payment: checkout('pay_6'),
+    });
+    renderAt('/post-job/');
+    const form = await fillForm();
+    fireEvent.click(within(form).getByRole('radio', { name: '14 days KES 912' }));
+    fireEvent.click(
+      within(form).getByRole('button', {
+        name: 'More: How many jobs',
+      })
+    );
+    expect(within(form).getAllByRole('button', { name: /\bpay\b/i })).toHaveLength(2);
     expect(
-      within(form).getByRole('button', { name: 'Post the job and pay KES 1,050' })
+      within(form).getByRole('button', { name: 'Post the job and pay KES 1,823' })
     ).toBeInTheDocument();
     fireEvent.click(
-      within(form).getByRole('button', { name: 'Pay by card in USD instead (US$8)' })
+      within(form).getByRole('button', { name: 'Pay by card in US dollars (US$14)' })
     );
-    await waitFor(() => expect(go).toHaveBeenCalledWith('https://pay.test/pay_5'));
+    await waitFor(() => expect(go).toHaveBeenCalledWith('https://pay.test/pay_6'));
     expect(calls.find((c) => c.method === 'CreatePost')!.body).toMatchObject({
       duration_days: 14,
+      posts: 2,
       currency: 'USD',
     });
   });
 
-  it('charges the local price by default (no currency sent)', async () => {
-    handlers.GetPostingConfig = () => kenya({ freePostAvailable: false });
-    handlers.BuyPostPack = () => ({ payment: checkout('pay_6', 'post_14d_x5') });
+  it('offers no second way to pay in US dollars, for the free post, or where card is not offered', async () => {
+    const card = () => screen.queryByTestId('pay-card-usd');
+    handlers.GetPostingConfig = () => kenya();
+    const free = renderAt('/post-job/');
+    await fillForm();
+    expect(card()).toBeNull();
+    free.unmount();
+
+    handlers.GetPostingConfig = () => kenya({ freePostAvailable: false, usdCard: false });
+    const local = renderAt('/post-job/');
+    await fillForm();
+    expect(card()).toBeNull();
+    local.unmount();
+
+    handlers.GetPostingConfig = () => config({ freePostAvailable: false, usdCard: true });
     renderAt('/post-job/');
-    const packs = await screen.findByTestId('post-packs');
-    fireEvent.click(within(packs).getByRole('button', { name: 'Buy for KES 4,450' }));
-    await waitFor(() => expect(go).toHaveBeenCalledWith('https://pay.test/pay_6'));
-    expect(calls.find((c) => c.method === 'BuyPostPack')!.body).toEqual({
-      product_id: 'post_14d_x5',
+    await fillForm();
+    expect(card()).toBeNull();
+  });
+
+  it('offers the card again, beside the local price, when a payment failed', async () => {
+    handlers.GetPostingConfig = () => kenya({ freePostAvailable: false });
+    handlers.GetPostPayment = () => ({ status: 'failed', productId: 'post_30d_x2', postId: 'p2' });
+    handlers.RenewMyPost = () => ({ post: { id: 'p2' }, payment: checkout('pay_c') });
+    renderAt('/post-job/?payment=pay_1');
+    const box = await screen.findByTestId('payment-return');
+    const card = await within(box).findByRole('button', {
+      name: 'Pay by card in US dollars (US$26)',
+    });
+    expect(within(box).getAllByRole('button', { name: /pay/i })).toHaveLength(2);
+    fireEvent.click(card);
+    await waitFor(() => expect(go).toHaveBeenCalledWith('https://pay.test/pay_c'));
+    expect(calls.find((c) => c.method === 'RenewMyPost')!.body).toEqual({
+      id: 'p2',
+      duration_days: 30,
+      posts: 2,
+      currency: 'USD',
     });
   });
 
-  it('renews a post by card in USD from the renew panel', async () => {
+  it('the other pay button works after a lost answer, on the same post', async () => {
     handlers.GetPostingConfig = () => kenya({ freePostAvailable: false });
+    let n = 0;
+    handlers.CreatePost = () => {
+      if (++n === 1) throw new TypeError('Failed to fetch');
+      return { post: { id: 'p7', status: 'awaiting_payment' }, payment: checkout('pay_lost') };
+    };
+    handlers.RenewMyPost = () => ({ post: { id: 'p7' }, payment: checkout('pay_card') });
+    renderAt('/post-job/');
+    const form = await fillForm();
+    fireEvent.click(within(form).getByRole('radio', { name: '14 days KES 912' }));
+    fireEvent.click(within(form).getByRole('button', { name: 'Post the job and pay KES 912' }));
+    await waitFor(() => expect(n).toBe(1));
+    const card = within(form).getByTestId('pay-card-usd');
+    await waitFor(() => expect(card).toBeEnabled());
+    fireEvent.click(card);
+    await waitFor(() => expect(go).toHaveBeenCalledExactlyOnceWith('https://pay.test/pay_card'));
+    const creates = calls.filter((c) => c.method === 'CreatePost');
+    expect(creates[1]!.body).toEqual(creates[0]!.body);
+    expect(calls.find((c) => c.method === 'RenewMyPost')!.body).toMatchObject({
+      id: 'p7',
+      currency: 'USD',
+    });
+  });
+
+  it('after a reload a lost job is filled in again and sent under the same key', async () => {
+    handlers.GetPostingConfig = () => kenya({ freePostAvailable: false });
+    let n = 0;
+    handlers.CreatePost = () => {
+      if (++n === 1) throw new TypeError('Failed to fetch');
+      return { post: { id: 'p7', status: 'awaiting_payment' }, payment: checkout('pay_again') };
+    };
+    const page = renderAt('/post-job/');
+    const form = await fillForm();
+    fireEvent.click(within(form).getByRole('radio', { name: '14 days KES 912' }));
+    fireEvent.click(within(form).getByRole('button', { name: 'Post the job and pay KES 912' }));
+    await waitFor(() => expect(n).toBe(1));
+    page.unmount();
+
+    renderAt('/post-job/');
+    expect(await screen.findByTestId('resend-note')).toHaveTextContent('not be posted twice');
+    const again = screen.getByTestId('post-form');
+    fireEvent.click(within(again).getByRole('button', { name: 'Post the job and pay KES 912' }));
+    await waitFor(() => expect(go).toHaveBeenCalledExactlyOnceWith('https://pay.test/pay_again'));
+    const creates = calls.filter((c) => c.method === 'CreatePost');
+    expect(creates).toHaveLength(2);
+    expect(creates[1]).toEqual(creates[0]);
+    expect(creates[0]!.key).toBeTruthy();
+  });
+
+  it('shows the job the poster already has: continue it, or post a separate one', async () => {
+    handlers.GetPostingConfig = () => kenya({ freePostAvailable: false });
+    const have = {
+      id: 'p5',
+      occupation: 'Cook',
+      town: 'Kisumo',
+      country: 'KE',
+      description: 'Cook lunch and dinner for a family of five.',
+      status: 'awaiting_payment',
+    };
+    handlers.CreatePost = (b) => {
+      if (b.check_similar) {
+        throw new Error('API 409: {"code":"already_exists","message":"ats: similar_post: p5"}');
+      }
+      return { post: { id: 'p6', status: 'awaiting_payment' }, payment: checkout('pay_sep') };
+    };
+    handlers.GetMyPost = () => ({ post: have });
+    handlers.UpdateMyPost = () => ({ post: { ...have, town: 'Kisumu' } });
+    handlers.RenewMyPost = () => ({ post: have, payment: checkout('pay_go') });
+    renderAt('/post-job/');
+    const form = await fillForm();
+    fireEvent.click(within(form).getByRole('radio', { name: '14 days KES 912' }));
+    fireEvent.click(within(form).getByRole('button', { name: 'Post the job and pay KES 912' }));
+    const notice = await screen.findByTestId('existing-post');
+    expect(notice).toHaveTextContent('Cook, Kisumo. Waiting for payment.');
+    fireEvent.click(within(notice).getByRole('button', { name: 'Continue with that one' }));
+    await waitFor(() => expect(go).toHaveBeenCalledExactlyOnceWith('https://pay.test/pay_go'));
+    expect(calls.find((c) => c.method === 'UpdateMyPost')!.body).toMatchObject({
+      id: 'p5',
+      post: { town: 'Kisumu' },
+    });
+    expect(calls.find((c) => c.method === 'RenewMyPost')!.body).toEqual({
+      id: 'p5',
+      duration_days: 14,
+      rate_id: 'r1',
+    });
+    expect(calls.filter((c) => c.method === 'CreatePost')).toHaveLength(1);
+  });
+
+  it('says what went wrong next to the button that was pressed', async () => {
+    handlers.GetPostingConfig = () => kenya({ freePostAvailable: false });
+    const have = { id: 'p5', occupation: 'Cook', town: 'Kisumu', status: 'awaiting_payment' };
+    handlers.CreatePost = (b) => {
+      if (b.check_similar) {
+        throw new Error('API 409: {"code":"already_exists","message":"ats: similar_post: p5"}');
+      }
+      throw new Error('API 503: {"code":"unavailable","message":"down"}');
+    };
+    handlers.GetMyPost = () => ({ post: have });
+    handlers.UpdateMyPost = () => ({ post: have });
+    handlers.RenewMyPost = () => {
+      throw new Error('API 412: {"code":"failed_precondition","message":"not now"}');
+    };
+    renderAt('/post-job/');
+    const form = await fillForm();
+    const submit = within(form).getByRole('button', { name: /^Post the job/ });
+    fireEvent.click(submit);
+    const notice = await screen.findByTestId('existing-post');
+    expect(within(notice).queryByTestId('existing-error')).toBeNull();
+
+    for (const name of ['Continue with that one', 'Post a separate job']) {
+      fireEvent.click(within(notice).getByRole('button', { name }));
+      await waitFor(() =>
+        expect(within(notice).getByTestId('existing-error')).not.toBeEmptyDOMElement()
+      );
+      expect(screen.queryByTestId('post-form-error')).toBeNull();
+      await waitFor(() =>
+        expect(within(notice).getByRole('button', { name: 'Post a separate job' })).toBeEnabled()
+      );
+    }
+    expect(go).not.toHaveBeenCalled();
+
+    // The form's own button still answers next to itself.
+    handlers.CreatePost = () => {
+      throw new Error('API 503: {"code":"unavailable","message":"down"}');
+    };
+    fireEvent.click(submit);
+    expect(await screen.findByTestId('post-form-error')).toBeInTheDocument();
+    expect(within(notice).queryByTestId('existing-error')).toBeNull();
+  });
+
+  it('a job already up can be edited with the new text, or posted separately', async () => {
+    const have = { id: 'p5', occupation: 'Cook', town: 'Kisumu', country: 'KE', status: 'open' };
+    handlers.CreatePost = (b) => {
+      if (b.check_similar) {
+        throw new Error('API 409: {"code":"already_exists","message":"ats: similar_post: p5"}');
+      }
+      return { post: { id: 'p6', occupation: 'Cook' } };
+    };
+    handlers.GetMyPost = () => ({ post: have });
+    renderAt('/post-job/');
+    fireEvent.click(within(await fillForm()).getByRole('button', { name: 'Post the job' }));
+    let notice = await screen.findByTestId('existing-post');
+    fireEvent.click(within(notice).getByRole('button', { name: 'Edit that one' }));
+    expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent(
+      'Change your job post'
+    );
+    expect(screen.getByLabelText('Describe the job')).toHaveValue(
+      'Cook lunch and dinner for a family of five.'
+    );
+    expect(calls.some((c) => c.method === 'RenewMyPost')).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+
+    fireEvent.click(within(await fillForm()).getByRole('button', { name: 'Post the job' }));
+    notice = await screen.findByTestId('existing-post');
+    fireEvent.click(within(notice).getByRole('button', { name: 'Post a separate job' }));
+    expect(await screen.findByTestId('post-done')).toBeInTheDocument();
+    const last = calls.filter((c) => c.method === 'CreatePost').at(-1)!;
+    expect(last.body).not.toHaveProperty('check_similar');
+  });
+
+  it('asks before opening a checkout for another price than the one shown', async () => {
+    handlers.GetPostingConfig = () => kenya({ freePostAvailable: false });
+    handlers.CreatePost = () => ({
+      post: { id: 'p8', status: 'awaiting_payment' },
+      payment: { ...checkout('pay_8'), amountMinor: '105000', currency: 'KES' },
+    });
+    renderAt('/post-job/');
+    const form = await fillForm();
+    fireEvent.click(within(form).getByRole('radio', { name: '14 days KES 912' }));
+    fireEvent.click(within(form).getByRole('button', { name: 'Post the job and pay KES 912' }));
+    const box = await screen.findByTestId('repriced');
+    expect(box).toHaveTextContent('The price is KES 1,050');
+    expect(box).toHaveTextContent('This page showed KES 912');
+    expect(go).not.toHaveBeenCalled();
+    fireEvent.click(within(box).getByRole('button', { name: 'Pay KES 1,050' }));
+    expect(go).toHaveBeenCalledWith('https://pay.test/pay_8');
+  });
+
+  it('after "Not now" the same job goes on with the post it made', async () => {
+    handlers.GetPostingConfig = () => kenya({ freePostAvailable: false });
+    const payment = (id: string) => ({ ...checkout(id), amountMinor: '105000', currency: 'KES' });
+    handlers.CreatePost = () => ({
+      post: { id: 'p8', status: 'awaiting_payment' },
+      payment: payment('pay_8'),
+    });
+    handlers.GetMyPost = () => ({ post: { id: 'p8', status: 'awaiting_payment' } });
+    handlers.RenewMyPost = () => ({ post: { id: 'p8' }, payment: payment('pay_9') });
+    renderAt('/post-job/');
+    const send = async () => {
+      const form = await fillForm();
+      fireEvent.click(within(form).getByRole('radio', { name: '14 days KES 912' }));
+      fireEvent.click(within(form).getByRole('button', { name: 'Post the job and pay KES 912' }));
+      return screen.findByTestId('repriced');
+    };
+    fireEvent.click(within(await send()).getByRole('button', { name: 'Not now' }));
+    fireEvent.click(within(await send()).getByRole('button', { name: 'Pay KES 1,050' }));
+    expect(go).toHaveBeenCalledExactlyOnceWith('https://pay.test/pay_9');
+    expect(calls.filter((c) => c.method === 'CreatePost')).toHaveLength(1);
+    expect(calls.find((c) => c.method === 'RenewMyPost')!.body).toMatchObject({ id: 'p8' });
+  });
+
+  it('opens the checkout when the amount is the one shown', async () => {
+    handlers.GetPostingConfig = () => kenya({ freePostAvailable: false });
+    handlers.CreatePost = (body) => ({
+      post: { id: 'p9', status: 'awaiting_payment' },
+      payment: {
+        ...checkout('pay_9'),
+        ...(body.currency
+          ? { amountMinor: '700', currency: 'USD' }
+          : { amountMinor: '91200', currency: 'KES' }),
+      },
+    });
+    for (const name of ['Post the job and pay KES 912', 'Pay by card in US dollars (US$7)']) {
+      const view = renderAt('/post-job/');
+      const form = await fillForm();
+      fireEvent.click(within(form).getByRole('radio', { name: '14 days KES 912' }));
+      fireEvent.click(within(form).getByRole('button', { name }));
+      await waitFor(() => expect(go).toHaveBeenCalledWith('https://pay.test/pay_9'));
+      go.mockClear();
+      view.unmount();
+      sessionStorage.clear(); // each is a first post
+    }
+  });
+
+  it('renews a post at the local price from the renew panel', async () => {
+    handlers.GetPostingConfig = () => kenya({ freePostAvailable: false, defaultDurationDays: 30 });
     handlers.ListMyPosts = () => ({
       posts: [{ id: 'p1', occupation: 'Cook', status: 'awaiting_payment', renewable: true }],
     });
-    handlers.RenewMyPost = () => ({ post: { id: 'p1' }, payment: checkout('pay_7', 'post_7d') });
+    handlers.RenewMyPost = () => ({ post: { id: 'p1' }, payment: checkout('pay_7', 'post_30d') });
     renderAt('/post-job/');
     const list = await screen.findByTestId('my-posts');
     const row = list.querySelector('li')!;
     fireEvent.click(within(row).getByRole('button', { name: 'Pay now' }));
-    expect(within(row).getByRole('button', { name: 'Pay KES 650' })).toBeInTheDocument();
-    fireEvent.click(within(row).getByRole('button', { name: 'Pay by card in USD instead (US$5)' }));
+    const pay = within(row).getByRole('button', { name: 'Pay KES 1,693' });
+    expect(pay).toBeInTheDocument();
+    fireEvent.click(pay);
     await waitFor(() => expect(go).toHaveBeenCalledWith('https://pay.test/pay_7'));
     expect(calls.find((c) => c.method === 'RenewMyPost')!.body).toEqual({
       id: 'p1',
-      duration_days: 7,
+      duration_days: 30,
+      rate_id: 'r1',
+    });
+  });
+
+  it.each([
+    ['retries an unpaid post', 'awaiting_payment', 'Pay now'],
+    ['adds days to a live post', 'open', 'Add days'],
+  ])('%s by card in US dollars', async (_, status, open) => {
+    handlers.GetPostingConfig = () => kenya({ freePostAvailable: false, defaultDurationDays: 30 });
+    handlers.ListMyPosts = () => ({
+      posts: [{ id: 'p1', occupation: 'Cook', status, renewable: true }],
+    });
+    handlers.RenewMyPost = () => ({ post: { id: 'p1' }, payment: checkout('pay_8', 'post_30d') });
+    renderAt('/post-job/');
+    const row = (await screen.findByTestId('my-posts')).querySelector('li')!;
+    fireEvent.click(within(row).getByRole('button', { name: open }));
+    fireEvent.click(within(row).getByRole('button', { name: 'Pay by card in US dollars (US$13)' }));
+    await waitFor(() => expect(go).toHaveBeenCalledWith('https://pay.test/pay_8'));
+    expect(calls.find((c) => c.method === 'RenewMyPost')!.body).toEqual({
+      id: 'p1',
+      duration_days: 30,
       currency: 'USD',
     });
   });
 
-  it('offers no USD option where the local price takes cards (Nigeria) or is USD', async () => {
-    handlers.GetPostingConfig = () => kenya({ currency: 'NGN', usdCard: false });
+  it('closes an unpaid post', async () => {
+    handlers.ListMyPosts = () => ({
+      posts: [{ id: 'p1', occupation: 'Cook', status: 'awaiting_payment', renewable: true }],
+    });
+    handlers.CloseMyPost = () => ({ post: { id: 'p1', status: 'closed' } });
     renderAt('/post-job/');
-    await screen.findByTestId('post-packs');
-    expect(screen.queryByTestId('pay-usd-card')).toBeNull();
+    const row = (await screen.findByTestId('my-posts')).querySelector('li')!;
+    fireEvent.click(within(row).getByRole('button', { name: 'Close' }));
+    expect(row).toHaveTextContent('You have not paid for it');
+    fireEvent.click(within(row).getByRole('button', { name: 'Yes, close it' }));
+    await waitFor(() =>
+      expect(calls.find((c) => c.method === 'CloseMyPost')!.body).toEqual({ id: 'p1' })
+    );
   });
 });

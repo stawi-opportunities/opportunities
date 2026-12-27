@@ -105,7 +105,7 @@ describe('FreeDashboard', () => {
     expect(screen.getByTestId('free-teaser-note')).toHaveTextContent(
       'one sample match at most every 2 days, 2 days after subscribers get it'
     );
-    expect(screen.getByTestId('subscribe-now')).toBeInTheDocument();
+    expect(document.querySelectorAll('[data-options="subscription"] [data-plan]')).toHaveLength(2);
     expect(screen.getByText('Get your best matches sent to you')).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/hurry|left today|ends in|only \d+ left/i);
   });

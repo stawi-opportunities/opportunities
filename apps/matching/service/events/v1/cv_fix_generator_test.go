@@ -21,7 +21,7 @@ func fixIDs(fixes []PriorityFix) []string {
 // The fixes are worked out from the CV itself: its text and its work
 // history, which the cv-extract stage now carries on CVExtractedV1.
 func TestScorerFixes_ReadTheCVTextAndWorkHistory(t *testing.T) {
-	gen := ScorerFixes{Scorer: cv.NewScorer(nil)}
+	gen := ScorerFixes{Scorer: cv.NewScorer()}
 	cases := []struct {
 		name    string
 		in      eventsv1.CVExtractedV1
@@ -65,14 +65,14 @@ func TestScorerFixes_ReadTheCVTextAndWorkHistory(t *testing.T) {
 // An envelope without the CV text (published before the text was carried)
 // gives no fixes rather than fixes guessed from an empty CV.
 func TestScorerFixes_NoTextGivesNoFixes(t *testing.T) {
-	got, err := ScorerFixes{Scorer: cv.NewScorer(nil)}.Generate(context.Background(),
+	got, err := ScorerFixes{Scorer: cv.NewScorer()}.Generate(context.Background(),
 		&eventsv1.CVExtractedV1{CandidateID: "c", CurrentTitle: "Software engineer"})
 	require.NoError(t, err)
 	require.Empty(t, got)
 }
 
 func TestScorerFixes_CarrySuggestions(t *testing.T) {
-	got, err := ScorerFixes{Scorer: cv.NewScorer(nil)}.Generate(context.Background(), &eventsv1.CVExtractedV1{
+	got, err := ScorerFixes{Scorer: cv.NewScorer()}.Generate(context.Background(), &eventsv1.CVExtractedV1{
 		CurrentTitle:  "Backend software engineer",
 		ExtractedText: "Summary: engineer. Skills: cobol.",
 		WorkHistory:   []eventsv1.CVWorkEntry{{Title: "Engineer", Company: "Acme", Summary: "Worked on things."}},

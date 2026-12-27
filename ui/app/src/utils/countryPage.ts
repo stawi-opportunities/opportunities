@@ -4,24 +4,11 @@
  * country is a 404. Keep this list equal to that file: countryPage.test.ts
  * fails when they differ.
  */
-export const COUNTRY_PAGE_CODES: ReadonlySet<string> = new Set([
-  'KE',
-  'UG',
-  'TZ',
-  'RW',
-  'ET',
-  'NG',
-  'GH',
-  'ZA',
-  'EG',
-  'MA',
-  'US',
-  'GB',
-  'DE',
-  'IN',
-  'PH',
-  'BR',
-]);
+export const COUNTRY_PAGE_CODES: ReadonlySet<string> = new Set(
+  'US NG ZA DE KE GB BR IN CA FR PH NL TN CH AE ES PL MX SA CO PE ZM AR UG AU IT EG PT GH TZ MA RW ET'.split(
+    ' '
+  )
+);
 
 /** True when /l/<cc>/ exists for this ISO-2 code (any case). */
 export function hasCountryPage(code: string): boolean {

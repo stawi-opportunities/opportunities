@@ -12,16 +12,19 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestNearBucket_KeepsOnlyAValidAfricanCountry(t *testing.T) {
+func TestNearBucket_KeepsAnyCountry(t *testing.T) {
 	cases := []struct {
 		name, in, want string
 	}{
 		{"Kenya", "KE", "KE"},
 		{"lower case and spaces", " ng ", "NG"},
 		{"South Africa", "ZA", "ZA"},
-		{"non-African country shares the generic bucket", "US", ""},
-		{"Germany", "DE", ""},
-		{"Venezuela", "VE", ""},
+		{"United States", "US", "US"},
+		{"Germany", "DE", "DE"},
+		{"India", "in", "IN"},
+		{"Brazil", "BR", "BR"},
+		{"not a country", "ZZ", ""},
+		{"a region, not a country", "EU", ""},
 		{"empty", "", ""},
 		{"Cloudflare unknown", "XX", ""},
 		{"Cloudflare Tor", "T1", ""},
@@ -84,15 +87,13 @@ func TestLocalFirstKeys_TierThenRecency(t *testing.T) {
 	tier := keys[0]
 	require.Equal(t, "int", tier.typ)
 	require.False(t, tier.desc, "tier 0 (visitor's country) first")
-	require.Contains(t, tier.expr, "posted_at >= '2026-12-03T00:00:00Z'::timestamptz",
-		"only listings posted inside the window are tiered; older ones fall to the last tier")
-	require.Contains(t, tier.expr, "country = 'KE' THEN 0")
-	require.Contains(t, tier.expr, "'NG'")
-	require.NotContains(t, tier.expr, "'US'")
+	require.Equal(t, "(CASE WHEN country = 'KE' AND posted_at >= '2026-12-03T00:00:00Z'::timestamptz THEN 0 ELSE 1 END)",
+		tier.expr, "only the visitor's own country, inside the window, comes first")
 
-	generic := newLocalFirst("", time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)).keys()[0]
-	require.NotContains(t, generic.expr, "THEN 0", "no visitor country: Africa is the first tier")
-	require.Contains(t, generic.expr, "'KE'")
+	require.Contains(t, newLocalFirst("DE", time.Now()).keys()[0].expr, "country = 'DE'")
+	unknown := newLocalFirst("", time.Now())
+	require.Equal(t, recent, unknown.keys(), "no visitor country: newest first, no country preferred")
+	require.Empty(t, unknown.String())
 }
 
 func TestLocalFirst_SignatureDiffersByBucketAndWindow(t *testing.T) {
@@ -102,8 +103,7 @@ func TestLocalFirst_SignatureDiffersByBucketAndWindow(t *testing.T) {
 	require.NotEqual(t, ke, ng)
 	require.NotEqual(t, ke, none)
 	require.NotEqual(t, ke, sig(newLocalFirst("KE", day.AddDate(0, 0, 1))))
-	require.NotEqual(t, none, orderSignature(browseKeys("recent"), "", ""),
-		"a plain recency cursor never resumes the local-first order")
+	require.Equal(t, none, orderSignature(browseKeys("recent"), "", ""), "an unknown visitor pages the plain order")
 }
 
 func TestLocalFirst_CursorCarriesItsOrder(t *testing.T) {
@@ -130,7 +130,7 @@ func TestCursorLocalFirst_RejectsATamperedOrder(t *testing.T) {
 		return base64.RawURLEncoding.EncodeToString(raw)
 	}
 	for _, order := range []string{
-		"US|2026-12-03", "KE|2026-13-03", "KE", "KE|2026-12-03|x", "'; DROP TABLE x; --|2026-12-03",
+		"ZZ|2026-12-03", "|2026-12-03", "KE|2026-13-03", "KE", "KE|2026-12-03|x", "'; DROP TABLE x; --|2026-12-03",
 		"KE|2026-12-03'::timestamptz", "|", "",
 	} {
 		_, ok := cursorLocalFirst(craft(order))
@@ -138,9 +138,9 @@ func TestCursorLocalFirst_RejectsATamperedOrder(t *testing.T) {
 	}
 	_, ok := cursorLocalFirst("not base64 !!")
 	require.False(t, ok)
-	o, ok := cursorLocalFirst(craft("|2026-12-03"))
-	require.True(t, ok, "the generic bucket")
-	require.Empty(t, o.near)
+	o, ok := cursorLocalFirst(craft("US|2026-12-03"))
+	require.True(t, ok)
+	require.Equal(t, "US", o.near)
 	require.False(t, strings.ContainsAny(o.keys()[0].expr, ";\\"))
 }
 
@@ -180,5 +180,33 @@ func TestOffsetPaged_NumericPagingIsExplicit(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, tc.want, offsetPaged(qs))
 		})
+	}
+}
+
+// A tab open across the release that changed the order keeps paging.
+func TestPlainCursor_ResumesCursorsOfEarlierOrders(t *testing.T) {
+	recent := browseKeys("recent")
+	posted := time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)
+	row := []any{posted, posted, "c-7"}
+	want := encodeCursor(orderSignature(recent, "", ""), "", recent, row)
+
+	earlier := append([]sortKey{{expr: "(CASE earlier tiers END)", typ: "int"}}, recent...)
+	for _, order := range []string{"KE|2026-12-11", "|2026-12-11"} {
+		got, ok := plainCursor(encodeCursor(orderSignature(earlier, "", ""), order, earlier, append([]any{int64(1)}, row...)))
+		require.True(t, ok, order)
+		require.Equal(t, want, got, order)
+	}
+	got, ok := plainCursor(want)
+	require.True(t, ok, "the feed was plain recency before the varied order")
+	require.Equal(t, want, got)
+
+	lf, v := newLocalFirst("DE", posted), newVariedOrder(posted)
+	for _, current := range []string{
+		encodeCursor(orderSignature(lf.keys(), "", ""), lf.String(), lf.keys(), append([]any{int64(1)}, row...)),
+		encodeCursor(orderSignature(v.keys(), "", ""), v.String(), v.keys(), append([]any{int64(1)}, row...)),
+		"", "not a cursor", encodeCursor("other", "", recent, row),
+	} {
+		_, ok := plainCursor(current)
+		require.False(t, ok, current)
 	}
 }

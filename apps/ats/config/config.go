@@ -109,11 +109,18 @@ type Config struct {
 	// opportunities-matching's). Empty: only free posts can be posted (paid
 	// ones answer UNAVAILABLE).
 	CheckoutServiceURI string `env:"CHECKOUT_SERVICE_URI" envDefault:""`
+	// MobileMoneyCapabilityURL is the mobile money rail's live collection
+	// capability (the same GET /capability matching reads). Set: a posting
+	// checkout is priced in the local currency only for a poster mobile
+	// money can charge (or where a local card is offered), else in USD by
+	// card, as the seeker products are. Empty: USD by card everywhere.
+	MobileMoneyCapabilityURL string `env:"MOBILE_MONEY_CAPABILITY_URL" envDefault:""`
 	// CheckoutInternalToken must match the checkout service's
 	// CHECKOUT_INTERNAL_TOKEN.
 	CheckoutInternalToken string `env:"CHECKOUT_INTERNAL_TOKEN" envDefault:""`
-	// CheckoutPublicBaseURL builds the pay page URL when the session
-	// answer has none.
+	// CheckoutPublicBaseURL is the public pay page origin and optional path prefix
+	// (e.g. https://stawicv.com/pay), sent to checkout as public_base_url and
+	// used as the page URL fallback.
 	CheckoutPublicBaseURL string `env:"CHECKOUT_PUBLIC_BASE_URL" envDefault:"https://pay.stawi.org"`
 	// PostPaymentReconcileSeconds between sweeps that confirm posting
 	// payments the poster did not come back for (default 60).

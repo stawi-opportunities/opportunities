@@ -1,0 +1,103 @@
+{
+  "version": 1,
+  "acquisition": "structured_data",
+  "kind": {
+    "mode": "source_default"
+  },
+  "list": {
+    "mode": "selector",
+    "endpoint": "/jobs-in-uganda",
+    "link_pattern": ".html",
+    "detail_pattern": "^https?://theugandanjobline\\.com/20[0-9]{2}/[0-9]{2}/[^/?#]+\\.html$",
+    "pagination": {
+      "mode": "next_link",
+      "next": {
+        "from": [
+          "selector"
+        ],
+        "selector": "a[href*='/jobs-in-uganda/page/']",
+        "attr": "href",
+        "transform": [
+          "absolute_url"
+        ]
+      },
+      "max_pages": 2,
+      "delay_ms": 5000
+    }
+  },
+  "detail": {
+    "record_source": "json_ld",
+    "title": {
+      "from": [
+        "json_ld",
+        "selector"
+      ],
+      "json_path": "$.title",
+      "selector": "h1",
+      "required": true,
+      "transform": [
+        "trim"
+      ]
+    },
+    "description": {
+      "from": [
+        "json_ld",
+        "selector"
+      ],
+      "json_path": "$.description",
+      "selector": ".entry-content, article",
+      "required": true,
+      "transform": [
+        "html_to_text"
+      ]
+    },
+    "issuing_entity": {
+      "from": [
+        "json_ld",
+        "selector"
+      ],
+      "json_path": "$.hiringOrganization.name",
+      "selector": "a[href*='/company/']",
+      "transform": [
+        "trim"
+      ]
+    },
+    "apply_url": {
+      "from": [
+        "json_ld",
+        "page_url"
+      ],
+      "json_path": "$.url"
+    },
+    "anchor_country": {
+      "from": [
+        "const"
+      ],
+      "const": "UG"
+    },
+    "location_text": {
+      "from": [
+        "json_ld"
+      ],
+      "json_path": "$.jobLocation.address.addressLocality"
+    },
+    "posted_at": {
+      "from": [
+        "json_ld"
+      ],
+      "json_path": "$.datePosted",
+      "transform": [
+        "parse_date"
+      ]
+    },
+    "deadline": {
+      "from": [
+        "json_ld"
+      ],
+      "json_path": "$.validThrough",
+      "transform": [
+        "parse_date"
+      ]
+    }
+  }
+}

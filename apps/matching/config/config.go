@@ -415,6 +415,11 @@ type CandidatesConfig struct {
 	// reconciler reads subscriptions (GetSubscription) and refunds, and
 	// cancel stops the renewal. Empty keeps one-month pass checkout.
 	BillingSubscriptionsURI string `env:"BILLING_SUBSCRIPTIONS_URI" envDefault:""`
+	// BillingPlanProducts names the payment provider product that charges a
+	// monthly plan in a currency: "starter:USD=dodo/pdt_1,managed:USD=dodo/pdt_2".
+	// The setup Job publishes them with the plans; a USD plan without one
+	// cannot be paid by card. The ids differ per environment (test / live).
+	BillingPlanProducts string `env:"BILLING_PLAN_PRODUCTS" envDefault:""`
 	// BillingTenantID / BillingPartitionID name the Stawi CV partition the
 	// billing subscriptions, invoices and their checkout sessions live in
 	// (sent as X-Tenant-Id / X-Partition-Id). Empty falls back to
@@ -440,8 +445,17 @@ type CandidatesConfig struct {
 	// CheckoutInternalToken authenticates POST /internal/v1/sessions on checkout.
 	// Must match CHECKOUT_INTERNAL_TOKEN or CHECKOUT_SIGNING_SECRET there.
 	CheckoutInternalToken string `env:"CHECKOUT_INTERNAL_TOKEN" envDefault:""`
-	// CheckoutPublicBaseURL is the public pay page origin (page URL fallback).
+	// CheckoutPublicBaseURL is the public pay page origin and optional path prefix
+	// (e.g. https://stawicv.com/pay), sent to checkout as public_base_url.
 	CheckoutPublicBaseURL string `env:"CHECKOUT_PUBLIC_BASE_URL" envDefault:"https://pay.stawi.org"`
+	// MobileMoneyCapabilityURL is the mobile money rail's live collection
+	// capability, the in-cluster GET /capability the hosted checkout reads
+	// (e.g. http://service-payment-pawapay.prod-payments.svc/capability).
+	// A seeker's checkout is priced in the local currency only when their
+	// profile has a phone mobile money collects from there; otherwise in
+	// USD, paid by card. Empty: mobile money counts as unavailable, so
+	// every locality priced for mobile money only is charged in USD.
+	MobileMoneyCapabilityURL string `env:"MOBILE_MONEY_CAPABILITY_URL" envDefault:""`
 
 	// ChatAgentServiceURI is the platform chat-agent Connect base
 	// (e.g. https://api.stawi.org/chat-agent). Required for /me/chat.

@@ -101,7 +101,7 @@ export function SettingsPreferences() {
           <div data-testid="currency-single">
             <p className="text-sm font-medium text-main">Currency</p>
             <p className="mt-1 text-sm text-secondary">
-              Where you are, plans are charged in {only.currency} ({only.display} a month).{' '}
+              Where you are, plans are charged in {only.currency}.{' '}
               {paymentMethodsSentence(only.methods)}
             </p>
           </div>
@@ -135,7 +135,7 @@ export function SettingsPreferences() {
                     onChange={() => chooseCurrency(o.currency)}
                     className="text-brand-ink focus:ring-focus"
                   />
-                  {o.currency} ({o.display} a month) · {paymentMethodsSentence(o.methods)}
+                  {o.currency} · {paymentMethodsSentence(o.methods)}
                 </label>
               ))}
             </div>

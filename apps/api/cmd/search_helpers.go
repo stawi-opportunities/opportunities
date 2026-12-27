@@ -137,6 +137,9 @@ type searchResult struct {
 	SalaryMax      float64    `json:"salary_max"`
 	Currency       string     `json:"currency"`
 	PostedAt       *time.Time `json:"posted_at"`
+	// FirstSeen: the source gave no date, so PostedAt is the day the listing
+	// was first seen. Set by the fresh feed only.
+	FirstSeen bool `json:"first_seen,omitempty"`
 	// Deadline is the primary user-facing date (apply-by / closes / expires).
 	Deadline     *time.Time `json:"deadline"`
 	QualityScore float64    `json:"quality_score"`

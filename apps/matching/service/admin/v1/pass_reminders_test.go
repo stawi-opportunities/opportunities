@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/stawi-opportunities/opportunities/pkg/billing"
+	"github.com/stawi-opportunities/opportunities/pkg/billing/billingtest"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/notify"
 )
@@ -70,7 +71,7 @@ func TestPassReminders_SendsAndReleasesFailures(t *testing.T) {
 	end := time.Date(2026, 12, 29, 8, 0, 0, 0, time.UTC)
 	store := &fakePassStore{
 		soon: []domain.PassNotice{
-			{CandidateID: "xid_1", ProfileID: "prof_1", PlanID: "starter", PeriodEnd: end},
+			{CandidateID: "xid_1", ProfileID: "prof_1", PlanID: "starter", PeriodEnd: end, Country: "KE"},
 			{CandidateID: "xid_fail", ProfileID: "prof_fail", PlanID: "managed", PeriodEnd: end},
 		},
 		ended: []domain.PassNotice{{CandidateID: "legacy_prof", PlanID: "", PeriodEnd: end}},
@@ -85,7 +86,7 @@ func TestPassReminders_SendsAndReleasesFailures(t *testing.T) {
 	}
 	h := PassRemindersHandler(PassRemindersDeps{
 		Store: store, Send: send, PublicSiteURL: "https://site.test/",
-		Now: func() time.Time { return end.Add(-48 * time.Hour) },
+		Now: func() time.Time { return end.Add(-48 * time.Hour) }, Markets: billingtest.Markets(),
 	})
 	rec := httptest.NewRecorder()
 	h(rec, httptest.NewRequest(http.MethodPost, "/_admin/billing/pass_reminders", nil))
@@ -117,7 +118,13 @@ func TestPassReminders_SendsAndReleasesFailures(t *testing.T) {
 	if soon.Variables[notify.WAKeyPlanName] != "Starter" || soon.Variables[notify.WAKeyAccessUntil] != "29 December 2026" {
 		t.Fatalf("reminder WhatsApp parameters = %v", soon.Variables)
 	}
+	if soon.Variables["price"] != "US$11 (KES 1,433 today)" {
+		t.Fatalf("reminder states the dollar price and today's amount: %v", soon.Variables["price"])
+	}
 	ended := sent[1]
+	if ended.Variables["price"] != "" {
+		t.Fatalf("no known plan: no price is named, got %v", ended.Variables["price"])
+	}
 	if ended.Template != notify.DefaultTemplatePassEnded || ended.ProfileID != "legacy_prof" {
 		t.Fatalf("expiry = %+v (legacy rows: the id is the profile id)", ended)
 	}

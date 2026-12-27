@@ -122,7 +122,7 @@ function FixItem({ fix, n }: { fix: CVFix; n: number }) {
           {fix.why && <p className="mt-1 text-sm leading-relaxed text-secondary">{fix.why}</p>}
           {fix.suggestions && fix.suggestions.length > 0 && (
             <div className="mt-2">
-              <p className="text-xs font-medium text-secondary">Words to add</p>
+              <p className="text-xs font-medium text-secondary">Use only what is true for you</p>
               <ul className="mt-1 flex flex-wrap gap-1.5">
                 {fix.suggestions.map((s) => (
                   <li

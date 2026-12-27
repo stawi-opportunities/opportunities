@@ -1,0 +1,26 @@
+{{- /* The site feed (/index.xml). Hugo's own template prints titles and
+       summaries as written, with the {brand} placeholder still in them. */ -}}
+{{- $brand := hugo.Data.brand -}}
+{{- printf "<?xml version=\"1.0\" encoding=\"utf-8\" standalone=\"yes\"?>" | safeHTML }}
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
+  <channel>
+    <title>{{ $brand.name }}</title>
+    <link>{{ .Permalink }}</link>
+    <description>{{ $brand.description }}</description>
+    <language>{{ site.Language.Lang }}</language>
+    {{- with .OutputFormats.Get "RSS" }}
+    {{ printf "<atom:link href=%q rel=\"self\" type=%q/>" .Permalink .MediaType.Type | safeHTML }}
+    {{- end }}
+    {{- range site.RegularPages }}{{ if not (in (string (.Params.robots | default "")) "noindex") }}
+    <item>
+      <title>{{ partial "brandify.html" .Title }}</title>
+      <link>{{ .Permalink }}</link>
+      {{- if not .PublishDate.IsZero }}
+      <pubDate>{{ .PublishDate.Format "Mon, 02 Jan 2006 15:04:05 -0700" }}</pubDate>
+      {{- end }}
+      <guid>{{ .Permalink }}</guid>
+      <description>{{ partial "brandify.html" .Summary | transform.XMLEscape | safeHTML }}</description>
+    </item>
+    {{- end }}{{ end }}
+  </channel>
+</rss>

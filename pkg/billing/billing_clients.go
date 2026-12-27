@@ -187,18 +187,18 @@ func (c *ConnectBilling) StartSubscription(ctx context.Context, in StartSubscrip
 		return StartSubscriptionResult{}, fmt.Errorf("billing: start subscription: %w", err)
 	}
 	resp, err := c.collection.StartSubscription(c.partition.ctx(ctx), &collectionv1.StartSubscriptionRequest{
-		ProfileId:            in.ProfileID,
-		PlanId:               in.PlanID,
-		CatalogVersionId:     in.CatalogVersionID,
-		Currency:             strings.ToUpper(strings.TrimSpace(in.Currency)),
-		ReturnUrl:            in.ReturnURL,
-		PayerDisplayName:     in.PayerDisplayName,
-		Methods:              in.Methods,
-		ExternalEntityId:     in.ExternalEntityID,
-		ExternalEntityType:   in.ExternalEntityType,
-		IntegrationRouteId:   in.IntegrationRouteID,
-		Metadata:             in.Metadata,
-		CheckoutAlternatives: checkoutAlternatives(in.Alternatives),
+		ProfileId:          in.ProfileID,
+		PlanId:             in.PlanID,
+		CatalogVersionId:   in.CatalogVersionID,
+		Currency:           strings.ToUpper(strings.TrimSpace(in.Currency)),
+		ReturnUrl:          in.ReturnURL,
+		PayerDisplayName:   in.PayerDisplayName,
+		Methods:            in.Methods,
+		PublicBaseUrl:      in.PublicBaseURL,
+		ExternalEntityId:   in.ExternalEntityID,
+		ExternalEntityType: in.ExternalEntityType,
+		IntegrationRouteId: in.IntegrationRouteID,
+		Metadata:           in.Metadata,
 	})
 	if err != nil {
 		return StartSubscriptionResult{}, fmt.Errorf("billing: start subscription: %w", err)
@@ -258,10 +258,10 @@ func (c *ConnectBilling) CollectPayment(ctx context.Context, in CollectPaymentRe
 		return StartSubscriptionResult{}, err
 	}
 	resp, err := c.collection.CollectPayment(c.partition.ctx(ctx), &collectionv1.CollectPaymentRequest{
-		InvoiceId:            in.InvoiceID,
-		ReturnUrl:            in.ReturnURL,
-		Methods:              in.Methods,
-		CheckoutAlternatives: checkoutAlternativesToProto(in.Alternatives),
+		InvoiceId:     in.InvoiceID,
+		ReturnUrl:     in.ReturnURL,
+		Methods:       in.Methods,
+		PublicBaseUrl: in.PublicBaseURL,
 	})
 	if err != nil {
 		return StartSubscriptionResult{}, fmt.Errorf("billing: collect payment %s: %w", in.InvoiceID, err)
@@ -274,19 +274,6 @@ func (c *ConnectBilling) CollectPayment(ctx context.Context, in CollectPaymentRe
 		SubscriptionID:  d.GetSubscriptionId(),
 		AlreadyComplete: d.GetAlreadyComplete(),
 	}, nil
-}
-
-// checkoutAlternativesToProto maps hosted alternatives onto
-// CollectPaymentRequest.checkout_alternatives (nil when there are none).
-func checkoutAlternativesToProto(alts []HostedAlternative) []*collectionv1.CheckoutAlternative {
-	if len(alts) == 0 {
-		return nil
-	}
-	out := make([]*collectionv1.CheckoutAlternative, 0, len(alts))
-	for _, a := range alts {
-		out = append(out, &collectionv1.CheckoutAlternative{MethodType: a.MethodType, Label: a.Label, Url: a.URL})
-	}
-	return out
 }
 
 // GetSubscription implements SubscriptionReader.
@@ -404,12 +391,4 @@ func structOf(m map[string]string) *structpb.Struct {
 		return nil
 	}
 	return s
-}
-
-func checkoutAlternatives(in []HostedAlternative) []*collectionv1.CheckoutAlternative {
-	out := make([]*collectionv1.CheckoutAlternative, 0, len(in))
-	for _, a := range in {
-		out = append(out, &collectionv1.CheckoutAlternative{MethodType: a.MethodType, Label: a.Label, Url: a.URL})
-	}
-	return out
 }

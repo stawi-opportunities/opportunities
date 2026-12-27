@@ -33,6 +33,8 @@ type fakeInvoices struct {
 	collectErr error
 	voids      []string
 	voidErr    error
+	// existing are invoices billing already holds, by source ref.
+	existing map[string]billing.Invoice
 }
 
 func (f *fakeInvoices) VoidInvoice(_ context.Context, id string) error {
@@ -49,7 +51,10 @@ func (f *fakeInvoices) CreateInvoice(_ context.Context, in billing.InvoiceReques
 	if f.createErr != nil {
 		return billing.Invoice{}, f.createErr
 	}
-	return billing.Invoice{ID: "inv_" + in.SourceRef, State: billing.InvoiceStateIssued}, nil
+	if inv, ok := f.existing[in.SourceRef]; ok {
+		return inv, nil
+	}
+	return billing.Invoice{ID: "inv_" + in.SourceRef, State: billing.InvoiceStateIssued, TotalMinor: in.AmountMinor}, nil
 }
 
 func (f *fakeInvoices) CollectPayment(_ context.Context, in billing.CollectPaymentRequest) (billing.StartSubscriptionResult, error) {
@@ -79,11 +84,11 @@ func TestPaymentGateway_InvoicesOneTimePurchaseBeforeCollecting(t *testing.T) {
 				PageURL: "https://pay.stawi.org/c/sess_9", SessionRef: "sess_9", InvoiceID: "inv_x"}}
 			fc := &fakeCheckout{}
 			g := billing.NewPaymentGatewayWithCheckout(nil, fc, billing.GatewayOptions{
-				PublicSiteURL: "https://stawicv.com", Invoices: inv,
+				PublicSiteURL: "https://stawicv.com", CheckoutPublicBaseURL: "https://stawicv.com/pay", Invoices: inv,
 			})
 
 			res, err := g.CreateCheckout(context.Background(), billing.CheckoutRequest{
-				CandidateID: "cand_1", ProfileID: "prof_1", Plan: tc.plan, Country: "KE", Currency: "USD",
+				CandidateID: "cand_1", ProfileID: "prof_1", Plan: tc.plan, Country: "KE", Price: priceIn(t, tc.plan, "KE", "USD"),
 			})
 			require.NoError(t, err)
 
@@ -102,8 +107,7 @@ func TestPaymentGateway_InvoicesOneTimePurchaseBeforeCollecting(t *testing.T) {
 			require.Equal(t, "USD", in.Currency)
 			require.Equal(t, tc.itemType, in.ItemType)
 			require.Equal(t, string(tc.plan.ID), in.ItemRef)
-			price, err := billing.PriceIn(tc.plan, "KE", "USD")
-			require.NoError(t, err)
+			price := priceIn(t, tc.plan, "KE", "USD")
 			require.Equal(t, price.AmountMinor, in.AmountMinor)
 			require.Equal(t, price.AmountMinor, res.AmountMinor)
 			require.Equal(t, "inv_"+res.PromptID, res.BillingInvoiceID)
@@ -112,6 +116,7 @@ func TestPaymentGateway_InvoicesOneTimePurchaseBeforeCollecting(t *testing.T) {
 			col := inv.collects[0]
 			require.Equal(t, res.BillingInvoiceID, col.InvoiceID, "checkout is opened for the invoice just raised")
 			require.Equal(t, price.Methods, col.Methods)
+			require.Equal(t, "https://stawicv.com/pay", col.PublicBaseURL)
 			ret, err := url.Parse(col.ReturnURL)
 			require.NoError(t, err)
 			require.Equal(t, "stawicv.com", ret.Host)
@@ -450,7 +455,8 @@ func TestPaymentGateway_InvoiceCheckoutCarriesCardAlternative(t *testing.T) {
 	}{
 		{name: "KES CV report", plan: billing.ATSReportProduct(), country: "KE", want: true},
 		{name: "the same report in USD", plan: billing.ATSReportProduct(), country: "KE", currency: "USD"},
-		{name: "Nigeria is not offered USD", plan: billing.ATSReportProduct(), country: "NG"},
+		{name: "Nigeria is offered card in USD", plan: billing.ATSReportProduct(), country: "NG", want: true},
+		{name: "South Africa pays USD already", plan: billing.ATSReportProduct(), country: "ZA"},
 		{name: "job posts use the post page", plan: post.Plan, country: "KE"},
 	}
 	for _, tt := range tests {
@@ -463,7 +469,7 @@ func TestPaymentGateway_InvoiceCheckoutCarriesCardAlternative(t *testing.T) {
 			})
 
 			res, err := g.CreateCheckout(context.Background(), billing.CheckoutRequest{
-				CandidateID: "cand_1", Plan: tt.plan, Country: tt.country, Currency: tt.currency,
+				CandidateID: "cand_1", Plan: tt.plan, Country: tt.country, Price: priceIn(t, tt.plan, tt.country, tt.currency),
 			})
 
 			require.NoError(t, err)
@@ -476,7 +482,7 @@ func TestPaymentGateway_InvoiceCheckoutCarriesCardAlternative(t *testing.T) {
 			}
 			require.Equal(t, []billing.HostedAlternative{{
 				MethodType: "card",
-				Label:      "Pay by card in USD (US$2)",
+				Label:      "Pay by card in USD (US$7)",
 				URL:        "https://stawicv.com/dashboard/?checkout_alternative=card&checkout_ref=" + res.PromptID,
 			}}, alts)
 		})

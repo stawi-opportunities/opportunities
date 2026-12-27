@@ -27,7 +27,8 @@ func TestIntakeReplyMessage(t *testing.T) {
 func TestCountryOfPhone(t *testing.T) {
 	cases := map[string]string{
 		"+254712345678": "KE", "+256772123456": "UG", "+255712345678": "TZ", "+250788123456": "RW",
-		"+27821234567": "ZA", "+4412345678": "KE",
+		"+27821234567": "ZA", "+4412345678": "GB",
+		"+14155552671": "US", "+919876543210": "IN", "+5511912345678": "BR", "+491712345678": "DE", "+881612345678": "",
 	}
 	for phone, want := range cases {
 		assert.Equal(t, want, CountryOfPhone(phone), phone)

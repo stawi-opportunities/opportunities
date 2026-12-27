@@ -2,7 +2,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '../support/test';
 import { mockBackends } from '../support/mock';
 // @ts-ignore -- plain ESM fixture module
-import { JOBS, MISSING_SLUG, SCHOLARSHIP_SLUG } from '../fixtures/data.mjs';
+import { JOBS, MISSING_SLUG, NOW, SCHOLARSHIP_SLUG } from '../fixtures/data.mjs';
 
 // Accessibility gate: zero serious or critical axe violations (WCAG 2.2 A/AA
 // rules) on the key pages, at both widths and in both themes, because the
@@ -26,6 +26,13 @@ const PAGES = [
   '/refunds/',
   '/no-such-page/',
 ];
+
+// Pin the browser to the fixture clock: job pages are rendered on it
+// (E2E_NOW), and without it every fixture listing reads as closed (and its
+// row is dimmed) once its deadline passes in real time.
+test.beforeEach(async ({ page }) => {
+  await page.clock.setFixedTime(new Date(NOW));
+});
 
 for (const scheme of ['light', 'dark'] as const) {
   test.describe(`${scheme} mode`, () => {

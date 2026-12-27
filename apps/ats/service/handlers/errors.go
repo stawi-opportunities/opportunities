@@ -9,6 +9,7 @@ import (
 	"github.com/pitabwire/util"
 
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/models"
+	"github.com/stawi-opportunities/opportunities/apps/ats/service/repository"
 )
 
 // errInternal is the only text an unexpected failure shows a caller: the
@@ -19,11 +20,16 @@ func mapConnectErr(ctx context.Context, err error) error {
 	if err == nil {
 		return nil
 	}
+	var similar *repository.SimilarPostError
 	switch {
+	case errors.As(err, &similar):
+		return connect.NewError(connect.CodeAlreadyExists, similar.Error()).WithCause(err)
 	case errors.Is(err, models.ErrNotFound):
 		return connect.NewError(connect.CodeNotFound, err.Error()).WithCause(err)
 	case errors.Is(err, models.ErrConflict):
 		return connect.NewError(connect.CodeAlreadyExists, err.Error()).WithCause(err)
+	case errors.Is(err, models.ErrAborted):
+		return connect.NewError(connect.CodeAborted, err.Error()).WithCause(err)
 	case data.ErrorIsDuplicateKey(err):
 		// A unique index caught a race the domain checks missed (23505).
 		return connect.NewError(connect.CodeAlreadyExists, "ats: already exists").WithCause(err)

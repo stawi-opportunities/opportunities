@@ -24,7 +24,7 @@ Critical issues:  4 residual (billing rebill, checkout identity, Path A wiring, 
 High issues:      several (see below)
 
 VERDICT:          READY WITH CONDITIONS for Starter GTM
-                  NOT READY for scaled paid ads / Managed $200 narrative without billing + ops green
+                  NOT READY for scaled paid ads / Managed narrative without billing + ops green
 
 Blocking for scale:
   1. OIDC live (JWT fail-closed boots)
@@ -48,7 +48,7 @@ Blocking for scale:
 | 5 | Free tools (CV + job-fit) | **IMPLEMENTED** | `/me/tools/*`, ToolsPanel |
 | 6 | Dismiss matches | **IMPLEMENTED** | `match_id` feed + dismiss route |
 | 7 | Conversation-grounded Path A | **IMPLEMENTED** | Persona v1 + fan-out + dual-writer |
-| 8 | Honest pricing $10/$200 | **IMPLEMENTED** | Catalog + cards; pricing table fixed this pass |
+| 8 | Honest pricing | **IMPLEMENTED** | Catalog + cards; pricing table fixed this pass |
 | 9 | No auto-apply / agent vapor | **PARTIAL** | Catalog false; activation auto_apply fixed; Hugo table fixed; residual i18n possible |
 | 10 | Digests | **PARTIAL** | Code paths exist; ops templates required |
 | 11 | Monthly recurring charge | **MISSING** | One-shot activate; no Collection rebill wired |
@@ -128,8 +128,8 @@ Blocking for scale:
 | Login-to-apply | A- | UI solid; API still exposes URL |
 | Free proof | A- | Caps + tools + dismiss; persona matching |
 | Honesty | B+ | Pricing vapor **fixed this pass**; residual homepage claims |
-| Pay Starter $10 | B | Real value if digests+Path A live |
-| Pay Managed $200 | C | Real delta is uncapped volume; no agent; rebill missing |
+| Pay Starter | B | Real value if digests+Path A live |
+| Pay Managed | C | Real delta is uncapped volume; no agent; rebill missing |
 | Digests | Ops | Value invisible if notify down |
 
 **Why it makes sense to use (if ops green):**  
@@ -187,4 +187,4 @@ The **seeker product spine is real and largely market-fit** for a honest Starter
 
 **Do not claim production-ready SaaS monetization** until billing identity + rebill (or expiry), Path A dual-queue LIVE, notify green, and remaining uncapped match writers are closed.
 
-**Managed $200** is only defensible as uncapped discovery + priority alerts — never agent/auto-apply.
+**Managed** is only defensible as uncapped discovery + priority alerts — never agent/auto-apply.

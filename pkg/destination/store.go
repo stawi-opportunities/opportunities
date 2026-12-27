@@ -14,6 +14,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
+	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
 )
 
@@ -521,7 +522,8 @@ func (s *Store) merge(tx *gorm.DB, l Listing, row opportunityRow, attrs map[stri
 	// A deadline only ever moves later: an earlier (or a first) deadline
 	// from the destination would expire the listing sooner than its boards
 	// do, and enrichment never takes a listing down.
-	if p.Deadline != nil && p.Deadline.After(now) && l.Deadline != nil && p.Deadline.After(*l.Deadline) {
+	if p.Deadline != nil && l.Deadline != nil && domain.DeadlineOpen(p.Deadline, now) &&
+		domain.DeadlineClosesAt(*p.Deadline).After(domain.DeadlineClosesAt(*l.Deadline)) {
 		fields[FieldDeadline] = fromDestination
 		sets["deadline"] = *p.Deadline
 	}

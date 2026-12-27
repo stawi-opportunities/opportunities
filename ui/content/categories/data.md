@@ -1,7 +1,7 @@
 ---
 title: "Data Science & Analytics"
-seoTitle: "Data and analytics jobs in Africa and remote · {brand}"
-description: "Data analyst, data engineer, BI, M&E and machine learning jobs in Africa and remote, newest first, with duplicates and closed adverts removed."
+seoTitle: "Data and analytics jobs, local and remote · {brand}"
+description: "Data analyst, data engineer, BI, M&E and machine learning jobs, on-site and remote, newest first, with duplicates and closed adverts removed."
 params:
   slug: "data"
 ---

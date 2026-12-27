@@ -146,8 +146,8 @@ ui-build: $(HUGO_BIN)
 	cd ui       && npm run css:build
 	cd ui       && $(HUGO_BIN) --minify
 
-# Browser e2e against the built site (run `make ui-build` first): wrangler
-# pages dev serves ui/public with _redirects/_headers, Playwright drives the
+# Browser e2e against the built site (run `make ui-build` first): the site's
+# Worker (wrangler dev) serves ui/public with _redirects/_headers, Playwright drives the
 # system Chrome (CHROME=/path to override), the API is mocked from fixtures.
 ui-e2e:
 	cd ui/e2e && PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm ci --no-audit --no-fund
@@ -197,3 +197,18 @@ opportunity-kinds-link:
 	@mkdir -p /tmp/opportunity-kinds
 	@cp -f definitions/opportunity-kinds/*.yaml /tmp/opportunity-kinds/
 	@echo "Linked opportunity-kinds to /tmp/opportunity-kinds"
+
+# Cloudflare Worker deploy targets (cf-check, cf-deploy, cf-verify, cf-cutover).
+# The Worker serves ui/public and runs the functions/ handlers (see
+# worker/index.ts). See antinvestor/common Makefile.cloudflare and its
+# Pages-to-Workers runbook.
+CF_WORKER_NAME   := stawicv
+CF_CONFIG        := wrangler.jsonc
+CF_ASSETS_DIR    := ui/public
+CF_DOMAIN        := stawicv.com
+CF_PAGES_PROJECT := opportunities-prod
+CF_MAKEFILE      := .tmp/Makefile.cloudflare
+ifeq (,$(wildcard $(CF_MAKEFILE)))
+  $(shell mkdir -p .tmp && curl -sSfL https://raw.githubusercontent.com/antinvestor/common/main/Makefile.cloudflare -o $(CF_MAKEFILE))
+endif
+-include $(CF_MAKEFILE)

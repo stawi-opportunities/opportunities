@@ -4,8 +4,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -23,67 +25,127 @@ const (
 	weightClarity  = 15
 )
 
-// Embedder is the narrow subset of extraction.Extractor the scorer
-// needs. Defined as an interface so tests can stub without touching
-// the full Groq/Embedding wiring.
-type Embedder interface {
-	Embed(ctx context.Context, text string) ([]float32, error)
+// The components, by their wire names.
+const (
+	partATS      = "ats"
+	partKeywords = "keywords"
+	partImpact   = "impact"
+	partRoleFit  = "role_fit"
+	partClarity  = "clarity"
+)
+
+// Scorer computes a CVStrengthReport from the CV alone: the same CV and
+// role always give the same report, with no AI call, so the emailed report
+// and the advice on the site agree.
+type Scorer struct{}
+
+// NewScorer constructs a scorer.
+func NewScorer() *Scorer { return &Scorer{} }
+
+// subject is one CV being scored for one role.
+type subject struct {
+	text   string
+	lower  string
+	fields *extraction.CVFields
+	role   string
+	// occ is the occupation role names, nil when unknown.
+	occ *occupation
+	// english is false when the CV is clearly in another language.
+	english bool
+	// found and missing split occ's topics by whether the CV shows them.
+	found, missing []string
 }
 
-// Scorer computes a CVStrengthReport. Deterministic components run in
-// pure functions; the role-fit component goes through the embedder.
-// A nil embedder downgrades role-fit to a neutral 60 rather than
-// failing outright.
-type Scorer struct {
-	embedder Embedder
-}
-
-// NewScorer constructs a scorer. Pass the extraction package's
-// Extractor (which already wraps both chat + embed clients).
-func NewScorer(embedder Embedder) *Scorer {
-	return &Scorer{embedder: embedder}
+func newSubject(cvText string, fields *extraction.CVFields, targetRole string) *subject {
+	s := &subject{text: cvText, lower: strings.ToLower(cvText), fields: fields, role: strings.TrimSpace(targetRole)}
+	if s.role == "" && fields != nil {
+		s.role = strings.TrimSpace(fields.CurrentTitle)
+	}
+	s.occ = occupationOf(s.role)
+	s.english = readsAsEnglish(cvText)
+	if s.occ != nil {
+		s.found, s.missing = s.occ.cover(cvEvidence(cvText, fields))
+	}
+	return s
 }
 
 // Score runs the full pipeline and returns an unfilled report:
 // scores + priority fixes are set here, but the LLM-driven bullet
 // rewrites are populated separately by fixes.go so callers can opt
 // out of the extra LLM round-trip when they only need the score.
-func (s *Scorer) Score(ctx context.Context, cvText string, fields *extraction.CVFields, targetRole string) *CVStrengthReport {
-	role := strings.TrimSpace(targetRole)
-	if role == "" && fields != nil {
-		role = fields.CurrentTitle
-	}
-	family := DetectRoleFamily(role)
-
+func (*Scorer) Score(_ context.Context, cvText string, fields *extraction.CVFields, targetRole string) *CVStrengthReport {
+	s := newSubject(cvText, fields, targetRole)
 	report := &CVStrengthReport{
-		TargetRole:  role,
-		RoleFamily:  string(family),
+		TargetRole:  s.role,
 		GeneratedAt: time.Now().UTC(),
 		CVVersion:   versionHash(cvText),
 	}
+	if s.occ != nil {
+		report.RoleFamily = s.occ.name
+	}
 
-	report.Components.ATS = scoreATS(cvText, fields)
-	report.Components.Keywords = scoreKeywords(cvText, family)
-	report.Components.Impact = scoreImpact(fields)
-	report.Components.Clarity = scoreClarity(cvText)
-	report.Components.RoleFit = s.scoreRoleFit(ctx, cvText, family)
+	// A part with a reason (why != "") is left out rather than guessed.
+	part := func(name string, into *int, score int, why string) {
+		if why != "" {
+			report.NotScored = append(report.NotScored, NotScored{Component: name, Why: why})
+			return
+		}
+		*into = score
+	}
+	c := &report.Components
+	c.ATS = s.scoreATS()
+	score, why := s.scoreKeywords()
+	part(partKeywords, &c.Keywords, score, why)
+	score, why = s.scoreImpact()
+	part(partImpact, &c.Impact, score, why)
+	score, why = s.scoreRoleFit()
+	part(partRoleFit, &c.RoleFit, score, why)
+	score, why = s.scoreClarity()
+	part(partClarity, &c.Clarity, score, why)
 
-	report.OverallScore = weightedOverall(report.Components)
-	report.PriorityFixes = detectPriorityFixes(cvText, fields, family, report.Components)
-
+	report.OverallScore = weightedOverall(report.Components, report.NotScored)
+	report.PriorityFixes = detectPriorityFixes(s, report.Components, report.NotScored)
 	return report
 }
 
-// weightedOverall combines components with the documented weights.
-// The output is integer 0-100 — half-points are rounded away so the
-// UI never has to display fractions.
-func weightedOverall(c ScoreComponents) int {
-	raw := float64(c.ATS*weightATS +
-		c.Keywords*weightKeywords +
-		c.Impact*weightImpact +
-		c.RoleFit*weightRoleFit +
-		c.Clarity*weightClarity)
-	return int(math.Round(raw / 100.0))
+// weightedOverall combines the scored components with the documented
+// weights, sharing out the weight of those left out. The output is integer
+// 0-100 — half-points are rounded away so the UI never has to display
+// fractions.
+func weightedOverall(c ScoreComponents, left []NotScored) int {
+	sum, weight := 0, 0
+	for _, p := range []struct {
+		name          string
+		score, weight int
+	}{
+		{partATS, c.ATS, weightATS}, {partKeywords, c.Keywords, weightKeywords}, {partImpact, c.Impact, weightImpact},
+		{partRoleFit, c.RoleFit, weightRoleFit}, {partClarity, c.Clarity, weightClarity},
+	} {
+		if !isLeftOut(left, p.name) {
+			sum += p.score * p.weight
+			weight += p.weight
+		}
+	}
+	if weight == 0 {
+		return 0
+	}
+	return int(math.Round(float64(sum) / float64(weight)))
+}
+
+func isLeftOut(left []NotScored, component string) bool {
+	return slices.ContainsFunc(left, func(n NotScored) bool { return n.Component == component })
+}
+
+const (
+	whyNoRole     = "Tell us the job you want, and we can check this part too."
+	whyNotEnglish = "Your CV is not in English. For now we can only check the wording of CVs in English, so we left this part out."
+)
+
+func (s *subject) whyUnknownRole() string {
+	if s.role == "" {
+		return whyNoRole
+	}
+	return fmt.Sprintf("We do not yet know enough about %q jobs to judge this fairly, so we left it out of your score.", s.role)
 }
 
 // versionHash is a short content hash used to invalidate cached
@@ -99,18 +161,17 @@ func versionHash(cvText string) string {
 // report version against the live CV text).
 func VersionHashText(cvText string) string { return versionHash(cvText) }
 
-// ── ATS (0-100) ──────────────────────────────────────────────────────
+// ── Structure (ats, 0-100) ───────────────────────────────────────────
 // Penalises everything an applicant tracking system can't parse.
 // Start at 100 and deduct for missing structural signals; floor at 0.
-func scoreATS(cvText string, fields *extraction.CVFields) int {
+func (s *subject) scoreATS() int {
 	score := 100
-	lower := strings.ToLower(cvText)
 
 	// Length sanity. Very short = under-developed; very long = walls
 	// of text. Both hurt ATS parsing.
-	runeLen := len([]rune(cvText))
+	runeLen := len([]rune(s.text))
 	switch {
-	case runeLen < 500:
+	case runeLen < shortCV:
 		score -= 30
 	case runeLen > 15000:
 		score -= 15
@@ -119,72 +180,91 @@ func scoreATS(cvText string, fields *extraction.CVFields) int {
 	// Standard section headers. Each missing one costs 10 points so a
 	// CV without Experience, Skills, and Education can still score in
 	// the 60s if everything else is clean.
-	requiredSections := []string{"experience", "skills", "education"}
-	for _, section := range requiredSections {
-		if !strings.Contains(lower, section) {
+	for _, has := range []bool{s.hasExperience(), s.hasSkills(), s.hasEducation()} {
+		if !has {
 			score -= 10
 		}
 	}
 
 	// Work history entries are the strongest structural signal.
-	if fields != nil && len(fields.WorkHistory) == 0 {
+	if s.fields != nil && len(s.fields.WorkHistory) == 0 {
 		score -= 25
 	}
 
 	// A Summary/About section up top is how recruiters scan in 10s.
-	if !containsAny(lower, "summary", "professional summary", "about", "profile") {
+	if !s.hasSummary() {
 		score -= 10
 	}
 
 	// Tables and column layouts are ATS poison; heuristic detection
 	// flags "|" or "•" clustering, which is the most common form.
-	if strings.Count(cvText, "|") > 20 {
+	if strings.Count(s.text, "|") > 20 {
 		score -= 10
 	}
 
 	return clamp(score, 0, 100)
 }
 
-// ── Keywords (0-100) ─────────────────────────────────────────────────
-// Matches the CV text against the expected-keyword list for the
-// detected role family (plus synonyms). Score = hit rate × 100.
-func scoreKeywords(cvText string, family RoleFamily) int {
-	expected := expectedKeywords[family]
-	if len(expected) == 0 {
-		return 60 // unknown family — don't penalise aggressively
-	}
-	lower := strings.ToLower(cvText)
+// shortCV is the length, in characters, under which a CV says too little.
+const shortCV = 500
 
-	matched := 0
-	for _, kw := range expected {
-		if keywordPresent(lower, kw) {
-			matched++
-		}
+// The section checks look for the headings in an English CV. In another
+// language they go by what was read out of it.
+func (s *subject) hasExperience() bool {
+	if !s.english {
+		return s.fields == nil || len(s.fields.WorkHistory) > 0
 	}
-	return clamp(int(math.Round(float64(matched)/float64(len(expected))*100)), 0, 100)
+	return containsAny(s.lower, "experience", "employment", "work history", "career history")
 }
 
-// keywordPresent does the canonical + synonym lookup using simple
-// substring checks. Word-boundary regex would be more precise but is
-// 10× slower on long CVs and the false-positive rate of substring
-// matches is negligible at this scale.
-func keywordPresent(lowerText, keyword string) bool {
-	if strings.Contains(lowerText, keyword) {
-		return true
+func (s *subject) hasSkills() bool {
+	if !s.english {
+		return s.fields == nil || len(s.fields.StrongSkills)+len(s.fields.WorkingSkills) > 0
 	}
-	for _, syn := range keywordSynonyms[keyword] {
-		if strings.Contains(lowerText, syn) {
-			return true
-		}
+	return containsAny(s.lower, "skills", "competenc")
+}
+
+func (s *subject) hasEducation() bool {
+	if !s.english {
+		return s.fields == nil || s.fields.Education != "" || len(s.fields.EducationHistory) > 0
 	}
-	return false
+	return containsAny(s.lower, "education", "qualification", "training", "certificate")
+}
+
+func (s *subject) hasSummary() bool {
+	return !s.english || containsAny(s.lower, "summary", "about", "profile", "objective")
+}
+
+func containsAny(s string, subs ...string) bool {
+	return slices.ContainsFunc(subs, func(sub string) bool { return strings.Contains(s, sub) })
+}
+
+// ── Words for the job (keywords, 0-100) ──────────────────────────────
+// How much of what employers ask for in the person's own occupation the CV
+// shows. Left out when we do not know the occupation: no other job's words
+// are a fair measure of it.
+func (s *subject) scoreKeywords() (score int, leftOut string) {
+	switch {
+	case s.occ == nil:
+		return 0, s.whyUnknownRole()
+	case !s.english:
+		return 0, whyNotEnglish
+	}
+	return topicScore(len(s.found), len(s.occ.topics)), ""
 }
 
 // ── Impact (0-100) ───────────────────────────────────────────────────
 // Scans each bullet / summary sentence for signals of quantified
 // outcome (numbers, units, strong verbs). Each bullet's score is
 // averaged; the overall component is this average.
-func scoreImpact(fields *extraction.CVFields) int {
+func (s *subject) scoreImpact() (score int, leftOut string) {
+	if !s.english {
+		return 0, whyNotEnglish
+	}
+	return scoreBullets(s.fields), ""
+}
+
+func scoreBullets(fields *extraction.CVFields) int {
 	if fields == nil || len(fields.WorkHistory) == 0 {
 		return 30 // no work history → inherent low cap
 	}
@@ -213,15 +293,15 @@ func scoreBullet(bullet string) int {
 		return 0
 	}
 
-	score := 50 // neutral floor — a bullet that neither helps nor hurts
+	score := 45 // a bullet that neither helps nor hurts
 
-	// Quantified impact: numbers + a unit. "Built APIs" is weak;
-	// "Built APIs handling 2M requests/min" is strong.
+	// Quantified impact: numbers + a unit. "Cared for patients" is weak;
+	// "Cared for 20 patients a shift" is strong.
 	if numberPattern.MatchString(bullet) {
 		score += 15
-	}
-	if hasImpactUnit(lower) {
-		score += 10
+		if hasImpactUnit(lower) {
+			score += 10
+		}
 	}
 
 	// Strong action verb at the start. Recruiters expect the bullet
@@ -244,21 +324,59 @@ func scoreBullet(bullet string) int {
 
 var numberPattern = regexp.MustCompile(`\b[0-9]+(?:\.[0-9]+)?[%kKmMbB]?\b`)
 
+// goodBullet is the score of a line that needs no work: it says what was
+// done and how much.
+const goodBullet = 65
+
 func hasImpactUnit(lower string) bool {
 	return containsAny(lower,
-		"%", " ms", "ms ", "requests/", "req/s", "rps", "qps",
-		"$", "usd", "eur", "gbp",
-		"users", "customers", "clients",
-		"engineers", "members", "reports", "tb", "gb",
+		"%", " percent", " ms", "requests/", "req/s", "rps", "qps", "tb", "gb",
+		"$", "usd", "eur", "gbp", "kes", "ugx", "tzs", "ngn", "zar", "ghs", "inr", "million", "thousand",
+		"users", "customers", "clients", "people", "staff", "workers", "employees", "engineers", "members", "reports",
+		"patients", "nurses", "beds", "homes", "households", "children", "families",
+		"learners", "pupils", "students", "classes", "teachers",
+		"meals", "guests", "covers", "tables", "rooms", "floors", "events",
+		"trips", "deliveries", "parcels", "vehicles", "trucks", "cars", "km", "kilomet",
+		"acre", "hectare", "litre", "liter", " kg", "tonne", "tons", "bags", "cows", "birds", "trees",
+		"houses", "buildings", "units", "orders", "calls", "shops", "outlets", "branches", "projects", "villages",
+		"a day", "per day", "a week", "per week", "a month", "per month", "a shift", "per shift", "daily",
 	)
 }
 
-var strongVerbs = []string{
-	"built", "designed", "architected", "shipped", "launched", "led",
-	"drove", "owned", "delivered", "scaled", "reduced", "increased",
-	"automated", "migrated", "optimized", "optimised", "rewrote",
-	"implemented", "created", "developed", "established", "grew",
-	"mentored", "hired", "coached", "negotiated", "closed",
+// strongVerbs are what people say they did at work, in every kind of job,
+// in the base form; startsWithStrongVerb reads "cook", "cooked", "cooking"
+// and "cooks" alike.
+var strongVerbs = wordForms(
+	"achieve administer advise analyse analyze answer arrange assemble assess attend audit automate bake balance braid "+
+		"care carry chair check clean close coach collect compile complete conduct control cook coordinate counsel create cut "+
+		"deliver design develop diagnose direct dispatch dispense draft enforce engage ensure establish evaluate examine execute facilitate file fit fix follow "+
+		"generate grade guard guide handle harvest host identify implement improve increase inspect install interview introduce investigate "+
+		"iron issue launch load maintain manage mark measure mediate mentor migrate milk mix monitor negotiate nurse operate optimise optimize "+
+		"order organise organize oversee pack paint patrol perform plan plant plaster prepare present process procure produce promote protect prune "+
+		"receive reconcile record recruit reduce refer register repair report research resolve restock reverse review run scale schedule screen "+
+		"sew ship solve sort source spray start stock streamline supervise supply support teach test track train transport treat triage "+
+		"update vaccinate visit wash water weed weld welcome wire wrote rewrite",
+	// Irregular and doubled forms.
+	"architected bought brought built building broke caught cutting did drew driven drove driving fed feeding found gave giving grew growing held holding "+
+		"kept keeping laid laying led leading made making met meeting oversaw overseeing owned planned planning put ran running rewrote sewn sold selling "+
+		"sent serve served serving set shipped spoke submitted swept taught teaching took taking trimmed trimming won winning writing written "+
+		"build drive feed find give grow hold keep lay lead make meet own sell send speak sweep take trim win write hired hire fitted fitting",
+)
+
+// wordForms is each base verb with its regular endings, plus the irregular
+// words as written.
+func wordForms(bases, irregular string) map[string]bool {
+	out := map[string]bool{}
+	for _, w := range strings.Fields(irregular) {
+		out[w] = true
+	}
+	for _, w := range strings.Fields(bases) {
+		stem := strings.TrimSuffix(w, "e")
+		for _, f := range []string{w, w + "s", w + "es", stem + "ed", stem + "ing", strings.TrimSuffix(w, "y") + "ied", strings.TrimSuffix(w, "y") + "ies"} {
+			out[f] = true
+		}
+	}
+	return out
 }
 
 var weakVerbs = []string{
@@ -267,12 +385,8 @@ var weakVerbs = []string{
 }
 
 func startsWithStrongVerb(lower string) bool {
-	for _, v := range strongVerbs {
-		if strings.HasPrefix(lower, v+" ") || strings.HasPrefix(lower, v+",") {
-			return true
-		}
-	}
-	return false
+	first, _, _ := strings.Cut(strings.TrimSpace(normaliseWords(lower)), " ")
+	return strongVerbs[first]
 }
 
 func startsWithWeakVerb(lower string) bool {
@@ -320,23 +434,20 @@ func splitBullets(summary string) []string {
 // ── Clarity (0-100) ──────────────────────────────────────────────────
 // Measures prose hygiene: sentence length, passive voice, buzzword
 // density. Deductive: start at 100, subtract for each red flag.
-func scoreClarity(cvText string) int {
+func (s *subject) scoreClarity() (score int, leftOut string) {
+	if !s.english {
+		return 0, whyNotEnglish
+	}
+	return scoreProse(s.text), ""
+}
+
+func scoreProse(cvText string) int {
 	score := 100
 	lower := strings.ToLower(cvText)
 
 	// Buzzword soup. Small list on purpose — over-counting penalises
 	// CVs that legitimately mention strategy or synergy once.
-	buzzwords := []string{
-		"synergy", "leverage", "paradigm", "value-add",
-		"go-getter", "rockstar", "ninja", "guru",
-		"dynamic team player", "results-oriented",
-		"detail-oriented",
-	}
-	for _, bw := range buzzwords {
-		if strings.Contains(lower, bw) {
-			score -= 5
-		}
-	}
+	score -= 5 * len(buzzwordsIn(lower))
 
 	// Passive-voice heuristic — "was/were + past participle". Not
 	// perfect but good enough to nudge CVs towards active voice.
@@ -364,6 +475,21 @@ func scoreClarity(cvText string) int {
 	return clamp(score, 0, 100)
 }
 
+func buzzwordsIn(lower string) []string {
+	var out []string
+	for _, bw := range []string{
+		"synergy", "leverage", "paradigm", "value-add",
+		"go-getter", "rockstar", "ninja", "guru",
+		"dynamic team player", "results-oriented",
+		"detail-oriented",
+	} {
+		if strings.Contains(lower, bw) {
+			out = append(out, bw)
+		}
+	}
+	return out
+}
+
 // Deliberately conservative — matches "was/were/been/being" + adjacent
 // past participle ending in "ed/en". False positives on adjectives are
 // rare and don't noticeably skew the score.
@@ -386,51 +512,72 @@ func averageSentenceLength(cvText string) float64 {
 	return float64(words) / float64(nonEmpty)
 }
 
-// ── RoleFit (0-100) ──────────────────────────────────────────────────
-// Cosine similarity between the CV text's embedding and a canonical
-// reference paragraph for the detected role family. Degrades to 60
-// (neutral) if embedding is unavailable so the rest of the report
-// still ships.
-func (s *Scorer) scoreRoleFit(ctx context.Context, cvText string, family RoleFamily) int {
-	if s.embedder == nil {
-		return 60
-	}
-	reference := roleReferenceText[family]
-	if reference == "" {
-		reference = roleReferenceText[FamilyGeneral]
-	}
+// ── Fit for the job (role_fit, 0-100) ────────────────────────────────
 
-	cvVec, err := s.embedder.Embed(ctx, cvText)
-	if err != nil || len(cvVec) == 0 {
-		return 60
-	}
-	refVec, err := s.embedder.Embed(ctx, reference)
-	if err != nil || len(refVec) == 0 {
-		return 60
-	}
+// What the jobs on the CV can show, out of 60; the topics the CV covers
+// give the other 40.
+const (
+	fitSameJobRecent = 60 // the same job, among the last two
+	fitSameJobBefore = 45
+	fitSameField     = 35 // another job in the same field
+	fitStated        = 30 // only their own title, or what they studied
+	fitTopics        = 40
+	recentJobs       = 2
+)
 
-	sim := cosineSimilarity(cvVec, refVec)
-	// Cosine runs -1..1; real-world CVs against reference paragraphs
-	// hover 0.3-0.8. Rescale so 0.3→0 and 0.8→100; clamp edges.
-	scaled := (sim - 0.3) / 0.5 * 100
-	return clamp(int(math.Round(scaled)), 0, 100)
+// scoreRoleFit measures how far the CV shows the person doing the job they
+// want: whether their jobs are that job, and how much of it they describe.
+// For an occupation we do not know, only a job with the same title says
+// anything; without one the part is left out.
+func (s *subject) scoreRoleFit() (score int, leftOut string) {
+	titles := s.titleEvidence()
+	if s.occ == nil {
+		if titles < fitSameJobBefore {
+			return 0, s.whyUnknownRole()
+		}
+		return titles * 4 / 3, "" // 80 recent, 60 before: what they did there is not checked
+	}
+	if !s.english {
+		// The topics cannot be read, so the jobs alone decide, when they do.
+		if titles == 0 {
+			return 0, whyNotEnglish
+		}
+		return titles * 100 / fitSameJobRecent, ""
+	}
+	return titles + topicScore(len(s.found), len(s.occ.topics))*fitTopics/100, ""
 }
 
-func cosineSimilarity(a, b []float32) float64 {
-	if len(a) != len(b) || len(a) == 0 {
+// titleEvidence is what the job titles and studies on the CV show, 0-60.
+func (s *subject) titleEvidence() int {
+	if s.fields == nil || s.role == "" {
 		return 0
 	}
-	var dot, na, nb float64
-	for i := range a {
-		x, y := float64(a[i]), float64(b[i])
-		dot += x * y
-		na += x * x
-		nb += y * y
+	same := func(title string) bool {
+		if s.occ != nil {
+			return s.occ.namedIn(title)
+		}
+		return sharesTitleWord(s.role, title)
 	}
-	if na == 0 || nb == 0 {
-		return 0
+	best := 0
+	for i, w := range s.fields.WorkHistory {
+		switch {
+		case same(w.Title) && i < recentJobs:
+			return fitSameJobRecent
+		case same(w.Title):
+			best = max(best, fitSameJobBefore)
+		case sameCategory(s.role, w.Title):
+			best = max(best, fitSameField)
+		}
 	}
-	return dot / (math.Sqrt(na) * math.Sqrt(nb))
+	if same(s.fields.CurrentTitle) {
+		best = max(best, fitStated)
+	}
+	for _, e := range s.fields.EducationHistory {
+		if same(e.Degree + " " + e.Field) {
+			best = max(best, fitStated)
+		}
+	}
+	return best
 }
 
 func clamp(v, lo, hi int) int {

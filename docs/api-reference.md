@@ -20,6 +20,9 @@ After strip_prefix, handlers are relative to the service root:
 | `GET /api/opportunities/top` | Top listings |
 | `GET /api/opportunities/latest` | Latest listings |
 | `GET /api/jobs/{slug}` | **Legacy alias** of detail (compat during cutover) |
+| `GET /api/companies/{company_id}/jobs` | Open jobs one employer published through Stawi Hire. See [Embed jobs](embed-jobs.md) |
+| `GET /embed/jobs.js` | Script that renders that list on an employer site |
+| `GET /embed/companies/{company_id}` | The same list as an iframe |
 | `GET /livez` | Liveness: no dependency checks (Frame) |
 | `GET /readyz` | Readiness: database ping, cached 5 s (Frame) |
 | `GET /healthz` | Frame's deprecated alias of `/readyz` |
@@ -102,6 +105,13 @@ stale-while-revalidate=…` so Cloudflare can serve repeats; a request carrying
 `no-store`. The feed without `?country=` picks its local tier from
 `CF-IPCountry`, so that response gets no `s-maxage` (Cloudflare ignores
 `Vary`); clients that want it edge-cached pass `country` explicitly.
+
+The company embed (`/api/companies/{company_id}/jobs`, `/embed/jobs.js`,
+`/embed/companies/{company_id}`) uses the listing cache. Those three routes
+alone send `Access-Control-Allow-Origin: *` without credentials, and the
+iframe document alone sends `Content-Security-Policy: frame-ancestors *`.
+Other routes are unchanged. Details and the snippet are in
+[embed-jobs.md](embed-jobs.md).
 
 ## Candidate surface (`apps/matching`)
 

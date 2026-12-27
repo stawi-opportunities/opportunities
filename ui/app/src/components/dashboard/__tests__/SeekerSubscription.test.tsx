@@ -23,7 +23,7 @@ const UNTIL = '2026-12-28T00:00:00Z';
 const DATE = passDate(UNTIL);
 
 function panel(props: Partial<Parameters<typeof BillingPanel>[0]> = {}) {
-  const handlers = { onRenew: vi.fn(), onOpenPlanChange: vi.fn(), onOpenCancel: vi.fn() };
+  const handlers = { onRenew: vi.fn(), onOpenCancel: vi.fn() };
   render(
     <BillingPanel plan="starter" accessUntil={UNTIL} now={NOW} t={t} {...handlers} {...props} />
   );
@@ -45,6 +45,12 @@ describe('BillingPanel: monthly subscription', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Cancel renewal' }));
     expect(h.onOpenCancel).toHaveBeenCalledOnce();
     await waitFor(() => expect(billing.fetchInvoices).toHaveBeenCalled());
+  });
+
+  it('an unexpected receipts answer leaves the panel up, at the list price', async () => {
+    vi.mocked(billing.fetchInvoices).mockResolvedValueOnce({ items: [] } as never);
+    panel({ kind: 'subscription', renews: true, status: 'active' });
+    expect(await screen.findByText('US$11')).toBeInTheDocument();
   });
 
   it("carried pass days: renews on billing's charge date, access runs on to the period end", () => {
@@ -160,7 +166,10 @@ describe('BillingPanel: paused monthly subscription', () => {
     ],
     ['no_outstanding_invoice', 'Your renewal is not ready to pay yet. Try again in a few minutes.'],
     ['plan_ended', 'This plan has ended. Choose a plan to subscribe again.'],
-    ['boom', "We couldn't open the payment. You have not been charged."],
+    [
+      'boom',
+      "We couldn't open the payment. Check your phone or your dashboard before trying again.",
+    ],
   ])('a %s refusal says what to do', async (code, message) => {
     renewPausedPlan.mockRejectedValue(new Error(`409 ${code}`));
     paused();
@@ -254,7 +263,7 @@ describe('BillingPanel: legacy one-month pass', () => {
     (kind) => {
       const h = panel({ kind, status: 'active' });
       expect(screen.getByText(/one-month pass/)).toBeInTheDocument();
-      expect(screen.getByText(/Passes do not renew on their own/)).toBeInTheDocument();
+      expect(screen.getByText(/nothing renews by itself/)).toBeInTheDocument();
       expect(screen.getByTestId('access-until')).toHaveTextContent(`Access until ${DATE}`);
       fireEvent.click(screen.getByTestId('buy-next-month'));
       expect(h.onRenew).toHaveBeenCalledWith('starter');

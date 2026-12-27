@@ -1,9 +1,10 @@
+import { BRAND } from '@design/brand';
 import { planById, type PlanId } from '@/utils/plans';
 import type { UserStage } from '@/utils/userStage';
 import { Badge } from '@/components/ui/Badge';
 
 /**
- * Dashboard title + plan badge.
+ * Dashboard title + plan badge, and who a Managed subscriber writes to.
  * Stage detail lives in UserStageBanner (only when action is needed).
  * Account avatar is the site Nav profile widget — not duplicated here.
  */
@@ -38,6 +39,15 @@ export function DashboardHeader({
           {stageLabel}
         </Badge>
       )}
+      {!isFree && plan === 'managed' && (
+        <p className="w-full text-sm text-secondary" data-testid="managed-support">
+          Our team applies for you. Questions? Write to{' '}
+          <a className="link" href={`mailto:${BRAND.supportEmail}`}>
+            {BRAND.supportEmail}
+          </a>
+          .
+        </p>
+      )}
     </header>
   );
 }
@@ -50,6 +60,7 @@ function stageBadgeVariant(
       return 'success';
     case 'dashboard_setup':
     case 'dashboard_paused':
+    case 'dashboard_suspended':
       return 'warning';
     case 'confirming_payment':
       return 'info';

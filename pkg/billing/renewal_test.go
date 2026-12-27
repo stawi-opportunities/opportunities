@@ -79,8 +79,9 @@ func newRenewFixture(reads ...billing.BillingSubscription) *renewFixture {
 		Reader: f.reader, Collection: f.coll, Mirror: f.mirror, Ledger: f.ledger,
 		Plans: &memBindings{rows: []billing.PlanBinding{{BillingPlanID: "bp_kes", PlanCode: "starter",
 			AmountCents: 130000, Currency: "KES"}}},
-		ReturnURL: "https://stawicv.test/dashboard/?billing=success",
-		Now:       func() time.Time { return renewNow },
+		ReturnURL:     "https://stawicv.test/dashboard/?billing=success",
+		PublicBaseURL: "https://stawicv.com/pay",
+		Now:           func() time.Time { return renewNow },
 	}
 	return f
 }
@@ -107,6 +108,7 @@ func TestRenewer_OpensThePayPageOfTheOutstandingRenewal(t *testing.T) {
 	require.Equal(t, "inv_r", in.InvoiceID)
 	require.Equal(t, "https://stawicv.test/dashboard/?billing=success", in.ReturnURL)
 	require.Equal(t, billing.MethodsFor("KES"), in.Methods, "paid in the subscription's currency")
+	require.Equal(t, "https://stawicv.com/pay", in.PublicBaseURL)
 	require.Len(t, f.ledger.rows, 1)
 	row := f.ledger.rows[0]
 	require.Equal(t, billing.Checkout{PromptID: "sess_r1", CandidateID: "cand_1", PlanID: "starter",

@@ -150,7 +150,7 @@ var relatedSQL = `WITH cfg AS MATERIALIZED (
       AND o.embedding IS NOT NULL AND o.hidden = false AND o.status = 'active'
       AND o.kind = s.kind
       AND o.canonical_id <> s.canonical_id
-      AND (o.deadline IS NULL OR o.deadline > now())
+      AND ` + domain.DeadlineOpenSQL("o.deadline") + `
     ORDER BY o.embedding <=> s.embedding
     LIMIT $2::int
   ) k
@@ -164,7 +164,7 @@ var relatedSQL = `WITH cfg AS MATERIALIZED (
       AND s.company_key IS NOT NULL AND ` + relatedPlaceholderPred + `
       AND o.company_key = s.company_key
       AND o.hidden = false AND o.status = 'active'
-      AND (o.deadline IS NULL OR o.deadline > now())
+      AND ` + domain.DeadlineOpenSQL("o.deadline") + `
       AND o.canonical_id <> s.canonical_id
     ORDER BY o.posted_at DESC NULLS LAST, o.canonical_id
     LIMIT $3::int
@@ -184,7 +184,7 @@ var relatedSQL = `WITH cfg AS MATERIALIZED (
       LIMIT ` + strconv.Itoa(relatedCategoryWindow) + `
     ) o
     WHERE o.canonical_id <> s.canonical_id
-      AND (o.deadline IS NULL OR o.deadline > now())
+      AND ` + domain.DeadlineOpenSQL("o.deadline") + `
       AND lower(btrim(o.attributes->'categories'->>0)) = s.cat_first
     ORDER BY o.last_seen_at DESC
     LIMIT $4::int
@@ -204,7 +204,7 @@ var relatedSQL = `WITH cfg AS MATERIALIZED (
     WHERE o.kind = s.kind
       AND o.country IS DISTINCT FROM s.country
       AND o.canonical_id <> s.canonical_id
-      AND (o.deadline IS NULL OR o.deadline > now())
+      AND ` + domain.DeadlineOpenSQL("o.deadline") + `
       AND lower(btrim(o.attributes->'categories'->>0)) = s.cat_first
     ORDER BY o.last_seen_at DESC
     LIMIT $4::int

@@ -7,7 +7,7 @@
 // ui/app/src/ssr/mount.tsx), so keep the two in step; other listing types'
 // islands replace it without moving anything (no layout shift).
 
-import { resolveDeadlineIso, urgencyForDeadline } from '../../ui/app/src/utils/deadline';
+import { daysUntil, isClosed, isDateOnly, resolveDeadlineIso, timeLeftText } from '../../ui/app/src/utils/deadline';
 import {
   employmentTypeLabel,
   schemaOrgEmploymentType,
@@ -26,7 +26,6 @@ import {
   sourceCredit,
 } from '../../ui/app/src/utils/listing';
 import { categoryLabel } from '../../ui/app/src/utils/format';
-import { daysUntil } from '../../ui/app/src/utils/deadline';
 import { appliesInSite, isPostListing, posterLine, startLine } from '../../ui/app/src/utils/postListing';
 import { applyCopy } from '../../ui/app/src/apply/copy';
 
@@ -149,12 +148,12 @@ export function sourceDeadline(snap: JobSnapshot): string | null {
 }
 
 /**
- * Closed: the source deadline's day has passed. Day-granular, like the
- * client's urgencyForDeadline (a listing is open all of its deadline day),
- * so server status and the page's own "expired" banner agree.
+ * Closed, by the rule the island and the list rows use too (isClosed): a
+ * date-only deadline is open through that UTC day, one with a time of day
+ * closes at that instant.
  */
 export function isExpired(snap: JobSnapshot, now: number): boolean {
-  return urgencyForDeadline(sourceDeadline(snap), now) === 'expired';
+  return isClosed(sourceDeadline(snap), now);
 }
 
 /**
@@ -166,8 +165,7 @@ export function isoInstant(value: string, endOfDay = false): string | null {
   const ms = Date.parse(value);
   if (Number.isNaN(ms)) return null;
   const d = new Date(ms);
-  const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(value.trim()) || d.toISOString().endsWith('T00:00:00.000Z');
-  if (endOfDay && dateOnly) {
+  if (endOfDay && isDateOnly(value)) {
     d.setUTCHours(23, 59, 59, 0);
   }
   return d.toISOString().replace('.000Z', 'Z');
@@ -193,7 +191,7 @@ export function humanizePlace(value: string | undefined): string | undefined {
 }
 
 /** Labour-market bucket ids older ingest stored as a region (pkg/locale). */
-const GEO_BUCKETS = new Set(['east_africa', 'west_africa', 'southern_africa', 'north_africa', 'central_africa', 'north_america', 'latin_america', 'western_europe', 'northern_europe', 'southern_europe', 'eastern_europe', 'middle_east', 'south_asia', 'southeast_asia', 'east_asia', 'oceania', 'europe', 'americas', 'asia', 'africa', 'unknown']);
+const GEO_BUCKETS = new Set(['east_africa', 'west_africa', 'southern_africa', 'north_africa', 'central_africa', 'north_america', 'latin_america', 'western_europe', 'northern_europe', 'southern_europe', 'eastern_europe', 'middle_east', 'south_asia', 'southeast_asia', 'east_asia', 'central_asia', 'oceania', 'europe', 'americas', 'asia', 'africa', 'unknown']);
 
 /** A labour-market bucket ("southern_africa", "east-africa"): not a place. */
 function isGeoBucket(value: string): boolean {
@@ -579,7 +577,7 @@ export function renderArticle(snap: JobSnapshot, descriptionHtml: string, now: n
   if (deadline) {
     const left = daysUntil(deadline, now);
     if (left !== null) {
-      const leftText = left < 0 ? 'Closed' : left === 0 ? 'Closes today' : `${left} ${left === 1 ? 'day' : 'days'} left`;
+      const leftText = timeLeftText(deadline, now);
       // How much of the posted → closes window is gone (OpportunityDetail's Timeline).
       const start = snap.posted_at ? Date.parse(snap.posted_at) : NaN;
       const end = Date.parse(deadline);
@@ -641,7 +639,7 @@ export function renderArticle(snap: JobSnapshot, descriptionHtml: string, now: n
           .map(([k, v]) => `<div class="min-w-0"><dt class="text-sm font-semibold text-secondary">${e(k)}</dt><dd class="mt-0.5 break-words font-semibold text-main">${e(v)}</dd></div>`)
           .join('')}</dl>`
       : '',
-    timeline,
+    `<div data-slot="timeline">${timeline}</div>`,
     '</header>',
     route.kind === 'job' ? skillsHtml(snap) : '',
     `<section class="prose-job mt-8" aria-label="${route.kind === 'job' ? 'Job description' : 'Description'}">${promoteSectionHeadingsHtml(descriptionHtml)}</section>`,

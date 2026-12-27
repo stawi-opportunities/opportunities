@@ -72,13 +72,6 @@
     box-shadow: 0 0 0 3px rgb(var(--sw-brand) / 0.25);
   }
 
-  .search-bar-on-brand {
-    @apply bg-surface shadow-lift;
-  }
-  .search-bar-on-brand .search-field:focus-within {
-    @apply bg-surface-muted;
-  }
-
   /* ── How it works: a stem with leaf dots (Shamba) ──────────── */
   .stages {
     @apply relative grid gap-7;
@@ -156,14 +149,6 @@
     display: none !important;
   }
   html[data-post-job] [data-post-job-link] {
-    display: revert !important;
-  }
-  /* Paid job posts (prices, packs, adding days): hidden until the same
-     probe answers paidAvailable (html[data-post-paid]). */
-  [data-post-paid-only] {
-    display: none !important;
-  }
-  html[data-authed][data-post-job][data-post-paid] [data-post-paid-only] {
     display: revert !important;
   }
 

@@ -83,7 +83,10 @@ type Renewer struct {
 	Pending PendingRenewals
 	// ReturnURL is where the pay page returns the payer.
 	ReturnURL string
-	Now       func() time.Time
+	// PublicBaseURL is the checkout origin and optional path prefix the payer
+	// should be sent to (empty uses checkout's deployment default).
+	PublicBaseURL string
+	Now           func() time.Time
 }
 
 func (r *Renewer) now() time.Time {
@@ -139,9 +142,10 @@ func (r *Renewer) Renew(ctx context.Context, t RenewTarget) (RenewResult, error)
 		return RenewResult{}, err
 	}
 	pay, err := r.Collection.CollectPayment(ctx, CollectPaymentRequest{
-		InvoiceID: invoice,
-		ReturnURL: r.ReturnURL,
-		Methods:   MethodsFor(currency),
+		InvoiceID:     invoice,
+		ReturnURL:     r.ReturnURL,
+		Methods:       MethodsFor(currency),
+		PublicBaseURL: r.PublicBaseURL,
 	})
 	if code := connect.CodeOf(err); code == connect.CodeFailedPrecondition || code == connect.CodeNotFound {
 		return r.notCollectable(ctx, t, invoice, fromLedger, err)

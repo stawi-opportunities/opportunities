@@ -8,8 +8,10 @@ let roles: string[] = ['owner'];
 let state = 'authenticated';
 let authListener: ((s: string) => void) | undefined;
 const ensureAuthenticated = vi.fn(async () => undefined);
+const forceLogin = vi.fn(async () => undefined);
 const runtime = {
   ensureAuthenticated,
+  forceLogin,
   getState: () => state,
   getRoles: vi.fn(async () => roles),
   onAuthStateChange: (cb: (s: string) => void) => {
@@ -43,6 +45,8 @@ describe('admin panel', () => {
     mount.mockClear();
     handle.open.mockClear();
     startLoginReturningTo.mockClear();
+    ensureAuthenticated.mockClear();
+    forceLogin.mockClear();
     sessionStorage.clear();
     roles = ['owner'];
     state = 'authenticated';
@@ -64,32 +68,17 @@ describe('admin panel', () => {
     expect(handle.open.mock.calls).toEqual([[undefined], ['payments']]);
   });
 
-  it('announces when the open panel closes (its hash goes without a hashchange)', async () => {
-    const host = document.createElement('div');
-    host.setAttribute('data-stawi-admin', '');
-    const root = host.attachShadow({ mode: 'open' });
-    document.body.appendChild(host);
-    let open = true;
-    handle.isOpen.mockImplementation(() => open);
+  it('announces a close (its hash goes without a hashchange), not an open', async () => {
     const closed = vi.fn();
     window.addEventListener('stawi-admin:closed', closed);
-
     openAdminPanel('light');
     await flush();
-    root.appendChild(document.createElement('div')); // a re-render while open
-    await flush();
+    const { onOpenChange } = mount.mock.calls[0]![0] as { onOpenChange: (open: boolean) => void };
+    onOpenChange(true);
     expect(closed).not.toHaveBeenCalled();
-    open = false;
-    root.replaceChildren(); // the panel unmounts
-    await flush();
+    onOpenChange(false);
     expect(closed).toHaveBeenCalledTimes(1);
-    root.appendChild(document.createElement('span')); // still closed
-    await flush();
-    expect(closed).toHaveBeenCalledTimes(1);
-
     window.removeEventListener('stawi-admin:closed', closed);
-    handle.isOpen.mockReset();
-    host.remove();
   });
 
   it('tries again after a failed load', async () => {
@@ -155,6 +144,19 @@ describe('admin panel', () => {
     await flush();
     expect(startLoginReturningTo).toHaveBeenCalledTimes(1);
     expect(mount).not.toHaveBeenCalled();
+    stop();
+  });
+
+  it('forces prompt=login after an intentional logout on a panel link', async () => {
+    state = 'unauthenticated';
+    sessionStorage.setItem('stawi.signedOut', '1');
+    history.replaceState(null, '', '/jobs/#stawi-admin/payments');
+    const stop = watchAdminPanelHash(() => 'light');
+    await flush();
+    expect(startLoginReturningTo).toHaveBeenCalledTimes(1);
+    await startLoginReturningTo.mock.calls[0]![0]();
+    expect(forceLogin).toHaveBeenCalledTimes(1);
+    expect(ensureAuthenticated).not.toHaveBeenCalled();
     stop();
   });
 

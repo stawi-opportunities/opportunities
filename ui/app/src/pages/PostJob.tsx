@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@/components/ui/Button';
-import { UsdCardOption } from '@/components/billing/UsdCardOption';
 import { PostForm } from '@/components/postjob/PostForm';
 import { MyPosts } from '@/components/postjob/MyPosts';
 import {
   fetchPostStatuses,
   postsApi,
+  similarPostId,
   toRpcError,
   type Post,
   type PostPayment,
@@ -18,27 +18,31 @@ import { startLoginReturningTo } from '@/auth/startLogin';
 import { useToast } from '@/hooks/useToast';
 import { postCopy as c } from '@/postjob/copy';
 import {
+  STATE_COPY,
   displayState,
   emptyForm,
+  formFromInput,
   draftErrorMessage,
   formFromDraft,
   formFromPost,
   applicantsHref,
+  cardUsdPrice,
+  changedPrice,
+  shownPay,
   costOf,
-  creditsFor,
   isPaid,
   mapServerError,
   needsVerification,
-  newIdempotencyKey,
   offeredDays,
-  packPrices,
-  priceText,
+  lengthLabel,
+  parsePostingProductId,
   takeParam,
-  usdCardText,
   toPostInput,
   type FormErrors,
   type PostForm as Form,
 } from '@/postjob/form';
+import { currentAccount, pendingStore } from '@/postjob/pending';
+import { createPostSubmitter } from '@/postjob/submit';
 import { recordPosting } from '@/postjob/probe';
 import { clearDraftToken, takeDraftToken } from '@/postjob/draft';
 
@@ -78,6 +82,15 @@ function SignedInPostJob({ draftToken }: { draftToken: string | null }) {
   // Ask only once the session is restored (a hinted session may still be
   // initializing; asking then would fail and read as "not available").
   const live = state === 'authenticated' || state === 'refreshing';
+  const [account, setAccount] = useState<string | null>(null);
+  useEffect(() => {
+    if (!live) return;
+    let on = true;
+    void currentAccount().then((id) => on && setAccount(id));
+    return () => {
+      on = false;
+    };
+  }, [live]);
   const cfgQ = useQuery({
     queryKey: ['posting-config'],
     queryFn: postsApi.getPostingConfig,
@@ -92,16 +105,35 @@ function SignedInPostJob({ draftToken }: { draftToken: string | null }) {
   }, [cfgQ.data]);
 
   if (state === 'error') return <Unavailable />;
-  if (!live || cfgQ.isLoading) return <PageSkeleton />;
+  if (!live || cfgQ.isLoading || account === null) return <PageSkeleton />;
   const cfg = cfgQ.data;
   if (!cfg || !cfg.enabled) return <Unavailable />;
   if (needsVerification(cfg)) return <VerificationRequired />;
-  return <Poster config={cfg} draftToken={draftToken} />;
+  return <Poster key={account} account={account} config={cfg} draftToken={draftToken} />;
 }
 
-type View = { kind: 'form' } | { kind: 'edit'; post: Post } | { kind: 'done'; post: Post };
+// form: what the poster typed for a job they turn out to have already.
+type View =
+  | { kind: 'form' }
+  | { kind: 'edit'; post: Post; form?: Form }
+  | { kind: 'done'; post: Post };
 
-function Poster({ config, draftToken }: { config: PostingConfig; draftToken: string | null }) {
+/** A create refused because the poster already has that job. */
+class ExistingPostError extends Error {
+  constructor(readonly post: Post) {
+    super('similar post');
+  }
+}
+
+function Poster({
+  account,
+  config,
+  draftToken,
+}: {
+  account: string;
+  config: PostingConfig;
+  draftToken: string | null;
+}) {
   const qc = useQueryClient();
   // Read once and taken out of the address bar (a reload does not repeat them).
   const [paymentId, setPaymentId] = useState(() => takeParam('payment'));
@@ -128,8 +160,16 @@ function Poster({ config, draftToken }: { config: PostingConfig; draftToken: str
   const [serverErrors, setServerErrors] = useState<FormErrors>({});
   const [formError, setFormError] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
-  // One key per post attempt: a retry after a lost answer is the same post.
-  const attemptKey = useRef(newIdempotencyKey());
+  // A retry after a lost answer is the same post, whichever way it is paid.
+  const [submitter] = useState(() => createPostSubmitter(pendingStore(account)));
+  // Sent before a reload, never answered: offered again as it was.
+  const [unanswered, setUnanswered] = useState(() => submitter.unanswered());
+  // The poster already has the job they just sent, until they decide.
+  const [existing, setExisting] = useState<{ post: Post; f: Form; currency?: 'USD' } | null>(null);
+  // A checkout for another price than the page showed, until the poster decides.
+  const [repriced, setRepriced] = useState<{ url: string; price: string; shown: string } | null>(
+    null
+  );
   const topRef = useRef<HTMLDivElement | null>(null);
   const mineRef = useRef<HTMLElement | null>(null);
 
@@ -166,7 +206,13 @@ function Poster({ config, draftToken }: { config: PostingConfig; draftToken: str
   };
 
   /** Off to the checkout; the page is left, so it stays busy until then. */
-  const pay = (payment: PostPayment) => {
+  const pay = (payment: PostPayment, currency?: 'USD') => {
+    const changed = changedPrice(config, payment, currency);
+    if (changed) {
+      setRepriced({ url: payment.redirectUrl, ...changed });
+      requestAnimationFrame(() => topRef.current?.scrollIntoView({ block: 'start' }));
+      return;
+    }
     setRedirecting(true);
     paymentNav.go(payment.redirectUrl);
   };
@@ -184,28 +230,53 @@ function Poster({ config, draftToken }: { config: PostingConfig; draftToken: str
   };
 
   const create = useMutation({
-    mutationFn: ({ f, currency }: { f: Form; currency?: string }) =>
-      postsApi.createPost(
-        toPostInput(f),
-        f.durationDays,
-        attemptKey.current,
-        draft ? draftToken : null,
-        currency
-      ),
+    mutationFn: async (a: { f: Form; currency?: 'USD'; separate?: boolean; go?: Post }) => {
+      const { f, currency } = a;
+      const input = toPostInput(f);
+      const choice = { days: f.durationDays, posts: f.posts, ...shownPay(config, currency) };
+      if (a.go) {
+        // Continue the unpaid post they have, with what they typed now.
+        const had = toPostInput(formFromPost(a.go, config));
+        if (JSON.stringify(had) !== JSON.stringify(input)) {
+          const post = await postsApi.updateMyPost(a.go.id, input);
+          setExisting({ post, f, currency });
+        }
+        return submitter.renew(a.go.id, choice);
+      }
+      try {
+        return await submitter.post({
+          input,
+          ...choice,
+          draftToken: draft ? draftToken : null,
+          separate: a.separate,
+        });
+      } catch (e) {
+        const id = similarPostId(e);
+        if (!id) throw e;
+        throw new ExistingPostError(await postsApi.getMyPost(id));
+      }
+    },
     onMutate: () => {
       setServerErrors({});
       setFormError('');
     },
-    onSuccess: ({ post, payment }) => {
-      attemptKey.current = newIdempotencyKey();
+    onSuccess: ({ post, payment }, { currency }) => {
       setUseDraft(false);
+      setExisting(null);
+      setUnanswered(null);
       refresh();
       // Saved, waiting for payment: the checkout comes back to ?payment=.
-      if (payment) return pay(payment);
+      if (payment) return pay(payment, currency);
       setView({ kind: 'done', post });
       requestAnimationFrame(() => topRef.current?.scrollIntoView({ block: 'start' }));
     },
-    onError: (e, { f }) => fail(e, f),
+    onError: (e, { f, currency }) => {
+      if (!(e instanceof ExistingPostError)) return fail(e, f);
+      submitter.settle();
+      setExisting({ post: e.post, f, currency });
+      refresh();
+      requestAnimationFrame(() => topRef.current?.scrollIntoView({ block: 'start' }));
+    },
   });
 
   const update = useMutation({
@@ -229,21 +300,31 @@ function Poster({ config, draftToken }: { config: PostingConfig; draftToken: str
       kind: 'close' | 'renew';
       post: Post;
       days?: number;
-      currency?: string;
-    }): Promise<PostPayment | null> => {
+      posts?: number;
+      currency?: 'USD';
+    }): Promise<{ payment: PostPayment | null; added?: number; asked?: number }> => {
       if (a.kind === 'close') {
         await postsApi.closeMyPost(a.post.id);
-        return null;
+        return { payment: null };
       }
-      return (
-        await postsApi.renewMyPost(a.post.id, a.days ?? config.defaultDurationDays, a.currency)
-      ).payment;
+      const days = a.days ?? config.defaultDurationDays;
+      const choice = {
+        days,
+        posts: a.posts ?? 1,
+        ...shownPay(config, a.currency),
+      };
+      const { payment, applied } = await submitter.renew(a.post.id, choice);
+      return { payment, added: applied.days, asked: days };
     },
     onMutate: (a) => setBusyId(a.post.id),
     onSettled: () => setBusyId(null),
-    onSuccess: (payment, a) => {
+    onSuccess: ({ payment, added, asked }, a) => {
       refresh();
-      if (payment) return pay(payment);
+      if (payment) return pay(payment, a.currency);
+      // An earlier request, whose answer was lost, went through instead.
+      if (added !== undefined && asked !== undefined && added !== asked) {
+        return toast(c('mine.renewedEarlier', { added, asked }), 'info', { durationMs: 10_000 });
+      }
       toast(a.kind === 'close' ? c('mine.closed') : c('mine.renewed'), 'success');
     },
     onError: (e, a) => {
@@ -254,24 +335,22 @@ function Poster({ config, draftToken }: { config: PostingConfig; draftToken: str
     },
   });
 
-  const buyPack = useMutation({
-    mutationFn: ({ productId, currency }: { productId: string; currency?: string }) =>
-      postsApi.buyPostPack(productId, currency),
-    onSuccess: (payment) => {
-      if (payment) pay(payment);
-      else toast(c('err.generic'), 'error');
-    },
-    onError: (e) => toast(mapServerError(toRpcError(e), { paid: true }).message, 'error'),
-  });
+  // The notice's own buttons are far above the form's error line, so what
+  // goes wrong with them is said next to them.
+  const { go: wentOn, separate } = create.variables ?? {};
+  const noticeFailed = view.kind === 'form' && existing !== null && Boolean(wentOn || separate);
+  const noticeError = noticeFailed ? (Object.values(serverErrors)[0] ?? formError) : '';
 
   const initial = useMemo(
     () =>
       view.kind === 'edit'
-        ? formFromPost(view.post, config)
+        ? (view.form ?? formFromPost(view.post, config))
         : draft
           ? formFromDraft(draft.post, config)
-          : emptyForm(config),
-    [view, config, draft]
+          : unanswered
+            ? formFromInput(unanswered.input, unanswered)
+            : emptyForm(config),
+    [view, config, draft, unanswered]
   );
 
   return (
@@ -283,17 +362,48 @@ function Poster({ config, draftToken }: { config: PostingConfig; draftToken: str
             config={config}
             busy={act.isPending || redirecting}
             onSettled={refresh}
-            onRetry={(postId, days) =>
+            onRetry={(postId, days, posts, currency) =>
               act.mutate({
                 kind: 'renew',
                 post: (postsQ.data ?? []).find((p) => p.id === postId) ?? toPostStub(postId),
                 days,
+                posts,
+                currency,
               })
             }
             onDismiss={() => setPaymentId(null)}
           />
         )}
-        {view.kind === 'done' ? (
+        {repriced ? (
+          <section className="callout-warn flex flex-col gap-3" role="alert" data-testid="repriced">
+            <p className="text-xl font-bold">{c('price.changed', { price: repriced.price })}</p>
+            <p>{c('price.changedLead', { price: repriced.price, shown: repriced.shown })}</p>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                size="lg"
+                loading={redirecting}
+                onClick={() => {
+                  setRedirecting(true);
+                  paymentNav.go(repriced.url);
+                }}
+              >
+                {c('price.pay', { price: repriced.price })}
+              </Button>
+              <Button
+                variant="ghost"
+                size="lg"
+                onClick={() => {
+                  setRepriced(null);
+                  // The job is saved, under My job posts: start a new form.
+                  setView({ kind: 'form' });
+                  setFormKey((k) => k + 1);
+                }}
+              >
+                {c('price.later')}
+              </Button>
+            </div>
+          </section>
+        ) : view.kind === 'done' ? (
           <Done
             post={
               view.post.workspaceId ? view.post : { ...view.post, workspaceId: config.workspaceId }
@@ -322,6 +432,70 @@ function Poster({ config, draftToken }: { config: PostingConfig; draftToken: str
               </h1>
               {view.kind === 'form' && <p className="lead mt-3">{c('page.lead')}</p>}
             </header>
+            {view.kind === 'form' && <PaidPosts config={config} />}
+            {view.kind === 'form' && existing && (
+              <div className="callout-warn mb-6" role="alert" data-testid="existing-post">
+                <h2 className="text-lg font-semibold">{c('existing.title')}</h2>
+                <p className="mt-1">
+                  {c('existing.lead', {
+                    job: existing.post.title || existing.post.occupation,
+                    town: existing.post.town,
+                    state: c(
+                      STATE_COPY[displayState(existing.post, statuses[existing.post.id]?.state)]
+                    ),
+                  })}
+                </p>
+                {noticeError && (
+                  <p className="field-error mt-2" data-testid="existing-error">
+                    {noticeError}
+                  </p>
+                )}
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <Button
+                    size="lg"
+                    loading={create.isPending || redirecting}
+                    onClick={() => {
+                      const { post, f, currency } = existing;
+                      if (post.status === 'awaiting_payment') {
+                        create.mutate({ f, currency, go: post });
+                        return;
+                      }
+                      setExisting(null);
+                      setView({ kind: 'edit', post, form: f });
+                    }}
+                  >
+                    {existing.post.status === 'awaiting_payment'
+                      ? c('existing.continue')
+                      : c('existing.edit')}
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="lg"
+                    disabled={create.isPending || redirecting}
+                    onClick={() =>
+                      create.mutate({ f: existing.f, currency: existing.currency, separate: true })
+                    }
+                  >
+                    {c('existing.separate')}
+                  </Button>
+                </div>
+              </div>
+            )}
+            {view.kind === 'form' && unanswered && !draft && !existing && (
+              <div className="callout mb-6" role="status" data-testid="resend-note">
+                <p>{c('resend.note')}</p>
+                <Button
+                  variant="ghost"
+                  onClick={() => {
+                    submitter.settle();
+                    setUnanswered(null);
+                    setFormKey((k) => k + 1);
+                  }}
+                >
+                  {c('resend.drop')}
+                </Button>
+              </div>
+            )}
             {view.kind === 'form' && draft && (
               <p className="callout mb-6" role="status" data-testid="draft-note">
                 {c('draft.note')}
@@ -353,7 +527,7 @@ function Poster({ config, draftToken }: { config: PostingConfig; draftToken: str
                 busy={create.isPending || update.isPending}
                 redirecting={redirecting}
                 serverErrors={serverErrors}
-                formError={formError}
+                formError={noticeFailed ? '' : formError}
                 onSubmit={(f, currency) =>
                   view.kind === 'edit'
                     ? update.mutate({ id: view.post.id, f })
@@ -410,20 +584,12 @@ function Poster({ config, draftToken }: { config: PostingConfig; draftToken: str
                 requestAnimationFrame(() => topRef.current?.scrollIntoView({ block: 'start' }));
               }}
               onClose={(p) => act.mutate({ kind: 'close', post: p })}
-              onRenew={(p, days, currency) =>
-                act.mutate({ kind: 'renew', post: p, days, currency })
+              onRenew={(p, days, posts, currency) =>
+                act.mutate({ kind: 'renew', post: p, days, posts, currency })
               }
             />
           )}
         </section>
-
-        {view.kind !== 'edit' && (
-          <Packs
-            config={config}
-            busy={buyPack.isPending || redirecting}
-            onBuy={(productId, currency) => buyPack.mutate({ productId, currency })}
-          />
-        )}
       </div>
     </div>
   );
@@ -472,7 +638,7 @@ function PaymentReturn({
   config: PostingConfig;
   busy: boolean;
   onSettled: () => void;
-  onRetry: (postId: string, days: number) => void;
+  onRetry: (postId: string, days: number, posts: number, currency?: 'USD') => void;
   onDismiss: () => void;
 }) {
   const [started, setStarted] = useState(() => Date.now());
@@ -502,9 +668,11 @@ function PaymentReturn({
     return () => clearTimeout(t);
   }, [started, status]);
 
-  const product = config.prices.find((p) => p.productId === q.data?.productId);
+  // What the payment bought, read from its product id (any length or count).
+  const product = parsePostingProductId(q.data?.productId ?? '');
   const days = product?.days ?? config.defaultDurationDays;
-  const pack = !q.data?.postId && (product?.posts ?? 1) > 1;
+  // Bought on its own (no post waited on it): posts to use later.
+  const pack = !!product && !q.data?.postId;
 
   let tone = 'callout';
   let title = c('paid.pending');
@@ -516,7 +684,11 @@ function PaymentReturn({
     lead = '';
   } else if (status === 'paid') {
     tone = 'callout';
-    title = pack ? c('paid.pack', { n: product?.posts ?? 1 }) : c('paid.post');
+    title = pack
+      ? product.posts > 1
+        ? c('paid.pack', { n: product.posts })
+        : c('paid.one')
+      : c('paid.post');
     lead = pack ? c('paid.packLead') : c('paid.postLead');
   } else if (status === 'failed') {
     tone = 'callout-warn';
@@ -524,10 +696,25 @@ function PaymentReturn({
     lead = c('paid.failedLead');
     if (q.data?.postId) {
       const postId = q.data.postId;
+      const posts = product?.posts ?? 1;
+      const cardUsd = cardUsdPrice(config, days, posts);
       body = (
-        <Button size="lg" loading={busy} onClick={() => onRetry(postId, days)}>
-          {c('paid.retry')}
-        </Button>
+        <>
+          <Button size="lg" loading={busy} onClick={() => onRetry(postId, days, posts)}>
+            {c('paid.retry')}
+          </Button>
+          {cardUsd && (
+            <Button
+              variant="secondary"
+              size="lg"
+              disabled={busy}
+              onClick={() => onRetry(postId, days, posts, 'USD')}
+              data-testid="pay-card-usd"
+            >
+              {c('form.payCardUsd', { price: cardUsd })}
+            </Button>
+          )}
+        </>
       );
     }
   } else if (status === 'refunded') {
@@ -572,86 +759,15 @@ function PaymentReturn({
   );
 }
 
-/** The packs on sale (from the server's prices), and the paid posts the poster has. */
-function Packs({
-  config,
-  busy,
-  onBuy,
-}: {
-  config: PostingConfig;
-  busy: boolean;
-  /** currency "USD": pay by card in USD instead of the local price. */
-  onBuy: (productId: string, currency?: string) => void;
-}) {
-  const packs = packPrices(config);
-  const [buying, setBuying] = useState('');
-  const have = config.durationDays
-    .map((d) => ({ days: d, n: creditsFor(config, d) }))
-    .filter((x) => x.n > 0);
-  if (!packs.length && !have.length) return null;
+/** The paid posts the poster has not used yet. */
+function PaidPosts({ config }: { config: PostingConfig }) {
+  const have = config.credits.filter((x) => x.count > 0).sort((a, b) => a.days - b.days);
+  if (!have.length) return null;
   return (
-    <section
-      aria-labelledby="packs-heading"
-      className="border-t border-muted pt-8"
-      data-testid="post-packs"
-    >
-      {have.length > 0 && (
-        <p className="callout mb-6" data-testid="post-credits">
-          {c('packs.have')}{' '}
-          {have.map((x) => c('packs.haveItem', { n: x.n, days: x.days })).join(', ')}
-        </p>
-      )}
-      {packs.length > 0 && (
-        <>
-          <h2 id="packs-heading" className="text-2xl">
-            {c('packs.title')}
-          </h2>
-          <p className="mb-4 mt-1 text-secondary">{c('packs.lead')}</p>
-          <ul className="flex flex-col gap-3">
-            {packs.map((p) => (
-              <li
-                key={p.productId}
-                className="panel flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"
-                data-product={p.productId}
-              >
-                <div>
-                  <p className="font-bold text-main">
-                    {c('packs.item', { posts: p.posts, days: p.days })}
-                  </p>
-                  {p.discountPercent > 0 && (
-                    <p className="text-sm text-secondary">
-                      {c('packs.save', { pct: p.discountPercent })}
-                    </p>
-                  )}
-                </div>
-                <div className="flex flex-col items-start gap-2 sm:items-end">
-                  <Button
-                    variant="secondary"
-                    size="lg"
-                    loading={busy && buying === p.productId}
-                    disabled={busy}
-                    onClick={() => {
-                      setBuying(p.productId);
-                      onBuy(p.productId);
-                    }}
-                  >
-                    {c('packs.buy', { price: priceText(p) })}
-                  </Button>
-                  <UsdCardOption
-                    usd={usdCardText(config, p)}
-                    disabled={busy}
-                    onClick={() => {
-                      setBuying(p.productId);
-                      onBuy(p.productId, 'USD');
-                    }}
-                  />
-                </div>
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
-    </section>
+    <p className="callout mb-6" data-testid="post-credits">
+      {c('packs.have')}{' '}
+      {have.map((x) => c('packs.haveItem', { n: x.count, length: lengthLabel(x.days) })).join(', ')}
+    </p>
   );
 }
 

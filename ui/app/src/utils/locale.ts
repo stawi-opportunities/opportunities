@@ -147,30 +147,3 @@ function splitUpper(csv: string): string[] {
     .map((s) => s.trim().toUpperCase())
     .filter(Boolean);
 }
-
-/** Human label for a two-letter country code. Kept in sync with
- *  apps/api/cmd/tiered.go:countryDisplayName. */
-export function countryLabel(cc: string): string {
-  const up = cc.toUpperCase();
-  const table: Record<string, string> = {
-    KE: 'Kenya',
-    UG: 'Uganda',
-    TZ: 'Tanzania',
-    RW: 'Rwanda',
-    ET: 'Ethiopia',
-    NG: 'Nigeria',
-    GH: 'Ghana',
-    ZA: 'South Africa',
-    EG: 'Egypt',
-    MA: 'Morocco',
-    US: 'the United States',
-    GB: 'the United Kingdom',
-    CA: 'Canada',
-    DE: 'Germany',
-    IN: 'India',
-    AU: 'Australia',
-    PH: 'the Philippines',
-    BR: 'Brazil',
-  };
-  return table[up] ?? up ?? 'your region';
-}

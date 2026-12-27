@@ -8,7 +8,7 @@ import { request as httpsRequest } from 'node:https';
 import { type APIRequestContext } from '@playwright/test';
 import { expect, test } from '../support/test';
 // @ts-ignore -- plain ESM fixture module
-import { BOOM_SLUG, DUPLICATE_SLUG, EXPIRED_SLUG, GONE_SLUG, JOBS, MALFORMED_SLUG, MISSING_SLUG, OTHER_KINDS, SCHOLARSHIP_SLUG, XSS_SLUG } from '../fixtures/data.mjs';
+import { BOOM_SLUG, DUPLICATE_SLUG, EXPIRED_SLUG, GONE_SLUG, JOBS, MALFORMED_SLUG, MISSING_SLUG, NOW, OTHER_KINDS, SCHOLARSHIP_SLUG, XSS_SLUG } from '../fixtures/data.mjs';
 
 const LIVE = !!process.env.CONTRACT_LIVE;
 const SITE = 'https://stawicv.com';
@@ -228,7 +228,8 @@ test.describe('job pages without JavaScript', () => {
       expect(p.directApply).toBe(false);
       expect(p.jobLocation || p.jobLocationType).toBeTruthy();
       if (p.employmentType) expect(EMPLOYMENT.has(String(p.employmentType))).toBe(true);
-      if (p.validThrough) expect(Date.parse(String(p.validThrough))).toBeGreaterThan(Date.now());
+      // The local server renders at the fixtures' time (E2E_NOW); a deployed site at the real time.
+      if (p.validThrough) expect(Date.parse(String(p.validThrough))).toBeGreaterThan(LIVE ? Date.now() : NOW);
       const target = ((p.potentialAction as { target?: { url?: string } })?.target ?? {}).url;
       if (target) expect(target).toMatch(/^https?:\/\//);
       expect(ldBlocks(html).some((b) => b['@type'] === 'BreadcrumbList')).toBe(true);

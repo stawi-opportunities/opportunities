@@ -21,12 +21,20 @@ import (
 // it keeps its plan and billing subscription so the dashboard can offer to
 // renew it; paying the outstanding renewal restores the plan at once with
 // a full new period.
+//
+// Suspended (stored "suspended"): a card dispute (chargeback) is open on a
+// payment of the billing subscription. It is not entitled until every
+// dispute on the subscription is closed in the seeker's favour; it keeps
+// its plan, period and billing subscription so it can be reinstated. A
+// lost dispute arrives as a full refund, which ends the plan.
 func DashboardStatus(subscription string) string {
 	switch strings.ToLower(strings.TrimSpace(subscription)) {
 	case "paid", "trial", "active":
 		return StatusActive
 	case PausedTier:
 		return StatusPaused
+	case SuspendedTier:
+		return StatusSuspended
 	case "cancelled", "canceled":
 		return "cancelled"
 	default:
@@ -36,8 +44,9 @@ func DashboardStatus(subscription string) string {
 
 // Dashboard statuses that decide access (see DashboardStatus).
 const (
-	StatusActive = "active"
-	StatusPaused = "paused"
+	StatusActive    = "active"
+	StatusPaused    = "paused"
+	StatusSuspended = "suspended"
 )
 
 // Entitled reports whether the candidate gets the paid product rather than
@@ -52,10 +61,18 @@ func Paused(subscription string) bool {
 	return DashboardStatus(subscription) == StatusPaused
 }
 
-// HoldsPlan reports whether the candidate holds a plan: entitled, or paused
-// (the plan and billing subscription are kept for the renewal).
+// Suspended reports whether the candidate's billing subscription is
+// suspended while a card dispute on one of its payments is open: the free
+// tier applies until it is reinstated.
+func Suspended(subscription string) bool {
+	return DashboardStatus(subscription) == StatusSuspended
+}
+
+// HoldsPlan reports whether the candidate holds a plan: entitled, paused
+// (the plan and billing subscription are kept for the renewal) or
+// suspended (kept for the reinstatement).
 func HoldsPlan(subscription string) bool {
-	return Entitled(subscription) || Paused(subscription)
+	return Entitled(subscription) || Paused(subscription) || Suspended(subscription)
 }
 
 // EntitledTiers lists the stored subscription values Entitled accepts, for
@@ -68,10 +85,14 @@ func EntitledTiers() []string {
 // subscription.
 const PausedTier = "past_due"
 
+// SuspendedTier is the stored subscription value of a billing subscription
+// suspended while a card dispute is open.
+const SuspendedTier = "suspended"
+
 // HeldTiers lists the stored subscription values HoldsPlan accepts: the
-// entitled ones and the paused one.
+// entitled ones, the paused one and the suspended one.
 func HeldTiers() []string {
-	return append(EntitledTiers(), PausedTier)
+	return append(EntitledTiers(), PausedTier, SuspendedTier)
 }
 
 // RenewalOpensBefore is how long before a pass ends its holder may buy the

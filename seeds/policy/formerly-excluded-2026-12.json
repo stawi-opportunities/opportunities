@@ -41,7 +41,8 @@
     "kinds": [
       "job"
     ],
-    "status": "paused"
+    "status": "paused",
+    "recipe": "greatugandajobs"
   },
   {
     "source_type": "generic_html",
@@ -84,7 +85,8 @@
     "kinds": [
       "job"
     ],
-    "status": "paused"
+    "status": "paused",
+    "recipe": "theugandanjobline"
   },
   {
     "source_type": "oracle_orc",

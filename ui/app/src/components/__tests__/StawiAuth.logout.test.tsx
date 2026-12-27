@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from '@testing-library/react';
 
 // @stawi/profile is an external package: capture what the site passes to it.
@@ -15,7 +15,11 @@ vi.mock('@stawi/profile', () => ({
     return { unmount: () => undefined };
   },
 }));
-vi.mock('@/auth/runtime', () => ({ authRuntime: () => ({ name: 'runtime' }) }));
+const ensureAuthenticated = vi.fn(async () => undefined);
+const forceLogin = vi.fn(async () => undefined);
+vi.mock('@/auth/runtime', () => ({
+  authRuntime: () => ({ name: 'runtime', ensureAuthenticated, forceLogin }),
+}));
 const openAdminPanel = vi.fn();
 vi.mock('@/admin/admin-panel', () => ({
   openAdminPanel: (...a: unknown[]) => openAdminPanel(...a),
@@ -27,6 +31,13 @@ vi.mock('@/providers/ThemeProvider', () => ({ useTheme: () => ({ resolved: 'ligh
 import { StawiAuth } from '../StawiAuth';
 
 describe('StawiAuth sign-out', () => {
+  beforeEach(() => {
+    mounts.length = 0;
+    sessionStorage.clear();
+    ensureAuthenticated.mockClear();
+    forceLogin.mockClear();
+  });
+
   // The widget signs out with redirectToIdP, so the page is already
   // navigating to Hydra's end-session endpoint when onLogout runs. A second
   // navigation (the old `location.href = '/'`) would cancel it and leave
@@ -36,7 +47,22 @@ describe('StawiAuth sign-out', () => {
     expect(mounts.length).toBeGreaterThan(0);
     expect(mounts.at(-1)!.onLogout).toBeUndefined();
     // The widget signs out through the site's runtime (logoutRedirectUri = "/").
-    expect(mounts.at(-1)!.runtime).toEqual({ name: 'runtime' });
+    expect(mounts.at(-1)!.runtime).toMatchObject({ name: 'runtime' });
+  });
+
+  it('forces prompt=login when the profile sign-in button is clicked after a logout', async () => {
+    render(<StawiAuth />);
+    const runtime = mounts.at(-1)!.runtime as {
+      ensureAuthenticated: () => Promise<void>;
+    };
+    await runtime.ensureAuthenticated();
+    expect(ensureAuthenticated).toHaveBeenCalledTimes(1);
+    expect(forceLogin).not.toHaveBeenCalled();
+
+    sessionStorage.setItem('stawi.signedOut', '1');
+    await runtime.ensureAuthenticated();
+    expect(forceLogin).toHaveBeenCalledTimes(1);
+    expect(ensureAuthenticated).toHaveBeenCalledTimes(1);
   });
 });
 

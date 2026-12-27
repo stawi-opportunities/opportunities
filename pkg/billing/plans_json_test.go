@@ -62,8 +62,8 @@ func TestPlansJSON_MatchesCatalog(t *testing.T) {
 	})
 }
 
-// Every offered plan is a real, chargeable catalog entry, and Starter is on
-// sale (the only plan today: owner decision 2026-11-29).
+// The subscriptions on sale are exactly Starter and Managed (owner,
+// 2026-12-19), each a real, chargeable monthly plan.
 func TestOfferedPlans_AreSellable(t *testing.T) {
 	t.Parallel()
 	offered := billing.OfferedPlans()
@@ -74,8 +74,44 @@ func TestOfferedPlans_AreSellable(t *testing.T) {
 		require.True(t, ok, "%s is in the catalog", p.ID)
 		ids = append(ids, p.ID)
 	}
-	require.Equal(t, []billing.PlanID{billing.PlanStarter}, ids)
-	// Managed is retired from sale but still resolves for existing holders.
-	_, ok := billing.PlanByID(billing.PlanManaged)
-	require.True(t, ok)
+	require.Equal(t, []billing.PlanID{billing.PlanStarter, billing.PlanManaged}, ids)
+}
+
+// The owner's price list (2026-12-19). The pages, the catalog and the
+// checkout all read ui/data/plans.json; changing a price is a decision, so
+// it changes here too.
+func TestPriceList_OwnerPrices(t *testing.T) {
+	t.Parallel()
+	for id, want := range map[billing.PlanID]int{
+		"starter": 1100, "managed": 9700, "ats_report": 700, "post_14d": 700, "post_30d": 1300,
+		"post_90d": 3900, "post_30d_x3": 3900,
+	} {
+		p, ok := billing.ProductByID(id)
+		require.True(t, ok, "%s is on sale", id)
+		require.Equal(t, want, p.USDCents, "%s", id)
+		require.Equal(t, want/100, p.Amount, "%s: major units", id)
+	}
+}
+
+// A buyer is never shown more than two options at a time, and every option
+// can be bought. The subscriptions are exactly the plans on sale; the CV
+// report is sold in its own context, never among them.
+func TestOffers_AtMostTwoOfEach(t *testing.T) {
+	t.Parallel()
+	subscriptions, employers := billing.Offers()
+	require.LessOrEqual(t, len(subscriptions), billing.MaxChoices, "subscriptions: at most %d at a time", billing.MaxChoices)
+	require.LessOrEqual(t, len(employers), billing.MaxChoices, "employers: at most %d at a time", billing.MaxChoices)
+
+	var onSale []billing.PlanID
+	for _, p := range billing.OfferedPlans() {
+		require.True(t, p.Recurring(), "%s is a subscription", p.ID)
+		onSale = append(onSale, p.ID)
+	}
+	require.Equal(t, onSale, subscriptions, "the subscriptions shown are the plans on sale")
+
+	// Every priced posting unit is one of the employer options.
+	require.Len(t, employers, len(billing.Posting().Durations))
+	for _, d := range billing.Posting().Durations {
+		require.Contains(t, employers, billing.PostingProductID(d.Days, 1))
+	}
 }

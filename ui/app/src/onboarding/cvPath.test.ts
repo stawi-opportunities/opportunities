@@ -47,7 +47,7 @@ describe('cvReviewFrom', () => {
   it('only the job and the country are asked when missing', () => {
     const r = cvReviewFrom({ skills: ['Excel'] });
     expect(cvReviewMissing(r)).toEqual(['job', 'country']);
-    expect(r.languages).toEqual(['en']);
+    expect(r.languages).toEqual([]);
     expect(r.availability).toBe('actively_looking');
   });
 

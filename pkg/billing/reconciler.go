@@ -136,6 +136,9 @@ type ReconcileResult struct {
 	// DuplicateSubscriptionsUnrefunded: paid duplicate subscriptions
 	// (cancelled in billing, not granted) still owed a refund.
 	DuplicateSubscriptionsUnrefunded int64 `json:"duplicate_subscriptions_unrefunded"`
+	// RefundsDue: closed subscription checkouts paid late (nothing granted)
+	// still owed a refund.
+	RefundsDue int64 `json:"refunds_due"`
 	// SubscriptionsSynced: billing subscriptions read and mirrored.
 	SubscriptionsSynced int `json:"subscriptions_synced"`
 	// RefundsApplied: full refunds that ended a paid period (or recorded
@@ -268,7 +271,7 @@ func (r *Reconciler) Run(ctx context.Context) (ReconcileResult, error) {
 			Error("billing: paid checkouts superseded by a later purchase — review for refund (activation_outcome='superseded')")
 	}
 
-	dups, err := r.store.CountDuplicateSubscriptionsUnrefunded(ctx)
+	dups, err := r.store.CountUnrefunded(ctx, OutcomeDuplicateSubscription)
 	if err != nil {
 		res.Errors++
 		log.WithError(err).Warn("billing: reconcile: count duplicate subscriptions failed")
@@ -276,6 +279,16 @@ func (r *Reconciler) Run(ctx context.Context) (ReconcileResult, error) {
 		res.DuplicateSubscriptionsUnrefunded = dups
 		log.WithField("duplicate_subscriptions_unrefunded", dups).
 			Error("billing: duplicate subscriptions paid and cancelled but not refunded — refund them (activation_outcome='duplicate_subscription')")
+	}
+
+	due, err := r.store.CountUnrefunded(ctx, OutcomeRefundDue)
+	if err != nil {
+		res.Errors++
+		log.WithError(err).Warn("billing: reconcile: count refunds due failed")
+	} else if due > 0 {
+		res.RefundsDue = due
+		log.WithField("refunds_due", due).
+			Error("billing: closed subscription checkouts were paid, granted nothing and are not refunded — refund them (activation_outcome='refund_due')")
 	}
 
 	r.syncSubscriptions(ctx, &res)

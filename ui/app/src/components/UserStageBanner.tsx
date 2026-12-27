@@ -67,6 +67,7 @@ function toneFor(stage: UserStageInfo['stage']): { box: string; chip: string; te
         text: 'text-warning-ink',
       };
     case 'dashboard_paused':
+    case 'dashboard_suspended':
       return {
         box: 'border-warning/80 bg-warning-soft',
         chip: 'bg-warning text-white',

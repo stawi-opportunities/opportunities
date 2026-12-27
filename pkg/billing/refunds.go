@@ -123,19 +123,12 @@ LIMIT $2
 	defer func() { _ = rows.Close() }()
 	var out []Checkout
 	for rows.Next() {
-		var c Checkout
-		var status string
 		var pass int
 		var k float64
-		if err := rows.Scan(
-			&c.PromptID, &c.CandidateID, &c.PlanID, &c.Route, &status, &c.SubscriptionID,
-			&c.AmountCents, &c.Currency, &c.Country, &c.RedirectURL, &c.Error, &c.CreatedAt, &c.UpdatedAt,
-			&c.ActivatedAt, &c.PaidAt, &c.Kind, &c.BillingSubscriptionID, &c.BillingInvoiceID,
-			&c.RefundState, &c.RefundAppliedAt, &c.BillingSessionRef, &c.PaidPeriodEnd, &pass, &k,
-		); err != nil {
+		c, err := scanRow(rows, &pass, &k)
+		if err != nil {
 			return nil, fmt.Errorf("billing: scan refund sweep row: %w", err)
 		}
-		c.Status = Status(status)
 		out = append(out, c)
 	}
 	if err := rows.Err(); err != nil {

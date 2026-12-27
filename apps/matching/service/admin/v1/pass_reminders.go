@@ -40,6 +40,9 @@ type PassRemindersDeps struct {
 	Templates notify.Templates
 	// PublicSiteURL builds the renew and dashboard links.
 	PublicSiteURL string
+	// Markets states what mobile money charges today beside the US dollar
+	// price of the next month.
+	Markets billing.Markets
 	// Batch bounds the emails of each kind per run (default 200).
 	Batch int
 	// Now is the clock (nil: time.Now).
@@ -69,7 +72,8 @@ type passRemindersResponse struct {
 
 // PassRemindersHandler serves POST /_admin/billing/pass_reminders, fired by
 // Trustage hourly. Paid plans are one-month passes that never renew on
-// their own, so this is how holders hear about the end of a pass:
+// their own, so this is how holders hear about the end of a pass and what
+// the next month costs (in US dollars, and by mobile money today):
 //
 //   - billing.ReminderLead (3 days) before it ends: "your pass ends soon"
 //   - after it ended (within 3 days): "your pass has ended"
@@ -164,10 +168,11 @@ func sendPassNotice(ctx context.Context, deps PassRemindersDeps, site, template 
 	if profileID == "" {
 		profileID = n.CandidateID // legacy rows: id is the profile id
 	}
-	planName := ""
+	planName, price := "", ""
 	plan := strings.TrimSpace(n.PlanID)
 	if p, ok := billing.PlanByID(billing.PlanID(plan)); ok {
 		planName = p.Name
+		price = deps.Markets.For(ctx, n.Country, "").PriceToday(p, n.Country)
 	}
 	if plan == "" {
 		plan = string(billing.PlanStarter)
@@ -179,6 +184,7 @@ func sendPassNotice(ctx context.Context, deps PassRemindersDeps, site, template 
 			"candidate_id":          n.CandidateID,
 			"plan_name":             planName,
 			"access_until":          n.PeriodEnd.UTC().Format("2 January 2006"),
+			"price":                 price,
 			"renew_url":             RenewURL(site, plan),
 			"dashboard_url":         site + "/dashboard/#billing",
 			notify.WAKeyPlanName:    notify.WAText(planName, notify.WAFallbackPlanName),
@@ -218,6 +224,7 @@ func RenewalPayReminder(send PassNoticeSender, templates notify.Templates, publi
 		vars := map[string]any{
 			"candidate_id":          n.CandidateID,
 			"plan_name":             planName,
+			"price":                 n.Price,
 			"pay_url":               n.PayURL,
 			"dashboard_url":         site + "/dashboard/#billing",
 			"access_until":          "",

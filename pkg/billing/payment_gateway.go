@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"time"
 
 	commonv1 "buf.build/gen/go/antinvestor/common/protocolbuffers/go/common/v1"
 	"buf.build/gen/go/antinvestor/payment/connectrpc/go/v2/v1/paymentv1connect"
@@ -32,7 +33,7 @@ var _ PaymentClient = (paymentv1connect.PaymentServiceClient)(nil)
 // hosted checkout page's method keys; the deployment maps each to a
 // provider). ui/data/plans.json repeats them as paymentMethods for the copy
 // the pages show ("Pay by card"); pkg/billing tests that both agree. A
-// local-currency checkout offers its locality's methods (MethodsFor).
+// local-currency checkout offers mobile money (MethodsFor).
 func CheckoutMethods() []string { return []string{"card"} }
 
 // GatewayOptions configures the production payment gateway.
@@ -115,10 +116,7 @@ func (g *paymentGateway) CreateCheckout(ctx context.Context, req CheckoutRequest
 }
 
 func (g *paymentGateway) createHostedCheckout(ctx context.Context, req CheckoutRequest) (CheckoutResult, error) {
-	price, err := PriceIn(req.Plan, req.Country, req.Currency)
-	if err != nil {
-		return CheckoutResult{}, err
-	}
+	price := req.price()
 	sessionID := "chk_" + xid.New().String()
 
 	// JWT sub === profile_id → ProfileService.GetById → contacts[].detail.
@@ -140,7 +138,13 @@ func (g *paymentGateway) createHostedCheckout(ctx context.Context, req CheckoutR
 	}
 	if IsOneTimeProduct(req.Plan.ID) {
 		meta["product"] = "one_time"
-		meta["product_id"] = string(req.Plan.ID)
+		// product_id is the kind of item (cv_report, job_post), not a
+		// price: the card checkout charges the session's amount for it.
+		// Card is in USD everywhere, so a local session names none and
+		// never offers a card it cannot charge.
+		if price.Currency == CurrencyUSD {
+			_, meta["product_id"] = invoiceSource(req.Plan.ID)
+		}
 	}
 	if req.Email != "" {
 		meta["email"] = req.Email
@@ -154,7 +158,7 @@ func (g *paymentGateway) createHostedCheckout(ctx context.Context, req CheckoutR
 	// resolves chk_* via order_ref (and session.Ref as secondary).
 	returnURL := g.returnURL(req.Plan.ID, sessionID)
 
-	sessionName := brand.Name + " " + req.Plan.Name
+	sessionName := lineTitle(req.Plan)
 	sessionDesc := req.Plan.Description
 	if sessionDesc == "" {
 		if IsOneTimeProduct(req.Plan.ID) {
@@ -212,6 +216,15 @@ func (g *paymentGateway) createHostedCheckout(ctx context.Context, req CheckoutR
 	}, nil
 }
 
+// lineTitle names a purchase on the pay page, the invoice and the receipt. The
+// report's own name starts with "CV", which would read "Stawi CV CV ...".
+func lineTitle(p Plan) string {
+	if p.ID == ProductATSReport {
+		return brand.Name + " report"
+	}
+	return brand.Name + " " + p.Name
+}
+
 // returnURL is where the hosted checkout sends the payer back for a
 // purchase: it carries the purchase id the page polls.
 func (g *paymentGateway) returnURL(id PlanID, purchaseID string) string {
@@ -246,25 +259,50 @@ func (g *paymentGateway) createInvoiceCheckout(
 	if req.Country != "" {
 		data["country"] = req.Country
 	}
-	inv, err := g.opts.Invoices.CreateInvoice(ctx, InvoiceRequest{
+	if price.Rate.RateID != "" {
+		// What the local amount was worked out from stays on the invoice.
+		data["usd_amount"] = FormatPrice(price.USDCents, CurrencyUSD)
+		data["fx_rate"] = price.Rate.PerDollar()
+		data["fx_rate_id"] = price.Rate.RateID
+		data["fx_rate_at"] = price.Rate.At.UTC().Format(time.RFC3339)
+	}
+	invoice := InvoiceRequest{
 		SourceType:  sourceType,
 		SourceRef:   purchaseID,
 		ProfileID:   profileID,
 		Currency:    price.Currency,
-		Description: brand.Name + " " + req.Plan.Name,
+		Description: lineTitle(req.Plan),
 		ItemType:    itemType,
 		ItemRef:     string(req.Plan.ID),
 		AmountMinor: price.AmountMinor,
 		Data:        data,
-	})
+	}
+	if req.PurchaseKey != "" {
+		invoice.SourceRef = "chk_" + req.PurchaseKey
+	}
+	inv, err := g.opts.Invoices.CreateInvoice(ctx, invoice)
+	if err == nil && req.PurchaseKey != "" && (inv.State == InvoiceStateVoided || inv.TotalMinor != price.AmountMinor) {
+		// The same purchase was opened before and never offered: its
+		// checkout failed, or it was priced at another rate. This is a new
+		// attempt, at the amount the payer was shown.
+		if inv.State != InvoiceStateVoided {
+			if err := g.opts.Invoices.VoidInvoice(ctx, inv.ID); err != nil {
+				return CheckoutResult{}, fmt.Errorf("billing: void invoice %s of an earlier price: %w", inv.ID, err)
+			}
+		}
+		invoice.SourceRef = purchaseID
+		inv, err = g.opts.Invoices.CreateInvoice(ctx, invoice)
+	}
 	if err != nil {
 		return CheckoutResult{}, err
 	}
+	purchaseID = invoice.SourceRef
 	collected, err := g.opts.Invoices.CollectPayment(ctx, CollectPaymentRequest{
-		InvoiceID:    inv.ID,
-		ReturnURL:    g.returnURL(req.Plan.ID, purchaseID),
-		Methods:      price.Methods,
-		Alternatives: g.cardAlternatives(req, price, purchaseID),
+		InvoiceID:     inv.ID,
+		ReturnURL:     g.returnURL(req.Plan.ID, purchaseID),
+		Methods:       price.Methods,
+		PublicBaseURL: g.opts.CheckoutPublicBaseURL,
+		Alternatives:  g.cardAlternatives(req, price, purchaseID),
 	})
 	if err != nil {
 		g.voidUnpaidInvoice(ctx, inv.ID)
@@ -323,17 +361,14 @@ const (
 // cardAlternatives offers card in USD on a local-currency session where the
 // payer's country may pay that way, as a link back to the dashboard that
 // starts the USD checkout (the page shows it when it has no card itself).
-// Job posts are left out: their checkout needs the post, so the post page's
-// own "Pay by card in USD" option serves them.
+// Job posts are left out: their checkout needs the post, so /post-job/ offers
+// "Pay by card in US dollars" beside the local price before checkout.
 func (g *paymentGateway) cardAlternatives(req CheckoutRequest, price Price, checkoutID string) []HostedAlternative {
 	site := strings.TrimRight(strings.TrimSpace(g.opts.PublicSiteURL), "/")
 	if site == "" || price.Currency == CurrencyUSD || IsPostingProduct(req.Plan.ID) {
 		return nil
 	}
-	usd, err := PriceIn(req.Plan, req.Country, CurrencyUSD)
-	if err != nil {
-		return nil
-	}
+	usd := usdPrice(req.Plan)
 	q := url.Values{}
 	q.Set(CardAlternativeParam, "card")
 	q.Set(CardAlternativeRefParam, checkoutID)

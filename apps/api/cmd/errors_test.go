@@ -47,6 +47,7 @@ func TestHandlers_502sDoNotLeakTheCause(t *testing.T) {
 	}{
 		{"search", searchHandler(broken, nil, nil), "/api/search?q=nurse", nil},
 		{"feed", feedHandler(broken), "/api/feed?country=KE", nil},
+		{"fresh feed", feedHandler(broken), "/api/feed?country=KE&fresh=1", nil},
 		{"feed tier", feedTierHandler(broken), "/api/feed/tier?tier=global", nil},
 		{"categories", categoriesHandler(broken, nil), "/api/categories", nil},
 		{"category listings", categoryJobsHandler(broken), "/api/categories/data/opportunities", map[string]string{"slug": "data"}},

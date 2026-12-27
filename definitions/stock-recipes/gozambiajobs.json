@@ -7,6 +7,7 @@
   },
   "list": {
     "mode": "sitemap",
+    "endpoint": "https://gozambiajobs.com/sitemap-jobs-1.xml",
     "link_pattern": "/jobs/",
     "detail_pattern": "^https?://[^/]+/jobs/[0-9]+-[^/?#]+$",
     "pagination": {

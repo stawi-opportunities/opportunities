@@ -26,8 +26,8 @@ function prefs(over: Partial<MePreferences>): MePreferences {
     preferred_language: '',
     country: 'KE',
     currency_options: [
-      { currency: 'KES', methods: ['mobile_money'], display: 'KES 1,300' },
-      { currency: 'USD', methods: ['card'], display: 'US$10' },
+      { currency: 'KES', methods: ['mobile_money'] },
+      { currency: 'USD', methods: ['card'] },
     ],
     language_options: languages,
     messages_language: 'en',
@@ -57,7 +57,7 @@ describe('SettingsPreferences', () => {
     const group = await screen.findByRole('group', { name: 'Currency' });
     expect(group).toBeInTheDocument();
     expect(screen.getByRole('radio', { name: /No preference/ })).toBeChecked();
-    fireEvent.click(screen.getByRole('radio', { name: /^USD \(US\$10 a month\)/ }));
+    fireEvent.click(screen.getByRole('radio', { name: /^USD/ }));
 
     const select = screen.getByRole('combobox', { name: 'Language' });
     expect(select).toHaveValue('sw');
@@ -78,12 +78,12 @@ describe('SettingsPreferences', () => {
     vi.mocked(api.fetchPreferences).mockResolvedValue(
       prefs({
         country: 'NG',
-        currency_options: [{ currency: 'NGN', methods: ['card'], display: 'NGN 15,000' }],
+        currency_options: [{ currency: 'NGN', methods: ['card'] }],
       })
     );
     renderWithClient(<SettingsPreferences />);
     const single = await screen.findByTestId('currency-single');
-    expect(single).toHaveTextContent('charged in NGN (NGN 15,000 a month)');
+    expect(single).toHaveTextContent('charged in NGN. Pay by card.');
     expect(screen.queryByRole('radio')).toBeNull();
   });
 
@@ -92,7 +92,7 @@ describe('SettingsPreferences', () => {
       prefs({
         country: 'US',
         preferred_currency: 'KES',
-        currency_options: [{ currency: 'USD', methods: ['card'], display: 'US$10' }],
+        currency_options: [{ currency: 'USD', methods: ['card'] }],
       })
     );
     vi.mocked(api.updatePreferences).mockResolvedValue(

@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { useQuery } from '@tanstack/react-query';
 import { fetchSnapshot } from '@/api/snapshot';
 import { pingApply, pingJobView } from '@/api/views';
-import { categoryLabel, fmtMoney, isoInPast } from '@/utils/format';
+import { categoryLabel, fmtMoney } from '@/utils/format';
 import {
   applyHost,
   countryName,
@@ -22,7 +22,7 @@ import { Sheet } from '@/components/ui/Sheet';
 import { ErrorState } from '@/components/ui/States';
 import { kindMeta, type KindMeta } from '@design/kinds';
 import { BRAND, FREE_TIER } from '@design/brand';
-import { daysUntil, resolveDeadlineIso } from '@/utils/deadline';
+import { daysUntil, isClosed, resolveDeadlineIso, timeLeftText } from '@/utils/deadline';
 import { countryJobsHref } from '@/utils/countryPage';
 import { useI18n } from '@/i18n/I18nProvider';
 import type { StringKey } from '@/i18n/strings';
@@ -216,7 +216,7 @@ function FullDetail({
     expires_at: snap.expires_at,
     attributes: snap.attributes,
   });
-  const expired = isoInPast(actionDeadline);
+  const expired = isClosed(actionDeadline);
   const applyUrl = safeExternalUrl(snap.apply_url);
   // Hire jobs and free posts take applications here (#apply), never outside.
   const inSite = appliesInSite(snap);
@@ -329,18 +329,21 @@ function applyState(snap: OpportunitySnapshot): {
   canApply: boolean;
   inSite: boolean;
   expired: boolean;
+  /** The deadline it was decided by, if there is one. */
+  deadline: string | null;
 } {
-  const actionDeadline = resolveDeadlineIso({
+  const deadline = resolveDeadlineIso({
     deadline: snap.deadline,
     expires_at: snap.expires_at,
     attributes: snap.attributes,
   });
-  const expired = isoInPast(actionDeadline);
+  const expired = isClosed(deadline);
   const inSite = appliesInSite(snap);
   return {
     canApply: !inSite && !!safeExternalUrl(snap.apply_url) && !expired,
     inSite: inSite && !expired,
     expired,
+    deadline,
   };
 }
 
@@ -393,7 +396,9 @@ function EnhancedJob({
   // The apply panel of a Hire job or free post (the server drew its
   // signed-out state).
   const applySlot = useSlot(article, 'apply');
-  const { canApply, inSite, expired } = applyState(snap);
+  // The server counted the days on the UTC calendar: count the reader's.
+  const timeline = useSlot(article, 'timeline');
+  const { deadline, canApply, inSite, expired } = applyState(snap);
 
   // DescriptionBody's outline pass, on the server's description in place.
   useLayoutEffect(() => {
@@ -403,6 +408,7 @@ function EnhancedJob({
 
   return (
     <>
+      {createPortal(<Timeline postedAt={snap.posted_at} deadline={deadline} />, timeline)}
       {createPortal(
         <>
           <StatsLine slug={snap.slug} />
@@ -759,12 +765,7 @@ function Timeline({ postedAt, deadline }: { postedAt?: string | null; deadline?:
     Number.isFinite(start) && end > start
       ? Math.min(100, Math.max(2, ((now - start) / (end - start)) * 100))
       : null;
-  const leftText =
-    left < 0
-      ? 'Closed'
-      : left === 0
-        ? 'Closes today'
-        : `${left} ${left === 1 ? 'day' : 'days'} left`;
+  const leftText = timeLeftText(deadline, now);
   const summary = [posted, leftText, `closes ${shortDate(deadline, now)}`]
     .filter(Boolean)
     .join(', ');

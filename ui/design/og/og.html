@@ -17,20 +17,19 @@ p { position: absolute; left: 80px; top: 410px; font-size: 29px; color: #525c57;
 .block::before { content: ""; position: absolute; inset: 0; opacity: .35; background-image: linear-gradient(rgba(255,255,255,.12) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.12) 1px, transparent 1px); background-size: 48px 48px; }
 .card { position: absolute; left: 36px; right: 36px; top: 150px; border-radius: 28px 6px 28px 6px; background: #072a19; padding: 30px 28px 26px; color: #fff; }
 .card b { display: block; font-size: 24px; margin-bottom: 16px; }
-.row { display: grid; grid-template-columns: 96px 1fr; align-items: center; gap: 12px; margin-top: 15px; font-size: 19px; color: #b9d3c3; }
-.bar { height: 12px; border-radius: 6px; background: rgba(255,255,255,.1); }
-.bar i { display: block; height: 100%; border-radius: 6px; background: #c9f4d6; }
+.row { margin-top: 13px; padding-top: 13px; border-top: 1px solid rgba(255,255,255,.14); font-size: 22px; color: #b9d3c3; }
 </style></head>
 <body>
 <div class="lock"><img src="../../static/images/logo-stawi.svg" alt=""><span id="accent">CV</span></div>
   <h1><em>Good work,</em>close to home.</h1>
-  <p id="tag">Jobs across Africa, checked every morning. Free to browse and apply.</p>
+  <p id="tag">Jobs from employers and job boards around the world. Free to browse and apply.</p>
 <div class="block">
-  <div class="card"><b>Open jobs by country</b>
-    <div class="row"><span>Nigeria</span><span class="bar"><i style="width:96%"></i></span></div>
-    <div class="row"><span>Kenya</span><span class="bar"><i style="width:62%"></i></span></div>
-    <div class="row"><span>Uganda</span><span class="bar"><i style="width:44%"></i></span></div>
-    <div class="row"><span>Ghana</span><span class="bar"><i style="width:30%"></i></span></div>
+  <div class="card"><b>Find work you can do</b>
+    <div class="row">Nursing and care</div>
+    <div class="row">Driving and delivery</div>
+    <div class="row">Cooking and cleaning</div>
+    <div class="row">Teaching</div>
+    <div class="row">Software and finance</div>
   </div>
 </div>
 <div class="url" id="url">stawicv.com</div>
@@ -38,7 +37,6 @@ p { position: absolute; left: 80px; top: 410px; font-size: 29px; color: #525c57;
   // Text from the brand config, so a rename only needs a re-render.
   fetch('../../data/brand.json').then(r => r.json()).then(b => {
     document.getElementById('accent').textContent = b.wordmark[1];
-    document.getElementById('tag').textContent = b.tagline + ' Free to browse and apply.';
     document.getElementById('url').textContent = b.siteUrl.replace(/^https?:\/\//, '');
   }).catch(() => {}).finally(() => document.body.setAttribute('data-ready', ''));
 </script>

@@ -299,7 +299,7 @@ func TestCandidatesOnboardHandler_CVLessSeeker(t *testing.T) {
 	require.Equal(t, "Kisumu", c.PreferredLocations)
 	require.True(t, c.CommWhatsapp)
 	require.True(t, c.MatchAlerts, "the WhatsApp alerts opt-in turns match alerts on")
-	require.Equal(t, []string{"+254 700 000000"}, contacts.got)
+	require.Equal(t, []string{"+254700000000"}, contacts.got)
 	require.Equal(t, []string{"contact_1"}, []string(c.CVContactIDs))
 	require.True(t, c.OnboardingComplete(), "title + country is the onboarding minimum")
 	require.Equal(t, []string{"job"}, trigger.kinds, "occupations are not opportunity kinds")
@@ -337,6 +337,56 @@ func TestCandidatesOnboardHandler_PhoneIsBestEffort(t *testing.T) {
 			require.Equal(t, []string{"seed_contact"}, []string(store.updatedCand.CVContactIDs),
 				"no new contact id on failure, and a known id is not duplicated")
 		})
+	}
+}
+
+// A number is read in the country the seeker gave for the phone, or on its
+// own when it is international. The country they want to work in and the one
+// they are browsing from never decide it: that would store a stranger's.
+func TestCandidatesOnboardHandler_PhoneOfAnyCountry(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ country, phoneCountry, phone, want string }{
+		{"US", "US", "(415) 555-2671", "+14155552671"},
+		{"IN", "IN", "98765 43210", "+919876543210"},
+		{"BR", "BR", "(11) 91234-5678", "+5511912345678"},
+		{"KE", "KE", "0712 345 678", "+254712345678"},
+		{"KE", "KE", "+49 171 2345678", "+491712345678"},
+		// Abroad with a phone from home.
+		{"DE", "KE", "0712345678", "+254712345678"},
+		{"GB", "UG", "0772123456", "+256772123456"},
+		{"AE", "GH", "0241234567", "+233241234567"},
+		{"US", "NG", "08031234567", "+2348031234567"},
+		{"DE", "DE", "254712345678", "+254712345678"},
+		// The phone's country is not known: as typed.
+		{"DE", "", "0712345678", "0712345678"},
+		{"GB", "", "0712345678", "0712345678"},
+		{"AE", "", "0712345678", "0712345678"},
+		{"US", "", "0712345678", "0712345678"},
+		{"", "", "0712345678", "0712345678"},
+		{"AT", "", "254712345678", "254712345678"},
+		{"US", "", "479 555 0123", "479 555 0123"},
+		{"US", "", "(479) 555-0123", "(479) 555-0123"},
+		{"CN", "", "166 7859 0784", "166 7859 0784"},
+		{"BR", "", "51 99123-4567", "51 99123-4567"},
+		{"IT", "", "369 654 6369", "369 654 6369"},
+		{"NO", "US", "479 555 0123", "+14795550123"},
+		{"DE", "", "0241234567", "0241234567"},
+	} {
+		contacts := &fakeOnboardContacts{ids: []string{"c1"}}
+		h := httpmw.NewCandidateAuth(nil)(v1.CandidatesOnboardHandler(v1.CandidatesOnboardDeps{
+			Store: &fakeOnboardStore{}, Contacts: contacts,
+		}))
+		body, err := json.Marshal(map[string]any{
+			"target_job_title": "Cook", "country": tc.country, "phone": tc.phone, "phone_country": tc.phoneCountry,
+			"plan": "starter", "agree_terms": true,
+		})
+		require.NoError(t, err)
+		req := reqOnboard(t, string(body))
+		req.Header.Set("CF-IPCountry", "DE")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusOK, rec.Code)
+		require.Equal(t, []string{tc.want}, contacts.got, "%+v", tc)
 	}
 }
 

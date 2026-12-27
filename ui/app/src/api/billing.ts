@@ -22,14 +22,20 @@ export interface BillingPlan {
   price?: BillingPrice;
   /** Every way the caller may pay, the default first (then card in USD where offered). */
   prices?: BillingPrice[];
+  /**
+   * Roughly what the US$ price is in the caller's own currency ("€10").
+   * Missing where the price is local already, in dollar countries, and while
+   * there is no rate to use. Never a charge.
+   */
+  about?: string;
 }
 
 /** A charge in one currency, as GET /billing/plans prices it for the caller. */
 export interface BillingPrice {
-  /** Hundredths of the currency unit (KES 1,300 is 130000). */
+  /** Hundredths of the currency unit (KES 1,433 is 143300). */
   amount_minor: number;
   currency: string;
-  /** The amount as the payer reads it: "KES 1,300", "US$10". */
+  /** The amount as the payer reads it: "KES 1,433", "US$11". */
   display: string;
   /**
    * Methods the pages may name ("mobile_money", "card"): those checkout
@@ -38,6 +44,11 @@ export interface BillingPrice {
   methods: string[];
   /** The signed-in caller's preferred currency (offered where they are). */
   preferred?: boolean;
+  /**
+   * The exchange rate a local amount was worked out at. A checkout that sends
+   * it back is charged exactly this amount, or answers price_changed.
+   */
+  rate_id?: string;
 }
 
 /**
@@ -105,17 +116,24 @@ export interface CheckoutCreateInput {
   plan_id: PlanId;
   email?: string;
   phone?: string;
-  /** "USD" pays by card in USD where offered; omitted: the local price. */
+  /** "USD" pays by card in USD where offered; omitted is the caller's default currency. */
   currency?: string;
+  /** The rate_id of the local price on screen: that amount is charged, or nothing starts. */
+  rate_id?: string;
 }
 
-/** POST /billing/checkout — auth'd. 400 currency_not_offered for a currency the country is not offered. */
+/**
+ * POST /billing/checkout — auth'd. 400 currency_not_offered for a currency
+ * the country is not offered; 409 price_changed when the amount of rate_id is
+ * no longer honoured.
+ */
 export async function createCheckout(input: CheckoutCreateInput): Promise<CheckoutResponse> {
   const body = JSON.stringify({
     plan_id: input.plan_id,
     email: input.email ?? '',
     phone: input.phone ?? '',
     ...(input.currency ? { currency: input.currency } : {}),
+    ...(input.rate_id ? { rate_id: input.rate_id } : {}),
   });
   try {
     return await authRuntime().fetch('/matching/billing/checkout', {
@@ -163,56 +181,31 @@ export async function pollCheckoutStatus(promptId: string): Promise<CheckoutStat
 
 // ── Card instead (hand-back from the hosted checkout) ─────────────
 
-/** What to start to pay one of the caller's own pending checkouts by card in USD. */
+/** GET /billing/checkout/alternative answer: what to start to pay by card in USD. */
 export interface CardAlternative {
   prompt_id: string;
-  /** "plan" → POST /billing/checkout {plan_id, currency}; "ats_report" → POST /me/tools/ats-report {currency}. */
+  /** "plan": POST /billing/checkout {plan_id, currency}; "ats_report": POST /me/tools/ats-report {currency}. */
   product: 'plan' | 'ats_report';
-  plan_id: string;
+  plan_id: PlanId;
   currency: string;
-  /** "US$10" */
+  /** The USD price as the payer reads it: "US$10". */
   display: string;
 }
 
 /**
- * GET /billing/checkout/alternative?ref=… — auth'd. Resolves the ref the
- * hosted checkout hands back with (?checkout_alternative=card&checkout_ref=)
- * among the caller's own checkouts only: 404 not theirs, 409 paid or no card
- * in USD. A subscription's link names its plan instead (checkout_plan): the
- * caller's newest checkout of that plan.
+ * GET /billing/checkout/alternative?plan=|?ref= — auth'd. Resolves the
+ * hosted checkout's "pay by card instead" hand-back for one of the caller's
+ * own checkouts. 404 not_found (not theirs), 409 already_paid or
+ * card_not_offered.
  */
-export async function fetchCardAlternative(
-  by: { ref: string } | { plan: string }
-): Promise<CardAlternative> {
-  const query =
-    'ref' in by ? `ref=${encodeURIComponent(by.ref)}` : `plan=${encodeURIComponent(by.plan)}`;
-  const path = `/billing/checkout/alternative?${query}`;
-  try {
-    return await authRuntime().fetch(`/matching${path}`);
-  } catch (err) {
-    const code =
-      err && typeof err === 'object' && 'code' in err
-        ? String((err as { code: unknown }).code)
-        : '';
-    const msg = err instanceof Error ? err.message : String(err);
-    if (code !== 'API_NOT_FOUND' && !/404|not found/i.test(msg)) throw err;
-    return authRuntime().fetch(path);
-  }
-}
-
-// ── Plan change ──────────────────────────────────────────────────
-
-export interface ChangePlanInput {
-  plan_id: PlanId;
-}
-
-export interface ChangePlanResponse {
-  success: boolean;
-  new_plan: string;
-  prorated_amount: number;
-  prorated_credit: number;
-  /** When the current paid period ends (changing plan does not extend it). */
-  access_until: string;
+export async function fetchCardAlternative(q: {
+  plan?: string;
+  ref?: string;
+}): Promise<CardAlternative> {
+  const qs = new URLSearchParams();
+  if (q.ref) qs.set('ref', q.ref);
+  else if (q.plan) qs.set('plan', q.plan);
+  return authRuntime().fetch<CardAlternative>(`/matching/billing/checkout/alternative?${qs}`);
 }
 
 /** POST to /matching/billing/<path>, falling back to the legacy /billing/<path> on 404. */
@@ -229,15 +222,6 @@ async function postBilling<T>(path: string, input: unknown): Promise<T> {
     if (!/404|not found/i.test(msg)) throw err;
     return authRuntime().fetch<T>(`/billing/${path}`, init);
   }
-}
-
-/** POST /billing/change-plan — auth'd. */
-export async function changePlan(input: ChangePlanInput): Promise<ChangePlanResponse> {
-  const res = await postBilling<ChangePlanResponse & LegacySubscriptionFields>(
-    'change-plan',
-    input
-  );
-  return { ...res, access_until: passEnd(res) ?? '' };
 }
 
 // ── Cancellation ─────────────────────────────────────────────────
@@ -297,6 +281,8 @@ export interface Invoice {
   amount: number;
   currency: string;
   status: 'paid' | 'pending' | 'failed';
+  /** The product paid for (a plan id); missing on a renewal billing charged itself. */
+  plan_id?: string;
   pdf_url?: string;
 }
 

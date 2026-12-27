@@ -60,6 +60,26 @@ export function isContentReturnPath(path: string): boolean {
   return false;
 }
 
+/**
+ * True when returnTo carries the pricing subscribe intent
+ * (`/pricing/?plan=…&checkout=1`). The pricing island starts checkout as
+ * soon as the session is back, so this must survive the stage resolution.
+ */
+export function isCheckoutReturnPath(path: string): boolean {
+  const dest = sanitizeReturnTo(path);
+  try {
+    const u = new URL(dest, 'http://local.invalid');
+    if (u.origin !== 'http://local.invalid') return false;
+    return (
+      (u.pathname === '/pricing/' || u.pathname === '/pricing') &&
+      u.searchParams.get('checkout') === '1' &&
+      !!u.searchParams.get('plan')
+    );
+  } catch {
+    return false;
+  }
+}
+
 export type SubscriptionStatus = 'active' | 'none' | 'canceled' | 'paused' | string;
 
 /**
@@ -94,6 +114,13 @@ export function resolvePostLoginPath(
   // Posting a job is not job seeking: a household that signed in to post
   // goes back to the form, never through seeker onboarding.
   if (/^\/post-job(\/|$|[?#])/.test(dest)) {
+    return dest;
+  }
+
+  // Subscribe intent wins over the onboarding minimum: the pricing island
+  // opens checkout at once and falls back to onboarding only when checkout
+  // needs a profile or contact first.
+  if (isCheckoutReturnPath(dest)) {
     return dest;
   }
 

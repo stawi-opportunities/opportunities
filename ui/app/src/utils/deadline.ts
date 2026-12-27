@@ -6,7 +6,10 @@
  * Crawl / first-seen timestamps are never surfaced to users.
  */
 
+import { daysFromToday, formatDay, isDateOnly } from './day';
 import { timeAgo } from './format';
+
+export { isDateOnly };
 
 export type DeadlineUrgency = 'expired' | 'today' | 'urgent' | 'soon' | 'later' | 'none';
 
@@ -14,39 +17,49 @@ export type DateSource = 'deadline' | 'posted' | 'none';
 
 const MS_DAY = 86_400_000;
 
-/** Resolve the action deadline from the usual wire fields. */
+/** An ISO date and time that names no zone: "2026-12-27T15:30:00", "2026-12-27 15:30". */
+const ZONELESS = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)$/;
+
+/**
+ * Resolve the action deadline from the usual wire fields. One with a time but
+ * no zone is read as UTC: Date.parse would use the reader's own zone, so the
+ * server and each browser would close the listing at different instants.
+ */
 export function resolveDeadlineIso(fields: {
   deadline?: string | null;
   expires_at?: string | null;
   attributes?: Record<string, unknown> | null;
 }): string | null {
-  if (fields.deadline && !Number.isNaN(Date.parse(fields.deadline))) {
-    return fields.deadline;
-  }
-  if (fields.expires_at && !Number.isNaN(Date.parse(fields.expires_at))) {
-    return fields.expires_at;
-  }
-  const attrExpiry = fields.attributes?.expiry;
-  if (typeof attrExpiry === 'string' && !Number.isNaN(Date.parse(attrExpiry))) {
-    return attrExpiry;
+  for (const raw of [fields.deadline, fields.expires_at, fields.attributes?.expiry]) {
+    if (typeof raw !== 'string') continue;
+    const iso = raw.trim().replace(ZONELESS, '$1T$2Z');
+    if (iso && !Number.isNaN(Date.parse(iso))) return iso;
   }
   return null;
 }
 
-/** Whole calendar days from `now` until the deadline (negative = past). */
-export function daysUntil(iso: string, now = Date.now()): number | null {
-  const then = Date.parse(iso);
-  if (Number.isNaN(then)) return null;
-  // Compare by UTC calendar day so "today" is stable across timezones
-  // for date-only deadlines that land at midnight UTC.
-  const startOfToday = startOfUtcDay(now);
-  const startOfThen = startOfUtcDay(then);
-  return Math.round((startOfThen - startOfToday) / MS_DAY);
+/**
+ * Whether a listing is closed. The one rule for the server-rendered page and
+ * its JobPosting (functions/_lib/job-page.ts), the job page island and every
+ * date label here: a date-only deadline is open through the end of that UTC
+ * day; one with a time of day (a job posted on Stawi CV) closes at that
+ * instant, when the backend stops taking applications.
+ */
+export function isClosed(iso: string | null | undefined, now = Date.now()): boolean {
+  const end = iso ? Date.parse(iso) : NaN;
+  if (!iso || Number.isNaN(end)) return false;
+  return now >= (isDateOnly(iso) ? end + MS_DAY : end);
 }
 
-function startOfUtcDay(ms: number): number {
-  const d = new Date(ms);
-  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+/**
+ * Whole calendar days from the reader's today until the deadline (negative =
+ * past). Never negative while the listing is open: west of UTC a date-only
+ * deadline closes during that day, east of it early the next one, and there
+ * "closes today" is the truth.
+ */
+export function daysUntil(iso: string, now = Date.now()): number | null {
+  const days = daysFromToday(iso, now);
+  return days !== null && days < 0 && !isClosed(iso, now) ? 0 : days;
 }
 
 export function urgencyForDeadline(
@@ -56,7 +69,7 @@ export function urgencyForDeadline(
   if (!iso) return 'none';
   const days = daysUntil(iso, now);
   if (days === null) return 'none';
-  if (days < 0) return 'expired';
+  if (isClosed(iso, now)) return 'expired';
   if (days === 0) return 'today';
   if (days <= 3) return 'urgent';
   if (days <= 7) return 'soon';
@@ -77,17 +90,16 @@ export function deadlineVerbKey(
   }
 }
 
-export function formatAbsoluteDate(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
-  return d.toLocaleDateString(undefined, {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-  });
+/** Job page timeline: "5 days left", "Closes today", "Closed". */
+export function timeLeftText(iso: string, now = Date.now()): string {
+  const days = daysUntil(iso, now);
+  if (days === null) return '';
+  if (isClosed(iso, now)) return 'Closed';
+  if (days === 0) return 'Closes today';
+  return `${days} ${days === 1 ? 'day' : 'days'} left`;
 }
 
-/** Relative remaining time: "today", "tomorrow", "in 3 days", "closed". */
+/** Relative time to or since the deadline: "today", "tomorrow", "in 3 days", "5 days ago". */
 export function formatDeadlineRelative(iso: string, now = Date.now()): string {
   const days = daysUntil(iso, now);
   if (days === null) return '';
@@ -95,16 +107,16 @@ export function formatDeadlineRelative(iso: string, now = Date.now()): string {
     const ago = Math.abs(days);
     if (ago === 1) return '1 day ago';
     if (ago < 30) return `${ago} days ago`;
-    return formatAbsoluteDate(iso);
+    return formatDay(iso);
   }
-  if (days === 0) return 'today';
+  if (days === 0) return isClosed(iso, now) ? 'earlier today' : 'today';
   if (days === 1) return 'tomorrow';
   if (days < 14) return `in ${days} days`;
   if (days < 60) {
     const weeks = Math.round(days / 7);
     return weeks === 1 ? 'in 1 week' : `in ${weeks} weeks`;
   }
-  return formatAbsoluteDate(iso);
+  return formatDay(iso);
 }
 
 /**
@@ -113,11 +125,11 @@ export function formatDeadlineRelative(iso: string, now = Date.now()): string {
 export function formatDeadlineShort(iso: string, now = Date.now()): string {
   const days = daysUntil(iso, now);
   if (days === null) return '';
-  if (days < 0) return 'Expired';
+  if (isClosed(iso, now)) return 'Expired';
   if (days === 0) return 'Today';
   if (days === 1) return '1d left';
   if (days <= 14) return `${days}d left`;
-  return formatAbsoluteDate(iso);
+  return formatDay(iso);
 }
 
 /** Tailwind tone classes for urgency. */
@@ -193,7 +205,7 @@ export function primaryDate(opts: {
 
   if (dl) {
     const urgency = urgencyForDeadline(dl, now);
-    const absolute = formatAbsoluteDate(dl);
+    const absolute = formatDay(dl);
     const relative = formatDeadlineRelative(dl, now);
     const verb =
       deadlineVerbKey(opts.kind) === 'deadline.closes'
@@ -222,7 +234,7 @@ export function primaryDate(opts: {
 
   if (opts.posted_at && !Number.isNaN(Date.parse(opts.posted_at))) {
     const ago = timeAgo(opts.posted_at);
-    const absolute = formatAbsoluteDate(opts.posted_at);
+    const absolute = formatDay(opts.posted_at);
     return {
       iso: opts.posted_at,
       source: 'posted',

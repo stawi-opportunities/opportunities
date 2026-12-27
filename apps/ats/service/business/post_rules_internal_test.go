@@ -27,7 +27,11 @@ func TestNormalizePhone(t *testing.T) {
 		{"0712345678", "", "", false},
 		{"0712345678", "XX", "", false},
 		{"call me", "KE", "", false},
+		{"254712345678", "", "+254712345678", true},
 		{"+0712345678", "KE", "", false},
+		// Older ways of writing a number keep working without a plus.
+		{"5215512345678", "", "+5215512345678", true},
+		{"551187654321", "", "+551187654321", true},
 		{"12345", "KE", "", false},
 		{"+1234567890123456", "KE", "", false},
 		{"", "KE", "", false},
@@ -62,7 +66,33 @@ func TestContactLeak(t *testing.T) {
 		"Pay 200000-250000 per year":                         "",
 	}
 	for text, want := range cases {
-		assert.Equal(t, want, contactLeak(text), text)
+		assert.Equal(t, want, contactLeak(text, "KE"), text)
+	}
+	for _, tc := range []struct{ text, country, want string }{
+		{"Call (415) 555-2671 to apply", "US", "a phone number"},
+		{"WhatsApp 98765 43210", "IN", "a phone number"},
+		{"Ligue (11) 91234-5678", "BR", "a phone number"},
+		{"Tel 0171 2345678", "DE", "a phone number"},
+		{"Pay 65000-80000 a month", "IN", ""},
+		{"Salário de R$ 2.500 a 3.200 por mês", "BR", ""},
+		{"Monday to Friday, 40 hours, start 05.01.2027", "DE", ""},
+		{"98765 43210, 98765 43211", "IN", "a phone number"},
+		{"Salary 35500 to 45750 a month", "IN", ""},
+		{"Salary 98765 43210", "IN", ""},
+		{"Pay 25000/- to 30000/- per month", "IN", ""},
+		{"Pay Rs. 9876543210 a year", "IN", ""},
+		{"Job ref 98765 43210", "IN", ""},
+		{"Reference number 415-555-2671", "US", ""},
+		{"Requisition ID: 4155552671", "US", ""},
+		{"Salário R$ 2.500,00 - 3.200,00", "BR", ""},
+		{"Gaji 12.500.000 sebulan", "ID", ""},
+		{"Permit no. 202712011530", "EG", ""},
+		{"Start 202712011530", "KE", ""},
+		{"Reference: call 98765 43210", "IN", "a phone number"},
+		{"My phone number is 98765 43210", "IN", "a phone number"},
+		{"TEL 98765 43210", "IN", "a phone number"},
+	} {
+		assert.Equal(t, tc.want, contactLeak(tc.text, tc.country), tc.text)
 	}
 }
 
@@ -70,12 +100,12 @@ func TestValidatePost(t *testing.T) {
 	now := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
 	base := PostInput{
 		Occupation: " Cook ", Description: "Cook for a family of five in Kilimani, lunch and supper.",
-		Town: "Nairobi",
+		Town: "Nairobi", Country: "KE",
 	}
 	got, err := ValidatePost(base, now)
 	require.NoError(t, err)
 	assert.Equal(t, "Cook", got.Title)
-	assert.Equal(t, "KE", got.Country, "Kenya by default")
+	assert.Equal(t, "KE", got.Country)
 	assert.Zero(t, got.PayMax)
 	assert.Empty(t, got.PayCurrency, "no pay, no currency")
 
@@ -84,6 +114,15 @@ func TestValidatePost(t *testing.T) {
 	got, err = ValidatePost(withPay, now)
 	require.NoError(t, err)
 	assert.Equal(t, "KES", got.PayCurrency)
+
+	// An employer anywhere: pay is in the currency of the job's country.
+	for country, currency := range map[string]string{"US": "USD", "DE": "EUR", "IN": "INR", "BR": "BRL"} {
+		withPay.Country, withPay.Town = country, "Springfield"
+		got, err = ValidatePost(withPay, now)
+		require.NoError(t, err, country)
+		assert.Equal(t, country, got.Country)
+		assert.Equal(t, currency, got.PayCurrency)
+	}
 
 	start := base
 	start.StartDate = "2026-12-05"
@@ -94,11 +133,13 @@ func TestValidatePost(t *testing.T) {
 	bad := map[string]func(p *PostInput){
 		"business link":  func(p *PostInput) { p.BusinessName = "mama.co.ke" },
 		"bad type":       func(p *PostInput) { p.EmploymentType = "forever" },
-		"bad currency":   func(p *PostInput) { p.PayMax, p.PayPeriod, p.Country, p.PayCurrency = 10, "day", "FR", "" },
+		"bad currency":   func(p *PostInput) { p.PayMax, p.PayPeriod, p.PayCurrency = 10, "day", "money" },
 		"start in past":  func(p *PostInput) { p.StartDate = "2026-11-01" },
 		"negative pay":   func(p *PostInput) { p.PayMax, p.PayPeriod = -1, "day" },
 		"long title":     func(p *PostInput) { p.Title = strings.Repeat("a", 81) },
 		"bad country":    func(p *PostInput) { p.Country = "Kenya" },
+		"no country":     func(p *PostInput) { p.Country = "" },
+		"not a country":  func(p *PostInput) { p.Country = "ZZ" },
 		"long text":      func(p *PostInput) { p.Description = strings.Repeat("a", PostDescriptionMax+1) },
 		"bad start date": func(p *PostInput) { p.StartDate = "tomorrow" },
 		"bidi in title":  func(p *PostInput) { p.Title = "Cook\u202e" },

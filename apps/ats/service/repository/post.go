@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/pitabwire/frame/v3/datastore/pool"
@@ -22,6 +23,51 @@ type PostLimits struct {
 	// count toward no other limit: an abandoned checkout must not use up
 	// the day's posts).
 	WaitingPerPoster int64
+	// RefuseSimilar refuses a post that looks like one the poster already
+	// has up or awaiting payment (SimilarPostError).
+	RefuseSimilar bool
+}
+
+// SimilarPostError refuses a create: the poster already has this job.
+type SimilarPostError struct {
+	// JobID is the post they have.
+	JobID string
+}
+
+func (e *SimilarPostError) Error() string { return "ats: similar_post: " + e.JobID }
+
+// similarRecent is how long after a post was made the same description
+// alone marks another as the same job: its name or town was corrected.
+const similarRecent = time.Hour
+
+// findSimilar is the poster's newest post, up or awaiting payment, that
+// looks like the same job as pj: the same occupation in the same place, or
+// the same description within similarRecent. Nil when there is none.
+func findSimilar(db *gorm.DB, pj PostedJob, now time.Time) (*PostedJob, error) {
+	var posts []*models.Post
+	if err := db.Where("poster_profile_id = ? AND ((closed_reason = '' AND expires_at > ?) OR closed_reason = ?)",
+		pj.Post.PosterProfileID, now, models.PostUnpaid).
+		Order("created_at DESC").Find(&posts).Error; err != nil {
+		return nil, fmt.Errorf("ats: posts like this one: %w", err)
+	}
+	mine, err := withJobs(db, posts)
+	if err != nil {
+		return nil, err
+	}
+	for _, m := range mine {
+		sameJob := sameText(m.Post.Occupation, pj.Post.Occupation) && m.Post.Country == pj.Post.Country &&
+			sameText(m.Job.Location, pj.Job.Location)
+		corrected := sameText(m.Job.Description, pj.Job.Description) && now.Sub(m.Post.CreatedAt) < similarRecent
+		if sameJob || corrected {
+			return &m, nil
+		}
+	}
+	return nil, nil
+}
+
+// sameText compares what people type: case and spacing do not count.
+func sameText(a, b string) bool {
+	return strings.EqualFold(strings.Join(strings.Fields(a), " "), strings.Join(strings.Fields(b), " "))
 }
 
 // Partition is a tenancy partition rows are written in and read from.
@@ -54,6 +100,9 @@ type PostRepository interface {
 	CountCreatedSince(ctx context.Context, since time.Time) (int64, error)
 	// Get is the poster's post jobID in part, or nil.
 	Get(ctx context.Context, part Partition, posterProfileID, jobID string) (*PostedJob, error)
+	// FindSimilar is the post Create refuses pj for under
+	// PostLimits.RefuseSimilar, or nil.
+	FindSimilar(ctx context.Context, part Partition, pj PostedJob, now time.Time) (*PostedJob, error)
 	// GetByJob is the post of job jobID in part (whoever posted it), or nil.
 	GetByJob(ctx context.Context, part Partition, jobID string) (*models.Post, error)
 	// ListForPoster is the poster's posts in part, newest first.
@@ -174,6 +223,13 @@ func (r *postRepository) Create(ctx context.Context, part Partition, pj PostedJo
 		if err != nil {
 			return err
 		}
+		if limits.RefuseSimilar {
+			if have, err := findSimilar(tx, pj, now); err != nil {
+				return err
+			} else if have != nil {
+				return &SimilarPostError{JobID: have.Job.ID}
+			}
+		}
 		if open >= limits.OpenPerPoster {
 			return fmt.Errorf("%w: at most %d posts running at once; close one first", models.ErrRateLimited, limits.OpenPerPoster)
 		}
@@ -227,8 +283,12 @@ func (r *postRepository) Create(ctx context.Context, part Partition, pj PostedJo
 				return fmt.Errorf("ats: record listing: %w", err)
 			}
 		}
-		return nil
+		return settleKeyClaim(ctx, tx)
 	})
+}
+
+func (r *postRepository) FindSimilar(ctx context.Context, part Partition, pj PostedJob, now time.Time) (*PostedJob, error) {
+	return findSimilar(r.db(ctx, part, false), pj, now)
 }
 
 func (r *postRepository) CountCreatedSince(ctx context.Context, since time.Time) (int64, error) {
@@ -314,7 +374,13 @@ func withJobs(db *gorm.DB, posts []*models.Post) ([]PostedJob, error) {
 
 func (r *postRepository) Save(ctx context.Context, pj PostedJob, jobFields, postFields []string, msg *models.OutboxMessage, reopenLimit int64, use *CreditUse) error {
 	part := Partition{TenantID: pj.Job.TenantID, PartitionID: pj.Job.PartitionID}
-	return r.db(ctx, part, false).Transaction(func(tx *gorm.DB) error {
+	db := r.db(ctx, part, false)
+	if settles(ctx) {
+		// The idempotency key is outside the partition; every row written
+		// here is addressed by its id or by part explicitly (as in Create).
+		db = r.pool.DB(SystemScope(ctx, "posts: save and complete its idempotency key"), false)
+	}
+	return db.Transaction(func(tx *gorm.DB) error {
 		if reopenLimit > 0 {
 			open, err := lockAndCountOpen(tx, pj.Post.PosterProfileID, pj.Post.JobID)
 			if err != nil {
@@ -350,7 +416,7 @@ func (r *postRepository) Save(ctx context.Context, pj PostedJob, jobFields, post
 				return fmt.Errorf("ats: record listing change: %w", err)
 			}
 		}
-		return nil
+		return settleKeyClaim(ctx, tx)
 	})
 }
 

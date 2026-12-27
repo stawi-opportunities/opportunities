@@ -95,8 +95,8 @@ describe('server renderer (functions import it through entry.js / entry.d.ts)', 
     }
   });
 
-  it('ignores a malformed or non-African visitor country on the mount', () => {
-    for (const near of ['US', 'XX', 'k', "'x"]) {
+  it('ignores a malformed or unknown visitor country on the mount', () => {
+    for (const near of ['EU', 'XX', 'k', "'x"]) {
       const [need] = render.jobListNeeds({
         pathname: '/jobs/',
         search: '',

@@ -1,6 +1,8 @@
 package locale
 
 import (
+	_ "embed"
+	"encoding/json"
 	"strings"
 
 	"golang.org/x/text/language"
@@ -12,61 +14,20 @@ import (
 // the spellings boards actually use.
 var countryByName = buildCountryNames()
 
-// countryAliases are spellings CLDR's English display names do not cover.
-var countryAliases = map[string]string{
-	"uk": "GB", "great britain": "GB", "britain": "GB", "england": "GB", "scotland": "GB", "wales": "GB",
-	"northern ireland": "GB",
-	"usa":              "US", "u s a": "US", "u s": "US", "united states of america": "US", "america": "US",
-	"uae":                              "AE",
-	"deutschland":                      "DE",
-	"holland":                          "NL",
-	"the netherlands":                  "NL",
-	"nederland":                        "NL",
-	"espana":                           "ES",
-	"italia":                           "IT",
-	"brasil":                           "BR",
-	"schweiz":                          "CH",
-	"suisse":                           "CH",
-	"osterreich":                       "AT",
-	"turkiye":                          "TR",
-	"czech republic":                   "CZ",
-	"ivory coast":                      "CI",
-	"cote d ivoire":                    "CI",
-	"cote divoire":                     "CI",
-	"republic of korea":                "KR",
-	"korea":                            "KR",
-	"russian federation":               "RU",
-	"viet nam":                         "VN",
-	"drc":                              "CD",
-	"dr congo":                         "CD",
-	"democratic republic of the congo": "CD",
-	"democratic republic of congo":     "CD",
-	"republic of the congo":            "CG",
-	"congo brazzaville":                "CG",
-	"swaziland":                        "SZ",
-	"eswatini":                         "SZ",
-	"cape verde":                       "CV",
-	"the gambia":                       "GM",
-	"tanzania united republic of":      "TZ",
-	"united republic of tanzania":      "TZ",
-	"hong kong sar":                    "HK",
-	"macedonia":                        "MK",
-	"burma":                            "MM",
-	"palestine":                        "PS",
-	"state of palestine":               "PS",
-	"macau":                            "MO",
-	"macao":                            "MO",
-	"macau sar":                        "MO",
-	// Territories with an exceptionally reserved code (notCountries).
-	"ascension island":  "SH",
-	"tristan da cunha":  "SH",
-	"diego garcia":      "IO",
-	"canary islands":    "ES",
-	"ceuta and melilla": "ES",
-	"ceuta":             "ES",
-	"melilla":           "ES",
-	"clipperton island": "FR",
-}
+// countryAliases are spellings CLDR's English display names do not cover, in
+// foldCountry's form. The site's country search reads the same file
+// (ui/app/src/constants/countries.ts). Territories with an exceptionally
+// reserved code (notCountries) are under the country they belong to.
+var countryAliases = func() map[string]string {
+	var aliases map[string]string
+	if err := json.Unmarshal(countryAliasesJSON, &aliases); err != nil {
+		panic("locale: country_aliases.json: " + err.Error())
+	}
+	return aliases
+}()
+
+//go:embed country_aliases.json
+var countryAliasesJSON []byte
 
 func buildCountryNames() map[string]string {
 	names := make(map[string]string, 600)

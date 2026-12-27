@@ -141,9 +141,6 @@
       if ((said === true && (authed || postingOpen)) || (said === null && postingOpen)) {
         document.documentElement.setAttribute('data-post-job', '');
       }
-      // Paid posting (the pricing page's post price table): shown once the
-      // same probe said paid posts can be bought.
-      if (sessionStorage.getItem('stawi.postPaid') === '1') document.documentElement.setAttribute('data-post-paid', '');
     } catch (e) {}
   })();
 </script>
@@ -170,6 +167,7 @@
     "oidcRedirectURI"    (.Site.Params.oidcRedirectURI | default "")
     "posthogApiKey"      (.Site.Params.posthogApiKey | default "")
     "posthogHost"        (.Site.Params.posthogHost | default "")
+    "ga4MeasurementId"   (.Site.Params.ga4MeasurementId | default "")
     "freeTierDashboard"  (cond (isset .Site.Params "freetierdashboard") .Site.Params.freeTierDashboard true)
     "paymentMethods"     (hugo.Data.plans.paymentMethods | default (slice "card"))
   | jsonify }}'>
@@ -209,7 +207,9 @@
 {{ else }}
   {{ with (index hugo.Data "app_manifest") }}
     {{ with (index . "main.css") }}<link rel="stylesheet" href="/{{ . }}">{{ end }}
-    {{ with (index . "main.js") }}<script type="module" src="/{{ . }}"></script>{{ end }}
+    {{/* Before the main script: reloads a page whose files a release removed. */}}
+    <script>{{ (resources.Get "js/page-files.js" | minify).Content | safeJS }}</script>
+    {{ with (index . "main.js") }}<script type="module" src="/{{ . }}" data-main onerror="stawiPageFiles.failed()"></script>{{ end }}
     {{/* Preload the island this page will mount, so its code downloads with
          main.js instead of after it (one round trip less before content). */}}
     {{ $island := "" }}

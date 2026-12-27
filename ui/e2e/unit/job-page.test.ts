@@ -19,6 +19,8 @@ import {
   truncate,
   type JobSnapshot,
 } from '../../../functions/_lib/job-page';
+import { isClosed } from '../../app/src/utils/deadline';
+import { rowDate } from '../../app/src/utils/listing';
 
 const NOW = Date.parse('2026-11-29T09:00:00Z');
 const URL_ = 'https://stawicv.com/jobs/data-analyst-1/';
@@ -232,7 +234,30 @@ describe('article and status inputs', () => {
     expect(locationParts(snap())).toEqual({ city: 'Nairobi', region: undefined, country: 'KE', countryName: 'Kenya' });
   });
 
-  it('isExpired only for a past source deadline day (open all of its last day)', () => {
+  // One rule on both sides: what the server page, the JSON-LD, the browser's
+  // panel (isClosed) and a list row (rowDate) say must never differ.
+  it.each([
+    ['date-only, first instant of its day', '2026-11-29T00:00:00Z', '2026-11-29T00:00:00Z', false],
+    ['date-only, last instant of its day', '2026-11-29', '2026-11-29T23:59:59.999Z', false],
+    ['date-only, the next midnight', '2026-11-29T00:00:00Z', '2026-11-30T00:00:00Z', true],
+    ['timed, one second before', '2026-11-29T15:30:00Z', '2026-11-29T15:29:59Z', false],
+    ['timed, at the instant', '2026-11-29T15:30:00Z', '2026-11-29T15:30:00Z', true],
+    ['timed, later the same day', '2026-11-29T15:30:00Z', '2026-11-29T15:30:01Z', true],
+    ['midnight somewhere else is a time of day', '2026-11-30T00:00:00+03:00', '2026-11-29T21:00:00Z', true],
+  ])('closes at the same moment everywhere: %s', (_name, deadline, at, closed) => {
+    const now = Date.parse(at);
+    const s = snap({ deadline, posted_at: '2026-11-20T00:00:00Z' });
+    expect(isExpired(s, now)).toBe(closed);
+    expect(isClosed(deadline, now)).toBe(closed);
+    expect(rowDate(deadline, null, now)?.label === 'Closed').toBe(closed);
+    const article = renderArticle(s, '<p>x</p>', now);
+    expect(article.includes('data-testid="apply-button"')).toBe(!closed);
+    expect(article.includes('>Closed<')).toBe(closed);
+    const posting = buildJobPosting(s, { url: URL_, descriptionHtml: '<p>x</p>', now, siteUrl: 'x' })!;
+    expect('validThrough' in posting).toBe(!closed);
+  });
+
+  it('isExpired only for a past source deadline', () => {
     expect(isExpired(snap(), NOW)).toBe(false);
     // NOW is 2026-11-29T09:00Z: a deadline of that day (date-only or midnight) is still open.
     expect(isExpired(snap({ deadline: '2026-11-29' }), NOW)).toBe(false);
@@ -351,8 +376,8 @@ describe('renderArticle: the article the job island keeps (enhance mode)', () =>
   });
 
   it.each([
-    ['SA', '/jobs/?country=SA', 'Saudi Arabia'],
-    ['AE', '/jobs/?country=AE', 'United Arab Emirates'],
+    ['SE', '/jobs/?country=SE', 'Sweden'],
+    ['JP', '/jobs/?country=JP', 'Japan'],
     ['CD', '/jobs/?country=CD', ''],
     ['ss', '/jobs/?country=SS', ''],
   ])('a country with no /l/ page (%s) links to the filtered job list, never /l/<cc>/', (cc, href, name) => {
@@ -379,8 +404,8 @@ describe('renderArticle: the article the job island keeps (enhance mode)', () =>
       [4, 'Data Science & Analytics', `${site}/categories/data_science/`],
       [5, 'Data Analyst', URL_],
     ]);
-    // No /l/sa/ page: the country item points at the filtered list.
-    expect(items({ anchor_location: { country: 'SA' } })[2]).toEqual([3, 'Saudi Arabia', `${site}/jobs/?country=SA`]);
+    // No /l/se/ page: the country item points at the filtered list.
+    expect(items({ anchor_location: { country: 'SE' } })[2]).toEqual([3, 'Sweden', `${site}/jobs/?country=SE`]);
     // No usable country or category: Home, Jobs, listing.
     expect(items({ anchor_location: { country: 'Kenya' } })).toEqual([
       [1, 'Home', `${site}/`],

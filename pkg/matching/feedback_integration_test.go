@@ -428,6 +428,13 @@ func TestFeedback_MetricsExportAndSupplyGaps(t *testing.T) {
 	gaps, err = matching.SupplyGaps(ctx, app, matching.SupplyGapOptions{Floor: 0.5, Thin: 3})
 	require.NoError(t, err)
 	require.Equal(t, []matching.SupplyGap{{Occupation: "accountant", Country: "KE", Seekers: 5, Empty: 4, Thin: 1, GapShare: 1}}, gaps)
+
+	// c1's remaining matches close: a closed job fills no shortlist.
+	_, err = owner.ExecContext(ctx, `UPDATE opportunities SET deadline = now() - interval '1 second' WHERE canonical_id IN ('o2', 'o3')`)
+	require.NoError(t, err)
+	gaps, err = matching.SupplyGaps(ctx, app, matching.SupplyGapOptions{Floor: 0.5, Thin: 3})
+	require.NoError(t, err)
+	require.Equal(t, []matching.SupplyGap{{Occupation: "accountant", Country: "KE", Seekers: 5, Empty: 5, GapShare: 1}}, gaps)
 }
 
 // Two wrong-location votes cast at the same moment still add up (the

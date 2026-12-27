@@ -4,7 +4,7 @@
 // Playwright routes from the same fixtures). Logs each hit so tests can
 // assert edge caching behaviour if they need to.
 import http from 'node:http';
-import { route } from './fixtures/data.mjs';
+import { delay, route } from './fixtures/data.mjs';
 
 const PORT = Number(process.env.FIXTURE_API_PORT || 8790);
 let hits = 0;
@@ -32,8 +32,13 @@ const server = http.createServer((req, res) => {
   hits++;
   log.push(decodeURIComponent(url.pathname + url.search));
   const { status, body, headers } = route(url.pathname, url.searchParams);
-  res.writeHead(status, { 'content-type': 'application/json', ...headers });
-  res.end(JSON.stringify(body));
+  const answer = () => {
+    res.writeHead(status, { 'content-type': 'application/json', ...headers });
+    res.end(JSON.stringify(body));
+  };
+  const wait = delay(url.pathname, url.searchParams);
+  if (wait) setTimeout(answer, wait);
+  else answer();
 });
 
 server.listen(PORT, '127.0.0.1', () => {

@@ -1,7 +1,7 @@
 ---
 title: "Management & Executive"
-seoTitle: "Management and leadership jobs in Africa · {brand}"
-description: "Manager, head of department, director and executive jobs in Africa and remote, newest first, with duplicates and closed adverts removed."
+seoTitle: "Management and leadership jobs · {brand}"
+description: "Manager, head of department, director and executive jobs, on-site and remote, newest first, with duplicates and closed adverts removed."
 params:
   slug: "management"
 ---

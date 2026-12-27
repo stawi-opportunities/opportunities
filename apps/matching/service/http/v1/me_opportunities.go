@@ -59,6 +59,9 @@ type feedItemDTO struct {
 	SalaryMax     *float64   `json:"salary_max,omitempty"`
 	Currency      string     `json:"currency,omitempty"`
 	HasHowToApply bool       `json:"has_how_to_apply,omitempty"`
+	// Ended: a saved or applied job that has closed. It carries no match,
+	// score or way to apply.
+	Ended bool `json:"ended,omitempty"`
 }
 
 type applicationSummaryDTO struct {
@@ -244,6 +247,11 @@ func LoadFeed(ctx context.Context, deps OpportunitiesDeps, req FeedRequest) (Fee
 				Stage:       string(applications.DisplayStage(it.Application.Stage, applications.Status(it.Application.Status))),
 				Channel:     it.Application.Channel,
 			}
+		}
+		if it.Ended {
+			dto.Ended = true
+			dto.MatchID, dto.Reason, dto.Score = "", "", 0
+			dto.ApplyURL, dto.HasHowToApply = "", false
 		}
 		if !view.ShowFitScore() {
 			dto.Score = 0

@@ -1,5 +1,5 @@
 ---
-title: "Jobs in Africa matched to your CV"
-seoTitle: "Jobs in Africa matched to your CV · {brand}"
-description: "Jobs in Kenya, Nigeria, Ghana, Uganda, South Africa and more in one place, with duplicates and closed adverts removed. Add your CV to see which fit you."
+title: "Find your next job, anywhere in the world"
+seoTitle: "Find your next job, anywhere in the world · {brand}"
+description: "Search open jobs from employers and job boards around the world in one place, with duplicates and closed adverts removed. Add your CV to see which fit you."
 ---

@@ -384,6 +384,30 @@ func (s *PipelineSuite) TestEarlierDestinationDeadlineIsNotApplied() {
 	s.Equal("listing", attrs["destination"].(map[string]any)["fields"].(map[string]any)["deadline"])
 }
 
+// A date-only deadline lasts through its day, so on the same day it is the
+// later one: a destination that states a time never shortens it, and a
+// destination that states only the date extends a timed one.
+func (s *PipelineSuite) TestDateOnlyDeadlineOutlastsATimeOnThatDay() {
+	day := time.Now().UTC().AddDate(0, 0, 3).Truncate(24 * time.Hour)
+	for _, tc := range []struct {
+		id, dest    string
+		board, want time.Time
+	}{
+		{"c10", "T15:00:00Z", day, day},
+		{"c11", "", day.Add(9 * time.Hour), day},
+	} {
+		s.crawl(tc.id, "/job/senior-backend-engineer", "Senior Backend Engineer", "h1")
+		s.Require().NoError(s.g.Exec(`UPDATE opportunities SET deadline = ? WHERE canonical_id = ?`, tc.board, tc.id).Error)
+		s.setDest(page(strings.Replace(fixture(s.T(), "dest_jsonld.html"), `"validThrough": "2099-01-31T23:59:59Z"`,
+			`"validThrough": "`+day.Format(time.DateOnly)+tc.dest+`"`, 1)))
+		s.tick(s.runner())
+		o, _ := s.opp(tc.id)
+		s.Equal(OutcomeMerged, s.state(tc.id).Status)
+		s.Require().NotNil(o.Deadline)
+		s.True(o.Deadline.Equal(tc.want), "%s: board %s, destination %s: got %s", tc.id, tc.board, tc.dest, o.Deadline)
+	}
+}
+
 // A listing never enriched is re-crawled as before: the destination lock
 // only applies to rows that carry one.
 func (s *PipelineSuite) TestRecrawlOfAnUnenrichedListingIsUnchanged() {

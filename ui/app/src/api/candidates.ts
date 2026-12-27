@@ -440,6 +440,8 @@ export interface FeedItem {
   salary_max?: number;
   currency?: string;
   has_how_to_apply?: boolean;
+  /** A saved or applied job that has closed; only those lists carry one. */
+  ended?: boolean;
 }
 
 export interface FeedPage {
@@ -482,6 +484,8 @@ export interface ApplyDetails {
   slug: string;
   apply_url: string;
   how_to_apply?: string;
+  /** The job has closed: no link and no instructions are sent. */
+  ended?: boolean;
   /** True when authenticated but not on an active/trial plan. */
   locked?: boolean;
 }

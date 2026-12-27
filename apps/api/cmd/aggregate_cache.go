@@ -16,9 +16,10 @@ import (
 )
 
 // aggregateCache holds the expensive, slowly-changing parts of a listing
-// response for a short time: the match count of a query and the facet
-// term-aggregations of a kind. A page of hits is always read fresh; only
-// the totals around it may be up to ttl old, which no visitor can tell
+// response for a short time: the match count of a query, the facet
+// term-aggregations of a kind, the home page's pools of recent jobs (fresh.go)
+// and the first page of the varied worldwide feed. Every other page of hits is
+// read fresh; what is held may be up to ttl old, which no visitor can tell
 // apart from a listing published a minute later.
 //
 // Concurrent misses on one key share a single database round trip
@@ -29,6 +30,8 @@ type aggregateCache struct {
 	raw    cache.RawCache
 	counts cache.Cache[string, int]
 	facets cache.Cache[string, map[string]map[string]int]
+	fresh  cache.Cache[string, []searchResult]
+	varied cache.Cache[string, variedPage]
 	flight singleflight.Group
 
 	// maxEntries bounds the number of distinct keys held for ttl. Count keys
@@ -57,6 +60,8 @@ func newAggregateCache(ttl time.Duration) *aggregateCache {
 		raw:        raw,
 		counts:     cache.NewGenericCache[string, int](raw, func(k string) string { return "count:" + k }),
 		facets:     cache.NewGenericCache[string, map[string]map[string]int](raw, func(k string) string { return "facets:" + k }),
+		fresh:      cache.NewGenericCache[string, []searchResult](raw, func(k string) string { return "fresh:" + k }),
+		varied:     cache.NewGenericCache[string, variedPage](raw, func(k string) string { return "varied:" + k }),
 	}
 }
 

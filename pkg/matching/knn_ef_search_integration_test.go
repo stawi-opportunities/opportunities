@@ -29,10 +29,10 @@ func TestReverseKNN_IndexScanReturnsTheFullRecall(t *testing.T) {
 	setup := testhelpers.OpenFramePool(t, ctx, dsn)
 	testhelpers.ApplyGreenfieldSchema(t, ctx, setup)
 	now := time.Now().UTC()
-	// 150 jobs, and 150 scholarships nearer the query that the kind filter
-	// drops: ef_search alone (100 for a recall of 100) finds no jobs, so the
+	// 150 jobs, and 1,100 scholarships nearer the query that the kind filter
+	// drops: ef_search alone (at most 1,000) finds no jobs, so the
 	// full recall needs the iterative scan too.
-	for i := 0; i < 300; i++ {
+	for i := 0; i < 1250; i++ {
 		kind, lean := "job", float32(20)
 		if i >= 150 {
 			kind, lean = "scholarship", 40

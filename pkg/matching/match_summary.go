@@ -3,6 +3,8 @@ package matching
 import (
 	"context"
 	"fmt"
+
+	"github.com/stawi-opportunities/opportunities/pkg/domain"
 )
 
 // MatchSummary is how many current matches background matching holds for a
@@ -32,7 +34,7 @@ FROM candidate_matches m
 JOIN opportunities o ON o.canonical_id = m.opportunity_id
   AND COALESCE(o.status, 'active') = 'active'
   AND COALESCE(o.hidden, false) = false
-  AND (o.deadline IS NULL OR o.deadline > now())
+  AND `+domain.DeadlineOpenSQL("o.deadline")+`
 LEFT JOIN candidate_match_indexes ci ON ci.candidate_id = m.candidate_id
 WHERE m.candidate_id = $1
   AND m.status NOT IN ('overflow', 'dismissed', 'retired')

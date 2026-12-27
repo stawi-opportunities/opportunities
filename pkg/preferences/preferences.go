@@ -192,3 +192,28 @@ func prefsOf(props *structpb.Struct) Prefs {
 	}
 	return Prefs{Currency: NormalizeCurrency(str(PropCurrency)), Language: lang}
 }
+
+// PayerPhones are the phone numbers (MSISDN contacts) on the caller's own
+// profile: the numbers the hosted checkout can charge by mobile money. nil
+// when there are none or the profile cannot be read (the checkout is then
+// priced for card).
+func (s *Store) PayerPhones(ctx context.Context, profileID string) []string {
+	if err := s.checkSelf(ctx, profileID); err != nil {
+		return nil
+	}
+	resp, err := s.Client.GetById(ctx, &profilev1.GetByIdRequest{Id: profileID})
+	if err != nil {
+		util.Log(ctx).WithError(err).Warn("preferences: profile contacts unread; pricing the checkout for card")
+		return nil
+	}
+	var phones []string
+	for _, c := range resp.GetData().GetContacts() {
+		if c.GetType() != profilev1.ContactType_MSISDN {
+			continue
+		}
+		if d := strings.TrimSpace(c.GetDetail()); d != "" && !slices.Contains(phones, d) {
+			phones = append(phones, d)
+		}
+	}
+	return phones
+}

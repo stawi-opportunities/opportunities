@@ -119,6 +119,7 @@ describe('workspace mappers', () => {
     expect(toWorkspace({ id: 'ws_1', name: 'Acme', partitionId: 'p1', role: 'recruiter', createdAt: 't' })).toEqual({
       id: 'ws_1',
       name: 'Acme',
+      partition_id: 'p1',
       role: 'recruiter',
       kind: 'company',
       created_at: 't',

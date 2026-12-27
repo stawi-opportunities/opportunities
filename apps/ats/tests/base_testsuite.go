@@ -26,6 +26,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/business"
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/repository"
 	"github.com/stawi-opportunities/opportunities/pkg/billing"
+	"github.com/stawi-opportunities/opportunities/pkg/billing/billingtest"
 )
 
 // ATSBaseTestSuite boots Postgres via testcontainers (golang-patterns / testing-go).
@@ -100,6 +101,12 @@ type ServiceOptions struct {
 	// NoPayments leaves the posting checkout unwired (CHECKOUT_SERVICE_URI
 	// unset): only the free post can be had.
 	NoPayments bool
+	// PostCheckout replaces the in-process checkout fake, with PostBilling
+	// confirming its invoices (paid posts over the wire). MobileMoney is
+	// where mobile money collects (nil: in every enabled country).
+	PostCheckout billing.Gateway
+	PostBilling  billing.CollectionClient
+	MobileMoney  billing.MobileMoneyCapability
 }
 
 // RandomDatabase is another empty database on the suite's Postgres.
@@ -183,11 +190,19 @@ func (s *ATSBaseTestSuite) CreateServiceWith(t *testing.T, opts ServiceOptions) 
 	require.NoError(t, err)
 	ledger := billing.NewStore(sqlDB)
 	var postCheckout billing.Gateway = checkout
+	if opts.PostCheckout != nil {
+		postCheckout = opts.PostCheckout
+	}
 	if opts.NoPayments {
 		postCheckout = nil
 	}
+	if opts.MobileMoney == nil {
+		opts.MobileMoney = billingtest.MobileMoney()
+	}
 	biz := business.NewService(business.Deps{
 		PostCheckout: postCheckout,
+		PostBilling:  opts.PostBilling,
+		Markets:      billing.Markets{Rates: billingtest.Rates(), MobileMoney: opts.MobileMoney},
 		PostLedger:   ledger,
 		Workspaces:   repository.NewWorkspaceRepository(dbPool, TestRegistry),
 		Posts:        repository.NewPostRepository(dbPool, PostRegistry),

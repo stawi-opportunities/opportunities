@@ -13,6 +13,7 @@ import (
 	"github.com/pitabwire/util"
 
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
+	"github.com/stawi-opportunities/opportunities/pkg/locale"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
 	"github.com/stawi-opportunities/opportunities/pkg/roles"
 )
@@ -115,6 +116,7 @@ func SeekerProfileFromFields(pf *ProfileFields) *matching.SeekerProfile {
 		(!explicitNotOnly && RemoteOnlyStated(pf.Bio))
 	p.OnsiteOnly = !p.RemoteOnly && (rp == "onsite" || rp == "on-site" || rp == "office")
 	p.Languages = LanguageCodes(pf.Languages)
+	p.LanguagesUnstated = len(nonEmptyStrings(pf.Languages)) == 0
 	return p
 }
 
@@ -179,29 +181,13 @@ func SeniorityBand(level string, years int) int {
 	}
 }
 
-var languageISO = map[string]string{
-	"english": "en", "french": "fr", "français": "fr", "francais": "fr", "german": "de", "deutsch": "de",
-	"spanish": "es", "portuguese": "pt", "italian": "it", "dutch": "nl", "arabic": "ar", "swahili": "sw",
-	"kiswahili": "sw", "yoruba": "yo", "igbo": "ig", "hausa": "ha", "zulu": "zu", "isizulu": "zu", "xhosa": "xh",
-	"isixhosa": "xh", "afrikaans": "af", "amharic": "am", "luganda": "lg", "twi": "ak", "akan": "ak", "fante": "ak",
-	"ewe": "ee", "somali": "so", "kinyarwanda": "rw", "setswana": "tn", "tswana": "tn", "sesotho": "st",
-	"chinese": "zh", "mandarin": "zh", "hindi": "hi", "russian": "ru",
-}
-
 // LanguageCodes maps CV language entries ("English (fluent)", "Kiswahili",
-// "fr") to ISO 639-1 codes, always including English.
+// "fr", "fil") to the codes postings carry, always including English.
 func LanguageCodes(langs []string) []string {
 	var out []string
 	for _, l := range langs {
-		low := strings.ToLower(strings.TrimSpace(l))
-		if len(low) == 2 {
-			out = appendUniq(out, low)
-			continue
-		}
-		for name, code := range languageISO {
-			if strings.Contains(low, name) {
-				out = appendUniq(out, code)
-			}
+		for _, code := range locale.LanguagesIn(l) {
+			out = appendUniq(out, code)
 		}
 	}
 	// The CV was written (or is read) in English: English is always workable.

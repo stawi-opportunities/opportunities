@@ -1,7 +1,7 @@
 ---
 title: "Programming"
-seoTitle: "Software developer jobs in Africa and remote · {brand}"
-description: "Software engineer and developer jobs (backend, frontend, mobile, full-stack) in Africa and remote, with duplicates and closed adverts removed."
+seoTitle: "Software developer jobs, local and remote · {brand}"
+description: "Software engineer and developer jobs (backend, frontend, mobile, full-stack), on-site and remote, with duplicates and closed adverts removed."
 params:
   slug: "programming"
 ---

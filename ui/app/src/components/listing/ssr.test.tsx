@@ -6,7 +6,7 @@ import { renderToString } from 'react-dom/server';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import ListingIsland, { ListingBrowser } from './ListingBrowser';
 import { JobRow } from '@/components/JobRow';
-import HomeCountries from '@/components/HomeCountries';
+import HomeLiveJobs from '@/components/HomeLiveJobs';
 import CategoryDirectory from '@/components/CategoryDirectory';
 import { I18nProvider } from '@/i18n/I18nProvider';
 import type { SearchResult } from '@/types/search';
@@ -94,7 +94,7 @@ describe('islands under react-dom/server', () => {
         </ul>
       )
     ).toContain('28 days left');
-    expect(() => withQuery(<HomeCountries />)).not.toThrow();
+    expect(() => withQuery(<HomeLiveJobs />)).not.toThrow();
     expect(() => withQuery(<CategoryDirectory />)).not.toThrow();
   });
 

@@ -3,6 +3,7 @@ import { authRuntime } from '@/auth/runtime';
 import { getConfig } from '@/utils/config';
 import { profileWidgetTokens } from '@/theme/profile-widget';
 import { startLoginReturningTo } from '@/auth/startLogin';
+import { ensureSignedIn } from '@/auth/signIn';
 import { hasAdminPanelRole } from '@/auth/tokenRoles';
 import { readSignInAsked, writeSignInAsked } from './sign-in-marker';
 import { ADMIN_PANEL_CLOSED } from './events';
@@ -21,22 +22,6 @@ const ADMIN_HASH = /^#stawi-admin(?:\/[\w-]*)?$/;
 
 let panel: Promise<MountHandle> | null = null;
 
-/**
- * Fires ADMIN_PANEL_CLOSED whenever the open panel closes. The widget has no
- * close callback; its shadow root re-renders on open and close, so each
- * change there is a moment to compare.
- */
-function announceClose(handle: MountHandle): void {
-  const root = document.querySelector('[data-stawi-admin]')?.shadowRoot;
-  if (!root) return;
-  let open = handle.isOpen();
-  new MutationObserver(() => {
-    const now = handle.isOpen();
-    if (open && !now) window.dispatchEvent(new Event(ADMIN_PANEL_CLOSED));
-    open = now;
-  }).observe(root, { childList: true, subtree: true });
-}
-
 function loadPanel(theme: 'light' | 'dark'): Promise<MountHandle> {
   panel ??= import('@stawi/admin')
     .then(({ mount }) =>
@@ -47,12 +32,13 @@ function loadPanel(theme: 'light' | 'dark'): Promise<MountHandle> {
         theme,
         // Same --aiw-* tokens as the profile widget, so both follow the site theme.
         tokens: profileWidgetTokens,
+        // Closing drops the #stawi-admin hash without a hashchange; tell
+        // the pages that read the hash (the dashboard's onboarding gate).
+        onOpenChange: (open) => {
+          if (!open) window.dispatchEvent(new Event(ADMIN_PANEL_CLOSED));
+        },
       })
     )
-    .then((handle) => {
-      announceClose(handle);
-      return handle;
-    })
     .catch((err: unknown) => {
       panel = null;
       throw err;
@@ -94,7 +80,7 @@ export function watchAdminPanelHash(theme: () => 'light' | 'dark'): () => void {
       writeSignInAsked([link]);
       // Sign-in comes back to this very link (the callback keeps a panel
       // link for its roles), where the panel opens.
-      void startLoginReturningTo(() => runtime.ensureAuthenticated(), link);
+      void startLoginReturningTo(() => ensureSignedIn(runtime), link);
       return;
     }
     if (state !== 'authenticated') return;

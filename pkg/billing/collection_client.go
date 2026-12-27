@@ -22,9 +22,10 @@ type CollectionClient interface {
 
 // CollectPaymentRequest mirrors CollectionService.CollectPayment.
 type CollectPaymentRequest struct {
-	InvoiceID string
-	ReturnURL string
-	Methods   []string
+	InvoiceID     string
+	ReturnURL     string
+	Methods       []string
+	PublicBaseURL string
 	// Alternatives are other ways the product takes this payment, linked
 	// from billing's checkout page when its own methods cannot (card in
 	// USD for a KES invoice).
@@ -40,6 +41,7 @@ type StartSubscriptionRequest struct {
 	ReturnURL          string
 	PayerDisplayName   string
 	Methods            []string
+	PublicBaseURL      string
 	ExternalEntityID   string
 	ExternalEntityType string
 	IntegrationRouteID string
@@ -65,6 +67,13 @@ type ConfirmPaymentResult struct {
 	SubscriptionID    string
 	SubscriptionState string
 	Paid              bool
+}
+
+// InvoiceVoided reports that the confirmed session's invoice is voided.
+// Billing answers so only for a completed payment (a session nobody paid is
+// FailedPrecondition): the money applies to nothing and is due back.
+func (r ConfirmPaymentResult) InvoiceVoided() bool {
+	return strings.TrimPrefix(strings.ToUpper(strings.TrimSpace(r.InvoiceState)), "INVOICE_STATE_") == "VOIDED"
 }
 
 // CancelSubscriptionResult is soft-cancel for ACTIVE (end of period) or hard for PENDING.
@@ -123,7 +132,33 @@ const (
 	// in full (data: period_start, period_end, refund_state "full",
 	// refunded_amount, currency). Partial refunds are not published.
 	LifecycleRefunded = "subscription.refunded"
+	// LifecycleSuspended: a card dispute (chargeback) was opened on a
+	// payment of the subscription (data: reason "dispute", dispute_id,
+	// invoice_id = the provider payment id). Paid access is withheld while
+	// any dispute on the subscription is open.
+	LifecycleSuspended = "subscription.suspended"
+	// LifecycleReinstated: a dispute was closed in the payer's favour (won
+	// or withdrawn); same data as LifecycleSuspended. A lost dispute is
+	// published as a full LifecycleRefunded instead.
+	LifecycleReinstated = "subscription.reinstated"
 )
+
+// DisputeReason is the data.reason of a suspended / reinstated event about
+// a card dispute.
+const DisputeReason = "dispute"
+
+// DisputeOpenedKey is the receipt a subscription.suspended event leaves
+// for one dispute: the dispute is open until DisputeClosedKey exists.
+func DisputeOpenedKey(subscriptionID, disputeID string) string {
+	return ReceiptKey(LifecycleSuspended, subscriptionID, disputeID)
+}
+
+// DisputeClosedKey is the receipt a subscription.reinstated event leaves
+// for one dispute. It may be written before DisputeOpenedKey (events are
+// delivered out of order); a dispute with it is never open.
+func DisputeClosedKey(subscriptionID, disputeID string) string {
+	return ReceiptKey(LifecycleReinstated, subscriptionID, disputeID)
+}
 
 // LifecycleEvent is service-billing's SubscriptionLifecycleEvent, the JSON
 // payload product workers consume to mirror subscription state.

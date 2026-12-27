@@ -15,6 +15,7 @@ import (
 	v1 "github.com/stawi-opportunities/opportunities/apps/matching/service/http/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
+	"github.com/stawi-opportunities/opportunities/pkg/matching"
 	"github.com/stawi-opportunities/opportunities/pkg/placement"
 )
 
@@ -123,11 +124,12 @@ func (f *invFakeCandReader) ResolveByProfileID(_ context.Context, profileID stri
 
 type invFakeApplyStore struct {
 	id, slug, url, how string
+	ended              bool
 	err                error
 }
 
-func (f *invFakeApplyStore) GetApplyDetails(_ context.Context, _ string) (string, string, string, string, error) {
-	return f.id, f.slug, f.url, f.how, f.err
+func (f *invFakeApplyStore) GetApplyDetails(_ context.Context, _ string) (v1.ApplyDetails, error) {
+	return v1.ApplyDetails{OpportunityID: f.id, Slug: f.slug, ApplyURL: f.url, HowToApply: f.how, Ended: f.ended}, f.err
 }
 
 func TestApplyDetailsHandler_ActiveUnlocksHowToApply(t *testing.T) {
@@ -163,6 +165,30 @@ func TestApplyDetailsHandler_FreeIsLocked(t *testing.T) {
 	var out map[string]any
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &out))
 	require.Equal(t, true, out["locked"])
+}
+
+// Someone who hasn't paid is told an ended job has ended, not that paying
+// would unlock it.
+func TestApplyDetailsHandler_EndedIsNotLockedForFree(t *testing.T) {
+	t.Parallel()
+	for _, who := range []string{"c", "no-profile"} {
+		h := httpmw.NewCandidateAuth(nil)(v1.ApplyDetailsHandler(v1.ApplyDetailsDeps{
+			Candidates: &invFakeCandReader{sub: domain.SubscriptionFree},
+			Store:      &invFakeApplyStore{id: "opp1", slug: "s1", ended: true},
+		}))
+		req := httptest.NewRequest(http.MethodGet, "/me/opportunities/opp1/apply", nil)
+		req.SetPathValue("id", "opp1")
+		req.Header.Set("X-Candidate-ID", who)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		var out map[string]any
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &out))
+		require.Equal(t, true, out["ended"], who)
+		require.NotContains(t, out, "locked", who)
+		require.Empty(t, out["apply_url"], who)
+		require.Empty(t, out["how_to_apply"], who)
+	}
 }
 
 func TestApplyDetailsHandler_NotFound(t *testing.T) {
@@ -235,7 +261,7 @@ type invStubSummary struct {
 	err  error
 }
 
-func (s invStubSummary) SubscriptionSummary(_ context.Context, _ string) (int, int, error) {
+func (s invStubSummary) SubscriptionSummary(_ context.Context, _ string, _ matching.ReadyFilter) (int, int, error) {
 	return s.q, s.d, s.err
 }
 

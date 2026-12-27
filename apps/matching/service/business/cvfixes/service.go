@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/pitabwire/util"
+
 	"github.com/stawi-opportunities/opportunities/pkg/candidatestore"
 )
 
@@ -35,6 +37,13 @@ type TierResolver interface {
 	Paid(ctx context.Context, subject string) (bool, error)
 }
 
+// Advisor works the fixes out from the CV and target role as they are now
+// (cvreport.Service): the same advice the paid report gives. ok is false
+// when there is not enough CV to advise on.
+type Advisor interface {
+	Fixes(ctx context.Context, candidateID string) (fixes []candidatestore.CVFix, ok bool, err error)
+}
+
 // Service assembles the fixes view.
 type Service struct {
 	Store Store
@@ -42,6 +51,10 @@ type Service struct {
 	// Uploads, when set, ties the fixes to the latest upload: fixes worked
 	// out for an older CV are never shown as advice for a newer one.
 	Uploads Uploads
+	// Advisor, when set, replaces the stored fixes, which were worked out
+	// when the CV was uploaded: for the job title on it, not the job the
+	// seeker has since asked for. The stored ones stay the fallback.
+	Advisor Advisor
 }
 
 // View is what one seeker may see.
@@ -84,13 +97,26 @@ func (s *Service) For(ctx context.Context, profileID string) (View, error) {
 		return View{}, err
 	}
 	v.Pending = pending
-	if !current || len(rec.Fixes) == 0 {
+	if !current {
+		return v, nil
+	}
+	fixes := rec.Fixes
+	if s.Advisor != nil {
+		now, ok, err := s.Advisor.Fixes(ctx, profileID)
+		switch {
+		case err != nil:
+			util.Log(ctx).WithError(err).WithField("profile_id", profileID).Warn("cvfixes: advice not refreshed, showing the stored fixes")
+		case ok:
+			fixes = now
+		}
+	}
+	if len(fixes) == 0 {
 		return v, nil
 	}
 	v.Present = true
 	v.CVVersion = rec.CVVersion
-	v.Total = len(rec.Fixes)
-	v.Fixes = rec.Fixes
+	v.Total = len(fixes)
+	v.Fixes = fixes
 	if !paid && len(v.Fixes) > FreeVisible {
 		v.Fixes = v.Fixes[:FreeVisible]
 	}

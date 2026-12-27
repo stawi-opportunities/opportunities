@@ -25,6 +25,9 @@ type RenewalNotice struct {
 	PlanCode    string
 	// PeriodEnd is the end of the period the renewal pays for the start of.
 	PeriodEnd time.Time
+	// Price is the renewal's amount as people read it ("KES 1,429"), ""
+	// when unknown.
+	Price string
 	// PayURL is the hosted checkout page of the renewal invoice.
 	PayURL string
 	// CheckoutRef is the checkout session's reference: PayURL is
@@ -56,6 +59,14 @@ type RenewalReminder func(ctx context.Context, n RenewalNotice) error
 //     (EXPIRED / CANCELLED with the period over ends a paused row too)
 //   - refunded: the refunded paid period ends now (once per invoice) and
 //     the subscription is cancelled in billing so it never renews
+//   - suspended (reason dispute): a card dispute was opened; paid access
+//     is withheld now (once per dispute) and while any dispute on the
+//     subscription is open
+//   - reinstated (reason dispute): the dispute was won or withdrawn; access
+//     comes back when no other dispute is open, the subscription was not
+//     refunded and its paid period still runs (a lost dispute arrives as
+//     refunded). Either may arrive first: a dispute whose reinstated event
+//     came before its suspended one is never paused
 //
 // Delivery is best-effort on billing's side; the reconciler's
 // GetSubscription read repairs missed events. Malformed payloads and
@@ -72,6 +83,9 @@ type LifecycleHandler struct {
 	Ledger RenewalLedger
 	// ReturnURL is where the renewal pay page returns the payer.
 	ReturnURL string
+	// PublicBaseURL is the checkout origin and optional path prefix the payer
+	// should be sent to (empty uses checkout's deployment default).
+	PublicBaseURL string
 	// Partition is the billing partition this product's subscriptions live
 	// in. When set, an event of another tenant or partition is dropped.
 	Partition Partition
@@ -133,6 +147,10 @@ func (h *LifecycleHandler) Handle(ctx context.Context, _ map[string]string, payl
 		_, err = h.Mirror.ApplySubscriptionChange(ctx, ch)
 	case LifecycleRefunded:
 		err = h.refunded(ctx, evt)
+	case LifecycleSuspended:
+		err = h.dispute(ctx, evt, ChangeSuspended)
+	case LifecycleReinstated:
+		err = h.dispute(ctx, evt, ChangeReinstated)
 	default:
 		log.Debug("billing lifecycle: event not mirrored")
 		return nil
@@ -261,6 +279,45 @@ func (h *LifecycleHandler) refunded(ctx context.Context, evt LifecycleEvent) err
 	return nil
 }
 
+// dispute mirrors a dispute opened (ChangeSuspended) or closed in the
+// payer's favour (ChangeReinstated) onto the candidate, once per dispute:
+// its receipt (DisputeOpenedKey / DisputeClosedKey) is inserted in the same
+// transaction as the change, and the open disputes of the subscription are
+// read from those receipts. A suspension for another reason is not
+// mirrored.
+func (h *LifecycleHandler) dispute(ctx context.Context, evt LifecycleEvent, kind ChangeKind) error {
+	log := util.Log(ctx).WithField("event", evt.Event).WithField("subscription_id", evt.SubscriptionID)
+	if reason := stringFromData(evt.Data, "reason"); !strings.EqualFold(reason, DisputeReason) {
+		log.WithField("reason", reason).Info("billing lifecycle: suspension that is not a dispute; not mirrored")
+		return nil
+	}
+	disputeID := stringFromData(evt.Data, "dispute_id")
+	if disputeID == "" {
+		log.Warn("billing lifecycle: dispute event without dispute id; dropped")
+		return nil
+	}
+	// Billing names the disputed payment in the event's invoice_id (as on
+	// subscription.refunded); data.invoice_id is accepted as a fallback.
+	invoice := strings.TrimSpace(evt.InvoiceID)
+	if invoice == "" {
+		invoice = stringFromData(evt.Data, "invoice_id")
+	}
+	key := DisputeOpenedKey(evt.SubscriptionID, disputeID)
+	if kind == ChangeReinstated {
+		key = DisputeClosedKey(evt.SubscriptionID, disputeID)
+	}
+	ch := h.change(ctx, evt, kind)
+	ch.DisputeID = disputeID
+	ch.Receipt = Receipt{Key: key, Event: evt.Event, SubscriptionID: evt.SubscriptionID, InvoiceID: invoice}
+	applied, err := h.Mirror.ApplySubscriptionChange(ctx, ch)
+	if err != nil {
+		return err
+	}
+	log.WithField("dispute_id", disputeID).WithField("invoice_id", invoice).WithField("access_changed", applied).
+		Info("billing lifecycle: subscription dispute mirrored")
+	return nil
+}
+
 // permanentCodes are billing / notification errors a redelivery cannot fix
 // (the invoice is not collectable, gone, malformed, or not ours to touch).
 var permanentCodes = map[connect.Code]bool{
@@ -341,9 +398,10 @@ func (h *LifecycleHandler) paymentFailed(ctx context.Context, evt LifecycleEvent
 		return release(err)
 	}
 	pay, err := h.Collection.CollectPayment(ctx, CollectPaymentRequest{
-		InvoiceID: evt.InvoiceID,
-		ReturnURL: h.ReturnURL,
-		Methods:   MethodsFor(currency),
+		InvoiceID:     evt.InvoiceID,
+		ReturnURL:     h.ReturnURL,
+		Methods:       MethodsFor(currency),
+		PublicBaseURL: h.PublicBaseURL,
 	})
 	if err != nil {
 		return release(err)
@@ -376,7 +434,12 @@ func (h *LifecycleHandler) paymentFailed(ctx context.Context, evt LifecycleEvent
 			log.WithError(err).Error("billing lifecycle: renewal checkout row rejected; sending the reminder without it")
 		}
 	}
+	price := ""
+	if amount > 0 {
+		price = FormatPrice(amount, currency)
+	}
 	if err := h.Remind(ctx, RenewalNotice{
+		Price:       price,
 		CandidateID: evt.ExternalEntityID,
 		ProfileID:   evt.ProfileID,
 		PlanCode:    plan,
@@ -391,11 +454,14 @@ func (h *LifecycleHandler) paymentFailed(ctx context.Context, evt LifecycleEvent
 }
 
 // checkoutRef is the reference a hosted checkout page URL ends with
-// (/c/{ref}), or sessionRef when the URL has another shape.
+// ([/prefix]/c/{ref}), or sessionRef when the URL has another shape.
 func checkoutRef(pageURL, sessionRef string) string {
 	if u, err := url.Parse(pageURL); err == nil {
-		if ref, ok := strings.CutPrefix(u.Path, "/c/"); ok && ref != "" && !strings.Contains(ref, "/") {
-			return ref
+		path := strings.TrimSuffix(u.Path, "/")
+		if i := strings.LastIndex(path, "/c/"); i >= 0 {
+			if ref := path[i+len("/c/"):]; ref != "" && !strings.Contains(ref, "/") {
+				return ref
+			}
 		}
 	}
 	return strings.TrimSpace(sessionRef)
@@ -417,7 +483,8 @@ func permanentLedgerError(err error) bool {
 // renewalPrice is the monthly price and currency a renewal is paid in:
 // the binding of the billing plan the subscription is on (the catalog
 // version it started on, so its own currency and price), else the event's
-// currency, else USD, priced from the seeker plan (0 when unknown). A
+// currency, with the seeker plan's price when that is USD (0 when unknown:
+// never worked out from today's rate). A
 // binding lookup failure other than "not bound" is returned, so the event
 // is retried rather than priced in a guessed currency.
 func renewalPrice(ctx context.Context, plans PlanBindings, billingPlanID, planCode, eventCurrency string) (int64, string, error) {
@@ -432,8 +499,8 @@ func renewalPrice(ctx context.Context, plans PlanBindings, billingPlanID, planCo
 	}
 	currency := normCurrency(eventCurrency)
 	if p, ok := PlanByID(PlanID(planCode)); ok {
-		if price, ok := PriceInCurrency(p, currency); ok {
-			return price.AmountMinor, currency, nil
+		if currency == CurrencyUSD {
+			return int64(p.USDCents), currency, nil
 		}
 	}
 	return 0, currency, nil

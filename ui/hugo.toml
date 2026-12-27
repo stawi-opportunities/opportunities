@@ -55,6 +55,11 @@ title = "Stawi CV"
   posthogApiKey      = ""
   posthogHost        = ""
 
+  # GA4 measurement id ("G-..."), public by design. Empty keeps GA4 off;
+  # the app loads gtag.js only when it is set. Both PostHog and GA4 receive
+  # the same event names when both are configured.
+  ga4MeasurementId   = "G-JGL4TLSKJE"
+
   # Job posting is open (ATS POSTS_ENABLED=true in production): the "Post a
   # job" links in the header, footer and home show to every visitor, signed
   # in or not. A signed-in account the ATS answers enabled=false for still

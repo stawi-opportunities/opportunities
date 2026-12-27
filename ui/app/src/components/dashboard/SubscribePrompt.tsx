@@ -1,18 +1,17 @@
 import { useState } from 'react';
-import { Button } from '@/components/ui/Button';
+import { PlanOptions } from '@/components/billing/PlanOptions';
 import { startCheckoutAndNavigate } from '@/utils/checkout';
-import { OFFERED_PLANS } from '@/utils/plans';
-import { paymentMethodsSentence } from '@/utils/paymentMethods';
-import { useProductPrice } from '@/utils/localPrice';
-import { UsdCardOption } from '@/components/billing/UsdCardOption';
+import { CHECK_BEFORE_RETRY, checkoutRefusal } from '@/utils/checkoutRefusal';
+import { OFFERED_PLANS, type PlanId } from '@/utils/plans';
+import { cardInUsdFrom, planTerms, productPriceFrom, useBillingPlans } from '@/utils/localPrice';
 import type { TierAccess } from '@/utils/freeTier';
 import { PausedRenewAction } from '@/components/dashboard/PausedRenewAction';
 import { useI18n } from '@/i18n/I18nProvider';
 
 /**
  * The subscription step after onboarding: a free seeker has seen their top
- * matches; to keep using Stawi CV fully they subscribe. Price and plan come
- * from the plan catalog (utils/plans.ts mirrors pkg/billing.Catalog), priced
+ * matches; to keep using Stawi CV fully they subscribe. Plans and prices come
+ * from the price list (ui/data/plans.json, through PlanOptions), priced
  * for the visitor's country by GET /billing/plans; checkout is the existing
  * hosted checkout (startCheckoutAndNavigate).
  * Paid seekers never see it; a paused plan is offered its renewal instead.
@@ -30,24 +29,25 @@ export function SubscribePrompt({
   welcome?: boolean;
   onComparePlans?: () => void;
 }) {
-  const plan = OFFERED_PLANS[0];
-  const price = useProductPrice(plan?.id ?? 'starter');
-  const [busy, setBusy] = useState(false);
+  const prices = useBillingPlans();
+  const first = OFFERED_PLANS[0]!.id;
+  const [busyPlan, setBusyPlan] = useState<PlanId | null>(null);
   const [error, setError] = useState<string | null>(null);
-  if (tier.paid || !plan) return null;
+  if (tier.paid) return null;
   if (tier.paused) return <PausedPrompt />;
 
-  async function subscribe(currency?: string) {
-    if (!plan || busy) return;
-    setBusy(true);
+  async function subscribe(plan: PlanId, currency?: 'USD') {
+    if (busyPlan) return;
+    setBusyPlan(plan);
     setError(null);
     try {
-      await startCheckoutAndNavigate({ plan_id: plan.id, currency });
+      await startCheckoutAndNavigate(currency ? { plan_id: plan, currency } : { plan_id: plan });
     } catch (e) {
       setError(
-        `We couldn't open checkout (${e instanceof Error && e.message ? e.message : 'network error'}). You have not been charged.`
+        checkoutRefusal(e) ??
+          `We couldn't open checkout (${e instanceof Error && e.message ? e.message : 'network error'}). ${CHECK_BEFORE_RETRY}`
       );
-      setBusy(false);
+      setBusyPlan(null);
     }
   }
 
@@ -72,31 +72,20 @@ export function SubscribePrompt({
             : 'On the free plan you search for jobs yourself. Subscribe and we find the jobs that fit you and tell you the moment they appear, with the fit % and how to apply.'}
         </p>
       )}
-      <ul className="mt-3 flex flex-col gap-1 text-sm text-secondary">
-        {plan.features.slice(0, 3).map((f) => (
-          <li key={f}>· {f}</li>
-        ))}
-      </ul>
-      <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center">
-        <Button
-          onClick={() => void subscribe(price.currency || undefined)}
-          loading={busy}
-          disabled={busy}
-          data-testid="subscribe-now"
-        >
-          {busy ? 'Opening checkout…' : `Subscribe for ${price.display}`}
-        </Button>
-        <UsdCardOption usd={price.usdCard} disabled={busy} onClick={() => void subscribe('USD')} />
-        {onComparePlans && (
-          <button type="button" className="link text-sm" onClick={onComparePlans}>
-            See plan details
-          </button>
-        )}
+      <div className="mt-4">
+        <PlanOptions
+          headingLevel={4}
+          busyPlan={busyPlan}
+          onSubscribe={(plan, currency) => void subscribe(plan, currency)}
+        />
       </div>
+      {onComparePlans && (
+        <button type="button" className="link mt-3 text-sm" onClick={onComparePlans}>
+          See plan details
+        </button>
+      )}
       <p className="mt-3 text-xs text-secondary">
-        {plan.name} plan: renews every month until you cancel.{' '}
-        {paymentMethodsSentence(price.methods)} You are only charged after you confirm on the
-        payment page.
+        {planTerms(productPriceFrom(prices, first), cardInUsdFrom(prices, first))}
       </p>
       {error && (
         <p className="callout-danger mt-3" role="alert">

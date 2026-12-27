@@ -82,8 +82,8 @@ export async function serveIsland(
     console.error(`serveIsland: no #${spec.mountId} in the shell`);
     return fallback();
   }
-  // The default listing is ordered by the visitor's country, then Africa
-  // (the API's near parameter). The island reads it from data-near, so the
+  // The default listing puts the visitor's country first (the API's near
+  // parameter). The island reads it from data-near, so the
   // browser's own requests (later pages, refetches) keep the same order.
   const near = visitorNear(request);
   if (near) dataset.near = near;
@@ -97,9 +97,9 @@ export async function serveIsland(
   }
   if (needs.length === 0) return fallback();
   // A page is ordered by the visitor when its request would carry near for
-  // an African visitor (the default listing). A visitor outside Africa gets
-  // that page in the generic order, which an African visitor does not see
-  // at the same URL: it is visitor-ordered too, under the generic bucket.
+  // a known country (the default listing). A visitor whose country is
+  // unknown gets that page in the plain order, which nobody else sees at the
+  // same URL: it is visitor-ordered too, under the "-" bucket.
   let ordered = !!nearCacheKey(needs[0]?.params);
   if (!ordered && !near) {
     try {
@@ -168,7 +168,7 @@ export async function serveIsland(
       element: (el) => {
         el.setInnerContent(rendered.html, { html: true });
         // The browser island orders its own requests by the same visitor country.
-        // Only on a page cached per bucket, and only an African bucket.
+        // Only on a page cached per bucket.
         if (near && nearKey) el.setAttribute('data-near', near);
       },
     })

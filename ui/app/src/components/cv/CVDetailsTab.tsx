@@ -10,8 +10,8 @@ import {
   type MeCVDocument,
 } from '@/api/profile';
 import { purchaseATSReport } from '@/api/tools';
-import { useProductPrice } from '@/utils/localPrice';
-import { UsdCardOption } from '@/components/billing/UsdCardOption';
+import { assertShownPrice, atShownPrice, shownCharge } from '@/utils/priceChanged';
+import { priceNote, useProductPrice } from '@/utils/localPrice';
 import { useCandidateProfile } from '@/hooks/useCandidateProfile';
 import { useToast } from '@/hooks/useToast';
 import { Button } from '@/components/ui/Button';
@@ -218,16 +218,20 @@ export function CVDetailsTab() {
     }
   }
 
-  /** currency "USD": by card in USD where offered; else the local price. */
-  async function buyATSReport(currency?: string) {
+  async function buyATSReport() {
     if (dirty) {
       toast('Save your CV first so the report uses the latest version.', 'info');
       return;
     }
     setBuyingReport(true);
     try {
-      const res = await purchaseATSReport(currency);
+      // In the currency on the button: the caller's preferred one, where offered.
+      const charge = await shownCharge('ats_report', reportPrice.currency);
+      const res = await atShownPrice('ats_report', () =>
+        purchaseATSReport(charge.currency, charge.rate_id)
+      );
       if (res.redirect_url) {
+        await assertShownPrice('ats_report', res);
         toast(`Redirecting to secure checkout (${res.display || reportPrice.display})…`, 'success');
         window.location.href = res.redirect_url;
         return;
@@ -437,7 +441,7 @@ export function CVDetailsTab() {
                 },
               })
             }
-            placeholder="+254… then Enter"
+            placeholder="With the country code, then Enter"
           />
           <ChipEditor
             label="Emails (from CV)"
@@ -571,10 +575,11 @@ export function CVDetailsTab() {
           <Panel title="ATS report">
             <p className="text-sm text-secondary">
               Find out why your CV gets filtered out. For a one-time{' '}
-              <strong>{reportPrice.display}</strong>, we email you a report on how screening
-              software reads your CV: a score out of 100 for parseability, keywords, impact, role
-              fit and clarity, the fixes to make first and why, and keyword fit against the jobs you
-              are matched to.
+              <strong>{reportPrice.display}</strong>, we email you a report on how employers and
+              their software read your CV: a score out of 100 for its layout, the skills it shows
+              for your job, your results, how it fits the job you want and how clearly it is
+              written, what to change first and why, and how close it is to the jobs you are matched
+              to.
             </p>
             <div className="mt-4 flex flex-wrap items-center gap-3">
               <Button
@@ -585,13 +590,13 @@ export function CVDetailsTab() {
               >
                 {buyingReport ? 'Starting checkout…' : `Get ATS report · ${reportPrice.display}`}
               </Button>
-              <UsdCardOption
-                usd={reportPrice.usdCard}
-                disabled={buyingReport || !present}
-                onClick={() => void buyATSReport('USD')}
-              />
               {!present && <span className="text-xs text-warning-ink">Add CV content first</span>}
             </div>
+            {priceNote(reportPrice) && (
+              <p className="mt-2 text-sm text-secondary" data-testid="price-note">
+                {priceNote(reportPrice)}
+              </p>
+            )}
             <p className="mt-3 text-xs text-secondary">
               Save your latest edits before purchasing. Delivery is by email after payment succeeds
               (usually within a few minutes).

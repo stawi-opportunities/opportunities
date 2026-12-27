@@ -8,6 +8,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 )
 
@@ -101,7 +102,7 @@ func (s *Store) ClearEmployerEmbedPending(ctx context.Context, jobID string, rev
 
 // liveSQL is "this listing is public" for the opportunities alias a.
 func liveSQL(a string) string {
-	return "(" + a + ".hidden = false AND " + a + ".status = 'active' AND (" + a + ".deadline IS NULL OR " + a + ".deadline > now()))"
+	return "(" + a + ".hidden = false AND " + a + ".status = 'active' AND " + domain.DeadlineOpenSQL(a+".deadline") + ")"
 }
 
 // States of a post as its poster sees it (PosterPostStatuses).

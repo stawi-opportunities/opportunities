@@ -91,8 +91,7 @@ func TestMePreferences_GetOffersTheRequestCountrysCurrencies(t *testing.T) {
 		wantMethods [][]string
 	}{
 		{"KE", []string{"KES", "USD"}, [][]string{{"mobile_money"}, {"card"}}},
-		// Nigeria's mobile money is live-only: the page names card alone.
-		{"NG", []string{"NGN"}, [][]string{{"card"}}},
+		{"NG", []string{"NGN", "USD"}, [][]string{{"mobile_money"}, {"card"}}},
 		{"US", []string{"USD"}, [][]string{{"card"}}},
 	}
 	for _, tc := range cases {
@@ -123,7 +122,8 @@ func TestMePreferences_PutValidates(t *testing.T) {
 	}{
 		{"Kenyan picks USD", "KE", `{"preferred_currency":"usd","preferred_language":"sw"}`, preferences.Prefs{}, 200, "", preferences.Prefs{Currency: "USD", Language: "sw"}},
 		{"US visitor cannot pick KES", "US", `{"preferred_currency":"KES"}`, preferences.Prefs{}, 400, "currency_not_offered", preferences.Prefs{}},
-		{"Nigerian cannot pick USD", "NG", `{"preferred_currency":"USD"}`, preferences.Prefs{}, 400, "currency_not_offered", preferences.Prefs{}},
+		{"Nigerian picks USD for card", "NG", `{"preferred_currency":"USD"}`, preferences.Prefs{}, 200, "", preferences.Prefs{Currency: "USD"}},
+		{"Nigerian cannot pick KES", "NG", `{"preferred_currency":"KES"}`, preferences.Prefs{}, 400, "currency_not_offered", preferences.Prefs{}},
 		{"unsupported language", "KE", `{"preferred_language":"de"}`, preferences.Prefs{}, 400, "language_not_supported", preferences.Prefs{}},
 		{"empty clears", "US", `{"preferred_currency":"","preferred_language":""}`, preferences.Prefs{Currency: "KES", Language: "sw"}, 200, "", preferences.Prefs{}},
 		{"absent field keeps its value", "US", `{"preferred_language":"fr"}`, preferences.Prefs{Currency: "KES", Language: "sw"}, 200, "", preferences.Prefs{Currency: "KES", Language: "fr"}},
@@ -197,13 +197,14 @@ func TestCheckoutHandler_PreferredCurrencyDefault(t *testing.T) {
 			t.Parallel()
 			gw := &stubGateway{}
 			prefs := &memPrefs{prefs: map[string]preferences.Prefs{"cand_1": tc.pref}, getErr: tc.prefErr}
-			h := httpmw.NewCandidateAuth(nil)(v1.CheckoutHandler(v1.CheckoutDeps{Gateway: gw, Preferences: prefs}))
+			h := httpmw.NewCandidateAuth(nil)(v1.CheckoutHandler(v1.CheckoutDeps{Gateway: gw, Preferences: prefs,
+				Phones: phonesOf{"+254700000001"}, Markets: marketsOf(everywhereMobileMoney)}))
 			req := candReq(t, http.MethodPost, "/billing/checkout", "cand_1", tc.body)
 			req.Header.Set("CF-IPCountry", tc.country)
 			rec := httptest.NewRecorder()
 			h.ServeHTTP(rec, req)
 			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-			require.Equal(t, tc.wantCurrency, gw.lastReq.Currency)
+			require.Equal(t, tc.wantCurrency, gw.lastReq.Price.Currency)
 			require.Equal(t, tc.country, gw.lastReq.Country)
 		})
 	}
@@ -226,7 +227,8 @@ func TestCheckoutHandler_PreferredCurrencyDefault(t *testing.T) {
 func TestPlansHandler_MarksThePreferredCurrency(t *testing.T) {
 	t.Parallel()
 	prefs := &memPrefs{prefs: map[string]preferences.Prefs{"prof_usd": {Currency: "USD"}, "prof_kes": {Currency: "KES"}}}
-	h := httpmw.OptionalCandidateAuth(nil)(v1.PlansHandler(v1.PlansDeps{Preferences: prefs}))
+	h := httpmw.OptionalCandidateAuth(nil)(v1.PlansHandler(v1.PlansDeps{Preferences: prefs,
+		Phones: phonesOf{"+254700000001"}, Markets: marketsOf(everywhereMobileMoney)}))
 	type price struct {
 		Currency  string `json:"currency"`
 		Preferred bool   `json:"preferred"`

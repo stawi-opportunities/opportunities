@@ -4,6 +4,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/stawi-opportunities/opportunities/pkg/locale"
 )
 
 // Meta templates the owner submits for the product notifications
@@ -110,27 +112,6 @@ func toAny(ss []string) []any {
 	return out
 }
 
-// countryZones is the IANA zone of each African country, for a time shown
-// to a seeker whose own zone is unknown. A country spanning several zones
-// has its capital's.
-var countryZones = map[string]string{
-	"DZ": "Africa/Algiers", "AO": "Africa/Luanda", "BJ": "Africa/Porto-Novo", "BW": "Africa/Gaborone",
-	"BF": "Africa/Ouagadougou", "BI": "Africa/Bujumbura", "CV": "Atlantic/Cape_Verde", "CM": "Africa/Douala",
-	"CF": "Africa/Bangui", "TD": "Africa/Ndjamena", "KM": "Indian/Comoro", "CG": "Africa/Brazzaville",
-	"CD": "Africa/Kinshasa", "CI": "Africa/Abidjan", "DJ": "Africa/Djibouti", "EG": "Africa/Cairo",
-	"GQ": "Africa/Malabo", "ER": "Africa/Asmara", "SZ": "Africa/Mbabane", "ET": "Africa/Addis_Ababa",
-	"GA": "Africa/Libreville", "GM": "Africa/Banjul", "GH": "Africa/Accra", "GN": "Africa/Conakry",
-	"GW": "Africa/Bissau", "KE": "Africa/Nairobi", "LS": "Africa/Maseru", "LR": "Africa/Monrovia",
-	"LY": "Africa/Tripoli", "MG": "Indian/Antananarivo", "MW": "Africa/Blantyre", "ML": "Africa/Bamako",
-	"MR": "Africa/Nouakchott", "MU": "Indian/Mauritius", "MA": "Africa/Casablanca", "MZ": "Africa/Maputo",
-	"NA": "Africa/Windhoek", "NE": "Africa/Niamey", "NG": "Africa/Lagos", "RW": "Africa/Kigali",
-	"ST": "Africa/Sao_Tome", "SN": "Africa/Dakar", "SC": "Indian/Mahe", "SL": "Africa/Freetown",
-	"SO": "Africa/Mogadishu", "ZA": "Africa/Johannesburg", "SS": "Africa/Juba", "SD": "Africa/Khartoum",
-	"TZ": "Africa/Dar_es_Salaam", "TG": "Africa/Lome", "TN": "Africa/Tunis", "UG": "Africa/Kampala",
-	"ZM": "Africa/Lusaka", "ZW": "Africa/Harare", "EH": "Africa/El_Aaiun", "RE": "Indian/Reunion",
-	"YT": "Indian/Mayotte", "SH": "Atlantic/St_Helena",
-}
-
 // SeekerLocation is the zone to show a seeker times in: their own IANA zone
 // when it is valid, else their country's (an ISO-3166 alpha-2 code), else UTC.
 func SeekerLocation(zone, country string) *time.Location {
@@ -139,10 +120,8 @@ func SeekerLocation(zone, country string) *time.Location {
 			return loc
 		}
 	}
-	if name, ok := countryZones[strings.ToUpper(strings.TrimSpace(country))]; ok {
-		if loc, err := time.LoadLocation(name); err == nil {
-			return loc
-		}
+	if loc := locale.Zone(country); loc != nil {
+		return loc
 	}
 	return time.UTC
 }
