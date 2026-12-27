@@ -1,7 +1,9 @@
 package tests
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -29,6 +31,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/handlers"
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/models"
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/repository"
+	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 )
 
 // WorkspaceSuite covers employer workspaces end to end over Connect. Dev
@@ -938,4 +941,170 @@ func (s *WorkspaceSuite) TestOwnProfileEmails_CreateAndAccept() {
 	for _, a := range fake.Auth {
 		require.Equal(t, "Bearer "+ATSServiceToken(), a, "every read carries the ATS's service token")
 	}
+}
+
+// TestCompanyProfile_CreateUpdateAndRefreshListings covers the company
+// profile end to end: one institution profile per company workspace, reused
+// by jobs, surfaced on listing events, and refreshed when the brand changes.
+func (s *WorkspaceSuite) TestCompanyProfile_CreateUpdateAndRefreshListings() {
+	t := s.T()
+	ctx, deps, srv := s.start(t)
+	owner := "own-" + util.IDString()
+	ws, err := srv.as(owner, "").CreateWorkspace(ctx, &atsv1.CreateWorkspaceRequest{Name: "Acme Dairies"})
+	require.NoError(t, err)
+	require.Equal(t, 1, deps.Companies.next, "the workspace creation created its company profile")
+	wsID := ws.GetWorkspace().GetId()
+	own := srv.as(owner, wsID)
+
+	initial, err := own.GetCompanyProfile(ctx, &atsv1.GetCompanyProfileRequest{})
+	require.NoError(t, err)
+	require.Equal(t, "Acme Dairies", initial.GetCompany().GetName())
+	require.NotEmpty(t, initial.GetCompany().GetProfileId())
+	require.Empty(t, initial.GetCompany().GetLogoUrl())
+
+	updated, err := own.UpdateCompanyProfile(ctx, &atsv1.UpdateCompanyProfileRequest{
+		Name: "Acme Dairies", LogoUrl: "https://cdn.acme.test/logo.png",
+		Description: "A farmer-owned dairy co-operative.", Website: "acme.test",
+		Industry: "Dairy", Country: "Kenya", City: "Nakuru",
+	})
+	require.NoError(t, err)
+	require.Equal(t, initial.GetCompany().GetProfileId(), updated.GetCompany().GetProfileId(),
+		"the workspace's existing profile is reused, never recreated")
+	storedLogo := updated.GetCompany().GetLogoUrl()
+	require.True(t, strings.HasPrefix(storedLogo, "https://files.test/files/v1/public/media/service_file/logo-"), storedLogo)
+	require.Equal(t, []string{"https://cdn.acme.test/logo.png"}, deps.Logos.Fetched,
+		"an external logo URL is fetched and uploaded once")
+	require.Len(t, deps.Logos.Stored, 1)
+	require.Equal(t, "image/png", deps.Logos.Stored[0].ContentType)
+	require.Equal(t, "https://acme.test", updated.GetCompany().GetWebsite())
+	require.Equal(t, "KE", updated.GetCompany().GetCountry())
+	require.Equal(t, "Nakuru", updated.GetCompany().GetCity())
+
+	// A company job takes its employer from the workspace/company profile,
+	// never from free text supplied on the job.
+	job, err := own.CreateJob(ctx, &atsv1.CreateJobRequest{
+		Title: "Dairy hand", Description: "Milking and records", Location: "Nakuru", EmployerName: "Spoofed Co",
+	})
+	require.NoError(t, err)
+	require.Equal(t, "Acme Dairies", job.GetJob().GetEmployerName())
+	jobID := job.GetJob().GetId()
+	_, err = own.PublishJob(ctx, &atsv1.PublishJobRequest{Id: jobID})
+	require.NoError(t, err)
+
+	events := listingEvents(t, ctx, deps, jobID)
+	require.Len(t, events, 1)
+	require.Equal(t, "Acme Dairies", events[0].EmployerName)
+	require.NotNil(t, events[0].Company)
+	require.Equal(t, initial.GetCompany().GetProfileId(), events[0].Company.ProfileID)
+	require.Equal(t, storedLogo, events[0].Company.LogoURL)
+	require.Equal(t, "A farmer-owned dairy co-operative.", events[0].Company.Description)
+	require.Equal(t, "https://acme.test", events[0].Company.Website)
+	require.Equal(t, "Dairy", events[0].Company.Industry)
+	require.Equal(t, "KE", events[0].Company.Country)
+	require.Equal(t, "Nakuru", events[0].Company.City)
+
+	// A rename and new logo propagate to the workspace, its jobs and its
+	// listed public state (a new listing revision carrying the new brand).
+	renamed, err := own.UpdateCompanyProfile(ctx, &atsv1.UpdateCompanyProfileRequest{
+		Name: "Acme Dairy Co-op", LogoUrl: "https://cdn.acme.test/logo-2.png",
+		Description: "A farmer-owned dairy co-operative.", Website: "https://acme.test/",
+		Industry: "Dairy", Country: "KE", City: "Nakuru",
+	})
+	require.NoError(t, err)
+	require.Equal(t, "Acme Dairy Co-op", renamed.GetCompany().GetName())
+	storedLogo2 := renamed.GetCompany().GetLogoUrl()
+	require.NotEqual(t, storedLogo, storedLogo2)
+	require.Equal(t, []string{"https://cdn.acme.test/logo.png", "https://cdn.acme.test/logo-2.png"}, deps.Logos.Fetched)
+
+	read, err := own.GetCompanyProfile(ctx, &atsv1.GetCompanyProfileRequest{})
+	require.NoError(t, err)
+	require.Equal(t, "Acme Dairy Co-op", read.GetCompany().GetName())
+	require.Equal(t, storedLogo2, read.GetCompany().GetLogoUrl())
+
+	jobs, err := own.ListJobs(ctx, &atsv1.ListJobsRequest{})
+	require.NoError(t, err)
+	require.Len(t, jobs.GetJobs(), 1)
+	require.Equal(t, "Acme Dairy Co-op", jobs.GetJobs()[0].GetEmployerName())
+
+	events = listingEvents(t, ctx, deps, jobID)
+	require.Len(t, events, 2)
+	require.Equal(t, int64(2), events[1].Revision)
+	require.Equal(t, "Acme Dairy Co-op", events[1].EmployerName)
+	require.Equal(t, storedLogo2, events[1].Company.LogoURL)
+
+	// Outsiders cannot read or change the company profile.
+	outsider := "out-" + util.IDString()
+	_, err = srv.as(outsider, wsID).GetCompanyProfile(ctx, &atsv1.GetCompanyProfileRequest{})
+	require.Equal(t, connect.CodePermissionDenied, code(err))
+
+	// A logo already stored in public files media is not fetched again.
+	_, err = own.UpdateCompanyProfile(ctx, &atsv1.UpdateCompanyProfileRequest{
+		Name: "Acme Dairy Co-op", LogoUrl: storedLogo2, Description: "A farmer-owned dairy co-operative.",
+		Website: "https://acme.test/", Industry: "Dairy", Country: "KE", City: "Nakuru",
+	})
+	require.NoError(t, err)
+	require.Len(t, deps.Logos.Fetched, 2, "stored public logo URL is reused, not downloaded again")
+
+	// Invalid details are refused without changing the stored profile.
+	_, err = own.UpdateCompanyProfile(ctx, &atsv1.UpdateCompanyProfileRequest{
+		Name: "Acme Dairy Co-op", LogoUrl: "ftp://cdn.acme.test/logo.png",
+	})
+	require.Equal(t, connect.CodeInvalidArgument, code(err))
+	_, err = own.UpdateCompanyProfile(ctx, &atsv1.UpdateCompanyProfileRequest{
+		Name: "Acme Dairy Co-op", Country: "Atlantis",
+	})
+	require.Equal(t, connect.CodeInvalidArgument, code(err))
+}
+
+func listingEvents(t *testing.T, ctx context.Context, deps *Deps, jobID string) []eventsv1.EmployerListingV1 {
+	t.Helper()
+	pool := deps.Frame.DatastoreManager().GetPool(ctx, datastore.DefaultPoolName)
+	var rows []models.OutboxMessage
+	require.NoError(t, pool.DB(repository.SystemScope(ctx, "test"), true).
+		Where("kind = ? AND idempotency_key LIKE ?", models.OutboxKindListing, "listing:"+jobID+":%").
+		Order("created_at, id").Find(&rows).Error)
+	out := make([]eventsv1.EmployerListingV1, 0, len(rows))
+	for _, r := range rows {
+		var ev eventsv1.EmployerListingV1
+		require.NoError(t, json.Unmarshal([]byte(r.PayloadJSON), &ev))
+		out = append(out, ev)
+	}
+	return out
+}
+
+// TestCompanyProfile_UploadLogo covers direct file uploads (validated bytes,
+// stored as public media) and rejects unsupported or oversized files.
+func (s *WorkspaceSuite) TestCompanyProfile_UploadLogo() {
+	t := s.T()
+	ctx, deps, srv := s.start(t)
+	owner := "own-" + util.IDString()
+	ws, err := srv.as(owner, "").CreateWorkspace(ctx, &atsv1.CreateWorkspaceRequest{Name: "Logo Co"})
+	require.NoError(t, err)
+	own := srv.as(owner, ws.GetWorkspace().GetId())
+
+	logo := fakeLogoPNG()
+	uploaded, err := own.UploadCompanyLogo(ctx, &atsv1.UploadCompanyLogoRequest{
+		Data: logo, Filename: "brand.png", ContentType: "image/png",
+	})
+	require.NoError(t, err)
+	url := uploaded.GetCompany().GetLogoUrl()
+	require.True(t, strings.HasPrefix(url, "https://files.test/files/v1/public/media/service_file/logo-"), url)
+	require.Len(t, deps.Logos.Stored, 1)
+	require.Equal(t, "image/png", deps.Logos.Stored[0].ContentType)
+	require.Equal(t, "company-logo.png", deps.Logos.Stored[0].Filename)
+	require.Equal(t, logo, deps.Logos.Stored[0].Data, "uploaded bytes are stored unchanged")
+
+	read, err := own.GetCompanyProfile(ctx, &atsv1.GetCompanyProfileRequest{})
+	require.NoError(t, err)
+	require.Equal(t, url, read.GetCompany().GetLogoUrl())
+
+	// Unsupported bytes and files over 512 KiB are refused.
+	_, err = own.UploadCompanyLogo(ctx, &atsv1.UploadCompanyLogoRequest{Data: []byte("<svg></svg>"), Filename: "logo.svg"})
+	require.Equal(t, connect.CodeInvalidArgument, code(err))
+	_, err = own.UploadCompanyLogo(ctx, &atsv1.UploadCompanyLogoRequest{
+		Data: bytes.Repeat([]byte{0x89, 'P', 'N', 'G'}, (512<<10)/4+1), Filename: "huge.png",
+	})
+	require.Equal(t, connect.CodeInvalidArgument, code(err))
+	require.Contains(t, err.Error(), "512 KB")
+	require.Len(t, deps.Logos.Stored, 1, "rejected uploads store nothing")
 }

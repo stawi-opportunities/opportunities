@@ -135,8 +135,15 @@ type Config struct {
 	// ProfileServiceURI is service-profile, called with the ATS's own
 	// service-account credentials from its home partition to read the
 	// caller's own verified contacts (creating a workspace, accepting an
-	// invite, posting). Required with JWT.
+	// invite, posting) and to keep company profiles. Required with JWT.
 	ProfileServiceURI string `env:"PROFILE_SERVICE_URI" envDefault:""`
+	// FileServiceURI is service-files, called with the ATS's own service
+	// account to store company logos as PUBLIC media. Required with JWT.
+	FileServiceURI string `env:"FILE_SERVICE_URI" envDefault:""`
+	// FilesPublicBaseURL is the public base URL of files media
+	// (/files/v1/public/media on the public API gateway); a stored logo URL
+	// is <base>/<server_name>/<media_id>.
+	FilesPublicBaseURL string `env:"FILES_PUBLIC_BASE_URL" envDefault:"https://api.stawi.org/files/v1/public/media"`
 
 	// CORSAllowedOrigins is the comma-separated list of browser origins
 	// allowed to call this API with credentials: exact origins

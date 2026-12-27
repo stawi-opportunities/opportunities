@@ -356,14 +356,46 @@ var postAttributeKeys = []string{
 	"start_date", "contact_method", "poster", "categories",
 }
 
+// companyAttributeKeys are the public brand attributes a Hire job's
+// listing owns; they are removed before the revision's are merged, so a
+// logo or description the employer cleared does not linger.
+var companyAttributeKeys = []string{
+	"company_profile_id", "logo_url", "company_profile", "company_website",
+	"company_industry", "company_country", "company_city",
+}
+
 func employerAttributes(l eventsv1.EmployerListingV1) (attrs map[string]any, replaced []string) {
 	p := l.Post
 	if p == nil {
-		return map[string]any{
+		attrs = map[string]any{
 			"employer_verified": true,
 			"apply_channel":     "stawi_hire",
 			"ats_job_id":        l.JobID,
-		}, []string{}
+		}
+		if c := l.Company; c != nil {
+			if v := strings.TrimSpace(c.ProfileID); v != "" {
+				attrs["company_profile_id"] = v
+			}
+			if v := strings.TrimSpace(c.LogoURL); v != "" {
+				attrs["logo_url"] = v
+			}
+			if v := strings.TrimSpace(c.Description); v != "" {
+				attrs["company_profile"] = v
+			}
+			if v := strings.TrimSpace(c.Website); v != "" {
+				attrs["company_website"] = v
+			}
+			if v := strings.TrimSpace(c.Industry); v != "" {
+				attrs["company_industry"] = v
+			}
+			if v := strings.TrimSpace(c.Country); v != "" {
+				attrs["company_country"] = v
+			}
+			if v := strings.TrimSpace(c.City); v != "" {
+				attrs["company_city"] = v
+			}
+		}
+		return attrs, companyAttributeKeys
 	}
 	attrs = map[string]any{
 		"employer_verified": false,

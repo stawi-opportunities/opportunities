@@ -31,6 +31,11 @@ type Workspace struct {
 	// job: their posts and applicants live there). An owner has at most
 	// one personal workspace (its NameKey is PersonalWorkspaceKey).
 	Kind string `gorm:"type:varchar(20);not null;default:'company'" json:"kind"`
+	// CompanyProfileID is the service-profile institution profile holding
+	// this company's public brand details (name, logo, description, website,
+	// industry, location). One per company workspace, reused by every job and
+	// listing of the workspace; empty until provisioned / backfilled.
+	CompanyProfileID string `gorm:"type:varchar(50);not null;default:''" json:"company_profile_id"`
 }
 
 func (Workspace) TableName() string { return "ats_workspaces" }

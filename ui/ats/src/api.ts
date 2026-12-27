@@ -20,6 +20,7 @@ import {
   toSlot,
   toTalentHit,
   toPortfolio,
+  toCompanyProfile,
   type WireApplication,
   type WirePortfolio,
   type WireAvailability,
@@ -28,6 +29,7 @@ import {
   type WireJob,
   type WireSlot,
   type WireTalentHit,
+  type WireCompanyProfile,
 } from "./wire";
 
 const SERVICE = "/ats.v1.AtsService";
@@ -118,6 +120,20 @@ export const isPersonal = (w: Pick<Workspace, "kind"> | null | undefined): boole
 
 /** The name shown for a workspace ("My job posts" for a personal one). */
 export const workspaceLabel = (w: Pick<Workspace, "kind" | "name">): string => (isPersonal(w) ? "My job posts" : w.name);
+
+/** A company workspace's brand profile (service-profile institution). */
+export type CompanyProfile = {
+  profile_id: string;
+  name: string;
+  logo_url: string;
+  description: string;
+  website: string;
+  industry: string;
+  country: string;
+  city: string;
+};
+
+export type CompanyProfileInput = Omit<CompanyProfile, "profile_id">;
 
 export type Member = { profile_id: string; role: Role; created_at?: string };
 
@@ -263,6 +279,16 @@ const SELF_SERVICE = new Set([
   "BookMyInterview",
 ]);
 
+/** Base64-encode bytes for Connect JSON's `bytes` fields. */
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
 async function rpc<TReq extends object, TRes>(
   method: string,
   body: TReq,
@@ -363,6 +389,36 @@ export const api = {
   },
   removeMember: async (profileId: string) => {
     await rpc<{ profile_id: string }, Record<string, never>>("RemoveMember", { profile_id: profileId });
+  },
+  getCompanyProfile: async () => {
+    const r = await rpc<Record<string, never>, { company?: WireCompanyProfile }>("GetCompanyProfile", {});
+    return toCompanyProfile(r.company);
+  },
+  updateCompanyProfile: async (input: CompanyProfileInput) => {
+    const r = await rpc<
+      { name: string; logo_url: string; description: string; website: string; industry: string; country: string; city: string },
+      { company?: WireCompanyProfile }
+    >("UpdateCompanyProfile", {
+      name: input.name,
+      logo_url: input.logo_url,
+      description: input.description,
+      website: input.website,
+      industry: input.industry,
+      country: input.country,
+      city: input.city,
+    });
+    return toCompanyProfile(r.company);
+  },
+  uploadCompanyLogo: async (filename: string, contentType: string, bytes: Uint8Array) => {
+    const r = await rpc<
+      { filename: string; content_type: string; data: string },
+      { company?: WireCompanyProfile }
+    >("UploadCompanyLogo", {
+      filename,
+      content_type: contentType,
+      data: bytesToBase64(bytes),
+    });
+    return toCompanyProfile(r.company);
   },
   dashboard: async () => {
     const r = await rpc<Record<string, never>, { dashboard?: WireDashboard }>("GetDashboard", {});

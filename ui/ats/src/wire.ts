@@ -9,7 +9,7 @@
  * responses (recorded by apps/ats/tests/wire_record_test.go) and the mappers
  * are tested against it.
  */
-import type { ApplicantPortfolio, Application, Availability, Dashboard, Interview, Invite, Job, Member, Role, Slot, TalentHit, Workspace } from "./api";
+import type { ApplicantPortfolio, Application, Availability, CompanyProfile, Dashboard, Interview, Invite, Job, Member, Role, Slot, TalentHit, Workspace } from "./api";
 
 export type WireJob = {
   id?: string;
@@ -67,6 +67,17 @@ export type WireInterview = {
 };
 
 export type WireSlot = { start?: string; end?: string };
+
+export type WireCompanyProfile = {
+  profileId?: string;
+  name?: string;
+  logoUrl?: string;
+  description?: string;
+  website?: string;
+  industry?: string;
+  country?: string;
+  city?: string;
+};
 
 export type WireDashboard = {
   openJobs?: number;
@@ -153,6 +164,20 @@ export function toInterview(w: WireInterview | undefined): Interview {
 
 export function toSlot(w: WireSlot | undefined): Slot {
   return { start: s(w?.start), end: s(w?.end) };
+}
+
+export function toCompanyProfile(w: WireCompanyProfile | undefined): CompanyProfile {
+  const c = w ?? {};
+  return {
+    profile_id: s(c.profileId),
+    name: s(c.name),
+    logo_url: s(c.logoUrl),
+    description: s(c.description),
+    website: s(c.website),
+    industry: s(c.industry),
+    country: s(c.country),
+    city: s(c.city),
+  };
 }
 
 export function toDashboard(w: WireDashboard | undefined): Dashboard {

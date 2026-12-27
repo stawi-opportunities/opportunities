@@ -6,6 +6,7 @@ type Job = { id: string; title: string; description: string; location: string; s
 type Role = 'owner' | 'recruiter' | 'interviewer';
 /** kind personal: a poster's workspace for free job posts (left out: company). */
 type WS = { id: string; name: string; kind?: 'company' | 'personal'; members: { profile_id: string; role: Role }[] };
+type CompanyProfile = { profile_id: string; name: string; logo_url: string; description: string; website: string; industry: string; country: string; city: string };
 type Inv = { id: string; workspace_id: string; email: string; role: Role; status: string; token: string; accepted_by?: string };
 
 /** The workspace every signed-in test starts in unless it seeds its own. */
@@ -25,7 +26,7 @@ const SELF_SERVICE = new Set([
 
 /** What each role may do (apps/ats proto role_bindings, coarsely). */
 const MANAGE = new Set(['InviteMember', 'ListInvites', 'RevokeInvite', 'ChangeMemberRole', 'RemoveMember']);
-const WRITE = new Set(['CreateJob', 'PublishJob', 'UnpublishJob', 'CloseJob', 'AdvanceApplication', 'HireApplication']);
+const WRITE = new Set(['CreateJob', 'PublishJob', 'UnpublishJob', 'CloseJob', 'AdvanceApplication', 'HireApplication', 'UpdateCompanyProfile', 'UploadCompanyLogo']);
 /** Refused in a personal workspace: posts are managed on the Post a job page (apps/ats). */
 const POST_MANAGED = new Set(['CreateJob', 'UpdateJob', 'PublishJob', 'UnpublishJob', 'CloseJob']);
 
@@ -87,11 +88,27 @@ export function hireBackend(
     portfolios?: Record<string, { photos?: object[]; work?: object[]; links?: object[] }>;
     /** GetApplicantPortfolio fails with this Connect code and HTTP status. */
     portfolioError?: { code: string; status: number };
+    /** Company profile details per workspace id (name defaults to the workspace name). */
+    companyProfiles?: Record<string, Partial<CompanyProfile>>;
   } = {}
 ) {
   const jobs: Job[] = [...(seed.jobs ?? [])];
   const apps: App[] = [...(seed.apps ?? [])];
   const workspaces: WS[] = structuredClone(seed.workspaces ?? DEFAULT_WORKSPACES);
+  const companyProfiles: Record<string, CompanyProfile> = {};
+  for (const w of workspaces) {
+    companyProfiles[w.id] = {
+      profile_id: `cp_${w.id}`,
+      name: w.name,
+      logo_url: '',
+      description: '',
+      website: '',
+      industry: '',
+      country: '',
+      city: '',
+      ...(seed.companyProfiles?.[w.id] ?? {}),
+    };
+  }
   const invites: Inv[] = [];
   const calls: { method: string; body: Record<string, unknown>; profile: string; workspace: string }[] = [];
   let n = 100;
@@ -111,6 +128,11 @@ export function hireBackend(
   const jobOut = ({ workspace_id: _ws, ...j }: Job) => j;
   const inWs = (j: Job) => !j.workspace_id || j.workspace_id === ws?.id;
   const invOut = (i: Inv) => ({ id: i.id, email: i.email, role: i.role, status: i.status, accepted_by: i.accepted_by });
+  const storedLogoURL = () => `https://api.stawi.org/files/v1/public/media/service_file/logo-${n++}`;
+  const companyFor = (id: string) => companyProfiles[id] ?? (companyProfiles[id] = {
+    profile_id: `cp_${id}`, name: workspaces.find((w) => w.id === id)?.name ?? '', logo_url: '', description: '',
+    website: '', industry: '', country: '', city: '',
+  });
 
   const listMine = (b: Record<string, unknown>) => ({ interviews: ownApp(String(b.application_id)) ? (seed.interviews?.[String(b.application_id)] ?? []) : [] });
 
@@ -122,6 +144,7 @@ export function hireBackend(
       if (name.length < 2) throw new RpcError('invalid_argument', 400, 'name must be 2-100 characters');
       const w: WS = { id: `ws_${n++}`, name, members: [{ profile_id: caller, role: 'owner' }] };
       workspaces.push(w);
+      companyProfiles[w.id] = { profile_id: `cp_${w.id}`, name, logo_url: '', description: '', website: '', industry: '', country: '', city: '' };
       return { workspace: wsOut(w), created: true };
     },
     AcceptInvite: (b) => {
@@ -168,6 +191,38 @@ export function hireBackend(
       ws!.members = ws!.members.filter((x) => x.profile_id !== b.profile_id);
       return {};
     },
+    GetCompanyProfile: () => {
+      if (ws!.kind === 'personal') throw new RpcError('failed_precondition', 412, 'ats: company profiles are for company workspaces');
+      return { company: companyFor(ws!.id) };
+    },
+    UpdateCompanyProfile: (b) => {
+      if (ws!.kind === 'personal') throw new RpcError('failed_precondition', 412, 'ats: company profiles are for company workspaces');
+      const name = String(b.name ?? '').trim();
+      if (name.length < 2) throw new RpcError('invalid_argument', 400, 'ats: invalid: company name must be 2-100 characters');
+      const logo = String(b.logo_url ?? '').trim();
+      if (logo && !/^https:\/\//.test(logo)) throw new RpcError('invalid_argument', 400, 'ats: invalid: logo must be an https URL');
+      const cp = companyFor(ws!.id);
+      const stored = logo && !logo.startsWith('https://api.stawi.org/files/v1/public/media/') ? storedLogoURL() : logo;
+      Object.assign(cp, {
+        name,
+        logo_url: stored,
+        description: String(b.description ?? '').trim(),
+        website: String(b.website ?? '').trim(),
+        industry: String(b.industry ?? '').trim(),
+        country: String(b.country ?? '').trim().toUpperCase(),
+        city: String(b.city ?? '').trim(),
+      });
+      ws!.name = name;
+      for (const j of jobs) if (inWs(j)) j.employer_name = name;
+      return { company: cp };
+    },
+    UploadCompanyLogo: (b) => {
+      if (ws!.kind === 'personal') throw new RpcError('failed_precondition', 412, 'ats: company profiles are for company workspaces');
+      if (!String(b.data ?? '')) throw new RpcError('invalid_argument', 400, 'ats: invalid: logo file is empty');
+      const cp = companyFor(ws!.id);
+      cp.logo_url = storedLogoURL();
+      return { company: cp };
+    },
     GetDashboard: () => ({
       dashboard: {
         open_jobs: jobs.filter((j) => inWs(j) && j.status !== 'closed').length,
@@ -184,7 +239,7 @@ export function hireBackend(
         title: String(b.title),
         description: String(b.description ?? ''),
         location: String(b.location ?? ''),
-        employer_name: String(b.employer_name ?? ''),
+        employer_name: ws!.kind === 'personal' ? String(b.employer_name ?? '') : companyFor(ws!.id).name,
         status: 'open',
         visibility: 'private',
       };

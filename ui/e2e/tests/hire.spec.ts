@@ -76,8 +76,9 @@ test.describe('Hire signed in', () => {
     expect(backend.calls.filter((c) => c.method === 'CreateJob')).toHaveLength(0);
 
     await dialog.getByLabel('Job title').fill('Field Sales Officer');
-    // The company is typed once: prefilled from the last job.
-    await expect(dialog.getByLabel('Company name')).toHaveValue('Nakuru Dairy Co-op');
+    // The company comes from the workspace's company profile, never typed per job.
+    await expect(dialog.getByLabel('Company name')).toHaveCount(0);
+    await expect(dialog).toContainText('Hiring as Acme Ltd');
     await dialog.getByLabel('Where').fill('Kisumu');
     await dialog.getByRole('button', { name: 'Post job' }).click();
     await expect(dialog).toBeHidden();
@@ -89,7 +90,7 @@ test.describe('Hire signed in', () => {
     expect(backend.calls.find((c) => c.method === 'CreateJob')?.body).toMatchObject({
       title: 'Field Sales Officer',
       location: 'Kisumu',
-      employer_name: 'Nakuru Dairy Co-op',
+      employer_name: '',
     });
 
     await row.getByRole('button', { name: 'Candidates' }).click();

@@ -74,12 +74,17 @@ func TestRolePermissions(t *testing.T) {
 		{"recruiter", "ats_hire", true},
 		{"recruiter", "ats_members_manage", false},
 		{"recruiter", "ats_members_view", true},
+		{"owner", "ats_company_manage", true},
+		{"recruiter", "ats_company_manage", true},
+		{"recruiter", "ats_company_view", true},
 		{"interviewer", "ats_interview_manage", true},
 		{"interviewer", "ats_job_view", true},
 		{"interviewer", "ats_job_manage", false},
 		{"interviewer", "ats_publish", false},
 		{"interviewer", "ats_hire", false},
 		{"interviewer", "ats_members_manage", false},
+		{"interviewer", "ats_company_view", true},
+		{"interviewer", "ats_company_manage", false},
 		{"stranger", "ats_job_view", false},
 	}
 	for _, tc := range cases {

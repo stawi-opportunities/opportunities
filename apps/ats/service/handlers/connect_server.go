@@ -430,6 +430,37 @@ func (s *ConnectServer) RemoveMember(ctx context.Context, req *atsv1.RemoveMembe
 	return &atsv1.RemoveMemberResponse{}, nil
 }
 
+func (s *ConnectServer) GetCompanyProfile(ctx context.Context, _ *atsv1.GetCompanyProfileRequest) (*atsv1.GetCompanyProfileResponse, error) {
+	p, err := s.svc.GetCompanyProfile(ctx)
+	if err != nil {
+		return nil, mapConnectErr(ctx, err)
+	}
+	return &atsv1.GetCompanyProfileResponse{Company: companyProfileProto(p)}, nil
+}
+
+func (s *ConnectServer) UpdateCompanyProfile(
+	ctx context.Context, req *atsv1.UpdateCompanyProfileRequest,
+) (*atsv1.UpdateCompanyProfileResponse, error) {
+	p, err := s.svc.UpdateCompanyProfile(ctx, business.CompanyProfileInput{
+		Name: req.GetName(), LogoURL: req.GetLogoUrl(), Description: req.GetDescription(),
+		Website: req.GetWebsite(), Industry: req.GetIndustry(), Country: req.GetCountry(), City: req.GetCity(),
+	})
+	if err != nil {
+		return nil, mapConnectErr(ctx, err)
+	}
+	return &atsv1.UpdateCompanyProfileResponse{Company: companyProfileProto(p)}, nil
+}
+
+func (s *ConnectServer) UploadCompanyLogo(
+	ctx context.Context, req *atsv1.UploadCompanyLogoRequest,
+) (*atsv1.UploadCompanyLogoResponse, error) {
+	p, err := s.svc.UploadCompanyLogo(ctx, req.GetData())
+	if err != nil {
+		return nil, mapConnectErr(ctx, err)
+	}
+	return &atsv1.UploadCompanyLogoResponse{Company: companyProfileProto(p)}, nil
+}
+
 func slotsProto(slots []models.Slot) []*atsv1.Slot {
 	out := make([]*atsv1.Slot, 0, len(slots))
 	for _, sl := range slots {

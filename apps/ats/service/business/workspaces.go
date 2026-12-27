@@ -221,6 +221,18 @@ func (s *Service) createWorkspace(ctx context.Context, profileID string, ws *mod
 	if err := s.Workspaces.RecordPartition(ctx, ws); err != nil {
 		util.Log(ctx).WithError(err).WithField("workspace_id", ws.ID).Warn("ats: reservation partition not recorded")
 	}
+	if ws.Kind == models.WorkspaceKindCompany && s.Companies != nil {
+		profileID, profileErr := s.provisionCompanyProfile(ctx, ws, CompanyProfileInput{Name: display})
+		if profileErr != nil {
+			if rerr := s.Partitions.RemoveWorkspacePartition(ctx, partitionID); rerr != nil {
+				util.Log(ctx).WithError(rerr).WithField("partition_id", partitionID).WithField("workspace_id", ws.ID).
+					Error("ats: orphan workspace partition not removed")
+			}
+			s.dropReservation(ctx, ws.ID)
+			return nil, false, profileErr
+		}
+		ws.CompanyProfileID = profileID
+	}
 	owner := &models.WorkspaceMember{ProfileID: profileID, Role: models.RoleOwner}
 	if err := s.Workspaces.ActivateWorkspace(ctx, ws, owner); err != nil {
 		if rerr := s.Partitions.RemoveWorkspacePartition(ctx, partitionID); rerr != nil {

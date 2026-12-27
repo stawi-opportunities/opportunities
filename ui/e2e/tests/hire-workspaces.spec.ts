@@ -110,6 +110,62 @@ test('sign up, create the workspace, invite, accept, first job published', async
   await expect(mate.getByRole('alert')).toContainText('no longer valid');
 });
 
+test('a company profile saves the brand applicants see on jobs', async ({ browser, baseURL }) => {
+  const backend = hireBackend();
+  const page = await open(browser, baseURL, backend, 'prof_e2e_recruiter');
+  await page.goto('/ats/');
+  await page.getByRole('button', { name: 'Sign in to start hiring' }).click();
+  await expect(page.getByRole('heading', { name: 'Today', level: 1 })).toBeVisible();
+  await page.goto('/ats/settings/');
+  const panel = page.getByRole('region', { name: 'Company profile' });
+  await expect(panel).toBeVisible();
+  await expect(panel.getByLabel('Company name')).toHaveValue('Acme Ltd');
+  await panel.getByLabel('Company name').fill('Acme Dairies');
+  await panel.getByLabel('Logo URL').fill('https://cdn.acme.test/logo.png');
+  await panel.getByLabel('Website').fill('https://acme.test');
+  await panel.getByLabel('Industry').fill('Dairy');
+  await panel.getByLabel('City').fill('Nakuru');
+  await panel.getByLabel('Country code').fill('ke');
+  await panel.getByLabel('About the company').fill('A farmer-owned dairy co-operative.');
+  await panel.getByRole('button', { name: 'Save company profile' }).click();
+  await expect(page.getByText('Company profile saved. Your listed jobs now show it.')).toBeVisible();
+  const call = backend.calls.find((c) => c.method === 'UpdateCompanyProfile');
+  expect(call).toMatchObject({
+    workspace: 'ws_1',
+    profile: 'prof_e2e_recruiter',
+    body: {
+      name: 'Acme Dairies',
+      logo_url: 'https://cdn.acme.test/logo.png',
+      website: 'https://acme.test',
+      industry: 'Dairy',
+      city: 'Nakuru',
+      country: 'KE',
+      description: 'A farmer-owned dairy co-operative.',
+    },
+  });
+  // The external image URL is stored as public files media, read back on reload.
+  await page.reload();
+  await expect(page.getByRole('region', { name: 'Company profile' }).getByLabel('Company name')).toHaveValue('Acme Dairies');
+  await expect(page.getByRole('region', { name: 'Company profile' }).getByLabel('Logo URL')).toHaveValue(
+    /https:\/\/api\.stawi\.org\/files\/v1\/public\/media\/service_file\/logo-/
+  );
+
+  // Employers can also upload a logo file directly.
+  await page.getByRole('region', { name: 'Company profile' }).getByLabel('Upload logo file').setInputFiles({
+    name: 'brand.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAFgQIAH8XW5QAAAABJRU5ErkJggg==', 'base64'),
+  });
+  await expect(page.getByText('Logo uploaded. Your listed jobs will show it.')).toBeVisible();
+  const upload = backend.calls.find((c) => c.method === 'UploadCompanyLogo');
+  expect(upload).toMatchObject({
+    workspace: 'ws_1',
+    profile: 'prof_e2e_recruiter',
+    body: { filename: 'brand.png', content_type: 'image/png' },
+  });
+  expect(String(upload?.body.data ?? '').length).toBeGreaterThan(10);
+});
+
 test('no employer call goes out without the workspace', async ({ browser, baseURL }) => {
   const backend = hireBackend();
   const page = await open(browser, baseURL, backend, 'prof_e2e_recruiter');

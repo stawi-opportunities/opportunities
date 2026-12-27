@@ -14,6 +14,8 @@ import {
   toInvite,
   toMember,
   toWorkspace,
+  toCompanyProfile,
+  type WireCompanyProfile,
   type WireApplication,
   type WireAvailability,
   type WireDashboard,
@@ -212,5 +214,32 @@ describe('Hire OIDC redirect', () => {
     );
     expect(oidcRedirectUri(undefined, 'http://127.0.0.1:8788', '/ats/')).toBe('http://127.0.0.1:8788/ats/auth/callback/');
     expect(oidcRedirectUri('not a url', 'http://127.0.0.1:8788', '/ats/')).toBe('http://127.0.0.1:8788/ats/auth/callback/');
+  });
+});
+
+
+describe('company profile mapper', () => {
+  it('maps the protojson shape and defaults missing fields', () => {
+    const cp = toCompanyProfile({
+      profileId: 'cp_1',
+      name: 'Acme Dairies',
+      logoUrl: 'https://cdn.acme.test/logo.png',
+      description: 'A dairy co-operative.',
+      website: 'https://acme.test',
+      industry: 'Dairy',
+      country: 'KE',
+      city: 'Nakuru',
+    } as WireCompanyProfile);
+    expect(cp).toEqual({
+      profile_id: 'cp_1',
+      name: 'Acme Dairies',
+      logo_url: 'https://cdn.acme.test/logo.png',
+      description: 'A dairy co-operative.',
+      website: 'https://acme.test',
+      industry: 'Dairy',
+      country: 'KE',
+      city: 'Nakuru',
+    });
+    expect(toCompanyProfile(undefined)).toMatchObject({ profile_id: '', name: '', logo_url: '' });
   });
 });

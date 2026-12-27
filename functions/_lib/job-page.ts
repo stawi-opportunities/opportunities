@@ -425,9 +425,18 @@ export function buildJobPosting(
   const emp = schemaOrgEmploymentType(attr(snap, 'employment_type'));
   if (emp) ld.employmentType = emp;
 
+  const org = ld.hiringOrganization as Record<string, unknown>;
   const logo = attr(snap, 'logo_url');
   if (logo && /^https:\/\//.test(logo)) {
-    (ld.hiringOrganization as Record<string, unknown>).logo = logo;
+    org.logo = logo;
+  }
+  const companyWebsite = safeExternalUrl(attr(snap, 'company_website'));
+  if (companyWebsite) {
+    org.sameAs = companyWebsite;
+  }
+  const companyDescription = attr(snap, 'company_profile');
+  if (companyDescription) {
+    org.description = companyDescription;
   }
 
   if (city || region || country) {
@@ -532,6 +541,40 @@ function money(snap: JobSnapshot): string {
   const period = attr(snap, 'salary_period') ?? 'year';
   const range = min && max && min !== max ? `${f(min)}–${f(max)}` : f(max || min);
   return `${cur} ${range}/${period}`;
+}
+
+/**
+ * The company brand block rendered under the job header (logo/website/
+ * description/industry/location from the employer's company profile). The
+ * React island mirrors the same markup from OpportunityDetail.
+ */
+function companyAboutHtml(snap: JobSnapshot, company: string, esc: (s: string) => string): string {
+  const description = attr(snap, 'company_profile');
+  const website = safeExternalUrl(attr(snap, 'company_website'));
+  const industry = attr(snap, 'company_industry');
+  const country = attr(snap, 'company_country');
+  const city = attr(snap, 'company_city');
+  const place = [city, country ? countryName(country) : ''].filter(Boolean).join(', ');
+  const meta = [industry, place].filter(Boolean).join(' · ');
+  if (!company || (!description && !website && !meta)) return '';
+  let host = '';
+  if (website) {
+    try {
+      host = new URL(website).hostname.replace(/^www\./, '');
+    } catch {
+      host = '';
+    }
+  }
+  return [
+    '<section class="mt-6 rounded-leaf border border-muted bg-surface-muted p-4 sm:p-5" aria-label="About the company" data-testid="about-company">',
+    `<h2 class="text-base font-semibold text-main">About ${esc(company)}</h2>`,
+    meta ? `<p class="mt-1 text-sm text-secondary">${esc(meta)}</p>` : '',
+    description ? `<p class="mt-3 whitespace-pre-line text-main">${esc(description)}</p>` : '',
+    website && host
+      ? `<a href="${esc(website)}" target="_blank" rel="nofollow noopener noreferrer" class="link mt-3 inline-block text-sm font-semibold">Visit ${esc(host)}</a>`
+      : '',
+    '</section>',
+  ].join('');
 }
 
 /**
@@ -641,6 +684,7 @@ export function renderArticle(snap: JobSnapshot, descriptionHtml: string, now: n
       : '',
     `<div data-slot="timeline">${timeline}</div>`,
     '</header>',
+    companyAboutHtml(snap, company, e),
     route.kind === 'job' ? skillsHtml(snap) : '',
     `<section class="prose-job mt-8" aria-label="${route.kind === 'job' ? 'Job description' : 'Description'}">${promoteSectionHeadingsHtml(descriptionHtml)}</section>`,
     // A Hire job's or free post's apply panel; the island portals the live

@@ -67,23 +67,24 @@ func (d *postDB) apply(t *testing.T, l eventsv1.EmployerListingV1) jobqueue.Empl
 }
 
 type listingRow struct {
-	Slug         string
-	Hidden       bool
-	HiddenReason *string
-	Country      *string
-	City         *string
-	Currency     *string
-	AmountMin    *float64
-	AmountMax    *float64
-	Deadline     *time.Time
-	Employment   *string `gorm:"column:employment_type"`
-	Attributes   json.RawMessage
+	Slug          string
+	IssuingEntity *string
+	Hidden        bool
+	HiddenReason  *string
+	Country       *string
+	City          *string
+	Currency      *string
+	AmountMin     *float64
+	AmountMax     *float64
+	Deadline      *time.Time
+	Employment    *string `gorm:"column:employment_type"`
+	Attributes    json.RawMessage
 }
 
 func (d *postDB) row(t *testing.T, id string) listingRow {
 	t.Helper()
 	var r listingRow
-	require.NoError(t, d.product.Raw(`SELECT slug, hidden, hidden_reason, country, city, currency, amount_min, amount_max,
+	require.NoError(t, d.product.Raw(`SELECT slug, issuing_entity, hidden, hidden_reason, country, city, currency, amount_min, amount_max,
 		deadline, employment_type, attributes FROM opportunities WHERE canonical_id = ?`, id).Scan(&r).Error)
 	require.NotEmpty(t, r.Slug, "listing %s exists", id)
 	return r
@@ -469,4 +470,44 @@ func TestEmployerPost_EndingAtMidnightGetsNoFreeDay(t *testing.T) {
 			require.WithinDuration(t, end, *got, time.Microsecond)
 		})
 	}
+}
+
+func TestApplyEmployerListing_CompanyDetails(t *testing.T) {
+	d := newPostDB(t, intp(0))
+	l := newPost("")
+	l.Post = nil
+	l.EmployerName = "Acme Dairies"
+	l.Company = &eventsv1.CompanyListingV1{
+		ProfileID: "company-profile-1", LogoURL: "https://cdn.acme.test/logo.png",
+		Description: "A farmer-owned dairy.", Website: "https://acme.test",
+		Industry: "Dairy", Country: "KE", City: "Nakuru",
+	}
+	d.apply(t, l)
+	row := d.row(t, l.JobID)
+	require.Equal(t, "Acme Dairies", *row.IssuingEntity)
+	var attrs map[string]any
+	require.NoError(t, json.Unmarshal(row.Attributes, &attrs))
+	require.Equal(t, "company-profile-1", attrs["company_profile_id"])
+	require.Equal(t, "https://cdn.acme.test/logo.png", attrs["logo_url"])
+	require.Equal(t, "A farmer-owned dairy.", attrs["company_profile"])
+	require.Equal(t, "https://acme.test", attrs["company_website"])
+	require.Equal(t, "Dairy", attrs["company_industry"])
+	require.Equal(t, "KE", attrs["company_country"])
+	require.Equal(t, "Nakuru", attrs["company_city"])
+	require.Equal(t, "stawi_hire", attrs["apply_channel"])
+	require.Equal(t, true, attrs["employer_verified"])
+
+	// Clearing the logo and description removes the stale brand attributes.
+	edit := l
+	edit.Revision = 2
+	edit.Company = &eventsv1.CompanyListingV1{ProfileID: "company-profile-1", Website: "https://acme.test"}
+	d.apply(t, edit)
+	row = d.row(t, l.JobID)
+	attrs = nil
+	require.NoError(t, json.Unmarshal(row.Attributes, &attrs))
+	require.Equal(t, "company-profile-1", attrs["company_profile_id"])
+	require.NotContains(t, attrs, "logo_url")
+	require.NotContains(t, attrs, "company_profile")
+	require.NotContains(t, attrs, "company_industry")
+	require.Equal(t, "https://acme.test", attrs["company_website"])
 }

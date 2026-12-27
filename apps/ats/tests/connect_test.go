@@ -165,7 +165,9 @@ func (s *ConnectSuite) TestApplyToJob_OverConnect() {
 	require.NoError(t, err)
 	require.Len(t, mine.GetApplications(), 1)
 	require.Equal(t, "Apply here", mine.GetApplications()[0].GetJobTitle())
-	require.Equal(t, "Acme", mine.GetApplications()[0].GetEmployerName())
+	require.Equal(t, job.GetJob().GetEmployerName(), mine.GetApplications()[0].GetEmployerName(),
+		"a company job's employer is its workspace/company profile name, not free text on the job")
+	require.NotEqual(t, "Acme", mine.GetApplications()[0].GetEmployerName())
 
 	pipeline, err := emp.ListApplications(t.Context(), &atsv1.ListApplicationsRequest{JobId: job.GetJob().GetId()})
 	require.NoError(t, err)

@@ -4,6 +4,7 @@ import (
 	"time"
 
 	atsv1 "github.com/stawi-opportunities/opportunities/apps/ats/gen/ats/v1"
+	"github.com/stawi-opportunities/opportunities/apps/ats/service/business"
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/models"
 )
 
@@ -162,4 +163,15 @@ func workspaceKind(ws *models.Workspace) string {
 		return models.WorkspaceKindCompany
 	}
 	return ws.Kind
+}
+
+func companyProfileProto(p *business.CompanyProfile) *atsv1.CompanyProfile {
+	if p == nil {
+		return nil
+	}
+	return &atsv1.CompanyProfile{
+		ProfileId: p.ProfileID, Name: p.Name, LogoUrl: p.LogoURL,
+		Description: p.Description, Website: p.Website, Industry: p.Industry,
+		Country: p.Country, City: p.City,
+	}
 }

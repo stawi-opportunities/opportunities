@@ -112,6 +112,30 @@ func (r *jobRepository) SaveListing(ctx context.Context, job *models.Job, fields
 	})
 }
 
+// ListListed returns every open, published job in the partition, oldest id
+// first so a batch refresh is deterministic.
+func (r *jobRepository) ListListed(ctx context.Context, tenantID, partitionID string) ([]*models.Job, error) {
+	var out []*models.Job
+	if err := r.Pool().DB(ctx, true).
+		Where("tenant_id = ? AND partition_id = ? AND status = ? AND visibility = ?",
+			tenantID, partitionID, models.JobStatusOpen, models.VisibilityPublished).
+		Order("id").Find(&out).Error; err != nil {
+		return nil, fmt.Errorf("ats: list listed jobs: %w", err)
+	}
+	return out, nil
+}
+
+// UpdateEmployerName rewrites the display employer on every job in the
+// partition after a company profile rename.
+func (r *jobRepository) UpdateEmployerName(ctx context.Context, tenantID, partitionID, name string) error {
+	if err := r.Pool().DB(ctx, false).Exec(
+		`UPDATE ats_jobs SET employer_name = ?, modified_at = NOW() WHERE tenant_id = ? AND partition_id = ? AND deleted_at IS NULL`,
+		name, tenantID, partitionID).Error; err != nil {
+		return fmt.Errorf("ats: update employer name: %w", err)
+	}
+	return nil
+}
+
 // keyset orders q newest first and applies page.
 func keyset(q *gorm.DB, page Page) *gorm.DB {
 	limit := page.Limit
