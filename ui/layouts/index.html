@@ -14,12 +14,12 @@
   </div>
   {{/* Source and licence: ui/design/PHOTOS.md. The page's largest paint:
        fetched first, with its box reserved. */}}
-  {{- $photo := "/images/home/cafe-counter" }}
+  {{- $photo := "/images/home/madiang-online" }}
   {{- $sizes := "(min-width: 1024px) 65vw, 100vw" }}
   <picture class="block lg:relative">
     <source type="image/avif" sizes="{{ $sizes }}" srcset="{{ $photo }}-480.avif 480w, {{ $photo }}-800.avif 800w, {{ $photo }}-1200.avif 1200w, {{ $photo }}-1600.avif 1600w">
     <source type="image/webp" sizes="{{ $sizes }}" srcset="{{ $photo }}-480.webp 480w, {{ $photo }}-800.webp 800w, {{ $photo }}-1200.webp 1200w, {{ $photo }}-1600.webp 1600w">
-    <img src="{{ $photo }}-800.jpg" width="1200" height="800" fetchpriority="high" decoding="async" alt="A woman in an apron smiles as she serves a customer at a cafe counter." class="h-auto w-full object-cover lg:absolute lg:inset-0 lg:h-full">
+    <img src="{{ $photo }}-800.jpg" width="1200" height="800" fetchpriority="high" decoding="async" alt="A man in a cap and sweater works on a laptop at a desk in an office." class="h-auto w-full object-cover lg:absolute lg:inset-0 lg:h-full">
   </picture>
 </section>
 

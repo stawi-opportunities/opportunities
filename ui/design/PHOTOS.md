@@ -5,4 +5,4 @@ lets us use it. Photos are self-hosted; add a row before adding a file.
 
 | File | Source | Photographer | Licence | Changes |
 | --- | --- | --- | --- | --- |
-| `ui/static/images/home/cafe-counter-*` | [A Barista Chats To A Customer At The Cash Till](https://www.shopify.com/stock-photos/photos/a-barista-chats-to-a-customer-at-the-cash-till), Burst by Shopify, downloaded 2026-12-19 (5706 x 3804) | [Matthew Henry](https://www.shopify.com/stock-photos/@matthew_henry) | [Burst, Some Rights Reserved](https://www.shopify.com/stock-photos/licenses/shopify-some-rights-reserved): free for commercial use, no attribution required; the photo itself may not be sold | Cropped (3477 x 2318 at 392,178, which leaves out a branded till), resized and compressed. Nobody in it was altered |
+| `ui/static/images/home/madiang-online-*` | Project-owner supplied `IMG_7289.JPG.jpeg`, added 2026-12-27 (1600 x 898); source reference to be confirmed | To be confirmed | To be confirmed | Centre-cropped to 3:2, resized to 480/800/1200/1600 px, compressed as AVIF/WebP/JPEG, metadata and ICC profile stripped. Nobody in it was altered |
