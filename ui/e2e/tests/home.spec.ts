@@ -23,15 +23,25 @@ test('the hero has one action, Get Started, and no search form or CV upload', as
   await expect(page.getByRole('banner').getByRole('link', { name: /search/i }).first()).toBeVisible();
 
   const photo = hero.getByRole('img');
-  await expect(photo).toHaveAttribute('alt', /serves a customer/);
+  await expect(photo).toHaveAttribute('alt', /works on a laptop/);
   expect(await photo.evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth > 0)).toBe(true);
 });
 
-test('the hero photo is under 80 KB on a phone and is fetched first', async ({ request }) => {
+test('the hero photo set is complete, under 80 KB, and fetched first', async ({ request }) => {
   const html = await (await request.get('/')).text();
   expect(html).toMatch(/<img[^>]*fetchpriority="?high/);
-  for (const f of ['480.avif', '800.avif', '1200.avif', '480.webp', '800.webp', '800.jpg']) {
-    const res = await request.get(`/images/home/cafe-counter-${f}`);
+  for (const f of [
+    '480.avif',
+    '800.avif',
+    '1200.avif',
+    '1600.avif',
+    '480.webp',
+    '800.webp',
+    '1200.webp',
+    '1600.webp',
+    '800.jpg',
+  ]) {
+    const res = await request.get(`/images/home/madiang-online-${f}`);
     expect(res.status(), f).toBe(200);
     expect((await res.body()).length, f).toBeLessThan(80_000);
   }
@@ -113,7 +123,7 @@ test('a slow API never holds back the hero', async ({ baseURL, viewport }) => {
   test.skip(!!process.env.BASE_URL || (viewport?.width ?? 0) < 768, 'local fixture API only, once per run');
   // Fiji's jobs take 2 s (fixtures/data.mjs delay).
   const page = await arrivals(`${baseURL}/?country=FJ`);
-  const hero = page.when('cafe-counter-800.jpg');
+  const hero = page.when('madiang-online-800.jpg');
   const jobs = page.when('job-row-title');
   test.info().annotations.push({ type: 'timing', description: `hero ${Math.round(hero)} ms, jobs ${Math.round(jobs)} ms` });
   console.log(`2 s API: hero ${Math.round(hero)} ms, jobs ${Math.round(jobs)} ms`);
