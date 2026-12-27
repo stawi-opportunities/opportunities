@@ -45,7 +45,7 @@ test.describe('sign-in entry points', () => {
 });
 
 test.describe('admin SPA', () => {
-  for (const path of ['/admin/sources', '/admin/sources/abc123', '/admin/definitions/job/v1']) {
+  for (const path of ['/admin/sources', '/admin/sources/abc123', '/admin/variants/abc123']) {
     test(`reloading ${path} serves the admin shell`, async ({ page, request }) => {
       const res = await request.get(path, { maxRedirects: 0 });
       expect(res.status()).toBe(200);

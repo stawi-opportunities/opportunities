@@ -26,7 +26,6 @@ function useBreadcrumbs(): Breadcrumb[] {
   const segs = pathname.split("/").filter(Boolean);
 
   const labelMap: Record<string, string> = {
-    definitions: "Definitions",
     sources: "Sources",
     variants: "Variants",
     opportunities: "Opportunities",
@@ -45,13 +44,6 @@ function useBreadcrumbs(): Breadcrumb[] {
   const crumbs: Breadcrumb[] = [{ label: "Ops", path: "/" }];
 
   if (segs.length === 0) return crumbs;
-
-  if (segs[0] === "definitions") {
-    crumbs.push({ label: "Definitions", path: "/definitions" });
-    if (segs[1]) crumbs.push({ label: segs[1] });
-    if (segs[2]) crumbs.push({ label: segs[2] });
-    return crumbs;
-  }
 
   if (segs[0] === "sources") {
     crumbs.push({ label: "Sources", path: "/sources" });
@@ -158,7 +150,6 @@ const NAV: NavGroupDef[] = [
     title: "Directory",
     items: [
       { to: "/sources", label: "Sources", match: (p) => p.startsWith("/sources") },
-      { to: "/definitions", label: "Definitions", match: (p) => p.startsWith("/definitions") },
     ],
   },
   {

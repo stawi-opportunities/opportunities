@@ -132,19 +132,6 @@ export type SeedDigestResponse = {
   rejection_reasons: Record<string, number>;
 };
 
-export type DefinitionEntry = {
-  type: string;
-  name: string;
-  version: string;
-  updated_at: string;
-  size: number;
-};
-
-// /admin/definitions (no ?type=) returns a map keyed by type name.
-// /admin/definitions?type=X returns {type, items: [...]} — see
-// listDefinitionsByType for that shape.
-export type DefinitionsListResponse = Record<string, DefinitionEntry[]>;
-
 /**
  * Crawl engines only. Boards are data: source row + recipe.
  */
@@ -301,48 +288,6 @@ export const getSeedDigest = (id: string, date: string) =>
   fetchAdminJSON<SeedDigestResponse>(
     `/admin/trace/seeds/${encodeURIComponent(id)}/digest?date=${encodeURIComponent(date)}`,
   );
-
-export const listDefinitions = (type?: string) => {
-  const query = type ? `?type=${encodeURIComponent(type)}` : "";
-  return fetchAdminJSON<DefinitionsListResponse>(`/admin/definitions${query}`);
-};
-
-// getDefinition fetches the raw YAML body of a single definition. The
-// admin-runtime's `fetch<T>` returns whatever `parse()` produces: for
-// `application/json` responses it JSON.parse-es the body; for anything
-// else (which the definitions GET serves as `text/yaml` or
-// `application/x-yaml`) it returns the decoded text as a string. So
-// typing the call as `<string>` is correct.
-export const getDefinition = (type: string, name: string): Promise<string> =>
-  authRuntime().fetch<string>(
-    `/admin/definitions/${encodeURIComponent(type)}/${encodeURIComponent(name)}`,
-    { headers: { Accept: "application/x-yaml" } },
-  );
-
-export const putDefinition = async (
-  type: string,
-  name: string,
-  body: string,
-): Promise<void> => {
-  await authRuntime().fetch(
-    `/admin/definitions/${encodeURIComponent(type)}/${encodeURIComponent(name)}`,
-    {
-      method: "PUT",
-      headers: { "Content-Type": "application/x-yaml" },
-      body,
-    },
-  );
-};
-
-export const deleteDefinition = async (
-  type: string,
-  name: string,
-): Promise<void> => {
-  await authRuntime().fetch(
-    `/admin/definitions/${encodeURIComponent(type)}/${encodeURIComponent(name)}`,
-    { method: "DELETE" },
-  );
-};
 
 export type ListSourcesParams = {
   limit?: number;
