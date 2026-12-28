@@ -1,7 +1,14 @@
 package tests
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"fmt"
+	"image"
+	"image/color"
+	"image/png"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -56,6 +63,8 @@ type Deps struct {
 	Portfolios  *FakePortfolios
 	Partitions  *FakePartitions
 	Emails      *FakeEmails
+	Companies   *FakeCompanies
+	Logos       *FakeCompanyLogos
 	Catalog     *FakeCatalog
 	// Checkout is the hosted checkout paid posts are bought through;
 	// Ledger the posting checkout ledger (real, in the test database).
@@ -107,6 +116,10 @@ type ServiceOptions struct {
 	PostCheckout billing.Gateway
 	PostBilling  billing.CollectionClient
 	MobileMoney  billing.MobileMoneyCapability
+	// Companies replaces the in-process company-profile fake.
+	Companies business.CompanyProfiles
+	// Logos replaces the in-process company-logo fake.
+	Logos business.CompanyLogos
 }
 
 // RandomDatabase is another empty database on the suite's Postgres.
@@ -185,6 +198,19 @@ func (s *ATSBaseTestSuite) CreateServiceWith(t *testing.T, opts ServiceOptions) 
 	catalog := &FakeCatalog{}
 	partitions := &FakePartitions{TenantID: "stawicv-tenant"}
 	emails := &FakeEmails{}
+	companies := &FakeCompanies{}
+	if opts.Companies != nil {
+		// Keep the typed field for assertions only when it is the fake.
+		if fake, ok := opts.Companies.(*FakeCompanies); ok {
+			companies = fake
+		}
+	}
+	logos := &FakeCompanyLogos{}
+	if opts.Logos != nil {
+		if fake, ok := opts.Logos.(*FakeCompanyLogos); ok {
+			logos = fake
+		}
+	}
 	checkout := &FakeCheckout{}
 	sqlDB, err := dbPool.DB(ctx, false).DB()
 	require.NoError(t, err)
@@ -210,6 +236,8 @@ func (s *ATSBaseTestSuite) CreateServiceWith(t *testing.T, opts ServiceOptions) 
 		Drafts:       repository.NewPostDraftRepository(dbPool, PostRegistry),
 		Partitions:   partitions,
 		Emails:       emails,
+		Companies:    companyProfilesOr(opts.Companies, companies),
+		Logos:        companyLogosOr(opts.Logos, logos),
 		Jobs:         repository.NewJobRepository(ctx, dbPool, workMan),
 		Applications: repository.NewApplicationRepository(ctx, dbPool, workMan),
 		StageEvents:  repository.NewStageEventRepository(ctx, dbPool, workMan),
@@ -239,6 +267,8 @@ func (s *ATSBaseTestSuite) CreateServiceWith(t *testing.T, opts ServiceOptions) 
 		Portfolios:  portfolios,
 		Partitions:  partitions,
 		Emails:      emails,
+		Companies:   companies,
+		Logos:       logos,
 		Catalog:     catalog,
 		Checkout:    checkout,
 		Ledger:      ledger,
@@ -390,4 +420,152 @@ func (f *FakeEmails) VerifyPhone(profileID, phone string) {
 		f.emails[profileID] = []string{}
 	}
 	f.phones[profileID] = append(f.phones[profileID], phone)
+}
+
+// FakeCompanies is service-profile's institution profiles for a company
+// workspace, in memory: CreateProfile is idempotent by external reference and
+// UpdateProfile replaces the editable details.
+type FakeCompanies struct {
+	mu       sync.Mutex
+	next     int
+	refs     map[string]string
+	profiles map[string]business.CompanyProfile
+	// Fail makes every call return this error.
+	Fail error
+}
+
+func (f *FakeCompanies) CreateProfile(
+	_ context.Context, externalRef string, in business.CompanyProfileInput,
+) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.Fail != nil {
+		return "", f.Fail
+	}
+	if f.refs == nil {
+		f.refs = map[string]string{}
+	}
+	if f.profiles == nil {
+		f.profiles = map[string]business.CompanyProfile{}
+	}
+	if id := f.refs[externalRef]; id != "" {
+		return id, nil
+	}
+	f.next++
+	id := fmt.Sprintf("company-profile-%d", f.next)
+	f.refs[externalRef] = id
+	f.profiles[id] = business.CompanyProfile{ProfileID: id, CompanyProfileInput: in}
+	return id, nil
+}
+
+func (f *FakeCompanies) GetProfile(_ context.Context, profileID string) (business.CompanyProfile, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.Fail != nil {
+		return business.CompanyProfile{}, f.Fail
+	}
+	p, ok := f.profiles[profileID]
+	if !ok {
+		return business.CompanyProfile{}, errors.New("company profile not found")
+	}
+	return p, nil
+}
+
+func (f *FakeCompanies) UpdateProfile(
+	_ context.Context, profileID string, in business.CompanyProfileInput,
+) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.Fail != nil {
+		return f.Fail
+	}
+	if f.profiles == nil {
+		return errors.New("company profile not found")
+	}
+	if _, ok := f.profiles[profileID]; !ok {
+		return errors.New("company profile not found")
+	}
+	f.profiles[profileID] = business.CompanyProfile{ProfileID: profileID, CompanyProfileInput: in}
+	return nil
+}
+
+func companyProfilesOr(chosen business.CompanyProfiles, fallback *FakeCompanies) business.CompanyProfiles {
+	if chosen != nil {
+		return chosen
+	}
+	return fallback
+}
+
+// FakeCompanyLogos stands in for public files media and remote logo fetching.
+type FakeCompanyLogos struct {
+	mu        sync.Mutex
+	next      int
+	Stored    []FakeStoredLogo
+	Fetched   []string
+	FetchData map[string][]byte
+	FetchType map[string]string
+	FailFetch error
+	FailStore error
+}
+
+type FakeStoredLogo struct {
+	Filename, ContentType string
+	Data                  []byte
+	URL                   string
+}
+
+func (f *FakeCompanyLogos) Store(
+	_ context.Context, filename, contentType string, data []byte,
+) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.FailStore != nil {
+		return "", f.FailStore
+	}
+	f.next++
+	u := fmt.Sprintf("https://files.test/files/v1/public/media/service_file/logo-%d", f.next)
+	f.Stored = append(f.Stored, FakeStoredLogo{Filename: filename, ContentType: contentType, Data: append([]byte(nil), data...), URL: u})
+	return u, nil
+}
+
+func (f *FakeCompanyLogos) Fetch(_ context.Context, rawURL string) ([]byte, string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.Fetched = append(f.Fetched, rawURL)
+	if f.FailFetch != nil {
+		return nil, "", f.FailFetch
+	}
+	data, ok := f.FetchData[rawURL]
+	if !ok {
+		data = fakeLogoPNG()
+	}
+	ct := f.FetchType[rawURL]
+	if ct == "" {
+		ct = "image/png"
+	}
+	return append([]byte(nil), data...), ct, nil
+}
+
+func (f *FakeCompanyLogos) StoredURL(rawURL string) bool {
+	return strings.HasPrefix(strings.TrimSpace(rawURL), "https://files.test/files/v1/public/media/")
+}
+
+// fakeLogoPNG is a valid 32x32 PNG used as the default fetched/uploaded logo.
+func fakeLogoPNG() []byte {
+	img := image.NewRGBA(image.Rect(0, 0, 32, 32))
+	for y := 0; y < 32; y++ {
+		for x := 0; x < 32; x++ {
+			img.SetRGBA(x, y, color.RGBA{R: 40, G: 120, B: 200, A: 255})
+		}
+	}
+	var buf bytes.Buffer
+	_ = png.Encode(&buf, img)
+	return buf.Bytes()
+}
+
+func companyLogosOr(chosen business.CompanyLogos, fallback *FakeCompanyLogos) business.CompanyLogos {
+	if chosen != nil {
+		return chosen
+	}
+	return fallback
 }

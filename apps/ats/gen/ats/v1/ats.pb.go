@@ -5210,6 +5210,433 @@ func (*RemoveMemberResponse) Descriptor() ([]byte, []int) {
 	return file_ats_v1_ats_proto_rawDescGZIP(), []int{93}
 }
 
+// CompanyProfile is the employer's profile-service institution profile,
+// rendered on every public job listing of the workspace.
+type CompanyProfile struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	ProfileId string                 `protobuf:"bytes,1,opt,name=profile_id,json=profileId,proto3" json:"profile_id,omitempty"`
+	Name      string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// https:// or mxc:// logo URL (shown on job pages and in job structured data).
+	LogoUrl string `protobuf:"bytes,3,opt,name=logo_url,json=logoUrl,proto3" json:"logo_url,omitempty"`
+	// Plain-text company description shown to applicants.
+	Description string `protobuf:"bytes,4,opt,name=description,proto3" json:"description,omitempty"`
+	// Company website (http/https).
+	Website  string `protobuf:"bytes,5,opt,name=website,proto3" json:"website,omitempty"`
+	Industry string `protobuf:"bytes,6,opt,name=industry,proto3" json:"industry,omitempty"`
+	// ISO 3166-1 alpha-2 country code.
+	Country       string `protobuf:"bytes,7,opt,name=country,proto3" json:"country,omitempty"`
+	City          string `protobuf:"bytes,8,opt,name=city,proto3" json:"city,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CompanyProfile) Reset() {
+	*x = CompanyProfile{}
+	mi := &file_ats_v1_ats_proto_msgTypes[94]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CompanyProfile) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CompanyProfile) ProtoMessage() {}
+
+func (x *CompanyProfile) ProtoReflect() protoreflect.Message {
+	mi := &file_ats_v1_ats_proto_msgTypes[94]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CompanyProfile.ProtoReflect.Descriptor instead.
+func (*CompanyProfile) Descriptor() ([]byte, []int) {
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{94}
+}
+
+func (x *CompanyProfile) GetProfileId() string {
+	if x != nil {
+		return x.ProfileId
+	}
+	return ""
+}
+
+func (x *CompanyProfile) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *CompanyProfile) GetLogoUrl() string {
+	if x != nil {
+		return x.LogoUrl
+	}
+	return ""
+}
+
+func (x *CompanyProfile) GetDescription() string {
+	if x != nil {
+		return x.Description
+	}
+	return ""
+}
+
+func (x *CompanyProfile) GetWebsite() string {
+	if x != nil {
+		return x.Website
+	}
+	return ""
+}
+
+func (x *CompanyProfile) GetIndustry() string {
+	if x != nil {
+		return x.Industry
+	}
+	return ""
+}
+
+func (x *CompanyProfile) GetCountry() string {
+	if x != nil {
+		return x.Country
+	}
+	return ""
+}
+
+func (x *CompanyProfile) GetCity() string {
+	if x != nil {
+		return x.City
+	}
+	return ""
+}
+
+type GetCompanyProfileRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetCompanyProfileRequest) Reset() {
+	*x = GetCompanyProfileRequest{}
+	mi := &file_ats_v1_ats_proto_msgTypes[95]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetCompanyProfileRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetCompanyProfileRequest) ProtoMessage() {}
+
+func (x *GetCompanyProfileRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ats_v1_ats_proto_msgTypes[95]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetCompanyProfileRequest.ProtoReflect.Descriptor instead.
+func (*GetCompanyProfileRequest) Descriptor() ([]byte, []int) {
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{95}
+}
+
+type GetCompanyProfileResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Company       *CompanyProfile        `protobuf:"bytes,1,opt,name=company,proto3" json:"company,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetCompanyProfileResponse) Reset() {
+	*x = GetCompanyProfileResponse{}
+	mi := &file_ats_v1_ats_proto_msgTypes[96]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetCompanyProfileResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetCompanyProfileResponse) ProtoMessage() {}
+
+func (x *GetCompanyProfileResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ats_v1_ats_proto_msgTypes[96]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetCompanyProfileResponse.ProtoReflect.Descriptor instead.
+func (*GetCompanyProfileResponse) Descriptor() ([]byte, []int) {
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{96}
+}
+
+func (x *GetCompanyProfileResponse) GetCompany() *CompanyProfile {
+	if x != nil {
+		return x.Company
+	}
+	return nil
+}
+
+type UpdateCompanyProfileRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	LogoUrl       string                 `protobuf:"bytes,2,opt,name=logo_url,json=logoUrl,proto3" json:"logo_url,omitempty"`
+	Description   string                 `protobuf:"bytes,3,opt,name=description,proto3" json:"description,omitempty"`
+	Website       string                 `protobuf:"bytes,4,opt,name=website,proto3" json:"website,omitempty"`
+	Industry      string                 `protobuf:"bytes,5,opt,name=industry,proto3" json:"industry,omitempty"`
+	Country       string                 `protobuf:"bytes,6,opt,name=country,proto3" json:"country,omitempty"`
+	City          string                 `protobuf:"bytes,7,opt,name=city,proto3" json:"city,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UpdateCompanyProfileRequest) Reset() {
+	*x = UpdateCompanyProfileRequest{}
+	mi := &file_ats_v1_ats_proto_msgTypes[97]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UpdateCompanyProfileRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UpdateCompanyProfileRequest) ProtoMessage() {}
+
+func (x *UpdateCompanyProfileRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ats_v1_ats_proto_msgTypes[97]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UpdateCompanyProfileRequest.ProtoReflect.Descriptor instead.
+func (*UpdateCompanyProfileRequest) Descriptor() ([]byte, []int) {
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{97}
+}
+
+func (x *UpdateCompanyProfileRequest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *UpdateCompanyProfileRequest) GetLogoUrl() string {
+	if x != nil {
+		return x.LogoUrl
+	}
+	return ""
+}
+
+func (x *UpdateCompanyProfileRequest) GetDescription() string {
+	if x != nil {
+		return x.Description
+	}
+	return ""
+}
+
+func (x *UpdateCompanyProfileRequest) GetWebsite() string {
+	if x != nil {
+		return x.Website
+	}
+	return ""
+}
+
+func (x *UpdateCompanyProfileRequest) GetIndustry() string {
+	if x != nil {
+		return x.Industry
+	}
+	return ""
+}
+
+func (x *UpdateCompanyProfileRequest) GetCountry() string {
+	if x != nil {
+		return x.Country
+	}
+	return ""
+}
+
+func (x *UpdateCompanyProfileRequest) GetCity() string {
+	if x != nil {
+		return x.City
+	}
+	return ""
+}
+
+type UpdateCompanyProfileResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Company       *CompanyProfile        `protobuf:"bytes,1,opt,name=company,proto3" json:"company,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UpdateCompanyProfileResponse) Reset() {
+	*x = UpdateCompanyProfileResponse{}
+	mi := &file_ats_v1_ats_proto_msgTypes[98]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UpdateCompanyProfileResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UpdateCompanyProfileResponse) ProtoMessage() {}
+
+func (x *UpdateCompanyProfileResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ats_v1_ats_proto_msgTypes[98]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UpdateCompanyProfileResponse.ProtoReflect.Descriptor instead.
+func (*UpdateCompanyProfileResponse) Descriptor() ([]byte, []int) {
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{98}
+}
+
+func (x *UpdateCompanyProfileResponse) GetCompany() *CompanyProfile {
+	if x != nil {
+		return x.Company
+	}
+	return nil
+}
+
+type UploadCompanyLogoRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Image bytes (PNG, JPEG or WebP), at most 512 KiB.
+	Data          []byte `protobuf:"bytes,1,opt,name=data,proto3" json:"data,omitempty"`
+	Filename      string `protobuf:"bytes,2,opt,name=filename,proto3" json:"filename,omitempty"`
+	ContentType   string `protobuf:"bytes,3,opt,name=content_type,json=contentType,proto3" json:"content_type,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UploadCompanyLogoRequest) Reset() {
+	*x = UploadCompanyLogoRequest{}
+	mi := &file_ats_v1_ats_proto_msgTypes[99]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UploadCompanyLogoRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UploadCompanyLogoRequest) ProtoMessage() {}
+
+func (x *UploadCompanyLogoRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ats_v1_ats_proto_msgTypes[99]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UploadCompanyLogoRequest.ProtoReflect.Descriptor instead.
+func (*UploadCompanyLogoRequest) Descriptor() ([]byte, []int) {
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{99}
+}
+
+func (x *UploadCompanyLogoRequest) GetData() []byte {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
+
+func (x *UploadCompanyLogoRequest) GetFilename() string {
+	if x != nil {
+		return x.Filename
+	}
+	return ""
+}
+
+func (x *UploadCompanyLogoRequest) GetContentType() string {
+	if x != nil {
+		return x.ContentType
+	}
+	return ""
+}
+
+type UploadCompanyLogoResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Company       *CompanyProfile        `protobuf:"bytes,1,opt,name=company,proto3" json:"company,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UploadCompanyLogoResponse) Reset() {
+	*x = UploadCompanyLogoResponse{}
+	mi := &file_ats_v1_ats_proto_msgTypes[100]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UploadCompanyLogoResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UploadCompanyLogoResponse) ProtoMessage() {}
+
+func (x *UploadCompanyLogoResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ats_v1_ats_proto_msgTypes[100]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UploadCompanyLogoResponse.ProtoReflect.Descriptor instead.
+func (*UploadCompanyLogoResponse) Descriptor() ([]byte, []int) {
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{100}
+}
+
+func (x *UploadCompanyLogoResponse) GetCompany() *CompanyProfile {
+	if x != nil {
+		return x.Company
+	}
+	return nil
+}
+
 type Pay struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Whole currency units; 0 when not given. min <= max when both set.
@@ -5225,7 +5652,7 @@ type Pay struct {
 
 func (x *Pay) Reset() {
 	*x = Pay{}
-	mi := &file_ats_v1_ats_proto_msgTypes[94]
+	mi := &file_ats_v1_ats_proto_msgTypes[101]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5237,7 +5664,7 @@ func (x *Pay) String() string {
 func (*Pay) ProtoMessage() {}
 
 func (x *Pay) ProtoReflect() protoreflect.Message {
-	mi := &file_ats_v1_ats_proto_msgTypes[94]
+	mi := &file_ats_v1_ats_proto_msgTypes[101]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5250,7 +5677,7 @@ func (x *Pay) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Pay.ProtoReflect.Descriptor instead.
 func (*Pay) Descriptor() ([]byte, []int) {
-	return file_ats_v1_ats_proto_rawDescGZIP(), []int{94}
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{101}
 }
 
 func (x *Pay) GetMin() int64 {
@@ -5324,7 +5751,7 @@ type Post struct {
 
 func (x *Post) Reset() {
 	*x = Post{}
-	mi := &file_ats_v1_ats_proto_msgTypes[95]
+	mi := &file_ats_v1_ats_proto_msgTypes[102]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5336,7 +5763,7 @@ func (x *Post) String() string {
 func (*Post) ProtoMessage() {}
 
 func (x *Post) ProtoReflect() protoreflect.Message {
-	mi := &file_ats_v1_ats_proto_msgTypes[95]
+	mi := &file_ats_v1_ats_proto_msgTypes[102]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5349,7 +5776,7 @@ func (x *Post) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Post.ProtoReflect.Descriptor instead.
 func (*Post) Descriptor() ([]byte, []int) {
-	return file_ats_v1_ats_proto_rawDescGZIP(), []int{95}
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{102}
 }
 
 func (x *Post) GetId() string {
@@ -5505,7 +5932,7 @@ type PostPayment struct {
 
 func (x *PostPayment) Reset() {
 	*x = PostPayment{}
-	mi := &file_ats_v1_ats_proto_msgTypes[96]
+	mi := &file_ats_v1_ats_proto_msgTypes[103]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5517,7 +5944,7 @@ func (x *PostPayment) String() string {
 func (*PostPayment) ProtoMessage() {}
 
 func (x *PostPayment) ProtoReflect() protoreflect.Message {
-	mi := &file_ats_v1_ats_proto_msgTypes[96]
+	mi := &file_ats_v1_ats_proto_msgTypes[103]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5530,7 +5957,7 @@ func (x *PostPayment) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PostPayment.ProtoReflect.Descriptor instead.
 func (*PostPayment) Descriptor() ([]byte, []int) {
-	return file_ats_v1_ats_proto_rawDescGZIP(), []int{96}
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{103}
 }
 
 func (x *PostPayment) GetPaymentId() string {
@@ -5621,7 +6048,7 @@ type PostPrice struct {
 
 func (x *PostPrice) Reset() {
 	*x = PostPrice{}
-	mi := &file_ats_v1_ats_proto_msgTypes[97]
+	mi := &file_ats_v1_ats_proto_msgTypes[104]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5633,7 +6060,7 @@ func (x *PostPrice) String() string {
 func (*PostPrice) ProtoMessage() {}
 
 func (x *PostPrice) ProtoReflect() protoreflect.Message {
-	mi := &file_ats_v1_ats_proto_msgTypes[97]
+	mi := &file_ats_v1_ats_proto_msgTypes[104]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5646,7 +6073,7 @@ func (x *PostPrice) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PostPrice.ProtoReflect.Descriptor instead.
 func (*PostPrice) Descriptor() ([]byte, []int) {
-	return file_ats_v1_ats_proto_rawDescGZIP(), []int{97}
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{104}
 }
 
 func (x *PostPrice) GetProductId() string {
@@ -5717,7 +6144,7 @@ type PostCredits struct {
 
 func (x *PostCredits) Reset() {
 	*x = PostCredits{}
-	mi := &file_ats_v1_ats_proto_msgTypes[98]
+	mi := &file_ats_v1_ats_proto_msgTypes[105]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5729,7 +6156,7 @@ func (x *PostCredits) String() string {
 func (*PostCredits) ProtoMessage() {}
 
 func (x *PostCredits) ProtoReflect() protoreflect.Message {
-	mi := &file_ats_v1_ats_proto_msgTypes[98]
+	mi := &file_ats_v1_ats_proto_msgTypes[105]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5742,7 +6169,7 @@ func (x *PostCredits) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PostCredits.ProtoReflect.Descriptor instead.
 func (*PostCredits) Descriptor() ([]byte, []int) {
-	return file_ats_v1_ats_proto_rawDescGZIP(), []int{98}
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{105}
 }
 
 func (x *PostCredits) GetDays() int32 {
@@ -5776,7 +6203,7 @@ type PostInput struct {
 
 func (x *PostInput) Reset() {
 	*x = PostInput{}
-	mi := &file_ats_v1_ats_proto_msgTypes[99]
+	mi := &file_ats_v1_ats_proto_msgTypes[106]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5788,7 +6215,7 @@ func (x *PostInput) String() string {
 func (*PostInput) ProtoMessage() {}
 
 func (x *PostInput) ProtoReflect() protoreflect.Message {
-	mi := &file_ats_v1_ats_proto_msgTypes[99]
+	mi := &file_ats_v1_ats_proto_msgTypes[106]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5801,7 +6228,7 @@ func (x *PostInput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PostInput.ProtoReflect.Descriptor instead.
 func (*PostInput) Descriptor() ([]byte, []int) {
-	return file_ats_v1_ats_proto_rawDescGZIP(), []int{99}
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{106}
 }
 
 func (x *PostInput) GetOccupation() string {
@@ -5875,7 +6302,7 @@ type GetPostingConfigRequest struct {
 
 func (x *GetPostingConfigRequest) Reset() {
 	*x = GetPostingConfigRequest{}
-	mi := &file_ats_v1_ats_proto_msgTypes[100]
+	mi := &file_ats_v1_ats_proto_msgTypes[107]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5887,7 +6314,7 @@ func (x *GetPostingConfigRequest) String() string {
 func (*GetPostingConfigRequest) ProtoMessage() {}
 
 func (x *GetPostingConfigRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ats_v1_ats_proto_msgTypes[100]
+	mi := &file_ats_v1_ats_proto_msgTypes[107]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5900,7 +6327,7 @@ func (x *GetPostingConfigRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetPostingConfigRequest.ProtoReflect.Descriptor instead.
 func (*GetPostingConfigRequest) Descriptor() ([]byte, []int) {
-	return file_ats_v1_ats_proto_rawDescGZIP(), []int{100}
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{107}
 }
 
 type GetPostingConfigResponse struct {
@@ -5952,7 +6379,7 @@ type GetPostingConfigResponse struct {
 
 func (x *GetPostingConfigResponse) Reset() {
 	*x = GetPostingConfigResponse{}
-	mi := &file_ats_v1_ats_proto_msgTypes[101]
+	mi := &file_ats_v1_ats_proto_msgTypes[108]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5964,7 +6391,7 @@ func (x *GetPostingConfigResponse) String() string {
 func (*GetPostingConfigResponse) ProtoMessage() {}
 
 func (x *GetPostingConfigResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ats_v1_ats_proto_msgTypes[101]
+	mi := &file_ats_v1_ats_proto_msgTypes[108]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5977,7 +6404,7 @@ func (x *GetPostingConfigResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetPostingConfigResponse.ProtoReflect.Descriptor instead.
 func (*GetPostingConfigResponse) Descriptor() ([]byte, []int) {
-	return file_ats_v1_ats_proto_rawDescGZIP(), []int{101}
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{108}
 }
 
 func (x *GetPostingConfigResponse) GetEnabled() bool {
@@ -6119,7 +6546,7 @@ type ExchangeRate struct {
 
 func (x *ExchangeRate) Reset() {
 	*x = ExchangeRate{}
-	mi := &file_ats_v1_ats_proto_msgTypes[102]
+	mi := &file_ats_v1_ats_proto_msgTypes[109]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6131,7 +6558,7 @@ func (x *ExchangeRate) String() string {
 func (*ExchangeRate) ProtoMessage() {}
 
 func (x *ExchangeRate) ProtoReflect() protoreflect.Message {
-	mi := &file_ats_v1_ats_proto_msgTypes[102]
+	mi := &file_ats_v1_ats_proto_msgTypes[109]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6144,7 +6571,7 @@ func (x *ExchangeRate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExchangeRate.ProtoReflect.Descriptor instead.
 func (*ExchangeRate) Descriptor() ([]byte, []int) {
-	return file_ats_v1_ats_proto_rawDescGZIP(), []int{102}
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{109}
 }
 
 func (x *ExchangeRate) GetCurrency() string {
@@ -6197,7 +6624,7 @@ type CreatePostRequest struct {
 
 func (x *CreatePostRequest) Reset() {
 	*x = CreatePostRequest{}
-	mi := &file_ats_v1_ats_proto_msgTypes[103]
+	mi := &file_ats_v1_ats_proto_msgTypes[110]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6209,7 +6636,7 @@ func (x *CreatePostRequest) String() string {
 func (*CreatePostRequest) ProtoMessage() {}
 
 func (x *CreatePostRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ats_v1_ats_proto_msgTypes[103]
+	mi := &file_ats_v1_ats_proto_msgTypes[110]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6222,7 +6649,7 @@ func (x *CreatePostRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreatePostRequest.ProtoReflect.Descriptor instead.
 func (*CreatePostRequest) Descriptor() ([]byte, []int) {
-	return file_ats_v1_ats_proto_rawDescGZIP(), []int{103}
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{110}
 }
 
 func (x *CreatePostRequest) GetPost() *PostInput {
@@ -6285,7 +6712,7 @@ type CreatePostResponse struct {
 
 func (x *CreatePostResponse) Reset() {
 	*x = CreatePostResponse{}
-	mi := &file_ats_v1_ats_proto_msgTypes[104]
+	mi := &file_ats_v1_ats_proto_msgTypes[111]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6297,7 +6724,7 @@ func (x *CreatePostResponse) String() string {
 func (*CreatePostResponse) ProtoMessage() {}
 
 func (x *CreatePostResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ats_v1_ats_proto_msgTypes[104]
+	mi := &file_ats_v1_ats_proto_msgTypes[111]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6310,7 +6737,7 @@ func (x *CreatePostResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreatePostResponse.ProtoReflect.Descriptor instead.
 func (*CreatePostResponse) Descriptor() ([]byte, []int) {
-	return file_ats_v1_ats_proto_rawDescGZIP(), []int{104}
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{111}
 }
 
 func (x *CreatePostResponse) GetPost() *Post {
@@ -6337,7 +6764,7 @@ type ListMyPostsRequest struct {
 
 func (x *ListMyPostsRequest) Reset() {
 	*x = ListMyPostsRequest{}
-	mi := &file_ats_v1_ats_proto_msgTypes[105]
+	mi := &file_ats_v1_ats_proto_msgTypes[112]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6349,7 +6776,7 @@ func (x *ListMyPostsRequest) String() string {
 func (*ListMyPostsRequest) ProtoMessage() {}
 
 func (x *ListMyPostsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ats_v1_ats_proto_msgTypes[105]
+	mi := &file_ats_v1_ats_proto_msgTypes[112]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6362,7 +6789,7 @@ func (x *ListMyPostsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListMyPostsRequest.ProtoReflect.Descriptor instead.
 func (*ListMyPostsRequest) Descriptor() ([]byte, []int) {
-	return file_ats_v1_ats_proto_rawDescGZIP(), []int{105}
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{112}
 }
 
 func (x *ListMyPostsRequest) GetPageSize() int32 {
@@ -6389,7 +6816,7 @@ type ListMyPostsResponse struct {
 
 func (x *ListMyPostsResponse) Reset() {
 	*x = ListMyPostsResponse{}
-	mi := &file_ats_v1_ats_proto_msgTypes[106]
+	mi := &file_ats_v1_ats_proto_msgTypes[113]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6401,7 +6828,7 @@ func (x *ListMyPostsResponse) String() string {
 func (*ListMyPostsResponse) ProtoMessage() {}
 
 func (x *ListMyPostsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ats_v1_ats_proto_msgTypes[106]
+	mi := &file_ats_v1_ats_proto_msgTypes[113]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6414,7 +6841,7 @@ func (x *ListMyPostsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListMyPostsResponse.ProtoReflect.Descriptor instead.
 func (*ListMyPostsResponse) Descriptor() ([]byte, []int) {
-	return file_ats_v1_ats_proto_rawDescGZIP(), []int{106}
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{113}
 }
 
 func (x *ListMyPostsResponse) GetPosts() []*Post {
@@ -6440,7 +6867,7 @@ type GetMyPostRequest struct {
 
 func (x *GetMyPostRequest) Reset() {
 	*x = GetMyPostRequest{}
-	mi := &file_ats_v1_ats_proto_msgTypes[107]
+	mi := &file_ats_v1_ats_proto_msgTypes[114]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6452,7 +6879,7 @@ func (x *GetMyPostRequest) String() string {
 func (*GetMyPostRequest) ProtoMessage() {}
 
 func (x *GetMyPostRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ats_v1_ats_proto_msgTypes[107]
+	mi := &file_ats_v1_ats_proto_msgTypes[114]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6465,7 +6892,7 @@ func (x *GetMyPostRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetMyPostRequest.ProtoReflect.Descriptor instead.
 func (*GetMyPostRequest) Descriptor() ([]byte, []int) {
-	return file_ats_v1_ats_proto_rawDescGZIP(), []int{107}
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{114}
 }
 
 func (x *GetMyPostRequest) GetId() string {
@@ -6484,7 +6911,7 @@ type GetMyPostResponse struct {
 
 func (x *GetMyPostResponse) Reset() {
 	*x = GetMyPostResponse{}
-	mi := &file_ats_v1_ats_proto_msgTypes[108]
+	mi := &file_ats_v1_ats_proto_msgTypes[115]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6496,7 +6923,7 @@ func (x *GetMyPostResponse) String() string {
 func (*GetMyPostResponse) ProtoMessage() {}
 
 func (x *GetMyPostResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ats_v1_ats_proto_msgTypes[108]
+	mi := &file_ats_v1_ats_proto_msgTypes[115]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6509,7 +6936,7 @@ func (x *GetMyPostResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetMyPostResponse.ProtoReflect.Descriptor instead.
 func (*GetMyPostResponse) Descriptor() ([]byte, []int) {
-	return file_ats_v1_ats_proto_rawDescGZIP(), []int{108}
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{115}
 }
 
 func (x *GetMyPostResponse) GetPost() *Post {
@@ -6530,7 +6957,7 @@ type UpdateMyPostRequest struct {
 
 func (x *UpdateMyPostRequest) Reset() {
 	*x = UpdateMyPostRequest{}
-	mi := &file_ats_v1_ats_proto_msgTypes[109]
+	mi := &file_ats_v1_ats_proto_msgTypes[116]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6542,7 +6969,7 @@ func (x *UpdateMyPostRequest) String() string {
 func (*UpdateMyPostRequest) ProtoMessage() {}
 
 func (x *UpdateMyPostRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ats_v1_ats_proto_msgTypes[109]
+	mi := &file_ats_v1_ats_proto_msgTypes[116]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6555,7 +6982,7 @@ func (x *UpdateMyPostRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateMyPostRequest.ProtoReflect.Descriptor instead.
 func (*UpdateMyPostRequest) Descriptor() ([]byte, []int) {
-	return file_ats_v1_ats_proto_rawDescGZIP(), []int{109}
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{116}
 }
 
 func (x *UpdateMyPostRequest) GetId() string {
@@ -6581,7 +7008,7 @@ type UpdateMyPostResponse struct {
 
 func (x *UpdateMyPostResponse) Reset() {
 	*x = UpdateMyPostResponse{}
-	mi := &file_ats_v1_ats_proto_msgTypes[110]
+	mi := &file_ats_v1_ats_proto_msgTypes[117]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6593,7 +7020,7 @@ func (x *UpdateMyPostResponse) String() string {
 func (*UpdateMyPostResponse) ProtoMessage() {}
 
 func (x *UpdateMyPostResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ats_v1_ats_proto_msgTypes[110]
+	mi := &file_ats_v1_ats_proto_msgTypes[117]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6606,7 +7033,7 @@ func (x *UpdateMyPostResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateMyPostResponse.ProtoReflect.Descriptor instead.
 func (*UpdateMyPostResponse) Descriptor() ([]byte, []int) {
-	return file_ats_v1_ats_proto_rawDescGZIP(), []int{110}
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{117}
 }
 
 func (x *UpdateMyPostResponse) GetPost() *Post {
@@ -6625,7 +7052,7 @@ type CloseMyPostRequest struct {
 
 func (x *CloseMyPostRequest) Reset() {
 	*x = CloseMyPostRequest{}
-	mi := &file_ats_v1_ats_proto_msgTypes[111]
+	mi := &file_ats_v1_ats_proto_msgTypes[118]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6637,7 +7064,7 @@ func (x *CloseMyPostRequest) String() string {
 func (*CloseMyPostRequest) ProtoMessage() {}
 
 func (x *CloseMyPostRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ats_v1_ats_proto_msgTypes[111]
+	mi := &file_ats_v1_ats_proto_msgTypes[118]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6650,7 +7077,7 @@ func (x *CloseMyPostRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CloseMyPostRequest.ProtoReflect.Descriptor instead.
 func (*CloseMyPostRequest) Descriptor() ([]byte, []int) {
-	return file_ats_v1_ats_proto_rawDescGZIP(), []int{111}
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{118}
 }
 
 func (x *CloseMyPostRequest) GetId() string {
@@ -6669,7 +7096,7 @@ type CloseMyPostResponse struct {
 
 func (x *CloseMyPostResponse) Reset() {
 	*x = CloseMyPostResponse{}
-	mi := &file_ats_v1_ats_proto_msgTypes[112]
+	mi := &file_ats_v1_ats_proto_msgTypes[119]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6681,7 +7108,7 @@ func (x *CloseMyPostResponse) String() string {
 func (*CloseMyPostResponse) ProtoMessage() {}
 
 func (x *CloseMyPostResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ats_v1_ats_proto_msgTypes[112]
+	mi := &file_ats_v1_ats_proto_msgTypes[119]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6694,7 +7121,7 @@ func (x *CloseMyPostResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CloseMyPostResponse.ProtoReflect.Descriptor instead.
 func (*CloseMyPostResponse) Descriptor() ([]byte, []int) {
-	return file_ats_v1_ats_proto_rawDescGZIP(), []int{112}
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{119}
 }
 
 func (x *CloseMyPostResponse) GetPost() *Post {
@@ -6720,7 +7147,7 @@ type RenewMyPostRequest struct {
 
 func (x *RenewMyPostRequest) Reset() {
 	*x = RenewMyPostRequest{}
-	mi := &file_ats_v1_ats_proto_msgTypes[113]
+	mi := &file_ats_v1_ats_proto_msgTypes[120]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6732,7 +7159,7 @@ func (x *RenewMyPostRequest) String() string {
 func (*RenewMyPostRequest) ProtoMessage() {}
 
 func (x *RenewMyPostRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ats_v1_ats_proto_msgTypes[113]
+	mi := &file_ats_v1_ats_proto_msgTypes[120]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6745,7 +7172,7 @@ func (x *RenewMyPostRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RenewMyPostRequest.ProtoReflect.Descriptor instead.
 func (*RenewMyPostRequest) Descriptor() ([]byte, []int) {
-	return file_ats_v1_ats_proto_rawDescGZIP(), []int{113}
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{120}
 }
 
 func (x *RenewMyPostRequest) GetId() string {
@@ -6794,7 +7221,7 @@ type RenewMyPostResponse struct {
 
 func (x *RenewMyPostResponse) Reset() {
 	*x = RenewMyPostResponse{}
-	mi := &file_ats_v1_ats_proto_msgTypes[114]
+	mi := &file_ats_v1_ats_proto_msgTypes[121]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6806,7 +7233,7 @@ func (x *RenewMyPostResponse) String() string {
 func (*RenewMyPostResponse) ProtoMessage() {}
 
 func (x *RenewMyPostResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ats_v1_ats_proto_msgTypes[114]
+	mi := &file_ats_v1_ats_proto_msgTypes[121]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6819,7 +7246,7 @@ func (x *RenewMyPostResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RenewMyPostResponse.ProtoReflect.Descriptor instead.
 func (*RenewMyPostResponse) Descriptor() ([]byte, []int) {
-	return file_ats_v1_ats_proto_rawDescGZIP(), []int{114}
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{121}
 }
 
 func (x *RenewMyPostResponse) GetPost() *Post {
@@ -6849,7 +7276,7 @@ type BuyPostPackRequest struct {
 
 func (x *BuyPostPackRequest) Reset() {
 	*x = BuyPostPackRequest{}
-	mi := &file_ats_v1_ats_proto_msgTypes[115]
+	mi := &file_ats_v1_ats_proto_msgTypes[122]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6861,7 +7288,7 @@ func (x *BuyPostPackRequest) String() string {
 func (*BuyPostPackRequest) ProtoMessage() {}
 
 func (x *BuyPostPackRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ats_v1_ats_proto_msgTypes[115]
+	mi := &file_ats_v1_ats_proto_msgTypes[122]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6874,7 +7301,7 @@ func (x *BuyPostPackRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BuyPostPackRequest.ProtoReflect.Descriptor instead.
 func (*BuyPostPackRequest) Descriptor() ([]byte, []int) {
-	return file_ats_v1_ats_proto_rawDescGZIP(), []int{115}
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{122}
 }
 
 func (x *BuyPostPackRequest) GetProductId() string {
@@ -6907,7 +7334,7 @@ type BuyPostPackResponse struct {
 
 func (x *BuyPostPackResponse) Reset() {
 	*x = BuyPostPackResponse{}
-	mi := &file_ats_v1_ats_proto_msgTypes[116]
+	mi := &file_ats_v1_ats_proto_msgTypes[123]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6919,7 +7346,7 @@ func (x *BuyPostPackResponse) String() string {
 func (*BuyPostPackResponse) ProtoMessage() {}
 
 func (x *BuyPostPackResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ats_v1_ats_proto_msgTypes[116]
+	mi := &file_ats_v1_ats_proto_msgTypes[123]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6932,7 +7359,7 @@ func (x *BuyPostPackResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BuyPostPackResponse.ProtoReflect.Descriptor instead.
 func (*BuyPostPackResponse) Descriptor() ([]byte, []int) {
-	return file_ats_v1_ats_proto_rawDescGZIP(), []int{116}
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{123}
 }
 
 func (x *BuyPostPackResponse) GetPayment() *PostPayment {
@@ -6951,7 +7378,7 @@ type GetPostPaymentRequest struct {
 
 func (x *GetPostPaymentRequest) Reset() {
 	*x = GetPostPaymentRequest{}
-	mi := &file_ats_v1_ats_proto_msgTypes[117]
+	mi := &file_ats_v1_ats_proto_msgTypes[124]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6963,7 +7390,7 @@ func (x *GetPostPaymentRequest) String() string {
 func (*GetPostPaymentRequest) ProtoMessage() {}
 
 func (x *GetPostPaymentRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ats_v1_ats_proto_msgTypes[117]
+	mi := &file_ats_v1_ats_proto_msgTypes[124]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6976,7 +7403,7 @@ func (x *GetPostPaymentRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetPostPaymentRequest.ProtoReflect.Descriptor instead.
 func (*GetPostPaymentRequest) Descriptor() ([]byte, []int) {
-	return file_ats_v1_ats_proto_rawDescGZIP(), []int{117}
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{124}
 }
 
 func (x *GetPostPaymentRequest) GetPaymentId() string {
@@ -6999,7 +7426,7 @@ type GetPostPaymentResponse struct {
 
 func (x *GetPostPaymentResponse) Reset() {
 	*x = GetPostPaymentResponse{}
-	mi := &file_ats_v1_ats_proto_msgTypes[118]
+	mi := &file_ats_v1_ats_proto_msgTypes[125]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7011,7 +7438,7 @@ func (x *GetPostPaymentResponse) String() string {
 func (*GetPostPaymentResponse) ProtoMessage() {}
 
 func (x *GetPostPaymentResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ats_v1_ats_proto_msgTypes[118]
+	mi := &file_ats_v1_ats_proto_msgTypes[125]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7024,7 +7451,7 @@ func (x *GetPostPaymentResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetPostPaymentResponse.ProtoReflect.Descriptor instead.
 func (*GetPostPaymentResponse) Descriptor() ([]byte, []int) {
-	return file_ats_v1_ats_proto_rawDescGZIP(), []int{118}
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{125}
 }
 
 func (x *GetPostPaymentResponse) GetStatus() string {
@@ -7057,7 +7484,7 @@ type ClaimPostDraftRequest struct {
 
 func (x *ClaimPostDraftRequest) Reset() {
 	*x = ClaimPostDraftRequest{}
-	mi := &file_ats_v1_ats_proto_msgTypes[119]
+	mi := &file_ats_v1_ats_proto_msgTypes[126]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7069,7 +7496,7 @@ func (x *ClaimPostDraftRequest) String() string {
 func (*ClaimPostDraftRequest) ProtoMessage() {}
 
 func (x *ClaimPostDraftRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ats_v1_ats_proto_msgTypes[119]
+	mi := &file_ats_v1_ats_proto_msgTypes[126]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7082,7 +7509,7 @@ func (x *ClaimPostDraftRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ClaimPostDraftRequest.ProtoReflect.Descriptor instead.
 func (*ClaimPostDraftRequest) Descriptor() ([]byte, []int) {
-	return file_ats_v1_ats_proto_rawDescGZIP(), []int{119}
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{126}
 }
 
 func (x *ClaimPostDraftRequest) GetToken() string {
@@ -7103,7 +7530,7 @@ type ClaimPostDraftResponse struct {
 
 func (x *ClaimPostDraftResponse) Reset() {
 	*x = ClaimPostDraftResponse{}
-	mi := &file_ats_v1_ats_proto_msgTypes[120]
+	mi := &file_ats_v1_ats_proto_msgTypes[127]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7115,7 +7542,7 @@ func (x *ClaimPostDraftResponse) String() string {
 func (*ClaimPostDraftResponse) ProtoMessage() {}
 
 func (x *ClaimPostDraftResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ats_v1_ats_proto_msgTypes[120]
+	mi := &file_ats_v1_ats_proto_msgTypes[127]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7128,7 +7555,7 @@ func (x *ClaimPostDraftResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ClaimPostDraftResponse.ProtoReflect.Descriptor instead.
 func (*ClaimPostDraftResponse) Descriptor() ([]byte, []int) {
-	return file_ats_v1_ats_proto_rawDescGZIP(), []int{120}
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{127}
 }
 
 func (x *ClaimPostDraftResponse) GetPost() *PostInput {
@@ -7513,7 +7940,36 @@ const file_ats_v1_ats_proto_rawDesc = "" +
 	"\x13RemoveMemberRequest\x12\x1d\n" +
 	"\n" +
 	"profile_id\x18\x01 \x01(\tR\tprofileId\"\x16\n" +
-	"\x14RemoveMemberResponse\"]\n" +
+	"\x14RemoveMemberResponse\"\xe4\x01\n" +
+	"\x0eCompanyProfile\x12\x1d\n" +
+	"\n" +
+	"profile_id\x18\x01 \x01(\tR\tprofileId\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x19\n" +
+	"\blogo_url\x18\x03 \x01(\tR\alogoUrl\x12 \n" +
+	"\vdescription\x18\x04 \x01(\tR\vdescription\x12\x18\n" +
+	"\awebsite\x18\x05 \x01(\tR\awebsite\x12\x1a\n" +
+	"\bindustry\x18\x06 \x01(\tR\bindustry\x12\x18\n" +
+	"\acountry\x18\a \x01(\tR\acountry\x12\x12\n" +
+	"\x04city\x18\b \x01(\tR\x04city\"\x1a\n" +
+	"\x18GetCompanyProfileRequest\"M\n" +
+	"\x19GetCompanyProfileResponse\x120\n" +
+	"\acompany\x18\x01 \x01(\v2\x16.ats.v1.CompanyProfileR\acompany\"\xd2\x01\n" +
+	"\x1bUpdateCompanyProfileRequest\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x19\n" +
+	"\blogo_url\x18\x02 \x01(\tR\alogoUrl\x12 \n" +
+	"\vdescription\x18\x03 \x01(\tR\vdescription\x12\x18\n" +
+	"\awebsite\x18\x04 \x01(\tR\awebsite\x12\x1a\n" +
+	"\bindustry\x18\x05 \x01(\tR\bindustry\x12\x18\n" +
+	"\acountry\x18\x06 \x01(\tR\acountry\x12\x12\n" +
+	"\x04city\x18\a \x01(\tR\x04city\"P\n" +
+	"\x1cUpdateCompanyProfileResponse\x120\n" +
+	"\acompany\x18\x01 \x01(\v2\x16.ats.v1.CompanyProfileR\acompany\"m\n" +
+	"\x18UploadCompanyLogoRequest\x12\x12\n" +
+	"\x04data\x18\x01 \x01(\fR\x04data\x12\x1a\n" +
+	"\bfilename\x18\x02 \x01(\tR\bfilename\x12!\n" +
+	"\fcontent_type\x18\x03 \x01(\tR\vcontentType\"M\n" +
+	"\x19UploadCompanyLogoResponse\x120\n" +
+	"\acompany\x18\x01 \x01(\v2\x16.ats.v1.CompanyProfileR\acompany\"]\n" +
 	"\x03Pay\x12\x10\n" +
 	"\x03min\x18\x01 \x01(\x03R\x03min\x12\x10\n" +
 	"\x03max\x18\x02 \x01(\x03R\x03max\x12\x1a\n" +
@@ -7673,7 +8129,7 @@ const file_ats_v1_ats_proto_rawDesc = "" +
 	"\x16ClaimPostDraftResponse\x12%\n" +
 	"\x04post\x18\x01 \x01(\v2\x11.ats.v1.PostInputR\x04post\x12\x1d\n" +
 	"\n" +
-	"expires_at\x18\x02 \x01(\tR\texpiresAt2\x962\n" +
+	"expires_at\x18\x02 \x01(\tR\texpiresAt2\xdf6\n" +
 	"\n" +
 	"AtsService\x12f\n" +
 	"\fGetDashboard\x12\x1b.ats.v1.GetDashboardRequest\x1a\x1c.ats.v1.GetDashboardResponse\"\x1b\x82\xb5\x18\x14\n" +
@@ -7739,7 +8195,13 @@ const file_ats_v1_ats_proto_rawDesc = "" +
 	"\x10ChangeMemberRole\x12\x1f.ats.v1.ChangeMemberRoleRequest\x1a .ats.v1.ChangeMemberRoleResponse\"\x18\x82\xb5\x18\x14\n" +
 	"\x12ats_members_manage\x12c\n" +
 	"\fRemoveMember\x12\x1b.ats.v1.RemoveMemberRequest\x1a\x1c.ats.v1.RemoveMemberResponse\"\x18\x82\xb5\x18\x14\n" +
-	"\x12ats_members_manage\x12E\n" +
+	"\x12ats_members_manage\x12s\n" +
+	"\x11GetCompanyProfile\x12 .ats.v1.GetCompanyProfileRequest\x1a!.ats.v1.GetCompanyProfileResponse\"\x19\x82\xb5\x18\x12\n" +
+	"\x10ats_company_view\x90\x02\x01\x12{\n" +
+	"\x14UpdateCompanyProfile\x12#.ats.v1.UpdateCompanyProfileRequest\x1a$.ats.v1.UpdateCompanyProfileResponse\"\x18\x82\xb5\x18\x14\n" +
+	"\x12ats_company_manage\x12r\n" +
+	"\x11UploadCompanyLogo\x12 .ats.v1.UploadCompanyLogoRequest\x1a!.ats.v1.UploadCompanyLogoResponse\"\x18\x82\xb5\x18\x14\n" +
+	"\x12ats_company_manage\x12E\n" +
 	"\n" +
 	"ApplyToJob\x12\x19.ats.v1.ApplyToJobRequest\x1a\x1a.ats.v1.ApplyToJobResponse\"\x00\x12`\n" +
 	"\x12ListMyApplications\x12!.ats.v1.ListMyApplicationsRequest\x1a\".ats.v1.ListMyApplicationsResponse\"\x03\x90\x02\x01\x12f\n" +
@@ -7760,14 +8222,14 @@ const file_ats_v1_ats_proto_rawDesc = "" +
 	"\vRenewMyPost\x12\x1a.ats.v1.RenewMyPostRequest\x1a\x1b.ats.v1.RenewMyPostResponse\"\x00\x12H\n" +
 	"\vBuyPostPack\x12\x1a.ats.v1.BuyPostPackRequest\x1a\x1b.ats.v1.BuyPostPackResponse\"\x00\x12Q\n" +
 	"\x0eGetPostPayment\x12\x1d.ats.v1.GetPostPaymentRequest\x1a\x1e.ats.v1.GetPostPaymentResponse\"\x00\x12Q\n" +
-	"\x0eClaimPostDraft\x12\x1d.ats.v1.ClaimPostDraftRequest\x1a\x1e.ats.v1.ClaimPostDraftResponse\"\x00\x1a\x9c\r\x82\xb5\x18\x97\r\n" +
+	"\x0eClaimPostDraft\x12\x1d.ats.v1.ClaimPostDraftRequest\x1a\x1e.ats.v1.ClaimPostDraftResponse\"\x00\x1a\xff\x0e\x82\xb5\x18\xfa\x0e\n" +
 	"\vservice_ats\x12\x12ats_dashboard_view\x12\fats_job_view\x12\x0eats_job_manage\x12\x14ats_application_view\x12\x16ats_application_manage\x12\x12ats_interview_view\x12\x14ats_interview_manage\x12\x0fats_talent_view\x12\x11ats_talent_manage\x12\x17ats_availability_manage\x12\n" +
-	"ats_ai_use\x12\bats_hire\x12\vats_publish\x12\x10ats_members_view\x12\x12ats_members_manage\x1a\x92\x02\b\x01\x12\x12ats_dashboard_view\x12\fats_job_view\x12\x0eats_job_manage\x12\x14ats_application_view\x12\x16ats_application_manage\x12\x12ats_interview_view\x12\x14ats_interview_manage\x12\x0fats_talent_view\x12\x11ats_talent_manage\x12\x17ats_availability_manage\x12\n" +
-	"ats_ai_use\x12\bats_hire\x12\vats_publish\x12\x10ats_members_view\x12\x12ats_members_manage\x1a\x92\x02\b\x02\x12\x12ats_dashboard_view\x12\fats_job_view\x12\x0eats_job_manage\x12\x14ats_application_view\x12\x16ats_application_manage\x12\x12ats_interview_view\x12\x14ats_interview_manage\x12\x0fats_talent_view\x12\x11ats_talent_manage\x12\x17ats_availability_manage\x12\n" +
-	"ats_ai_use\x12\bats_hire\x12\vats_publish\x12\x10ats_members_view\x12\x12ats_members_manage\x1a\xfe\x01\b\x03\x12\x12ats_dashboard_view\x12\fats_job_view\x12\x0eats_job_manage\x12\x14ats_application_view\x12\x16ats_application_manage\x12\x12ats_interview_view\x12\x14ats_interview_manage\x12\x0fats_talent_view\x12\x11ats_talent_manage\x12\x17ats_availability_manage\x12\n" +
-	"ats_ai_use\x12\bats_hire\x12\vats_publish\x12\x10ats_members_view\x1a\xc4\x01\b\x05\x12\x12ats_dashboard_view\x12\fats_job_view\x12\x14ats_application_view\x12\x16ats_application_manage\x12\x12ats_interview_view\x12\x14ats_interview_manage\x12\x0fats_talent_view\x12\x17ats_availability_manage\x12\n" +
-	"ats_ai_use\x12\x10ats_members_view\x1aq\b\x04\x12\x12ats_dashboard_view\x12\fats_job_view\x12\x14ats_application_view\x12\x12ats_interview_view\x12\x0fats_talent_view\x12\x10ats_members_view\x1a\x92\x02\b\x06\x12\x12ats_dashboard_view\x12\fats_job_view\x12\x0eats_job_manage\x12\x14ats_application_view\x12\x16ats_application_manage\x12\x12ats_interview_view\x12\x14ats_interview_manage\x12\x0fats_talent_view\x12\x11ats_talent_manage\x12\x17ats_availability_manage\x12\n" +
-	"ats_ai_use\x12\bats_hire\x12\vats_publish\x12\x10ats_members_view\x12\x12ats_members_manageB\x97\x01\n" +
+	"ats_ai_use\x12\bats_hire\x12\vats_publish\x12\x10ats_members_view\x12\x12ats_members_manage\x12\x10ats_company_view\x12\x12ats_company_manage\x1a\xb8\x02\b\x01\x12\x12ats_dashboard_view\x12\fats_job_view\x12\x0eats_job_manage\x12\x14ats_application_view\x12\x16ats_application_manage\x12\x12ats_interview_view\x12\x14ats_interview_manage\x12\x0fats_talent_view\x12\x11ats_talent_manage\x12\x17ats_availability_manage\x12\n" +
+	"ats_ai_use\x12\bats_hire\x12\vats_publish\x12\x10ats_members_view\x12\x12ats_members_manage\x12\x10ats_company_view\x12\x12ats_company_manage\x1a\xb8\x02\b\x02\x12\x12ats_dashboard_view\x12\fats_job_view\x12\x0eats_job_manage\x12\x14ats_application_view\x12\x16ats_application_manage\x12\x12ats_interview_view\x12\x14ats_interview_manage\x12\x0fats_talent_view\x12\x11ats_talent_manage\x12\x17ats_availability_manage\x12\n" +
+	"ats_ai_use\x12\bats_hire\x12\vats_publish\x12\x10ats_members_view\x12\x12ats_members_manage\x12\x10ats_company_view\x12\x12ats_company_manage\x1a\xa4\x02\b\x03\x12\x12ats_dashboard_view\x12\fats_job_view\x12\x0eats_job_manage\x12\x14ats_application_view\x12\x16ats_application_manage\x12\x12ats_interview_view\x12\x14ats_interview_manage\x12\x0fats_talent_view\x12\x11ats_talent_manage\x12\x17ats_availability_manage\x12\n" +
+	"ats_ai_use\x12\bats_hire\x12\vats_publish\x12\x10ats_members_view\x12\x10ats_company_view\x12\x12ats_company_manage\x1a\xd6\x01\b\x05\x12\x12ats_dashboard_view\x12\fats_job_view\x12\x14ats_application_view\x12\x16ats_application_manage\x12\x12ats_interview_view\x12\x14ats_interview_manage\x12\x0fats_talent_view\x12\x17ats_availability_manage\x12\n" +
+	"ats_ai_use\x12\x10ats_members_view\x12\x10ats_company_view\x1a\x83\x01\b\x04\x12\x12ats_dashboard_view\x12\fats_job_view\x12\x14ats_application_view\x12\x12ats_interview_view\x12\x0fats_talent_view\x12\x10ats_members_view\x12\x10ats_company_view\x1a\xb8\x02\b\x06\x12\x12ats_dashboard_view\x12\fats_job_view\x12\x0eats_job_manage\x12\x14ats_application_view\x12\x16ats_application_manage\x12\x12ats_interview_view\x12\x14ats_interview_manage\x12\x0fats_talent_view\x12\x11ats_talent_manage\x12\x17ats_availability_manage\x12\n" +
+	"ats_ai_use\x12\bats_hire\x12\vats_publish\x12\x10ats_members_view\x12\x12ats_members_manage\x12\x10ats_company_view\x12\x12ats_company_manageB\x97\x01\n" +
 	"\n" +
 	"com.ats.v1B\bAtsProtoP\x01ZFgithub.com/stawi-opportunities/opportunities/apps/ats/gen/ats/v1;atsv1\xa2\x02\x03AXX\xaa\x02\x06Ats.V1\xca\x02\x06Ats\\V1\xe2\x02\x12Ats\\V1\\GPBMetadata\xea\x02\aAts::V1b\x06proto3"
 
@@ -7783,7 +8245,7 @@ func file_ats_v1_ats_proto_rawDescGZIP() []byte {
 	return file_ats_v1_ats_proto_rawDescData
 }
 
-var file_ats_v1_ats_proto_msgTypes = make([]protoimpl.MessageInfo, 121)
+var file_ats_v1_ats_proto_msgTypes = make([]protoimpl.MessageInfo, 128)
 var file_ats_v1_ats_proto_goTypes = []any{
 	(*Job)(nil),                           // 0: ats.v1.Job
 	(*Application)(nil),                   // 1: ats.v1.Application
@@ -7879,33 +8341,40 @@ var file_ats_v1_ats_proto_goTypes = []any{
 	(*ChangeMemberRoleResponse)(nil),      // 91: ats.v1.ChangeMemberRoleResponse
 	(*RemoveMemberRequest)(nil),           // 92: ats.v1.RemoveMemberRequest
 	(*RemoveMemberResponse)(nil),          // 93: ats.v1.RemoveMemberResponse
-	(*Pay)(nil),                           // 94: ats.v1.Pay
-	(*Post)(nil),                          // 95: ats.v1.Post
-	(*PostPayment)(nil),                   // 96: ats.v1.PostPayment
-	(*PostPrice)(nil),                     // 97: ats.v1.PostPrice
-	(*PostCredits)(nil),                   // 98: ats.v1.PostCredits
-	(*PostInput)(nil),                     // 99: ats.v1.PostInput
-	(*GetPostingConfigRequest)(nil),       // 100: ats.v1.GetPostingConfigRequest
-	(*GetPostingConfigResponse)(nil),      // 101: ats.v1.GetPostingConfigResponse
-	(*ExchangeRate)(nil),                  // 102: ats.v1.ExchangeRate
-	(*CreatePostRequest)(nil),             // 103: ats.v1.CreatePostRequest
-	(*CreatePostResponse)(nil),            // 104: ats.v1.CreatePostResponse
-	(*ListMyPostsRequest)(nil),            // 105: ats.v1.ListMyPostsRequest
-	(*ListMyPostsResponse)(nil),           // 106: ats.v1.ListMyPostsResponse
-	(*GetMyPostRequest)(nil),              // 107: ats.v1.GetMyPostRequest
-	(*GetMyPostResponse)(nil),             // 108: ats.v1.GetMyPostResponse
-	(*UpdateMyPostRequest)(nil),           // 109: ats.v1.UpdateMyPostRequest
-	(*UpdateMyPostResponse)(nil),          // 110: ats.v1.UpdateMyPostResponse
-	(*CloseMyPostRequest)(nil),            // 111: ats.v1.CloseMyPostRequest
-	(*CloseMyPostResponse)(nil),           // 112: ats.v1.CloseMyPostResponse
-	(*RenewMyPostRequest)(nil),            // 113: ats.v1.RenewMyPostRequest
-	(*RenewMyPostResponse)(nil),           // 114: ats.v1.RenewMyPostResponse
-	(*BuyPostPackRequest)(nil),            // 115: ats.v1.BuyPostPackRequest
-	(*BuyPostPackResponse)(nil),           // 116: ats.v1.BuyPostPackResponse
-	(*GetPostPaymentRequest)(nil),         // 117: ats.v1.GetPostPaymentRequest
-	(*GetPostPaymentResponse)(nil),        // 118: ats.v1.GetPostPaymentResponse
-	(*ClaimPostDraftRequest)(nil),         // 119: ats.v1.ClaimPostDraftRequest
-	(*ClaimPostDraftResponse)(nil),        // 120: ats.v1.ClaimPostDraftResponse
+	(*CompanyProfile)(nil),                // 94: ats.v1.CompanyProfile
+	(*GetCompanyProfileRequest)(nil),      // 95: ats.v1.GetCompanyProfileRequest
+	(*GetCompanyProfileResponse)(nil),     // 96: ats.v1.GetCompanyProfileResponse
+	(*UpdateCompanyProfileRequest)(nil),   // 97: ats.v1.UpdateCompanyProfileRequest
+	(*UpdateCompanyProfileResponse)(nil),  // 98: ats.v1.UpdateCompanyProfileResponse
+	(*UploadCompanyLogoRequest)(nil),      // 99: ats.v1.UploadCompanyLogoRequest
+	(*UploadCompanyLogoResponse)(nil),     // 100: ats.v1.UploadCompanyLogoResponse
+	(*Pay)(nil),                           // 101: ats.v1.Pay
+	(*Post)(nil),                          // 102: ats.v1.Post
+	(*PostPayment)(nil),                   // 103: ats.v1.PostPayment
+	(*PostPrice)(nil),                     // 104: ats.v1.PostPrice
+	(*PostCredits)(nil),                   // 105: ats.v1.PostCredits
+	(*PostInput)(nil),                     // 106: ats.v1.PostInput
+	(*GetPostingConfigRequest)(nil),       // 107: ats.v1.GetPostingConfigRequest
+	(*GetPostingConfigResponse)(nil),      // 108: ats.v1.GetPostingConfigResponse
+	(*ExchangeRate)(nil),                  // 109: ats.v1.ExchangeRate
+	(*CreatePostRequest)(nil),             // 110: ats.v1.CreatePostRequest
+	(*CreatePostResponse)(nil),            // 111: ats.v1.CreatePostResponse
+	(*ListMyPostsRequest)(nil),            // 112: ats.v1.ListMyPostsRequest
+	(*ListMyPostsResponse)(nil),           // 113: ats.v1.ListMyPostsResponse
+	(*GetMyPostRequest)(nil),              // 114: ats.v1.GetMyPostRequest
+	(*GetMyPostResponse)(nil),             // 115: ats.v1.GetMyPostResponse
+	(*UpdateMyPostRequest)(nil),           // 116: ats.v1.UpdateMyPostRequest
+	(*UpdateMyPostResponse)(nil),          // 117: ats.v1.UpdateMyPostResponse
+	(*CloseMyPostRequest)(nil),            // 118: ats.v1.CloseMyPostRequest
+	(*CloseMyPostResponse)(nil),           // 119: ats.v1.CloseMyPostResponse
+	(*RenewMyPostRequest)(nil),            // 120: ats.v1.RenewMyPostRequest
+	(*RenewMyPostResponse)(nil),           // 121: ats.v1.RenewMyPostResponse
+	(*BuyPostPackRequest)(nil),            // 122: ats.v1.BuyPostPackRequest
+	(*BuyPostPackResponse)(nil),           // 123: ats.v1.BuyPostPackResponse
+	(*GetPostPaymentRequest)(nil),         // 124: ats.v1.GetPostPaymentRequest
+	(*GetPostPaymentResponse)(nil),        // 125: ats.v1.GetPostPaymentResponse
+	(*ClaimPostDraftRequest)(nil),         // 126: ats.v1.ClaimPostDraftRequest
+	(*ClaimPostDraftResponse)(nil),        // 127: ats.v1.ClaimPostDraftResponse
 }
 var file_ats_v1_ats_proto_depIdxs = []int32{
 	4,   // 0: ats.v1.Availability.rules:type_name -> ats.v1.WeekRule
@@ -7951,126 +8420,135 @@ var file_ats_v1_ats_proto_depIdxs = []int32{
 	75,  // 40: ats.v1.InviteMemberResponse.invite:type_name -> ats.v1.Invite
 	75,  // 41: ats.v1.ListInvitesResponse.invites:type_name -> ats.v1.Invite
 	74,  // 42: ats.v1.ChangeMemberRoleResponse.member:type_name -> ats.v1.Member
-	94,  // 43: ats.v1.Post.pay:type_name -> ats.v1.Pay
-	94,  // 44: ats.v1.PostInput.pay:type_name -> ats.v1.Pay
-	97,  // 45: ats.v1.GetPostingConfigResponse.prices:type_name -> ats.v1.PostPrice
-	98,  // 46: ats.v1.GetPostingConfigResponse.credits:type_name -> ats.v1.PostCredits
-	102, // 47: ats.v1.GetPostingConfigResponse.rate:type_name -> ats.v1.ExchangeRate
-	99,  // 48: ats.v1.CreatePostRequest.post:type_name -> ats.v1.PostInput
-	95,  // 49: ats.v1.CreatePostResponse.post:type_name -> ats.v1.Post
-	96,  // 50: ats.v1.CreatePostResponse.payment:type_name -> ats.v1.PostPayment
-	95,  // 51: ats.v1.ListMyPostsResponse.posts:type_name -> ats.v1.Post
-	95,  // 52: ats.v1.GetMyPostResponse.post:type_name -> ats.v1.Post
-	99,  // 53: ats.v1.UpdateMyPostRequest.post:type_name -> ats.v1.PostInput
-	95,  // 54: ats.v1.UpdateMyPostResponse.post:type_name -> ats.v1.Post
-	95,  // 55: ats.v1.CloseMyPostResponse.post:type_name -> ats.v1.Post
-	95,  // 56: ats.v1.RenewMyPostResponse.post:type_name -> ats.v1.Post
-	96,  // 57: ats.v1.RenewMyPostResponse.payment:type_name -> ats.v1.PostPayment
-	96,  // 58: ats.v1.BuyPostPackResponse.payment:type_name -> ats.v1.PostPayment
-	99,  // 59: ats.v1.ClaimPostDraftResponse.post:type_name -> ats.v1.PostInput
-	10,  // 60: ats.v1.AtsService.GetDashboard:input_type -> ats.v1.GetDashboardRequest
-	12,  // 61: ats.v1.AtsService.ListJobs:input_type -> ats.v1.ListJobsRequest
-	14,  // 62: ats.v1.AtsService.CreateJob:input_type -> ats.v1.CreateJobRequest
-	16,  // 63: ats.v1.AtsService.GetJob:input_type -> ats.v1.GetJobRequest
-	18,  // 64: ats.v1.AtsService.UpdateJob:input_type -> ats.v1.UpdateJobRequest
-	20,  // 65: ats.v1.AtsService.CloseJob:input_type -> ats.v1.CloseJobRequest
-	22,  // 66: ats.v1.AtsService.PublishJob:input_type -> ats.v1.PublishJobRequest
-	24,  // 67: ats.v1.AtsService.UnpublishJob:input_type -> ats.v1.UnpublishJobRequest
-	26,  // 68: ats.v1.AtsService.ListApplications:input_type -> ats.v1.ListApplicationsRequest
-	28,  // 69: ats.v1.AtsService.CreateApplication:input_type -> ats.v1.CreateApplicationRequest
-	30,  // 70: ats.v1.AtsService.GetApplication:input_type -> ats.v1.GetApplicationRequest
-	32,  // 71: ats.v1.AtsService.GetApplicantPortfolio:input_type -> ats.v1.GetApplicantPortfolioRequest
-	37,  // 72: ats.v1.AtsService.AdvanceApplication:input_type -> ats.v1.AdvanceApplicationRequest
-	39,  // 73: ats.v1.AtsService.HireApplication:input_type -> ats.v1.HireApplicationRequest
-	41,  // 74: ats.v1.AtsService.ListTalent:input_type -> ats.v1.ListTalentRequest
-	43,  // 75: ats.v1.AtsService.AddTalent:input_type -> ats.v1.AddTalentRequest
-	45,  // 76: ats.v1.AtsService.ListInterviews:input_type -> ats.v1.ListInterviewsRequest
-	47,  // 77: ats.v1.AtsService.ProposeInterview:input_type -> ats.v1.ProposeInterviewRequest
-	49,  // 78: ats.v1.AtsService.ListInterviewSlots:input_type -> ats.v1.ListInterviewSlotsRequest
-	51,  // 79: ats.v1.AtsService.BookInterview:input_type -> ats.v1.BookInterviewRequest
-	59,  // 80: ats.v1.AtsService.GetInterviewICS:input_type -> ats.v1.GetInterviewICSRequest
-	61,  // 81: ats.v1.AtsService.GetMyAvailability:input_type -> ats.v1.GetMyAvailabilityRequest
-	63,  // 82: ats.v1.AtsService.SetMyAvailability:input_type -> ats.v1.SetMyAvailabilityRequest
-	76,  // 83: ats.v1.AtsService.CreateWorkspace:input_type -> ats.v1.CreateWorkspaceRequest
-	78,  // 84: ats.v1.AtsService.ListMyWorkspaces:input_type -> ats.v1.ListMyWorkspacesRequest
-	80,  // 85: ats.v1.AtsService.AcceptInvite:input_type -> ats.v1.AcceptInviteRequest
-	82,  // 86: ats.v1.AtsService.ListMembers:input_type -> ats.v1.ListMembersRequest
-	84,  // 87: ats.v1.AtsService.InviteMember:input_type -> ats.v1.InviteMemberRequest
-	86,  // 88: ats.v1.AtsService.ListInvites:input_type -> ats.v1.ListInvitesRequest
-	88,  // 89: ats.v1.AtsService.RevokeInvite:input_type -> ats.v1.RevokeInviteRequest
-	90,  // 90: ats.v1.AtsService.ChangeMemberRole:input_type -> ats.v1.ChangeMemberRoleRequest
-	92,  // 91: ats.v1.AtsService.RemoveMember:input_type -> ats.v1.RemoveMemberRequest
-	69,  // 92: ats.v1.AtsService.ApplyToJob:input_type -> ats.v1.ApplyToJobRequest
-	65,  // 93: ats.v1.AtsService.ListMyApplications:input_type -> ats.v1.ListMyApplicationsRequest
-	67,  // 94: ats.v1.AtsService.DeleteMyApplications:input_type -> ats.v1.DeleteMyApplicationsRequest
-	53,  // 95: ats.v1.AtsService.ListMyInterviews:input_type -> ats.v1.ListMyInterviewsRequest
-	55,  // 96: ats.v1.AtsService.ListMyInterviewSlots:input_type -> ats.v1.ListMyInterviewSlotsRequest
-	57,  // 97: ats.v1.AtsService.BookMyInterview:input_type -> ats.v1.BookMyInterviewRequest
-	71,  // 98: ats.v1.AtsService.ScreenSummary:input_type -> ats.v1.ScreenSummaryRequest
-	100, // 99: ats.v1.AtsService.GetPostingConfig:input_type -> ats.v1.GetPostingConfigRequest
-	103, // 100: ats.v1.AtsService.CreatePost:input_type -> ats.v1.CreatePostRequest
-	105, // 101: ats.v1.AtsService.ListMyPosts:input_type -> ats.v1.ListMyPostsRequest
-	107, // 102: ats.v1.AtsService.GetMyPost:input_type -> ats.v1.GetMyPostRequest
-	109, // 103: ats.v1.AtsService.UpdateMyPost:input_type -> ats.v1.UpdateMyPostRequest
-	111, // 104: ats.v1.AtsService.CloseMyPost:input_type -> ats.v1.CloseMyPostRequest
-	113, // 105: ats.v1.AtsService.RenewMyPost:input_type -> ats.v1.RenewMyPostRequest
-	115, // 106: ats.v1.AtsService.BuyPostPack:input_type -> ats.v1.BuyPostPackRequest
-	117, // 107: ats.v1.AtsService.GetPostPayment:input_type -> ats.v1.GetPostPaymentRequest
-	119, // 108: ats.v1.AtsService.ClaimPostDraft:input_type -> ats.v1.ClaimPostDraftRequest
-	11,  // 109: ats.v1.AtsService.GetDashboard:output_type -> ats.v1.GetDashboardResponse
-	13,  // 110: ats.v1.AtsService.ListJobs:output_type -> ats.v1.ListJobsResponse
-	15,  // 111: ats.v1.AtsService.CreateJob:output_type -> ats.v1.CreateJobResponse
-	17,  // 112: ats.v1.AtsService.GetJob:output_type -> ats.v1.GetJobResponse
-	19,  // 113: ats.v1.AtsService.UpdateJob:output_type -> ats.v1.UpdateJobResponse
-	21,  // 114: ats.v1.AtsService.CloseJob:output_type -> ats.v1.CloseJobResponse
-	23,  // 115: ats.v1.AtsService.PublishJob:output_type -> ats.v1.PublishJobResponse
-	25,  // 116: ats.v1.AtsService.UnpublishJob:output_type -> ats.v1.UnpublishJobResponse
-	27,  // 117: ats.v1.AtsService.ListApplications:output_type -> ats.v1.ListApplicationsResponse
-	29,  // 118: ats.v1.AtsService.CreateApplication:output_type -> ats.v1.CreateApplicationResponse
-	31,  // 119: ats.v1.AtsService.GetApplication:output_type -> ats.v1.GetApplicationResponse
-	36,  // 120: ats.v1.AtsService.GetApplicantPortfolio:output_type -> ats.v1.GetApplicantPortfolioResponse
-	38,  // 121: ats.v1.AtsService.AdvanceApplication:output_type -> ats.v1.AdvanceApplicationResponse
-	40,  // 122: ats.v1.AtsService.HireApplication:output_type -> ats.v1.HireApplicationResponse
-	42,  // 123: ats.v1.AtsService.ListTalent:output_type -> ats.v1.ListTalentResponse
-	44,  // 124: ats.v1.AtsService.AddTalent:output_type -> ats.v1.AddTalentResponse
-	46,  // 125: ats.v1.AtsService.ListInterviews:output_type -> ats.v1.ListInterviewsResponse
-	48,  // 126: ats.v1.AtsService.ProposeInterview:output_type -> ats.v1.ProposeInterviewResponse
-	50,  // 127: ats.v1.AtsService.ListInterviewSlots:output_type -> ats.v1.ListInterviewSlotsResponse
-	52,  // 128: ats.v1.AtsService.BookInterview:output_type -> ats.v1.BookInterviewResponse
-	60,  // 129: ats.v1.AtsService.GetInterviewICS:output_type -> ats.v1.GetInterviewICSResponse
-	62,  // 130: ats.v1.AtsService.GetMyAvailability:output_type -> ats.v1.GetMyAvailabilityResponse
-	64,  // 131: ats.v1.AtsService.SetMyAvailability:output_type -> ats.v1.SetMyAvailabilityResponse
-	77,  // 132: ats.v1.AtsService.CreateWorkspace:output_type -> ats.v1.CreateWorkspaceResponse
-	79,  // 133: ats.v1.AtsService.ListMyWorkspaces:output_type -> ats.v1.ListMyWorkspacesResponse
-	81,  // 134: ats.v1.AtsService.AcceptInvite:output_type -> ats.v1.AcceptInviteResponse
-	83,  // 135: ats.v1.AtsService.ListMembers:output_type -> ats.v1.ListMembersResponse
-	85,  // 136: ats.v1.AtsService.InviteMember:output_type -> ats.v1.InviteMemberResponse
-	87,  // 137: ats.v1.AtsService.ListInvites:output_type -> ats.v1.ListInvitesResponse
-	89,  // 138: ats.v1.AtsService.RevokeInvite:output_type -> ats.v1.RevokeInviteResponse
-	91,  // 139: ats.v1.AtsService.ChangeMemberRole:output_type -> ats.v1.ChangeMemberRoleResponse
-	93,  // 140: ats.v1.AtsService.RemoveMember:output_type -> ats.v1.RemoveMemberResponse
-	70,  // 141: ats.v1.AtsService.ApplyToJob:output_type -> ats.v1.ApplyToJobResponse
-	66,  // 142: ats.v1.AtsService.ListMyApplications:output_type -> ats.v1.ListMyApplicationsResponse
-	68,  // 143: ats.v1.AtsService.DeleteMyApplications:output_type -> ats.v1.DeleteMyApplicationsResponse
-	54,  // 144: ats.v1.AtsService.ListMyInterviews:output_type -> ats.v1.ListMyInterviewsResponse
-	56,  // 145: ats.v1.AtsService.ListMyInterviewSlots:output_type -> ats.v1.ListMyInterviewSlotsResponse
-	58,  // 146: ats.v1.AtsService.BookMyInterview:output_type -> ats.v1.BookMyInterviewResponse
-	72,  // 147: ats.v1.AtsService.ScreenSummary:output_type -> ats.v1.ScreenSummaryResponse
-	101, // 148: ats.v1.AtsService.GetPostingConfig:output_type -> ats.v1.GetPostingConfigResponse
-	104, // 149: ats.v1.AtsService.CreatePost:output_type -> ats.v1.CreatePostResponse
-	106, // 150: ats.v1.AtsService.ListMyPosts:output_type -> ats.v1.ListMyPostsResponse
-	108, // 151: ats.v1.AtsService.GetMyPost:output_type -> ats.v1.GetMyPostResponse
-	110, // 152: ats.v1.AtsService.UpdateMyPost:output_type -> ats.v1.UpdateMyPostResponse
-	112, // 153: ats.v1.AtsService.CloseMyPost:output_type -> ats.v1.CloseMyPostResponse
-	114, // 154: ats.v1.AtsService.RenewMyPost:output_type -> ats.v1.RenewMyPostResponse
-	116, // 155: ats.v1.AtsService.BuyPostPack:output_type -> ats.v1.BuyPostPackResponse
-	118, // 156: ats.v1.AtsService.GetPostPayment:output_type -> ats.v1.GetPostPaymentResponse
-	120, // 157: ats.v1.AtsService.ClaimPostDraft:output_type -> ats.v1.ClaimPostDraftResponse
-	109, // [109:158] is the sub-list for method output_type
-	60,  // [60:109] is the sub-list for method input_type
-	60,  // [60:60] is the sub-list for extension type_name
-	60,  // [60:60] is the sub-list for extension extendee
-	0,   // [0:60] is the sub-list for field type_name
+	94,  // 43: ats.v1.GetCompanyProfileResponse.company:type_name -> ats.v1.CompanyProfile
+	94,  // 44: ats.v1.UpdateCompanyProfileResponse.company:type_name -> ats.v1.CompanyProfile
+	94,  // 45: ats.v1.UploadCompanyLogoResponse.company:type_name -> ats.v1.CompanyProfile
+	101, // 46: ats.v1.Post.pay:type_name -> ats.v1.Pay
+	101, // 47: ats.v1.PostInput.pay:type_name -> ats.v1.Pay
+	104, // 48: ats.v1.GetPostingConfigResponse.prices:type_name -> ats.v1.PostPrice
+	105, // 49: ats.v1.GetPostingConfigResponse.credits:type_name -> ats.v1.PostCredits
+	109, // 50: ats.v1.GetPostingConfigResponse.rate:type_name -> ats.v1.ExchangeRate
+	106, // 51: ats.v1.CreatePostRequest.post:type_name -> ats.v1.PostInput
+	102, // 52: ats.v1.CreatePostResponse.post:type_name -> ats.v1.Post
+	103, // 53: ats.v1.CreatePostResponse.payment:type_name -> ats.v1.PostPayment
+	102, // 54: ats.v1.ListMyPostsResponse.posts:type_name -> ats.v1.Post
+	102, // 55: ats.v1.GetMyPostResponse.post:type_name -> ats.v1.Post
+	106, // 56: ats.v1.UpdateMyPostRequest.post:type_name -> ats.v1.PostInput
+	102, // 57: ats.v1.UpdateMyPostResponse.post:type_name -> ats.v1.Post
+	102, // 58: ats.v1.CloseMyPostResponse.post:type_name -> ats.v1.Post
+	102, // 59: ats.v1.RenewMyPostResponse.post:type_name -> ats.v1.Post
+	103, // 60: ats.v1.RenewMyPostResponse.payment:type_name -> ats.v1.PostPayment
+	103, // 61: ats.v1.BuyPostPackResponse.payment:type_name -> ats.v1.PostPayment
+	106, // 62: ats.v1.ClaimPostDraftResponse.post:type_name -> ats.v1.PostInput
+	10,  // 63: ats.v1.AtsService.GetDashboard:input_type -> ats.v1.GetDashboardRequest
+	12,  // 64: ats.v1.AtsService.ListJobs:input_type -> ats.v1.ListJobsRequest
+	14,  // 65: ats.v1.AtsService.CreateJob:input_type -> ats.v1.CreateJobRequest
+	16,  // 66: ats.v1.AtsService.GetJob:input_type -> ats.v1.GetJobRequest
+	18,  // 67: ats.v1.AtsService.UpdateJob:input_type -> ats.v1.UpdateJobRequest
+	20,  // 68: ats.v1.AtsService.CloseJob:input_type -> ats.v1.CloseJobRequest
+	22,  // 69: ats.v1.AtsService.PublishJob:input_type -> ats.v1.PublishJobRequest
+	24,  // 70: ats.v1.AtsService.UnpublishJob:input_type -> ats.v1.UnpublishJobRequest
+	26,  // 71: ats.v1.AtsService.ListApplications:input_type -> ats.v1.ListApplicationsRequest
+	28,  // 72: ats.v1.AtsService.CreateApplication:input_type -> ats.v1.CreateApplicationRequest
+	30,  // 73: ats.v1.AtsService.GetApplication:input_type -> ats.v1.GetApplicationRequest
+	32,  // 74: ats.v1.AtsService.GetApplicantPortfolio:input_type -> ats.v1.GetApplicantPortfolioRequest
+	37,  // 75: ats.v1.AtsService.AdvanceApplication:input_type -> ats.v1.AdvanceApplicationRequest
+	39,  // 76: ats.v1.AtsService.HireApplication:input_type -> ats.v1.HireApplicationRequest
+	41,  // 77: ats.v1.AtsService.ListTalent:input_type -> ats.v1.ListTalentRequest
+	43,  // 78: ats.v1.AtsService.AddTalent:input_type -> ats.v1.AddTalentRequest
+	45,  // 79: ats.v1.AtsService.ListInterviews:input_type -> ats.v1.ListInterviewsRequest
+	47,  // 80: ats.v1.AtsService.ProposeInterview:input_type -> ats.v1.ProposeInterviewRequest
+	49,  // 81: ats.v1.AtsService.ListInterviewSlots:input_type -> ats.v1.ListInterviewSlotsRequest
+	51,  // 82: ats.v1.AtsService.BookInterview:input_type -> ats.v1.BookInterviewRequest
+	59,  // 83: ats.v1.AtsService.GetInterviewICS:input_type -> ats.v1.GetInterviewICSRequest
+	61,  // 84: ats.v1.AtsService.GetMyAvailability:input_type -> ats.v1.GetMyAvailabilityRequest
+	63,  // 85: ats.v1.AtsService.SetMyAvailability:input_type -> ats.v1.SetMyAvailabilityRequest
+	76,  // 86: ats.v1.AtsService.CreateWorkspace:input_type -> ats.v1.CreateWorkspaceRequest
+	78,  // 87: ats.v1.AtsService.ListMyWorkspaces:input_type -> ats.v1.ListMyWorkspacesRequest
+	80,  // 88: ats.v1.AtsService.AcceptInvite:input_type -> ats.v1.AcceptInviteRequest
+	82,  // 89: ats.v1.AtsService.ListMembers:input_type -> ats.v1.ListMembersRequest
+	84,  // 90: ats.v1.AtsService.InviteMember:input_type -> ats.v1.InviteMemberRequest
+	86,  // 91: ats.v1.AtsService.ListInvites:input_type -> ats.v1.ListInvitesRequest
+	88,  // 92: ats.v1.AtsService.RevokeInvite:input_type -> ats.v1.RevokeInviteRequest
+	90,  // 93: ats.v1.AtsService.ChangeMemberRole:input_type -> ats.v1.ChangeMemberRoleRequest
+	92,  // 94: ats.v1.AtsService.RemoveMember:input_type -> ats.v1.RemoveMemberRequest
+	95,  // 95: ats.v1.AtsService.GetCompanyProfile:input_type -> ats.v1.GetCompanyProfileRequest
+	97,  // 96: ats.v1.AtsService.UpdateCompanyProfile:input_type -> ats.v1.UpdateCompanyProfileRequest
+	99,  // 97: ats.v1.AtsService.UploadCompanyLogo:input_type -> ats.v1.UploadCompanyLogoRequest
+	69,  // 98: ats.v1.AtsService.ApplyToJob:input_type -> ats.v1.ApplyToJobRequest
+	65,  // 99: ats.v1.AtsService.ListMyApplications:input_type -> ats.v1.ListMyApplicationsRequest
+	67,  // 100: ats.v1.AtsService.DeleteMyApplications:input_type -> ats.v1.DeleteMyApplicationsRequest
+	53,  // 101: ats.v1.AtsService.ListMyInterviews:input_type -> ats.v1.ListMyInterviewsRequest
+	55,  // 102: ats.v1.AtsService.ListMyInterviewSlots:input_type -> ats.v1.ListMyInterviewSlotsRequest
+	57,  // 103: ats.v1.AtsService.BookMyInterview:input_type -> ats.v1.BookMyInterviewRequest
+	71,  // 104: ats.v1.AtsService.ScreenSummary:input_type -> ats.v1.ScreenSummaryRequest
+	107, // 105: ats.v1.AtsService.GetPostingConfig:input_type -> ats.v1.GetPostingConfigRequest
+	110, // 106: ats.v1.AtsService.CreatePost:input_type -> ats.v1.CreatePostRequest
+	112, // 107: ats.v1.AtsService.ListMyPosts:input_type -> ats.v1.ListMyPostsRequest
+	114, // 108: ats.v1.AtsService.GetMyPost:input_type -> ats.v1.GetMyPostRequest
+	116, // 109: ats.v1.AtsService.UpdateMyPost:input_type -> ats.v1.UpdateMyPostRequest
+	118, // 110: ats.v1.AtsService.CloseMyPost:input_type -> ats.v1.CloseMyPostRequest
+	120, // 111: ats.v1.AtsService.RenewMyPost:input_type -> ats.v1.RenewMyPostRequest
+	122, // 112: ats.v1.AtsService.BuyPostPack:input_type -> ats.v1.BuyPostPackRequest
+	124, // 113: ats.v1.AtsService.GetPostPayment:input_type -> ats.v1.GetPostPaymentRequest
+	126, // 114: ats.v1.AtsService.ClaimPostDraft:input_type -> ats.v1.ClaimPostDraftRequest
+	11,  // 115: ats.v1.AtsService.GetDashboard:output_type -> ats.v1.GetDashboardResponse
+	13,  // 116: ats.v1.AtsService.ListJobs:output_type -> ats.v1.ListJobsResponse
+	15,  // 117: ats.v1.AtsService.CreateJob:output_type -> ats.v1.CreateJobResponse
+	17,  // 118: ats.v1.AtsService.GetJob:output_type -> ats.v1.GetJobResponse
+	19,  // 119: ats.v1.AtsService.UpdateJob:output_type -> ats.v1.UpdateJobResponse
+	21,  // 120: ats.v1.AtsService.CloseJob:output_type -> ats.v1.CloseJobResponse
+	23,  // 121: ats.v1.AtsService.PublishJob:output_type -> ats.v1.PublishJobResponse
+	25,  // 122: ats.v1.AtsService.UnpublishJob:output_type -> ats.v1.UnpublishJobResponse
+	27,  // 123: ats.v1.AtsService.ListApplications:output_type -> ats.v1.ListApplicationsResponse
+	29,  // 124: ats.v1.AtsService.CreateApplication:output_type -> ats.v1.CreateApplicationResponse
+	31,  // 125: ats.v1.AtsService.GetApplication:output_type -> ats.v1.GetApplicationResponse
+	36,  // 126: ats.v1.AtsService.GetApplicantPortfolio:output_type -> ats.v1.GetApplicantPortfolioResponse
+	38,  // 127: ats.v1.AtsService.AdvanceApplication:output_type -> ats.v1.AdvanceApplicationResponse
+	40,  // 128: ats.v1.AtsService.HireApplication:output_type -> ats.v1.HireApplicationResponse
+	42,  // 129: ats.v1.AtsService.ListTalent:output_type -> ats.v1.ListTalentResponse
+	44,  // 130: ats.v1.AtsService.AddTalent:output_type -> ats.v1.AddTalentResponse
+	46,  // 131: ats.v1.AtsService.ListInterviews:output_type -> ats.v1.ListInterviewsResponse
+	48,  // 132: ats.v1.AtsService.ProposeInterview:output_type -> ats.v1.ProposeInterviewResponse
+	50,  // 133: ats.v1.AtsService.ListInterviewSlots:output_type -> ats.v1.ListInterviewSlotsResponse
+	52,  // 134: ats.v1.AtsService.BookInterview:output_type -> ats.v1.BookInterviewResponse
+	60,  // 135: ats.v1.AtsService.GetInterviewICS:output_type -> ats.v1.GetInterviewICSResponse
+	62,  // 136: ats.v1.AtsService.GetMyAvailability:output_type -> ats.v1.GetMyAvailabilityResponse
+	64,  // 137: ats.v1.AtsService.SetMyAvailability:output_type -> ats.v1.SetMyAvailabilityResponse
+	77,  // 138: ats.v1.AtsService.CreateWorkspace:output_type -> ats.v1.CreateWorkspaceResponse
+	79,  // 139: ats.v1.AtsService.ListMyWorkspaces:output_type -> ats.v1.ListMyWorkspacesResponse
+	81,  // 140: ats.v1.AtsService.AcceptInvite:output_type -> ats.v1.AcceptInviteResponse
+	83,  // 141: ats.v1.AtsService.ListMembers:output_type -> ats.v1.ListMembersResponse
+	85,  // 142: ats.v1.AtsService.InviteMember:output_type -> ats.v1.InviteMemberResponse
+	87,  // 143: ats.v1.AtsService.ListInvites:output_type -> ats.v1.ListInvitesResponse
+	89,  // 144: ats.v1.AtsService.RevokeInvite:output_type -> ats.v1.RevokeInviteResponse
+	91,  // 145: ats.v1.AtsService.ChangeMemberRole:output_type -> ats.v1.ChangeMemberRoleResponse
+	93,  // 146: ats.v1.AtsService.RemoveMember:output_type -> ats.v1.RemoveMemberResponse
+	96,  // 147: ats.v1.AtsService.GetCompanyProfile:output_type -> ats.v1.GetCompanyProfileResponse
+	98,  // 148: ats.v1.AtsService.UpdateCompanyProfile:output_type -> ats.v1.UpdateCompanyProfileResponse
+	100, // 149: ats.v1.AtsService.UploadCompanyLogo:output_type -> ats.v1.UploadCompanyLogoResponse
+	70,  // 150: ats.v1.AtsService.ApplyToJob:output_type -> ats.v1.ApplyToJobResponse
+	66,  // 151: ats.v1.AtsService.ListMyApplications:output_type -> ats.v1.ListMyApplicationsResponse
+	68,  // 152: ats.v1.AtsService.DeleteMyApplications:output_type -> ats.v1.DeleteMyApplicationsResponse
+	54,  // 153: ats.v1.AtsService.ListMyInterviews:output_type -> ats.v1.ListMyInterviewsResponse
+	56,  // 154: ats.v1.AtsService.ListMyInterviewSlots:output_type -> ats.v1.ListMyInterviewSlotsResponse
+	58,  // 155: ats.v1.AtsService.BookMyInterview:output_type -> ats.v1.BookMyInterviewResponse
+	72,  // 156: ats.v1.AtsService.ScreenSummary:output_type -> ats.v1.ScreenSummaryResponse
+	108, // 157: ats.v1.AtsService.GetPostingConfig:output_type -> ats.v1.GetPostingConfigResponse
+	111, // 158: ats.v1.AtsService.CreatePost:output_type -> ats.v1.CreatePostResponse
+	113, // 159: ats.v1.AtsService.ListMyPosts:output_type -> ats.v1.ListMyPostsResponse
+	115, // 160: ats.v1.AtsService.GetMyPost:output_type -> ats.v1.GetMyPostResponse
+	117, // 161: ats.v1.AtsService.UpdateMyPost:output_type -> ats.v1.UpdateMyPostResponse
+	119, // 162: ats.v1.AtsService.CloseMyPost:output_type -> ats.v1.CloseMyPostResponse
+	121, // 163: ats.v1.AtsService.RenewMyPost:output_type -> ats.v1.RenewMyPostResponse
+	123, // 164: ats.v1.AtsService.BuyPostPack:output_type -> ats.v1.BuyPostPackResponse
+	125, // 165: ats.v1.AtsService.GetPostPayment:output_type -> ats.v1.GetPostPaymentResponse
+	127, // 166: ats.v1.AtsService.ClaimPostDraft:output_type -> ats.v1.ClaimPostDraftResponse
+	115, // [115:167] is the sub-list for method output_type
+	63,  // [63:115] is the sub-list for method input_type
+	63,  // [63:63] is the sub-list for extension type_name
+	63,  // [63:63] is the sub-list for extension extendee
+	0,   // [0:63] is the sub-list for field type_name
 }
 
 func init() { file_ats_v1_ats_proto_init() }
@@ -8085,7 +8563,7 @@ func file_ats_v1_ats_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_ats_v1_ats_proto_rawDesc), len(file_ats_v1_ats_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   121,
+			NumMessages:   128,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

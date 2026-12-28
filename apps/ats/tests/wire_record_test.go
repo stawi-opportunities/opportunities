@@ -2,6 +2,7 @@ package tests
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -107,6 +108,22 @@ func (s *ConnectSuite) TestBrowserWireShapes() {
 	camel(ws, "id", "name", "partitionId", "role")
 	rec.workspace, _ = ws["id"].(string)
 	first(call(rec, "ListMyWorkspaces", map[string]any{}, http.StatusOK), "workspaces")
+	company := obj(call(rec, "GetCompanyProfile", map[string]any{}, http.StatusOK), "company")
+	camel(company, "profileId", "name")
+	require.Equal(t, "Acme Dairies", company["name"])
+	updatedCompany := obj(call(rec, "UpdateCompanyProfile", map[string]any{
+		"name": "Acme Dairies", "logo_url": "https://cdn.acme.test/logo.png",
+		"description": "A farmer-owned dairy.", "website": "https://acme.test",
+		"industry": "Dairy", "country": "KE", "city": "Nakuru",
+	}, http.StatusOK), "company")
+	camel(updatedCompany, "profileId", "name", "logoUrl", "description", "website", "industry", "country", "city")
+	require.True(t, strings.HasPrefix(updatedCompany["logoUrl"].(string), "https://files.test/files/v1/public/media/service_file/logo-"))
+	uploadedCompany := obj(call(rec, "UploadCompanyLogo", map[string]any{
+		"filename": "logo.png", "content_type": "image/png",
+		"data": base64.StdEncoding.EncodeToString(fakeLogoPNG()),
+	}, http.StatusOK), "company")
+	camel(uploadedCompany, "logoUrl")
+	require.True(t, strings.HasPrefix(uploadedCompany["logoUrl"].(string), "https://files.test/files/v1/public/media/service_file/logo-"))
 	member := first(call(rec, "ListMembers", map[string]any{}, http.StatusOK), "members")
 	camel(member, "profileId", "role")
 	invite := call(rec, "InviteMember", map[string]any{"email": "mate@example.com", "role": "recruiter"}, http.StatusOK)

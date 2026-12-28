@@ -35,8 +35,8 @@ type WorkspaceRepository interface {
 	// pass a limit together. An active workspace of the same owner and name
 	// is returned instead (nothing reserved).
 	ReserveWorkspace(ctx context.Context, ws *models.Workspace, limits CreateLimits, now time.Time) (existing *models.Workspace, err error)
-	// ActivateWorkspace records the workspace's partition and its owner
-	// membership, and marks it active.
+	// ActivateWorkspace records the workspace's partition, company profile
+	// and its owner membership, and marks it active.
 	ActivateWorkspace(ctx context.Context, ws *models.Workspace, owner *models.WorkspaceMember) error
 	// RecordPartition notes a provisioning workspace's partition as soon as
 	// tenancy created it (for the sweeper, should activation never come).
@@ -48,6 +48,16 @@ type WorkspaceRepository interface {
 	// not created (or was removed again).
 	DropReservation(ctx context.Context, workspaceID string) error
 	GetByOwnerName(ctx context.Context, ownerProfileID, nameKey string) (*models.Workspace, error)
+	// GetByID returns the active workspace by id, or nil.
+	GetByID(ctx context.Context, workspaceID string) (*models.Workspace, error)
+	// GetByPartition returns the active workspace owning the data partition,
+	// or nil.
+	GetByPartition(ctx context.Context, tenantID, partitionID string) (*models.Workspace, error)
+	// SetCompanyProfileID records the workspace's company profile, keeping
+	// the same one on a repeated call; another already set conflicts.
+	SetCompanyProfileID(ctx context.Context, workspaceID, profileID string) error
+	// Rename changes the workspace display name and its owner-scoped key.
+	Rename(ctx context.Context, workspaceID, name, nameKey string) error
 	// Membership is the profile's membership of the active workspace and
 	// the workspace, or (nil, nil) when it is not a member.
 	Membership(ctx context.Context, workspaceID, profileID string) (*models.WorkspaceMember, *models.Workspace, error)
@@ -192,7 +202,8 @@ func (r *workspaceRepository) ActivateWorkspace(ctx context.Context, ws *models.
 			Where("id = ? AND status = ? AND deleted_at IS NULL", ws.ID, models.WorkspaceProvisioning).
 			Updates(map[string]any{
 				"status": models.WorkspaceActive, "data_tenant_id": ws.DataTenantID,
-				"data_partition_id": ws.DataPartitionID, "modified_at": time.Now().UTC(),
+				"data_partition_id": ws.DataPartitionID, "company_profile_id": ws.CompanyProfileID,
+				"modified_at": time.Now().UTC(),
 			})
 		if res.Error != nil {
 			return fmt.Errorf("ats: activate workspace: %w", res.Error)
@@ -206,6 +217,7 @@ func (r *workspaceRepository) ActivateWorkspace(ctx context.Context, ws *models.
 			return fmt.Errorf("ats: add owner: %w", err)
 		}
 		ws.Status = models.WorkspaceActive
+		ws.ModifiedAt = time.Now().UTC()
 		return nil
 	})
 }
@@ -255,6 +267,64 @@ func (r *workspaceRepository) GetByOwnerName(ctx context.Context, ownerProfileID
 		return nil, fmt.Errorf("ats: get workspace: %w", err)
 	}
 	return ws, nil
+}
+
+func (r *workspaceRepository) GetByID(ctx context.Context, workspaceID string) (*models.Workspace, error) {
+	ws, err := first[models.Workspace](r.db(ctx, true).
+		Where("id = ? AND status = ?", workspaceID, models.WorkspaceActive))
+	if err != nil {
+		return nil, fmt.Errorf("ats: get workspace: %w", err)
+	}
+	return ws, nil
+}
+
+func (r *workspaceRepository) GetByPartition(ctx context.Context, tenantID, partitionID string) (*models.Workspace, error) {
+	ws, err := first[models.Workspace](r.db(ctx, true).
+		Where("data_tenant_id = ? AND data_partition_id = ? AND status = ?", tenantID, partitionID, models.WorkspaceActive))
+	if err != nil {
+		return nil, fmt.Errorf("ats: get workspace by partition: %w", err)
+	}
+	return ws, nil
+}
+
+func (r *workspaceRepository) SetCompanyProfileID(ctx context.Context, workspaceID, profileID string) error {
+	res := r.db(ctx, false).Table(models.Workspace{}.TableName()).
+		Where("id = ? AND status = ? AND deleted_at IS NULL AND (company_profile_id = '' OR company_profile_id = ?)",
+			workspaceID, models.WorkspaceActive, profileID).
+		Updates(map[string]any{"company_profile_id": profileID, "modified_at": time.Now().UTC()})
+	if res.Error != nil {
+		return fmt.Errorf("ats: set company profile: %w", res.Error)
+	}
+	if res.RowsAffected > 0 {
+		return nil
+	}
+	ws, err := r.GetByID(ctx, workspaceID)
+	if err != nil {
+		return err
+	}
+	if ws == nil {
+		return fmt.Errorf("%w: workspace not found", models.ErrNotFound)
+	}
+	if ws.CompanyProfileID == profileID {
+		return nil
+	}
+	return fmt.Errorf("%w: workspace already has another company profile", models.ErrConflict)
+}
+
+func (r *workspaceRepository) Rename(ctx context.Context, workspaceID, name, nameKey string) error {
+	res := r.db(ctx, false).Table(models.Workspace{}.TableName()).
+		Where("id = ? AND status = ? AND deleted_at IS NULL", workspaceID, models.WorkspaceActive).
+		Updates(map[string]any{"name": name, "name_key": nameKey, "modified_at": time.Now().UTC()})
+	if res.Error != nil {
+		if data.ErrorIsDuplicateKey(res.Error) {
+			return fmt.Errorf("%w: you already have a workspace with that name", models.ErrConflict)
+		}
+		return fmt.Errorf("ats: rename workspace: %w", res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return fmt.Errorf("%w: workspace not found", models.ErrNotFound)
+	}
+	return nil
 }
 
 func (r *workspaceRepository) Membership(ctx context.Context, workspaceID, profileID string) (*models.WorkspaceMember, *models.Workspace, error) {

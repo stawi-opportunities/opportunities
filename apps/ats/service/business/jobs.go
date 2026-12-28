@@ -51,6 +51,9 @@ func (s *Service) CreateJob(ctx context.Context, in CreateJobInput) (*models.Job
 		return nil, fmt.Errorf("%w: post a job from the Post a job page; create a company workspace to hire as a business", models.ErrPrecondition)
 	}
 	in.Title = strings.TrimSpace(in.Title)
+	if name, ok := boundCompanyName(ctx); ok {
+		in.EmployerName = name
+	}
 	if err := validateJobText(in.Title, in.Description, in.Location, in.EmployerName); err != nil {
 		return nil, err
 	}
@@ -132,7 +135,12 @@ func (s *Service) UpdateJob(ctx context.Context, id string, in UpdateJobInput) (
 		j.Location = *in.Location
 		fields = append(fields, "location")
 	}
-	if in.EmployerName != nil {
+	if name, company := boundCompanyName(ctx); company {
+		if name != "" && j.EmployerName != name {
+			j.EmployerName = name
+			fields = append(fields, "employer_name")
+		}
+	} else if in.EmployerName != nil {
 		j.EmployerName = strings.TrimSpace(*in.EmployerName)
 		fields = append(fields, "employer_name")
 	}
@@ -248,7 +256,7 @@ func (s *Service) saveJob(ctx context.Context, j *models.Job, fields []string, u
 		j.ListingRevision++
 		fields = append(fields, "listing_revision")
 		var err error
-		if msg, err = s.listingMessage(j, listed, unlistReason); err != nil {
+		if msg, err = s.listingMessage(ctx, j, listed, unlistReason); err != nil {
 			return err
 		}
 	}
@@ -261,13 +269,23 @@ func (s *Service) saveJob(ctx context.Context, j *models.Job, fields []string, u
 	return nil
 }
 
-func (s *Service) listingMessage(j *models.Job, listed bool, reason string) (*models.OutboxMessage, error) {
+func (s *Service) listingMessage(ctx context.Context, j *models.Job, listed bool, reason string) (*models.OutboxMessage, error) {
 	ev := eventsv1.EmployerListingV1{
 		JobID: j.ID, TenantID: j.TenantID, PartitionID: j.PartitionID,
 		Revision: j.ListingRevision, Listed: listed, Reason: reason,
 		Title: j.Title, Description: j.Description, Location: j.Location,
 		EmployerName:     j.EmployerName,
 		ApplyURLTemplate: s.applyURLTemplate(),
+	}
+	if company := s.listingCompany(ctx, j); company != nil {
+		if company.Name != "" {
+			ev.EmployerName = company.Name
+		}
+		ev.Company = &eventsv1.CompanyListingV1{
+			ProfileID: company.ProfileID, LogoURL: company.LogoURL,
+			Description: company.Description, Website: company.Website,
+			Industry: company.Industry, Country: company.Country, City: company.City,
+		}
 	}
 	if j.PublishedAt != nil {
 		ev.PublishedAt = j.PublishedAt.UTC().Format(time.RFC3339)
@@ -305,4 +323,16 @@ func ids[T interface{ GetID() string }](rows []T) []string {
 		out[i] = r.GetID()
 	}
 	return out
+}
+
+// boundCompanyName returns the bound workspace's display name when the call
+// runs in a company workspace. A company job's employer is always its
+// workspace/company profile name, never free text supplied on the job;
+// direct service calls with no bound workspace (tests, internal) keep the
+// supplied employer name.
+func boundCompanyName(ctx context.Context) (name string, company bool) {
+	if WorkspaceIDFromContext(ctx) == "" || WorkspaceKindFromContext(ctx) == models.WorkspaceKindPersonal {
+		return "", false
+	}
+	return WorkspaceNameFromContext(ctx), true
 }

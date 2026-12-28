@@ -98,6 +98,15 @@ const (
 	AtsServiceChangeMemberRoleProcedure = "/ats.v1.AtsService/ChangeMemberRole"
 	// AtsServiceRemoveMemberProcedure is the procedure name of the AtsService's RemoveMember RPC.
 	AtsServiceRemoveMemberProcedure = "/ats.v1.AtsService/RemoveMember"
+	// AtsServiceGetCompanyProfileProcedure is the procedure name of the AtsService's GetCompanyProfile
+	// RPC.
+	AtsServiceGetCompanyProfileProcedure = "/ats.v1.AtsService/GetCompanyProfile"
+	// AtsServiceUpdateCompanyProfileProcedure is the procedure name of the AtsService's
+	// UpdateCompanyProfile RPC.
+	AtsServiceUpdateCompanyProfileProcedure = "/ats.v1.AtsService/UpdateCompanyProfile"
+	// AtsServiceUploadCompanyLogoProcedure is the procedure name of the AtsService's UploadCompanyLogo
+	// RPC.
+	AtsServiceUploadCompanyLogoProcedure = "/ats.v1.AtsService/UploadCompanyLogo"
 	// AtsServiceApplyToJobProcedure is the procedure name of the AtsService's ApplyToJob RPC.
 	AtsServiceApplyToJobProcedure = "/ats.v1.AtsService/ApplyToJob"
 	// AtsServiceListMyApplicationsProcedure is the procedure name of the AtsService's
@@ -378,6 +387,28 @@ var (
 			Procedure:  AtsServiceRemoveMemberProcedure,
 		}
 	})
+	atsServiceGetCompanyProfileSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_ats_v1_ats_proto.Services().ByName("AtsService").Methods().ByName("GetCompanyProfile"),
+			Procedure:        AtsServiceGetCompanyProfileProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	atsServiceUpdateCompanyProfileSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_ats_v1_ats_proto.Services().ByName("AtsService").Methods().ByName("UpdateCompanyProfile"),
+			Procedure:  AtsServiceUpdateCompanyProfileProcedure,
+		}
+	})
+	atsServiceUploadCompanyLogoSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_ats_v1_ats_proto.Services().ByName("AtsService").Methods().ByName("UploadCompanyLogo"),
+			Procedure:  AtsServiceUploadCompanyLogoProcedure,
+		}
+	})
 	atsServiceApplyToJobSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType: connect.StreamTypeUnary,
@@ -562,6 +593,19 @@ type AtsServiceClient interface {
 	// ChangeMemberRole and RemoveMember never leave a workspace without an owner.
 	ChangeMemberRole(context.Context, *v1.ChangeMemberRoleRequest) (*v1.ChangeMemberRoleResponse, error)
 	RemoveMember(context.Context, *v1.RemoveMemberRequest) (*v1.RemoveMemberResponse, error)
+	// GetCompanyProfile returns the company workspace's service-profile
+	// institution profile: the name, logo, description, website and
+	// industry/location shown on every job listed by the workspace. A
+	// workspace from before company profiles is given one on first read.
+	GetCompanyProfile(context.Context, *v1.GetCompanyProfileRequest) (*v1.GetCompanyProfileResponse, error)
+	// UpdateCompanyProfile replaces the workspace's company profile details.
+	// Renaming also renames the workspace and refreshes its listed jobs so
+	// the new brand is on the public board.
+	UpdateCompanyProfile(context.Context, *v1.UpdateCompanyProfileRequest) (*v1.UpdateCompanyProfileResponse, error)
+	// UploadCompanyLogo stores a logo image (PNG, JPEG or WebP, at most
+	// 512 KiB) in the platform files service as public media and saves its
+	// durable public URL on the company profile.
+	UploadCompanyLogo(context.Context, *v1.UploadCompanyLogoRequest) (*v1.UploadCompanyLogoResponse, error)
 	// ApplyToJob applies the caller to a job that is open and published on
 	// the public board (a Hire job or a free post). consent must be true. Applying again while the
 	// application is active returns it with created=false (idempotent); a
@@ -693,6 +737,19 @@ type AtsServiceHandler interface {
 	// ChangeMemberRole and RemoveMember never leave a workspace without an owner.
 	ChangeMemberRole(context.Context, *v1.ChangeMemberRoleRequest) (*v1.ChangeMemberRoleResponse, error)
 	RemoveMember(context.Context, *v1.RemoveMemberRequest) (*v1.RemoveMemberResponse, error)
+	// GetCompanyProfile returns the company workspace's service-profile
+	// institution profile: the name, logo, description, website and
+	// industry/location shown on every job listed by the workspace. A
+	// workspace from before company profiles is given one on first read.
+	GetCompanyProfile(context.Context, *v1.GetCompanyProfileRequest) (*v1.GetCompanyProfileResponse, error)
+	// UpdateCompanyProfile replaces the workspace's company profile details.
+	// Renaming also renames the workspace and refreshes its listed jobs so
+	// the new brand is on the public board.
+	UpdateCompanyProfile(context.Context, *v1.UpdateCompanyProfileRequest) (*v1.UpdateCompanyProfileResponse, error)
+	// UploadCompanyLogo stores a logo image (PNG, JPEG or WebP, at most
+	// 512 KiB) in the platform files service as public media and saves its
+	// durable public URL on the company profile.
+	UploadCompanyLogo(context.Context, *v1.UploadCompanyLogoRequest) (*v1.UploadCompanyLogoResponse, error)
 	// ApplyToJob applies the caller to a job that is open and published on
 	// the public board (a Hire job or a free post). consent must be true. Applying again while the
 	// application is active returns it with created=false (idempotent); a
@@ -798,6 +855,9 @@ func RegisterAtsServiceHandler(server *connect.Server, svc AtsServiceHandler) {
 		connect.Method{Spec: atsServiceRevokeInviteSpec(), Handler: adapter.revokeInvite},
 		connect.Method{Spec: atsServiceChangeMemberRoleSpec(), Handler: adapter.changeMemberRole},
 		connect.Method{Spec: atsServiceRemoveMemberSpec(), Handler: adapter.removeMember},
+		connect.Method{Spec: atsServiceGetCompanyProfileSpec(), Handler: adapter.getCompanyProfile},
+		connect.Method{Spec: atsServiceUpdateCompanyProfileSpec(), Handler: adapter.updateCompanyProfile},
+		connect.Method{Spec: atsServiceUploadCompanyLogoSpec(), Handler: adapter.uploadCompanyLogo},
 		connect.Method{Spec: atsServiceApplyToJobSpec(), Handler: adapter.applyToJob},
 		connect.Method{Spec: atsServiceListMyApplicationsSpec(), Handler: adapter.listMyApplications},
 		connect.Method{Spec: atsServiceDeleteMyApplicationsSpec(), Handler: adapter.deleteMyApplications},
@@ -947,6 +1007,18 @@ func (UnimplementedAtsServiceHandler) ChangeMemberRole(context.Context, *v1.Chan
 
 func (UnimplementedAtsServiceHandler) RemoveMember(context.Context, *v1.RemoveMemberRequest) (*v1.RemoveMemberResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "ats.v1.AtsService.RemoveMember is not implemented")
+}
+
+func (UnimplementedAtsServiceHandler) GetCompanyProfile(context.Context, *v1.GetCompanyProfileRequest) (*v1.GetCompanyProfileResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "ats.v1.AtsService.GetCompanyProfile is not implemented")
+}
+
+func (UnimplementedAtsServiceHandler) UpdateCompanyProfile(context.Context, *v1.UpdateCompanyProfileRequest) (*v1.UpdateCompanyProfileResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "ats.v1.AtsService.UpdateCompanyProfile is not implemented")
+}
+
+func (UnimplementedAtsServiceHandler) UploadCompanyLogo(context.Context, *v1.UploadCompanyLogoRequest) (*v1.UploadCompanyLogoResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "ats.v1.AtsService.UploadCompanyLogo is not implemented")
 }
 
 func (UnimplementedAtsServiceHandler) ApplyToJob(context.Context, *v1.ApplyToJobRequest) (*v1.ApplyToJobResponse, error) {
@@ -1272,6 +1344,30 @@ func (c *atsServiceClient) ChangeMemberRole(ctx context.Context, req *v1.ChangeM
 func (c *atsServiceClient) RemoveMember(ctx context.Context, req *v1.RemoveMemberRequest) (*v1.RemoveMemberResponse, error) {
 	var res v1.RemoveMemberResponse
 	if err := c.client.CallUnary(ctx, atsServiceRemoveMemberSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *atsServiceClient) GetCompanyProfile(ctx context.Context, req *v1.GetCompanyProfileRequest) (*v1.GetCompanyProfileResponse, error) {
+	var res v1.GetCompanyProfileResponse
+	if err := c.client.CallUnary(ctx, atsServiceGetCompanyProfileSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *atsServiceClient) UpdateCompanyProfile(ctx context.Context, req *v1.UpdateCompanyProfileRequest) (*v1.UpdateCompanyProfileResponse, error) {
+	var res v1.UpdateCompanyProfileResponse
+	if err := c.client.CallUnary(ctx, atsServiceUpdateCompanyProfileSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *atsServiceClient) UploadCompanyLogo(ctx context.Context, req *v1.UploadCompanyLogoRequest) (*v1.UploadCompanyLogoResponse, error) {
+	var res v1.UploadCompanyLogoResponse
+	if err := c.client.CallUnary(ctx, atsServiceUploadCompanyLogoSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -1793,6 +1889,42 @@ func (h atsServiceHandler) removeMember(ctx context.Context, _ connect.Spec, str
 		return err
 	}
 	res, err := h.svc.RemoveMember(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h atsServiceHandler) getCompanyProfile(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.GetCompanyProfileRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.GetCompanyProfile(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h atsServiceHandler) updateCompanyProfile(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.UpdateCompanyProfileRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.UpdateCompanyProfile(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h atsServiceHandler) uploadCompanyLogo(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.UploadCompanyLogoRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.UploadCompanyLogo(ctx, &req)
 	if err != nil {
 		return err
 	}

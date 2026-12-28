@@ -26,7 +26,9 @@ service AtsService {
       "ats_hire",
       "ats_publish",
       "ats_members_view",
-      "ats_members_manage"
+      "ats_members_manage",
+      "ats_company_view",
+      "ats_company_manage"
     ]
     role_bindings: [
       {
@@ -46,7 +48,9 @@ service AtsService {
           "ats_hire",
           "ats_publish",
           "ats_members_view",
-          "ats_members_manage"
+          "ats_members_manage",
+          "ats_company_view",
+          "ats_company_manage"
         ]
       },
       {
@@ -66,7 +70,9 @@ service AtsService {
           "ats_hire",
           "ats_publish",
           "ats_members_view",
-          "ats_members_manage"
+          "ats_members_manage",
+          "ats_company_view",
+          "ats_company_manage"
         ]
       },
       {
@@ -86,7 +92,9 @@ service AtsService {
           "ats_ai_use",
           "ats_hire",
           "ats_publish",
-          "ats_members_view"
+          "ats_members_view",
+          "ats_company_view",
+          "ats_company_manage"
         ]
       },
       {
@@ -102,7 +110,8 @@ service AtsService {
           "ats_talent_view",
           "ats_availability_manage",
           "ats_ai_use",
-          "ats_members_view"
+          "ats_members_view",
+          "ats_company_view"
         ]
       },
       {
@@ -113,7 +122,8 @@ service AtsService {
           "ats_application_view",
           "ats_interview_view",
           "ats_talent_view",
-          "ats_members_view"
+          "ats_members_view",
+          "ats_company_view"
         ]
       },
       {
@@ -134,7 +144,9 @@ service AtsService {
           "ats_hire",
           "ats_publish",
           "ats_members_view",
-          "ats_members_manage"
+          "ats_members_manage",
+          "ats_company_view",
+          "ats_company_manage"
         ]
       }
     ]
@@ -284,6 +296,29 @@ service AtsService {
   }
   rpc RemoveMember(RemoveMemberRequest) returns (RemoveMemberResponse) {
     option (common.v1.method_permissions) = {permissions: ["ats_members_manage"]};
+  }
+
+  // --- Company profile ---
+
+  // GetCompanyProfile returns the company workspace's service-profile
+  // institution profile: the name, logo, description, website and
+  // industry/location shown on every job listed by the workspace. A
+  // workspace from before company profiles is given one on first read.
+  rpc GetCompanyProfile(GetCompanyProfileRequest) returns (GetCompanyProfileResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (common.v1.method_permissions) = {permissions: ["ats_company_view"]};
+  }
+  // UpdateCompanyProfile replaces the workspace's company profile details.
+  // Renaming also renames the workspace and refreshes its listed jobs so
+  // the new brand is on the public board.
+  rpc UpdateCompanyProfile(UpdateCompanyProfileRequest) returns (UpdateCompanyProfileResponse) {
+    option (common.v1.method_permissions) = {permissions: ["ats_company_manage"]};
+  }
+  // UploadCompanyLogo stores a logo image (PNG, JPEG or WebP, at most
+  // 512 KiB) in the platform files service as public media and saves its
+  // durable public URL on the company profile.
+  rpc UploadCompanyLogo(UploadCompanyLogoRequest) returns (UploadCompanyLogoResponse) {
+    option (common.v1.method_permissions) = {permissions: ["ats_company_manage"]};
   }
 
   // --- Candidate-facing (any signed-in Stawi CV user; no service_ats role) ---
@@ -895,6 +930,53 @@ message RemoveMemberRequest {
   string profile_id = 1;
 }
 message RemoveMemberResponse {}
+
+// --- Company profile ---
+
+// CompanyProfile is the employer's profile-service institution profile,
+// rendered on every public job listing of the workspace.
+message CompanyProfile {
+  string profile_id = 1;
+  string name = 2;
+  // https:// or mxc:// logo URL (shown on job pages and in job structured data).
+  string logo_url = 3;
+  // Plain-text company description shown to applicants.
+  string description = 4;
+  // Company website (http/https).
+  string website = 5;
+  string industry = 6;
+  // ISO 3166-1 alpha-2 country code.
+  string country = 7;
+  string city = 8;
+}
+
+message GetCompanyProfileRequest {}
+message GetCompanyProfileResponse {
+  CompanyProfile company = 1;
+}
+
+message UpdateCompanyProfileRequest {
+  string name = 1;
+  string logo_url = 2;
+  string description = 3;
+  string website = 4;
+  string industry = 5;
+  string country = 6;
+  string city = 7;
+}
+message UpdateCompanyProfileResponse {
+  CompanyProfile company = 1;
+}
+
+message UploadCompanyLogoRequest {
+  // Image bytes (PNG, JPEG or WebP), at most 512 KiB.
+  bytes data = 1;
+  string filename = 2;
+  string content_type = 3;
+}
+message UploadCompanyLogoResponse {
+  CompanyProfile company = 1;
+}
 
 // --- Free job posts ---
 

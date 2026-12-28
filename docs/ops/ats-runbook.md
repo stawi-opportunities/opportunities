@@ -95,13 +95,58 @@ Every employer works in a **workspace**: its own tenancy partition in the Stawi 
 | Env | Purpose |
 |-----|---------|
 | `TENANCY_SERVICE_URI` | **Required with JWT.** service-tenancy for `CreatePartition`/`RemovePartition` (`service_tenancy` `partition_manage` on the container's descendants) |
-| `PROFILE_SERVICE_URI` | **Required with JWT.** service-profile, called with the **ATS service account** (`service-ats`: profile audience, `service_profile` `profile_view` on its home partition, the platform root, from service-authentication `20261210_02`). A caller's app token has no profile audience and is never forwarded; the ATS reads only the caller's own profile, with no tenancy headers (profiles are homed in the platform root). The verified emails are the token's sign-in contact (`contact_id`, OTP- or provider-verified) plus contacts reported verified |
+| `PROFILE_SERVICE_URI` | **Required with JWT.** service-profile, called with the **ATS service account** (`service-ats`: profile audience, `service_profile` `profile_view` and `contact_manage` on its home partition, the platform root, from service-authentication `20261210_02`, plus `profile_create` and `profile_update` from `20261227_03_service_ats_company_profiles.sql` for company profiles). A caller's app token has no profile audience and is never forwarded; the ATS reads only the caller's own profile, with no tenancy headers (profiles are homed in the platform root). The verified emails are the token's sign-in contact (`contact_id`, OTP- or provider-verified) plus contacts reported verified |
+| `FILE_SERVICE_URI` | **Required with JWT.** service-files, called with the ATS service account to store company logos as PUBLIC media (`service_file` `content_upload` on its home partition; service-authentication `20261227_04_service_ats_company_logo_files.sql`; `/files` audience). |
+| `FILES_PUBLIC_BASE_URL` | Public base of files media (default `https://api.stawi.org/files/v1/public/media`): a stored company logo URL is `<base>/service_file/<media_id>`. |
 | `HIRE_WORKSPACE_TENANT_ID` | Tenant of the workspace partitions (prod `d7gi6lkpf2t67dlsqre0`, dev `d7gi6lkpf2t67dlsqrh0`) |
 | `HIRE_WORKSPACE_CONTAINER_PARTITION_ID` | The Stawi CV Hire container (prod `dc6fbhjfukkp5dr673hg`, dev `dc6g9mbfukksmegu491g`) |
 | `HIRE_WORKSPACE_REGISTRY_PARTITION_ID` | The Stawi CV partition: workspace registry (prod `d7gi6lkpf2t67dlsqreg`, dev `d7gi6lkpf2t67dlsqrhg`) |
 | `HIRE_WORKSPACE_DAILY_CAP` | New workspaces a day across everyone (default 200) |
 | `MESSAGE_TEMPLATE_ATS_WORKSPACE_INVITE` | Invite template (ensured by matching's setup) |
 | `MESSAGE_TEMPLATE_ATS_INTERVIEW_PROPOSED` | "Pick a time" template (ensured by matching's setup) |
+
+## Company profile
+
+Each company workspace has one **service-profile institution profile** (id in
+`ats_workspaces.company_profile_id`) reused by every job and listing of the
+workspace. It holds the name (`au_name`), logo (`au_avater_uri`), description,
+website, industry, country and city. API: `GetCompanyProfile` (all workspace
+roles) and `UpdateCompanyProfile` (owner, recruiter, service). The Hire
+**Settings → Company profile** form edits it.
+
+- **Provisioning.** `CreateWorkspace` creates the profile with an idempotent
+  `external_ref` derived from owner + workspace name key; a profile failure
+  removes the new partition and reservation. Existing workspaces get their
+  name-only profile on first `GetCompanyProfile`.
+- **Listing brand.** A company job's `employer_name` is its workspace name,
+  never free text on the job. Listing events carry `CompanyListingV1`
+  (`profile_id`, logo, description, website, industry, country, city); the
+  catalog stores them as `attributes.company_profile_id`, `logo_url`,
+  `company_profile`, `company_website`, `company_industry`,
+  `company_country`, `company_city`. The public job page renders an
+  "About <company>" block and puts logo, description and website in
+  `hiringOrganization` JSON-LD.
+- **Updates.** `UpdateCompanyProfile` updates service-profile, renames the
+  workspace and its jobs' `employer_name` when the name changed, and bumps
+  every open published job's listing revision so the catalog refreshes.
+- **Logo uploads.** `UploadCompanyLogo` accepts PNG/JPEG/WebP bytes up to
+  512 KiB (16×16 to 4096×4096, ≤ 4 MP), stores them as PUBLIC media through
+  service-files and saves the durable public URL. A logo URL pasted into
+  `UpdateCompanyProfile` is fetched by the backend with an SSRF-safe client
+  (http/https, public IPs/ports 80/443 only, redirects re-checked, 15 s
+  timeout, 512 KiB limit), validated and uploaded the same way; URLs already
+  under our files public base are not re-fetched. Env: `FILE_SERVICE_URI`
+  (service-files) and `FILES_PUBLIC_BASE_URL` (default
+  `https://api.stawi.org/files/v1/public/media`).
+- **Permissions.** service-ats calls service-profile with its own service
+  account and needs `service_profile` `profile_view` + `contact_manage`
+  (`20261210_02`) and `profile_create` + `profile_update`
+  (service-authentication `20261227_03_service_ats_company_profiles.sql`).
+  For logo media it needs the `/files` audience and `service_file`
+  `content_upload` on its home partition (`20261227_04_service_ats_company_logo_files.sql`).
+  New ATS permissions: `ats_company_view` (every role) and
+  `ats_company_manage` (owner, recruiter, service); the permissions Job
+  re-registers them.
 
 ## Employer path
 

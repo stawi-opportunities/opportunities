@@ -11,6 +11,7 @@ import (
 	// their country's zone (notify.LocalSlot).
 	_ "time/tzdata"
 
+	"buf.build/gen/go/antinvestor/files/connectrpc/go/v2/files/v1/filesv1connect"
 	"buf.build/gen/go/antinvestor/notification/connectrpc/go/v2/notification/v1/notificationv1connect"
 	"buf.build/gen/go/antinvestor/profile/connectrpc/go/v2/profile/v1/profilev1connect"
 	"buf.build/gen/go/antinvestor/tenancy/connectrpc/go/v2/tenancy/v1/tenancyv1connect"
@@ -211,11 +212,24 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 	}
 	// The caller's verified contacts, and the contact a message to an email
 	// address or phone number is sent to.
+	filesCli, err := setupFilesClient(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
 	var emails business.EmailVerifier
 	var contacts business.ContactResolver
+	var companies business.CompanyProfiles
+	var logos business.CompanyLogos
 	if profileCli != nil {
 		emails = business.ProfileEmails{Client: profileCli}
 		contacts = business.ProfileContacts{Client: profileCli}
+		companies = business.ProfileCompanies{Client: profileCli}
+	}
+	if filesCli != nil {
+		logos = business.FilesCompanyLogos{
+			Client: filesCli, PublicBaseURL: cfg.FilesPublicBaseURL,
+			HTTP: business.NewCompanyLogoHTTPClient(),
+		}
 	}
 	registry, err := workspaceRegistry(cfg)
 	if err != nil {
@@ -311,6 +325,8 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 		Workspaces:        repository.NewWorkspaceRepository(dbPool, registry),
 		Partitions:        partitions,
 		Emails:            emails,
+		Companies:         companies,
+		Logos:             logos,
 		WorkspaceDailyCap: cfg.WorkspaceDailyCap,
 		Jobs:              repository.NewJobRepository(ctx, dbPool, workMan),
 		Applications:      repository.NewApplicationRepository(ctx, dbPool, workMan),
@@ -607,6 +623,26 @@ func setupProfileClient(ctx context.Context, cfg *atsconfig.Config) (profilev1co
 		return nil, nil
 	}
 	return newProfileClient(ctx, cfg, cfg.ProfileServiceURI)
+}
+
+// setupFilesClient dials service-files for company logo storage (public
+// media). Required with JWT.
+func setupFilesClient(ctx context.Context, cfg *atsconfig.Config) (filesv1connect.FilesServiceClient, error) {
+	if cfg.FileServiceURI == "" {
+		if cfg.AuthRequireJWT {
+			return nil, errors.New("ats: FILE_SERVICE_URI is required (company logos are stored in the platform files service)")
+		}
+		util.Log(ctx).Warn("ats: FILE_SERVICE_URI unset — company logo uploads are unavailable")
+		return nil, nil
+	}
+	cli, err := connection.NewServiceClient(ctx, cfg, apis.ServiceTarget{
+		Endpoint:  cfg.FileServiceURI,
+		ServiceID: servicecatalog.ServiceFiles,
+	}, filesv1connect.NewFilesServiceClient, httpTimeout(profileTimeout))
+	if err != nil {
+		return nil, fmt.Errorf("ats: files client: %w", err)
+	}
+	return cli, nil
 }
 
 // newProfileClient dials service-profile at uri with this service's own

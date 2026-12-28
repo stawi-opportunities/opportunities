@@ -34,6 +34,12 @@ type JobRepository interface {
 	// and records msg, the job's new public-listing state, in the same
 	// transaction. ErrConflict when the job changed since it was read.
 	SaveListing(ctx context.Context, job *models.Job, fields []string, msg *models.OutboxMessage) error
+	// ListListed returns every open, published job in the partition: the
+	// listings a company profile change refreshes.
+	ListListed(ctx context.Context, tenantID, partitionID string) ([]*models.Job, error)
+	// UpdateEmployerName updates the display employer of every job in the
+	// partition after a company rename.
+	UpdateEmployerName(ctx context.Context, tenantID, partitionID, name string) error
 }
 
 // ApplicationRepository manages pipeline applications.

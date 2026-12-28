@@ -24,6 +24,7 @@ export function Jobs() {
   // A personal workspace holds free job posts: they are created, changed and
   // closed on the Post a job page (the ATS refuses it here).
   const posts = state.status === "ready" && isPersonal(state.current);
+  const companyName = state.status === "ready" && state.current ? state.current.name : "";
 
   const act = async (id: string, fn: () => Promise<unknown>, done: string) => {
     setBusy(id);
@@ -145,7 +146,7 @@ export function Jobs() {
 
       <PostJobDialog
         open={posting && !posts}
-        defaultEmployer={jobs.find((j) => j.employer_name)?.employer_name ?? ""}
+        companyName={companyName}
         onClose={() => setPosting(false)}
         onPosted={async (job) => {
           setPosting(false);
@@ -174,23 +175,23 @@ function PostJobDialog({
   open,
   onClose,
   onPosted,
-  defaultEmployer,
+  companyName,
 }: {
   open: boolean;
   onClose: () => void;
   onPosted: (j: Job) => Promise<void>;
-  /** The company from the last job, so it is typed once. */
-  defaultEmployer: string;
+  /** The company workspace's name; every job is hired as this company. */
+  companyName: string;
 }) {
   const [title, setTitle] = useState("");
-  const [employer, setEmployer] = useState(defaultEmployer);
-  useEffect(() => {
-    if (open && !employer) setEmployer(defaultEmployer);
-  }, [open, defaultEmployer]);
   const [location, setLocation] = useState("");
   const [desc, setDesc] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (open) setError("");
+  }, [open]);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -201,7 +202,7 @@ function PostJobDialog({
     setBusy(true);
     setError("");
     try {
-      const job = await api.createJob(title.trim(), desc.trim(), location.trim(), employer.trim());
+      const job = await api.createJob(title.trim(), desc.trim(), location.trim(), "");
       setTitle("");
       setLocation("");
       setDesc("");
@@ -247,19 +248,16 @@ function PostJobDialog({
             required
           />
         </div>
-        <div>
-          <label htmlFor="job-employer" className="field-label">
-            Company name
-          </label>
-          <input
-            id="job-employer"
-            className="input-field"
-            value={employer}
-            onChange={(e) => setEmployer(e.target.value)}
-            placeholder="As candidates should see it"
-            autoComplete="organization"
-          />
-        </div>
+        {companyName && (
+          <p className="rounded-xl bg-surface-muted px-4 py-3 text-sm text-secondary">
+            Hiring as <strong className="text-main">{companyName}</strong>. To change the company name, logo or
+            description, edit{" "}
+            <a href="/ats/settings/" className="link">
+              Settings → Company profile
+            </a>
+            .
+          </p>
+        )}
         <div>
           <label htmlFor="job-location" className="field-label">
             Where

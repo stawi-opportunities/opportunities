@@ -25,6 +25,10 @@ type EmployerListingV1 struct {
 	Description  string `json:"description,omitempty"`
 	Location     string `json:"location,omitempty"`
 	EmployerName string `json:"employer_name,omitempty"`
+	// Company is the employer's company profile (service-profile institution
+	// profile), when the job is in a company workspace. The catalog copies
+	// its brand details into the listing attributes for the job page.
+	Company *CompanyListingV1 `json:"company,omitempty"`
 	// ApplyURLTemplate is the listing's apply link; "{slug}" is replaced by
 	// the listing's slug (the catalog assigns it).
 	ApplyURLTemplate string `json:"apply_url_template"`
@@ -35,6 +39,19 @@ type EmployerListingV1 struct {
 	// business (ATS origin "post", in the poster's personal workspace). The
 	// catalog holds such a listing for review (see PostListingV1).
 	Post *PostListingV1 `json:"post,omitempty"`
+}
+
+// CompanyListingV1 is the public brand of an employer (a company
+// workspace's profile-service institution profile). Name travels as the
+// listing's EmployerName; these details render on the job page.
+type CompanyListingV1 struct {
+	ProfileID   string `json:"profile_id,omitempty"`
+	LogoURL     string `json:"logo_url,omitempty"`
+	Description string `json:"description,omitempty"`
+	Website     string `json:"website,omitempty"`
+	Industry    string `json:"industry,omitempty"`
+	Country     string `json:"country,omitempty"`
+	City        string `json:"city,omitempty"`
 }
 
 // Pay periods of a post (attributes.salary_period on the listing).

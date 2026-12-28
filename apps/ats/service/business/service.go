@@ -65,6 +65,12 @@ type Deps struct {
 	Partitions PartitionProvisioner
 	// Emails reads a profile's verified email addresses (invite binding).
 	Emails EmailVerifier
+	// Companies stores company profiles in service-profile as institution
+	// profiles (one per company workspace, reused by its jobs).
+	Companies CompanyProfiles
+	// Logos stores company logos in public files media and fetches remote
+	// logo URLs (nil: logo URLs are stored as-is / uploads unavailable).
+	Logos CompanyLogos
 	// WorkspaceDailyCap caps new workspaces a day across all employers
 	// (0: DefaultWorkspaceDailyCap).
 	WorkspaceDailyCap int64

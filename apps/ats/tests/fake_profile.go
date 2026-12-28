@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -16,6 +17,7 @@ import (
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
 	"github.com/antinvestor/common/v3/interceptors"
+	"google.golang.org/protobuf/types/known/structpb"
 )
 
 // ProfileAudience is the audience service-profile requires on a token.
@@ -72,6 +74,8 @@ type FakeProfile struct {
 	mu sync.Mutex
 	// Profiles by id.
 	Profiles map[string]*profilev1.ProfileObject
+	// refs maps an institution's external_ref to its profile id.
+	refs map[string]string
 	// contacts by detail (lower-cased), created by CreateContact.
 	contacts map[string]*profilev1.ContactObject
 	// Created is every detail CreateContact was asked for, in order.
@@ -109,11 +113,66 @@ func (f *FakeProfile) GetById(ctx context.Context, req *profilev1.GetByIdRequest
 	if !ok || !homed {
 		return nil, connect.NewError(connect.CodeNotFound, "profile not found")
 	}
-	out := &profilev1.ProfileObject{Id: p.GetId()}
+	out := &profilev1.ProfileObject{Id: p.GetId(), Type: p.GetType(), Properties: p.GetProperties(), Handle: p.GetHandle()}
 	for _, c := range p.GetContacts() {
 		out.Contacts = append(out.Contacts, &profilev1.ContactObject{Id: c.GetId(), Type: c.GetType(), Detail: c.GetDetail()})
 	}
 	return &profilev1.GetByIdResponse{Data: out}, nil
+}
+
+// Create mirrors service-profile Create for an institution profile created
+// by the ATS service account: idempotent by properties.external_ref, no
+// contact attached for the reference passed in Contact.
+func (f *FakeProfile) Create(ctx context.Context, req *profilev1.CreateRequest) (*profilev1.CreateResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, err := f.admit(ctx); err != nil {
+		return nil, err
+	}
+	props := req.GetProperties().AsMap()
+	ref, _ := props["external_ref"].(string)
+	if f.refs == nil {
+		f.refs = map[string]string{}
+	}
+	if f.Profiles == nil {
+		f.Profiles = map[string]*profilev1.ProfileObject{}
+	}
+	if id := f.refs[ref]; id != "" && ref != "" {
+		p := f.Profiles[id]
+		return &profilev1.CreateResponse{Data: &profilev1.ProfileObject{Id: p.GetId(), Type: p.GetType(), Properties: p.GetProperties()}}, nil
+	}
+	id := fmt.Sprintf("company-profile-%d", len(f.Profiles)+1)
+	p := &profilev1.ProfileObject{Id: id, Type: profilev1.ProfileType_INSTITUTION, Properties: req.GetProperties()}
+	f.Profiles[id] = p
+	if ref != "" {
+		f.refs[ref] = id
+	}
+	return &profilev1.CreateResponse{Data: &profilev1.ProfileObject{Id: p.GetId(), Type: p.GetType(), Properties: p.GetProperties()}}, nil
+}
+
+func (f *FakeProfile) Update(ctx context.Context, req *profilev1.UpdateRequest) (*profilev1.UpdateResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, err := f.admit(ctx); err != nil {
+		return nil, err
+	}
+	p, ok := f.Profiles[req.GetId()]
+	if !ok {
+		return nil, connect.NewError(connect.CodeNotFound, "profile not found")
+	}
+	merged := map[string]any{}
+	for k, v := range p.GetProperties().AsMap() {
+		merged[k] = v
+	}
+	for k, v := range req.GetProperties().AsMap() {
+		merged[k] = v
+	}
+	st, err := structpb.NewStruct(merged)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
+	}
+	p.Properties = st
+	return &profilev1.UpdateResponse{Data: &profilev1.ProfileObject{Id: p.GetId(), Type: p.GetType(), Properties: p.Properties}}, nil
 }
 
 func (f *FakeProfile) CreateContact(ctx context.Context, req *profilev1.CreateContactRequest) (*profilev1.CreateContactResponse, error) {

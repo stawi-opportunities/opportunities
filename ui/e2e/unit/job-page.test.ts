@@ -738,3 +738,67 @@ describe('Hire jobs (apply_channel stawi_hire)', () => {
     expect(html).toContain('Apply on acme.example');
   });
 });
+
+describe('company brand on the job page', () => {
+  const company = {
+    attributes: {
+      employment_type: 'full_time',
+      logo_url: 'https://cdn.acme.test/logo.png',
+      company_profile: 'A farmer-owned dairy co-operative.\nSince 1998.',
+      company_website: 'https://acme.test/about',
+      company_industry: 'Dairy',
+      company_city: 'Nakuru',
+      company_country: 'KE',
+    },
+  };
+
+  it('renders the company description, website and industry/location near the header', () => {
+    const html = renderArticle(snap(company), '<p>Analyse milk yield.</p>', NOW);
+    expect(html).toContain('data-testid="about-company"');
+    expect(html).toContain('About Safaricom');
+    expect(html).toContain('Dairy · Nakuru, Kenya');
+    expect(html).toContain('A farmer-owned dairy co-operative.');
+    expect(html).toContain('href="https://acme.test/about"');
+    expect(html).toContain('Visit acme.test');
+    expect(html).toContain('src="https://cdn.acme.test/logo.png"');
+    expect(html.indexOf('about-company')).toBeLessThan(html.indexOf('Job description'));
+  });
+
+  it('escapes company text and refuses non-http(s) website links', () => {
+    const html = renderArticle(
+      snap({
+        attributes: {
+          ...company.attributes,
+          company_profile: '<script>alert(1)</script>',
+          company_website: 'javascript:alert(1)',
+        },
+      }),
+      '<p>Body.</p>',
+      NOW
+    );
+    expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
+    expect(html).not.toContain('<script>alert(1)</script>');
+    expect(html).not.toContain('javascript:alert(1)');
+    expect(html).not.toContain('Visit ');
+  });
+
+  it('adds the company website and description to JobPosting hiringOrganization', () => {
+    const ld = buildJobPosting(snap(company), {
+      url: URL_,
+      descriptionHtml: '<p>Analyse data.</p>',
+      now: NOW,
+      siteUrl: 'x',
+    })!;
+    expect(ld.hiringOrganization).toMatchObject({
+      '@type': 'Organization',
+      name: 'Safaricom',
+      logo: 'https://cdn.acme.test/logo.png',
+      sameAs: 'https://acme.test/about',
+      description: 'A farmer-owned dairy co-operative.\nSince 1998.',
+    });
+  });
+
+  it('omits the company block when the company profile has no details', () => {
+    expect(renderArticle(snap(), '<p>Body.</p>', NOW)).not.toContain('about-company');
+  });
+});

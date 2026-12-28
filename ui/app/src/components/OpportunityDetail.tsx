@@ -201,6 +201,54 @@ export default function OpportunityDetail() {
   return serverArticle ? <ReplaceArticle article={serverArticle}>{full}</ReplaceArticle> : full;
 }
 
+/** A string attribute from the snapshot, trimmed ("" when absent). */
+function attrString(snap: OpportunitySnapshot, key: string): string {
+  const v = snap.attributes?.[key];
+  return typeof v === 'string' ? v.trim() : '';
+}
+
+/** The employer's brand block (logo/description/website) under the header. */
+function CompanyAbout({ snap }: { snap: OpportunitySnapshot }) {
+  const company = decodeEntities(snap.issuing_entity ?? '').trim();
+  const description = attrString(snap, 'company_profile');
+  const website = safeExternalUrl(attrString(snap, 'company_website'));
+  const industry = attrString(snap, 'company_industry');
+  const countryCode = attrString(snap, 'company_country');
+  const city = attrString(snap, 'company_city');
+  const place = [city, countryCode ? countryName(countryCode) : ''].filter(Boolean).join(', ');
+  const meta = [industry, place].filter(Boolean).join(' · ');
+  if (!company || (!description && !website && !meta)) return null;
+  let host = '';
+  if (website) {
+    try {
+      host = new URL(website).hostname.replace(/^www\./, '');
+    } catch {
+      host = '';
+    }
+  }
+  return (
+    <section
+      className="mt-6 rounded-leaf border border-muted bg-surface-muted p-4 sm:p-5"
+      aria-label="About the company"
+      data-testid="about-company"
+    >
+      <h2 className="text-base font-semibold text-main">About {company}</h2>
+      {meta && <p className="mt-1 text-sm text-secondary">{meta}</p>}
+      {description && <p className="mt-3 whitespace-pre-line text-main">{description}</p>}
+      {website && host && (
+        <a
+          href={website}
+          target="_blank"
+          rel="nofollow noopener noreferrer"
+          className="link mt-3 inline-block text-sm font-semibold"
+        >
+          Visit {host}
+        </a>
+      )}
+    </section>
+  );
+}
+
 function FullDetail({
   snap,
   mountedAtRef,
@@ -260,6 +308,8 @@ function FullDetail({
             <Facts snap={snap} place={place} />
             <Timeline postedAt={snap.posted_at} deadline={actionDeadline} />
           </header>
+
+          <CompanyAbout snap={snap} />
 
           {isJob(snap) && <JobBody snap={snap} />}
           {inSite && <ApplyPanel snap={snap} expired={expired} />}
@@ -687,8 +737,9 @@ function Breadcrumbs({
 
 function IssuingEntityAvatar({ snap }: { snap: OpportunitySnapshot }) {
   const logo =
-    typeof snap.attributes?.logo_url === 'string'
-      ? (snap.attributes.logo_url as string)
+    typeof snap.attributes?.logo_url === 'string' &&
+    /^https:\/\//.test(snap.attributes.logo_url.trim())
+      ? snap.attributes.logo_url.trim()
       : undefined;
   if (logo) {
     return (

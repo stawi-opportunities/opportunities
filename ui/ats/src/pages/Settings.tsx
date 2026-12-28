@@ -6,6 +6,7 @@ import { errorText } from "../format";
 import { PageHeader, useToast } from "../components/ui";
 import { EmbedJobs } from "./EmbedJobs";
 import { Team } from "./Team";
+import { CompanyProfilePanel } from "../components/CompanyProfile";
 
 /** Every IANA zone the browser knows, the browser's own first, then UTC. */
 export function timeZones(local: string = browserZone()): string[] {
@@ -60,7 +61,8 @@ export function Settings({ onSignedOut }: { onSignedOut: () => void }) {
   return (
     <>
       <PageHeader title="Settings" />
-      <section className="panel" aria-labelledby="hours-h">
+      <CompanyProfilePanel />
+      <section className="panel mt-6" aria-labelledby="hours-h">
         <h2 id="hours-h" className="text-xl">
           Interview hours
         </h2>
