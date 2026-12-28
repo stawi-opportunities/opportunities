@@ -27,12 +27,22 @@
 # its own rule first (e2e static-files.spec.ts checks every one). Admin's
 # bundle lives under /admin-app/, outside /admin/*.
 
-# Employer ATS SPA (Vite build in static/ats). Its real files must be named
-# ahead of the splat, or they are served as the HTML shell.
+# Employer ATS SPA (Vite build in static/ats). Use explicit section rules,
+# never a `/ats/*` splat: Workers static assets treat the self-rewrite
+# `/ats/assets/* /ats/assets/:splat 200` as a no-op and fall through to the
+# splat, so hashed JS/CSS came back as the HTML shell. Paths not listed here
+# (its real /ats/assets/* files) are served as themselves.
 /ats               /ats/              301
-/ats/assets/*      /ats/assets/:splat 200
-/ats/auth/callback/ /ats/auth/callback/ 200
-/ats/*             /ats/              200
+/ats/auth/callback/ /ats/             200
+/ats/invite        /ats/              200
+/ats/jobs/         /ats/              200
+/ats/jobs/*        /ats/              200
+/ats/pipeline/     /ats/              200
+/ats/pipeline/*    /ats/              200
+/ats/settings/     /ats/              200
+/ats/settings/*    /ats/              200
+/ats/interviews/   /ats/              200
+/ats/interviews/*  /ats/              200
 
 # Admin SPA (React Router, basename /admin): deep links must load the shell.
 /admin             /admin/            301

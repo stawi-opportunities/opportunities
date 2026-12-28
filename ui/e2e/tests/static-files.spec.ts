@@ -1,4 +1,4 @@
-import { readdirSync, statSync } from 'node:fs';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { extname, join, relative } from 'node:path';
 import { expect, test } from '../support/test';
 
@@ -28,6 +28,29 @@ function files(dir: string): string[] {
 }
 
 test.skip(({ viewport }) => (viewport?.width ?? 0) < 768, 'HTTP only: once per run');
+
+test('ATS redirects never use an /ats/* splat that swallows its assets', () => {
+  const source = readFileSync(new URL('../../static/_redirects', import.meta.url), 'utf8');
+  const rules = source
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line && !line.startsWith('#'));
+  expect(rules.some((rule) => rule.startsWith('/ats/* '))).toBe(false);
+  for (const path of [
+    '/ats/invite',
+    '/ats/jobs/',
+    '/ats/jobs/*',
+    '/ats/pipeline/',
+    '/ats/pipeline/*',
+    '/ats/settings/',
+    '/ats/settings/*',
+    '/ats/interviews/',
+    '/ats/interviews/*',
+    '/ats/auth/callback/',
+  ]) {
+    expect(rules.some((rule) => rule.startsWith(`${path} `)), path).toBe(true);
+  }
+});
 
 test('every non-HTML build file under a rewritten prefix is served as itself', async ({ request }) => {
   const prefixes = ['ats', 'admin', 'jobs', 'scholarships', 'tenders', 'deals', 'funding', 'categories'];
