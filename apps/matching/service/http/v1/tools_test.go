@@ -117,3 +117,22 @@ func TestFitLabel(t *testing.T) {
 	require.Equal(t, "moderate", fitLabel(40))
 	require.Equal(t, "weak", fitLabel(39))
 }
+
+func TestHeuristicJobFit_ReportsMatchedAndMissingKeywords(t *testing.T) {
+	t.Parallel()
+	profile := "Backend engineer with golang, postgres and distributed systems experience"
+	job := "We are hiring a backend engineer who knows golang, kubernetes, terraform and postgres. " +
+		"Responsibilities include designing distributed systems."
+	fit := heuristicJobFit(profile, job, "Backend Engineer")
+	require.ElementsMatch(t, []string{"backend", "engineer", "golang", "postgres", "distributed", "systems"}, fit.MatchedKeywords)
+	require.ElementsMatch(t, []string{"kubernetes", "terraform", "designing"}, fit.MissingKeywords)
+	require.NotContains(t, fit.MatchedKeywords, "hiring")
+	require.NotContains(t, fit.MissingKeywords, "hiring")
+}
+
+func TestHeuristicJobFit_EmptyProfileHasNoKeywordGapList(t *testing.T) {
+	t.Parallel()
+	fit := heuristicJobFit("", "Need a backend engineer with golang and kubernetes", "Backend Engineer")
+	require.Empty(t, fit.MatchedKeywords)
+	require.Empty(t, fit.MissingKeywords)
+}
