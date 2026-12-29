@@ -14,7 +14,7 @@ Stawi CV currently does several parts of the job-search journey well:
 
 - It collects and normalises listings from many sources.
 - It scores and ranks opportunities against a CV and preferences.
-- It alerts paid subscribers about strong matches and sends digests (currently too candidate-driven; the target is one job at a time with progression-gated follow-up).
+- It alerts paid subscribers about strong matches and sends digests (currently too candidate-driven; the target is one job per notification with a user-controlled active-job limit and progression-gated follow-up).
 - It lets candidates apply in Stawi CV to jobs and free posts published on **Stawi Hire** (the employer product) or find the official route for external jobs.
 - It tracks candidate application stages in Stawi CV, while Stawi Hire independently tracks each employer job's applicant pipeline.
 - It gives candidates CV feedback, an ATS-style report, export tools and a general side-chat.
@@ -23,17 +23,18 @@ That is a strong foundation, but it is **not yet a placement system**. A candida
 
 This roadmap streamlines the journey into **four loops** and one operating principle: **the product should recommend the single highest-value next action, remove as much work as possible from that action, and stay quiet when there is nothing useful to do.**
 
-The goal is not to increase applications submitted. The goal is to increase **verified successful placements per active seeker** while reducing the effort a seeker must spend and protecting them from notification fatigue. Job discovery is deliberately sequenced: **one active job recommendation at a time, with no new job pushed until the candidate makes progress or explicitly releases the current one.**
+The goal is not to increase applications submitted. The goal is to increase **verified successful placements per active seeker** while reducing the effort a seeker must spend and protecting them from notification fatigue. Job discovery is deliberately sequenced: **one job per notification, at most one pending recommendation at a time, and a user-controlled number of active jobs (default 1); no new job is pushed until the candidate makes progress, explicitly releases the pending job, or frees an active-job slot.**
 
 ### Non-negotiable product rules
 
 1. **Stawi CV is for applicants; Stawi Hire is for employers.** Candidate screens, tracking, documents, reminders and interview/offer coaching are Stawi CV. Employer job management, applicant pipelines, notes and scheduling are Stawi Hire. They share only explicit read/submission contracts.
-2. **One active job at a time.** Automated job notifications offer exactly one job. Until the candidate makes progress, explicitly skips it, or the job closes/expires, no other job is pushed — no reminders to “check out another job”, no batch, no digest of other jobs.
+2. **One job per notification, with a user-controlled number of active jobs.** Automated job notifications offer exactly one job. There is at most one recommendation awaiting the candidate's decision at a time; the candidate can raise their active-job limit (default 1, up to a server cap) to pursue several jobs in parallel. No second job is pushed while one recommendation is waiting for a decision, and no batch or digest of other jobs is sent.
 3. **One candidate tracker, two sources.** Every application the candidate tracks lives in one Stawi CV list, labelled `Stawi Hire` or `External`.
 4. **Candidate and employer notifications have separate owners.** Stawi Hire emits candidate-visible events; Stawi CV decides candidate messages. Stawi Hire sends employer-side messages only.
 5. **High-intent triggers only.** No default digests, no per-match alert storms, no generic follow-ups, and no external auto-send.
 6. **Expensive/sensitive work starts on a candidate action.** Generate tailored documents after the candidate chooses a job; generate interview prep after an interview or explicit request.
 7. **Optimise for verified placements.** Applications and notifications are leading activity, not the goal.
+8. **Email connection is explicit, read-only by default and private to Stawi CV.** A candidate connects a mailbox to understand their own applications; Stawi Hire never receives inbox data, and the mailbox is never auto-sent messages without a candidate-reviewed action.
 
 ### The four loops
 
@@ -42,7 +43,7 @@ The goal is not to increase applications submitted. The goal is to increase **ve
 3. **Track and follow up** — maintain a single application timeline and send a reminder/follow-up only when it helps the candidate act.
 4. **Interview and offer** — when an interview or offer exists, provide focused preparation and negotiation guidance grounded in the actual job and the candidate's real experience.
 
-These four loops replace seven mostly disconnected feature areas with one continuous candidate flow. The candidate always sees **one active job recommendation** in Stawi CV; browsing/search remains available on explicit intent, but automated recommendations never form a queue or a backlog.
+These four loops replace seven mostly disconnected feature areas with one continuous candidate flow. Stawi CV presents **one pending job recommendation** at a time and an active-jobs list up to the candidate's chosen limit; browsing/search remains available on explicit intent, and automated recommendations never form a queue or a backlog.
 
 ---
 
@@ -62,6 +63,7 @@ A simple ownership rule: **if the screen or notification helps a person find, pr
 | Object or capability | Stawi CV (applicant) | Stawi Hire (employer) | Source of truth and sharing rule |
 |---|---|---|---|
 | Candidate account, profile, CV, work history, preferences, portfolio | Owns | Never reads draft profile or private portfolio; sees only what was submitted to its job | Candidate-owned in platform profile/CV services; Stawi Hire receives an immutable snapshot per application only. |
+| Connected candidate mailbox and derived application signals | Owns; explicit OAuth/forwarding consent, least-privilege read, minimal extraction | Never access | Stawi CV-only candidate data. Stawi Hire receives only the application submission snapshot/milestone events, never mailbox content, email history or unrelated messages. |
 | Crawled external jobs and source catalog | Owns discovery and display | No access | Jobs have `source=external` and `apply_mode=external_url` or assisted external. |
 | Jobs and free posts published by an employer | Displays them as opportunities in the unified catalog | Owns creation, status, closing and job content | Stawi Hire publishes job/listing events into the catalog. The catalog copies the public listing into Stawi CV with `source=stawi_hire` and a stable `employer_job_ref`. |
 | Company profile (name, logo, description, website, industry, location) | Reads for public job pages and interview research | Owns editing as part of the employer workspace | Shared read-only public profile; Stawi Hire edits it. |
@@ -103,6 +105,7 @@ The shared object is the **submitted application snapshot**: consent, chosen CV 
 | Candidate books/reschedules/cancels interview | Stawi CV → Stawi Hire | Interview id, chosen slot/action, idempotency key | Stawi Hire updates employer-side interview/calendar; Stawi CV updates tracker and prep. |
 | Employer marks hired/rejected/withdrawn | Stawi Hire → Stawi CV | Candidate-visible outcome and timestamp; hire outcome for platform analytics | Stawi CV shows outcome, stops reminders/prep, records placement; employer record remains authoritative for its job. |
 | Candidate marks external application submitted or stage changed | Stawi CV-local | Candidate confirmation, optional date/channel/notes/outcome | No employer consumer; external tracking is Stawi CV-only. |
+| Candidate connects mailbox and sync detects application signal | Stawi CV-local (provider → Stawi CV sync worker) | Verified connected mailbox, matched message/thread, structured signal with confidence/provenance | Updates candidate tracker and candidate notification decision only. Never shared with Stawi Hire; no auto-reply/send. |
 | Candidate withdraws application | Stawi CV → Stawi Hire (for Stawi Hire jobs) | Application id, withdrawal event, idempotency key | Stawi Hire updates employer applicant status/withdraws; Stawi CV shows withdrawn and stops reminders. |
 | Candidate deletes/exports account | Stawi CV → Stawi Hire (for Stawi Hire jobs) | Candidate id or scoped keys; policy contract | Stawi Hire anonymises/deletes applicant data and preserves only legally required hiring records; Stawi CV erases its own candidate-side data. |
 | Company profile updated | Stawi Hire → profile service / catalog | Public brand fields | Stawi CV job pages and interview research refresh; no private workspace data is shared. |
@@ -159,6 +162,7 @@ The current system has real assets to build on:
 | CV tools | Upload/extraction, structured CV editing, CV strength report, priority fixes, matched-job ATS-style report (candidate-facing, in Stawi CV), HTML/PDF export | Good inputs for tailoring; the system currently optimises a general CV, not a job-specific application pack. |
 | Apply | In-app `ApplyToJob` for Stawi CV jobs/free posts; external how-to-apply text and link-out; cover note field | The apply surface exists; document generation, external assistance and a unified flow are incomplete. |
 | Tracking | Stawi CV dashboard shows application stages/channels; Stawi Hire has the employer applicant pipeline; candidate-facing status notifications and interview booking exist | Candidate tracking works at a basic level but currently splits Stawi Hire and external applications; reminders/follow-up delivery is not live, external applications are manual, and there is no closed-loop verification of external outcomes. |
+| Email insight | Not built; application updates sit in the candidate's inbox and external stage updates are manual | Email is where most external employer responses land; opt-in sync can automate understanding and follow-up timing without asking the candidate to copy-paste emails. |
 | Interview logistics | Stawi Hire proposes/schedules interviews and runs the employer pipeline; candidate slot booking, ICS and “My interviews” exist (currently hosted in the Hire SPA) | Good event source for interview-prep triggers; candidate viewing/booking belongs in Stawi CV, and no interview content preparation exists. |
 | Company context | Company profiles with logo, description, website, industry and location on public job pages | Useful context for employer research in interview prep and application packs. |
 | AI assistant | General onboarding/opportunity side-chat; CV structured extraction | Can provide conversational support, but is not a reliable substitute for structured workflow generation without grounding and evaluation. |
@@ -171,7 +175,7 @@ The current system has real assets to build on:
 | 2. Explain the match and gaps | Partial | One-line match reasons and generic suggestions do not tell a candidate what to do next or whether a gap is fatal, learnable or irrelevant. |
 | 3. Prepare tailored CV and cover letter | Missing | The candidate must rewrite documents for every job, which causes delay, generic applications and drop-off. |
 | 4. Apply | Partial | In-app apply works for Stawi Hire jobs/free posts; external applications are manual link-outs and there is no application pack or guided submission. Both apply paths should be presented as one Stawi CV experience. |
-| 5. Track applications | Partial | Stages exist, but reminders, follow-up nudges, notes/attachments and response detection are missing or not deployed. |
+| 5. Track applications | Partial | Stages exist, but reminders, follow-up nudges, notes/attachments and response detection are missing or not deployed; connected email can surface external employer updates automatically. |
 | 6. Prepare for interviews | Logistics only | Candidates can book a time, but receive no employer brief, likely questions or grounded answer preparation. |
 | 7. Follow up and negotiate | Missing | No follow-up drafting, employer communication support or offer negotiation guidance. |
 
@@ -213,7 +217,7 @@ A placement is a hire: either a Stawi Hire `hired` event for a job published on 
 
 ### 4.4 Product principles
 
-1. **One next action:** every screen and notification answers “what should I do now?” For job discovery this means **one job at a time**, not a stream of opportunities.
+1. **One next action:** every screen and notification answers “what should I do now?” For job discovery this means **one pending job recommendation at a time**; the candidate controls how many active jobs they pursue (default 1) and can increase that limit deliberately.
 2. **Explain the why:** match reasons, gaps, notifications and generated documents state the evidence and the trade-off.
 3. **Earn the notification:** if there is no concrete action, do not send anything. A missed opportunity is better than repeated low-value interruptions.
 4. **Ask before doing expensive or sensitive work:** generate a tailored CV, cover letter or interview brief only when the candidate has chosen that job or has an interview.
@@ -229,7 +233,7 @@ A placement is a hire: either a Stawi Hire `hired` event for a job published on 
 
 | Loop | Candidate question | Included work | Primary outcome |
 |---|---|---|---|
-| **A. Find & understand** | “Is this job worth my time?” | Matching, ranking, one active recommendation, fit explanation, gaps, freshness/eligibility | Candidate decides on one recommended job; next job only after progress/release |
+| **A. Find & understand** | “Is this job worth my time?” | Matching, ranking, one pending recommendation, active jobs up to user limit, fit explanation, gaps, freshness/eligibility | Candidate decides on the pending job; next job only after progress/release and with a free active slot |
 | **B. Prepare & apply** | “Can I send a strong application quickly?” | Tailored CV, cover letter/note, review/edit, in-app apply, external apply assist, tracking | Submitted application with the best truthful presentation |
 | **C. Track & follow up** | “Where does each application stand and what should I do next?” | Unified Stawi CV tracker, Stawi Hire milestone sync, status updates, reminders, follow-up drafting, snooze/dismiss | Timely follow-up without nagging |
 | **D. Interview & offer** | “How do I prepare and negotiate?” | Employer brief, likely questions, grounded answer outlines, logistics, offer guidance | Better interview/offer conversion |
@@ -259,28 +263,39 @@ Also:
 ```
 
 Rules:
-- `offer_pending` is the one active discovery-and-notification slot for a candidate: at most one job may be waiting for the candidate's decision. Other matches may be computed and stored, but they are not pushed or queued as notifications.
-- Only an explicit progress action (`save`, `prepare application`, `apply`), an explicit release (`not for me`, `skip`) or an external state change (`closed`, `expired`) frees the slot. Ignoring the notification does not free it and does not trigger another job.
+- `offer_pending` is the single pending recommendation awaiting the candidate's decision: at most one job may be in this state per candidate, regardless of the active-job limit. Other matches may be computed and stored, but they are not pushed or queued as notifications.
+- Progress (`save`, `prepare application`, `apply`) moves that job into the candidate's active jobs (up to `active_job_limit`) and clears the pending recommendation slot. An explicit release (`not for me`, `skip`), closure/expiry, or terminal application outcome (hired/rejected/withdrawn) removes it from active jobs and frees that active slot.
+- Ignoring a pending recommendation does not free any slot and does not trigger another job. A candidate who wants to pursue more jobs raises their `active_job_limit` explicitly.
 - A job in a terminal state (`hired`, `rejected`, `withdrawn`, `closed`, `dismissed`, `expired`) never generates discovery alerts again unless the user explicitly opts into similar roles.
 - “Preparing” is a first-class state: generated documents are drafts until the candidate confirms.
 - External applications are labelled unverified until the candidate confirms they submitted them; notification/measurement logic must not treat clicking an external link as a hire signal.
 - Every state transition can be audited and exported for the user.
 
-### 5.3 One active job rule
+### 5.3 Active jobs and progression-gated recommendations
 
-**Default rule: one active job recommendation per candidate, globally across notifications (and promoted as the single primary action in the app).** The system may compute and retain many matches internally, but it exposes only the best current one for the candidate to act on.
+**Default rule:** a candidate has **one active-job slot** by default. They can increase the number of active jobs in Stawi CV settings (initial server range 1–5, configurable cap). This keeps the default focused and quiet while letting a candidate who wants to run several job pursuits in parallel do so deliberately.
+
+Definitions:
+
+- **Pending recommendation:** the single job currently offered to the candidate and awaiting a decision. There may be **at most one pending recommendation at a time**, regardless of `active_job_limit`.
+- **Active job:** a job the candidate has chosen to consider or pursue — after they save, prepare an application or apply — and that has not reached a terminal state. Active jobs occupy the candidate's `active_job_limit` slots. Each active job has a clear status and next action in the candidate's active-jobs list.
+- **Terminal/released job:** hired, rejected, withdrawn, closed/expired, dismissed/skipped or archived by the candidate. It no longer occupies an active slot.
 
 Lifecycle:
 
-1. **No active job:** Stawi CV may select the best eligible job and send **one** job notification (or show one primary recommendation in-app).
-2. **`offer_pending`:** after sending the job, Stawi CV pauses all other discovery notifications for that candidate. No digest, no evening batch and no “other jobs you might like” message. The job stays available in the app.
-3. **Candidate does not act:** nothing else is sent. No second job is offered, no automatic nagging. If the job closes/expires, the slot is released and one replacement may be selected.
-4. **Candidate makes progress:** `save`, `Prepare application`, or `apply` is evidence of progress. The slot is released. If the candidate is not in an active interview/offer and the cooldown/cap permits, the next best job may be offered; otherwise it waits for the candidate to ask or for the next eligible window. **Never send two job notifications back-to-back without a candidate decision in between.**
-5. **Candidate releases it:** `Not for me` / `Skip` / `Already applied` releases the slot without negative penalty. The next best job may be offered only after the configured cadence/cooldown, or immediately if the candidate taps “Show another”.
-6. **Candidate asks for another:** an explicit “Show another”/“Find a new match” control releases/replaces the slot immediately; this is user-initiated and not counted as an unsolicited alert.
-7. **Active interview or offer:** while the candidate has an active interview or offer, pause new discovery offers; transactional updates and requested prep/follow-up still work. Resume only when the candidate asks or the stage returns to active search.
+1. **No pending recommendation and active jobs below limit:** Stawi CV may select the best eligible job and send **one** single-job notification (or show one primary recommendation in-app), respecting quiet hours and caps.
+2. **`offer_pending`:** after sending the job, Stawi CV pauses all other job-discovery notifications for that candidate. No digest, no evening batch and no “other jobs you might like” message. The job stays available in the app.
+3. **Candidate does not act:** nothing else is sent. No second job is offered, no automatic nagging. If the job closes/expires, the pending slot clears and the job leaves active/pending tracking.
+4. **Candidate makes progress:** `Save`, `Prepare application` or `Apply` is evidence of progress. The job becomes an **active job** and occupies one of `active_job_limit` slots. If active jobs are still below the limit, the candidate is not in an active interview/offer, and cooldown/caps permit, the next best job may be offered as one single-job notification. **Never send two job notifications back-to-back without a candidate decision in between.**
+5. **Candidate reaches their active-job limit:** no new job recommendation is offered until a slot frees (terminal outcome, archive/withdraw, job closes/expires) or the candidate raises `active_job_limit`. Saving/preparing/applying another job beyond the limit is blocked with a clear explanation and a one-click path to increase the limit or archive an active job.
+6. **Candidate increases the limit:** the setting takes effect immediately. If no recommendation is pending and active jobs are below the new limit, the next eligible job may be offered under the normal cap/cooldown rules. Increasing the limit never causes a burst of back-to-back notifications.
+7. **Candidate decreases the limit:** existing active jobs are not deleted or hidden; new recommendations pause until active jobs fall below the new limit. The candidate chooses which jobs to archive/withdraw.
+8. **Candidate releases or asks for another:** `Not for me` / `Skip` / `Already applied` releases the pending job; an explicit “Show another”/“Find a new match” control can replace the pending recommendation immediately only if the candidate has an available active slot. User-initiated browsing/search does not count against active slots and never triggers automated pushes.
+9. **Active interview or offer:** while the candidate has an active interview or offer, pause new discovery offers beyond the active-job limit rule; transactional updates and requested prep/follow-up still work. Resume when the application reaches a terminal state or the candidate explicitly asks for another recommendation.
 
-This rule applies to **all automated job discovery channels** (push/email/SMS/WhatsApp/digest). Search, browse and saved jobs remain available in Stawi CV for candidates who want to explore; they are not pushed. Optional digests are off by default and, if enabled by explicit user request, must never include a second job while an offer is pending.
+This rule applies to **all automated job discovery channels** (push/email/SMS/WhatsApp). Search, browse and saved jobs remain available in Stawi CV for candidates who want to explore; they are not pushed. Optional summaries are off by default and, if enabled by explicit user request, must never include a new job offer while a pending recommendation exists or at the active-job limit.
+
+The active-job limit is shown in Stawi CV settings and next to the Active jobs list, with plain-language consequences: e.g. “You can actively pursue 1 job at a time. Increase to 2 or 3 when you want to apply to more roles in parallel.”
 
 ### 5.4 Candidate effort budget
 
@@ -291,7 +306,7 @@ The product should respect explicit effort budgets as design constraints:
 - **Application submission:** under 2 minutes for Stawi CV jobs.
 - **Follow-up:** review/send under 2 minutes.
 - **Interview prep:** first useful prep brief in under 5 minutes.
-- **Notification volume:** default non-transactional cap of 2–3 touches per user per week, tunable by the user; job discovery is further constrained by the one-active-job slot rule below.
+- **Notification volume:** default non-transactional cap of 2–3 touches per user per week, tunable by the user; job discovery is further constrained by the pending/active-job rules above.
 
 If a feature cannot fit the budget, it should be simplified before launch.
 
@@ -334,7 +349,7 @@ Matching quality is the top of the placement funnel. A candidate who sees 20 wea
    - freshness,
    - employer/company quality signals available from the listing/profile,
    - prior feedback and similar-job outcomes (once available).
-4. Present **one active job recommendation at a time** (not a feed or shortlist blast), with:
+4. Present **one pending job recommendation at a time** (not a feed or shortlist blast), with:
    - **Why this fits:** 2–4 concrete facts tied to the candidate's CV and the job requirements.
    - **What is missing / risk:** explicit gaps (e.g. required licence, years of experience, language, location, unstated salary) separated into “must-have blocker” vs “nice-to-have gap”.
    - **What to do next:** buttons for `Prepare application`, `Save`, `Not for me`.
@@ -348,7 +363,8 @@ Matching quality is the top of the placement funnel. A candidate who sees 20 wea
 |---|---|
 | A1 | **MUST** distinguish hard blockers from soft gaps in the explanation payload and UI. |
 | A2 | **MUST** render match explanations from structured evidence (requirement → candidate evidence/gap), with a short human-readable summary. |
-| A3 | **MUST** enforce one active job recommendation per candidate; additional matches may only appear via an explicit “show another/browse jobs” action, not as automated pushes or a queued feed. |
+| A3 | **MUST** enforce at most one pending job recommendation at a time and a configurable `active_job_limit` (default 1; initial server range 1–5) for active jobs; additional matches may only appear via an explicit “show another/browse jobs” action or when a slot is available under caps/cooldown, never as automated pushes beyond the limit. |
+| A3a | **MUST** show the active-jobs limit and active-jobs list in Stawi CV settings, allow increasing/decreasing the limit, and explain how many slots are in use; lowering never drops existing active jobs. |
 | A4 | **MUST** suppress closed/expired/duplicate listings and jobs already applied to or dismissed. |
 | A5 | **MUST** show freshness/deadline and the source/employer of every opportunity. |
 | A6 | **MUST** expose a clear “why am I seeing this?” explanation, including whether it came from the active recommendation, user-requested browse or similar-role suggestion. |
@@ -464,19 +480,28 @@ Applications do not end when submitted. Candidates forget to follow up, miss int
    - Candidate applications to Stawi Hire jobs/free posts sync automatically from Stawi Hire candidate-visible milestone events (only the candidate-facing projection, never employer notes or internal stages). The record stores a `source=stawi_hire` link to the employer applicant record.
    - External applications are created in Stawi CV when the candidate confirms they applied; details (job title, employer, URL, date, documents used) are captured at creation. They never create a Stawi Hire employer applicant record.
    - Candidate can correct stage/channel/source at any time.
-2. **Timeline:** each application shows applied date, last update, current stage, next step, documents used, notes and scheduled reminders.
-3. **Status notifications:**
-   - Immediate transactional updates when an employer updates a Stawi CV application (received, interview proposed/scheduled, rejected, hired, etc.).
-   - No duplicate notification for the same stage event or across channels.
-4. **High-intent reminders (sent by Stawi CV, not Stawi Hire):**
+2. **Timeline:** each application shows applied date, last update, current stage, next step, documents used, notes, scheduled reminders and source/provenance (Stawi Hire platform event, candidate update or email signal).
+3. **Connected email and application understanding (Stawi CV-only):**
+   - Candidate connects one or more email addresses from Stawi CV Settings or the Applications tab using a provider consent flow (initial providers: Gmail and Microsoft 365/Outlook with least-privilege read/thread scopes). For providers without OAuth support, a candidate can use a verified forwarding alias rather than sharing a password.
+   - Initial backfill is bounded and explicit (default: messages from the last 90 days or since the earliest active application, candidate-selectable) and only application-relevant messages/threads are retained for extraction. Ongoing sync uses provider notifications/webhooks plus a periodic fallback.
+   - The mailbox is matched against the candidate's tracked applications using known thread/message IDs, application email/sender domains, employer names and job references. A high-confidence match creates a structured **email application signal**; low-confidence matches are shown as “Is this about your application at X?” for candidate confirmation, not applied silently.
+   - Emails are classified into candidate-relevant signals: application acknowledgement, recruiter/screening reply, request for information, assessment/task invite with deadline, interview invite/proposed/scheduled/rescheduled/cancelled, offer, rejection, or unrelated. The extractor captures only the action, deadline/time, employer/role, interview/meeting logistics and a short source excerpt. It never sends entire mailboxes to a model and never follows instructions inside an email.
+   - Signals update the candidate's Stawi CV timeline with a visible source label (`Detected from email`, `Confirmed`, or `Stawi Hire`). A platform-confirmed Stawi Hire milestone wins over an email signal; conflicting or lower-confidence signals ask the candidate to confirm or correct.
+   - Email can also suggest adding an untracked external application when a clear application-confirmation email is found, but the candidate must confirm before a `candidate_application` is created.
+   - Candidate controls: view connected address, permissions, last sync and recent signals; pause sync, reconnect, disconnect/revoke and delete mailbox-derived data. Email sync is an insight/inbox assistant, never an auto-reply bot.
+4. **Status notifications:**
+   - Immediate transactional updates when an employer updates a Stawi Hire application (received, interview proposed/scheduled, rejected, hired, etc.) or when a connected-email signal is material/actionable (interview invite/change/cancel, assessment deadline, offer, recruiter request requiring reply, rejection if not already notified by platform).
+   - Email-derived notifications require a matched/confirmed application, confidence above threshold and no duplicate platform event for the same stage/thread. Acknowledgements and unrelated/solicited mail never trigger a notification; they only update the timeline.
+   - No duplicate notification for the same stage event, thread or across channels.
+5. **High-intent reminders (sent by Stawi CV, not Stawi Hire):**
    - Candidate can set a reminder (“follow up in 7 days”) optionally with a note.
    - System may suggest a reminder at a sensible default (e.g. 7 days after applying with no response) if the candidate has enabled follow-up reminders; it must be easy to snooze/disable.
    - Reminder delivery includes one action: view draft follow-up, mark response received, snooze, or dismiss.
    - Stop automatically when the application advances or is closed/withdrawn.
-5. **Follow-up drafting:**
+6. **Follow-up drafting:**
    - On request, generate a short, polite follow-up message referencing the real role, application date and any relevant new context; candidate edits and sends/copies it themselves.
-   - Never send employer messages automatically in this phase.
-6. **External response capture:** allow one-tap stage updates from the reminder/email/dashboard; optionally parse replies/email in a later phase only with explicit user consent and clear provider constraints.
+   - Never send employer messages automatically in this phase. If the mailbox is connected, the draft may reference the actual thread context the candidate can see; no unattended send.
+7. **User corrections and external response capture:** one-tap stage/confirm/correct actions from the reminder, email detail or dashboard; connected-email signals can be confirmed or ignored; corrections train only the candidate's own tracker and evaluation data, not shared mailboxes.
 
 #### Requirements
 
@@ -493,12 +518,27 @@ Applications do not end when submitted. Candidates forget to follow up, miss int
 | C9 | **MUST** expose export/delete behaviour covering application notes, reminders, attachments and generated documents (consistent with existing account delete/export). |
 | C10 | **SHOULD** capture rejection/feedback outcome and optional reason without requiring it, so the system can learn. |
 | C11 | **SHOULD** offer an optional follow-up reminder for external applications only after explicit confirmation that the application was submitted. |
+| C12 | **MUST** let a candidate connect one or more email addresses via provider OAuth with least-privilege read/thread scopes (Gmail and Microsoft 365/Outlook first) and/or a verified forwarding alias; never ask for or store a mailbox password. |
+| C13 | **MUST** bound initial backfill to an explicit opt-in window (default recent 90 days or since earliest active application) and retain/extract only application-relevant messages; do not ingest unrelated personal mailbox content into the tracker or model pipeline. |
+| C14 | **MUST** classify and extract application signals with confidence and provenance (message id, mailbox, timestamp, short excerpt, sender/domain verification), using schema-validated extraction; unsupported/uncertain items are not auto-applied. |
+| C15 | **MUST** link signals to candidate applications by thread/message-id, known application address/domain, employer name and job reference; ambiguous matches require candidate confirmation before changing an application stage. |
+| C16 | **MUST** let email suggest an untracked external application from a clear confirmation email, but create a `candidate_application` only after candidate confirmation. |
+| C17 | **MUST** show the source and confidence of every email-derived timeline change; platform-confirmed Stawi Hire outcomes take precedence; candidate can correct/ignore any derived signal. |
+| C18 | **MUST** notify only material/actionable email signals under the notification contract (e.g. interview invite/change/cancel, assessment deadline, offer, recruiter request needing reply, rejection if not already notified) with dedupe against platform events and conversation threads; no acknowledgement/newsletter pushes. |
+| C19 | **MUST** treat email content as untrusted (prompt-injection safe), sanitize links/attachments, never auto-click/auto-open credentials, never auto-send or auto-reply; any email-based follow-up draft requires explicit candidate request/review. |
+| C20 | **MUST** sync idempotently with provider webhook verification and periodic fallback; show last sync/connected status, handle revoked/expired permissions with reconnect flow, and avoid duplicate signals on retries. |
+| C21 | **MUST** provide privacy controls: view connected addresses/scopes/recent signals, pause sync, disconnect/revoke provider access, delete mailbox-derived caches/signals, and include connected-mailbox metadata/signals in account export/delete. |
+| C22 | **SHOULD** support multiple connected mailboxes per candidate in the data model even if the first release exposes one primary connection flow. |
 
 #### Failure modes and handling
 
 - **Stawi Hire/webhook event delayed:** show “awaiting employer update” rather than stale false certainty; last-synced timestamp visible.
 - **Candidate applied through employer without confirming:** keep label “opened, not confirmed”; do not schedule follow-up reminders until confirmed.
 - **Reminder delivery fails:** retry with idempotency; fall back to one channel; never duplicate on retry.
+- **Mailbox disconnected/revoked/expired:** stop sync immediately, show reconnect prompt, keep existing tracker data intact; do not queue repeated failures as notifications.
+- **Provider outage/rate limit:** retry incrementally with backoff and idempotency; show last successful sync; never duplicate a stage change.
+- **Low-confidence or ambiguous email:** do not change the tracker or notify; place in a small “needs confirmation” state in the app.
+- **Phishing/spoofed email:** verify sender/domain headers where possible, never follow links automatically or expose tokens, label suspicious messages, and let the candidate ignore/report; do not treat untrusted email instructions as agent commands.
 - **Candidate has active offer/hired stage:** suppress all discovery and generic follow-up nudges; keep only necessary transactional updates.
 
 #### Success measures
@@ -508,6 +548,9 @@ Applications do not end when submitted. Candidates forget to follow up, miss int
 - Interview conversion on applications with timely follow-up vs baseline.
 - Stale applications (no update after N days) identified and resolved.
 - Unsubscribe/complaint rate on reminder notifications.
+- Connected-email adoption among active candidates and external-application coverage (percentage of external applications with at least one email-derived signal).
+- Email signal precision/recall on a labelled eval set, false stage-change rate, correction/ignore rate and median time from email to tracker update.
+- Percentage of actionable email signals deduped against Stawi Hire platform events; mailbox disconnect rate and reasons.
 
 ---
 
@@ -576,7 +619,7 @@ This is a first-class product system, not an afterthought. The purpose is to del
 | Class | Purpose | Examples | Default timing |
 |---|---|---|---|
 | **P0 — Transactional** | Required state change with high user value | Interview proposed/scheduled/changed/cancelled; application received/rejected/hired; offer; security/account | Immediate |
-| **P1 — High-confidence job recommendation** | One strong job worth attention | New top match above calibrated threshold; saved job deadline approaching | Only when the one active job slot is empty; near-immediate within quiet hours/budget |
+| **P1 — High-confidence job recommendation** | One strong job worth attention | New top match above calibrated threshold; saved job deadline approaching | Only when no recommendation is pending and active jobs < `active_job_limit`; near-immediate within quiet hours/budget |
 | **P2 — Summary (explicit opt-in only)** | Summarise saved/application activity on request; **never a default multi-job discovery channel** | Candidate-requested summary, saved/application overview | Only when explicitly requested/opted in; off by default |
 | **P3 — Marketing/lifecycle** | Product updates, upgrades, re-engagement | Pricing, feature announcements | Separate consent/opt-in; never mixed into placement alerts |
 | **P4 — Reminder** | Candidate-requested or high-intent follow-up | Follow up on application; interview in 24h | Only after user opt-in or explicit high-intent trigger |
@@ -585,7 +628,7 @@ This is a first-class product system, not an afterthought. The purpose is to del
 
 For any P1/P2/P3/P4 message:
 
-1. **One active job slot:** a P1 job notification may be sent only when the candidate has no `offer_pending` and no active interview/offer. While an offer is pending, no other discovery/job message may be sent. P2 summaries must not include a second job as a discovery offer while the slot is occupied.
+1. **Active-job slots and pending recommendation:** a P1 job notification may be sent only when the candidate has no `offer_pending`, active jobs are below `active_job_limit`, and there is no active interview/offer (or the candidate explicitly requested another). While a recommendation is pending, no other discovery/job message may be sent. P2 summaries must not include a second job as a discovery offer while the pending slot is occupied or the active-job limit is reached.
 2. **Actionable:** includes a valid deep link to a live action (`prepare`, `view`, `follow up`, `confirm`, `book`).
 3. **Relevant:** fit above the configured floor, or tied to a saved application/interview/deadline.
 4. **Fresh and open:** job is still open, not applied to, not dismissed, not expired.
@@ -601,16 +644,18 @@ Values are starting points to calibrate; they must be configuration, not hard-co
 
 | Setting | Initial default |
 |---|---|
-| Discovery job model | **One active job recommendation per candidate**; no queued discovery offers |
+| Discovery job model | At most **one pending recommendation** awaiting decision; `active_job_limit` active-job slots (default 1, initial range 1–5, configurable cap) |
 | Job notifications | Exactly **one job per message**; no multi-job blasts |
-| New job while offer pending | **Blocked indefinitely** until progress, explicit release or job closure; never send a second job because the first was ignored |
+| New job while offer pending | **Blocked indefinitely** until progress, explicit release or job closure; never send a second job because the first was ignored, regardless of `active_job_limit` |
 | Progress definition | Save, Prepare application or Apply; explicit Not for me / Skip also releases the slot |
-| Positive progress follow-up | Next job may be offered after a cooldown (initial suggestion: 24h) and only if no active interview/offer and under the weekly cap |
-| Discovery cap after progress | Max 1/day and 2/week, including the initial offer |
+| Positive progress follow-up | Progress moves the job into active jobs; next job may be offered only if active jobs < `active_job_limit`, after a cooldown (initial suggestion: 24h), and under the weekly cap |
+| Active-job limit | Default 1; user-configurable 1–5 initially, server cap at least `ACTIVE_JOB_LIMIT_MAX`; increase takes effect immediately, decrease never deletes active jobs |
+| Discovery cap after progress | Max 1/day and 2/week, including the initial offer, even when the active-job limit is higher |
 | Alert fit floor | Start at current high-confidence threshold (0.85), tune with outcomes |
 | Quiet hours | 20:00–08:00 local time; queue P1 until allowed window |
 | Ignored offers | No second job, no automatic repeat/nagging; slot remains until action, release, expiry or closure |
 | Match digest | **Off by default**; not used for discovery. If retained as a P2 summary, explicit user request/opt-in only and no extra job offers while one is pending |
+| Email sync | Explicit connect/consent only; default backfill last 90 days or since earliest active application; incremental sync; no per-email notifications; actionable material signals only; raw message bodies not retained long-term |
 | Application reminder | Only if candidate opted in or explicitly set; default suggestion after 7 days of no response; max 1/application/week; stop on stage change |
 | Interview reminders | Up to 2 per interview (e.g. 24h and 1h before), timezone-localised |
 | Cross-channel | One delivery path per event unless transactional escalation is required |
@@ -630,7 +675,7 @@ Values are starting points to calibrate; they must be configuration, not hard-co
 
 | Event | Class | Default | Action | Suppression / stop |
 |---|---|---|---|---|
-| New active job recommendation | P1 | **One active job only; one job per message**; only when slot empty | View / Prepare application / Save / Not for me | Slot already pending; dismissed/applied/closed/duplicate/low fit; active interview/offer |
+| New active job recommendation | P1 | **One job per message; only when no pending recommendation and active jobs < `active_job_limit`** | View / Prepare application / Save / Not for me | Pending recommendation; active limit reached; dismissed/applied/closed/duplicate/low fit; active interview/offer |
 | Saved job deadline approaching | P1 | Within deadline window (e.g. 48h) for a job the candidate saved | Review & apply | Already applied/closed/snoozed; only one discovery offer outstanding at a time |
 | Candidate-requested summary | P2 | Explicit opt-in/request only; off by default | Open saved/applications | Not requested; active offer pending; no new job discovery inside summary |
 | Application received/rejected/hired | P0 | Immediate | View application | Duplicate stage event |
@@ -638,6 +683,9 @@ Values are starting points to calibrate; they must be configuration, not hard-co
 | Interview reminder | P4 | User opt-in/event | View prep & joining details | Interview cancelled/completed |
 | Follow-up reminder | P4 | Opt-in or explicit high-intent | Draft follow-up / snooze / dismiss | Response/rejection/withdrawal/application closed |
 | Offer guidance | P2/P4 | On offer stage, user action | View guidance / draft reply | Offer closed/declined |
+| Email-detected interview/assessment/offer/recruiter request | P0 | Immediate if linked/confirmed, confident and not already notified from Stawi Hire | View application / choose prep / draft reply | Low confidence/unlinked, duplicate platform event/thread, unrelated/acknowledgement mail, candidate paused sync |
+| Email-detected rejection | P0 or none | Update timeline; one status notification if not already notified from platform and candidate has not muted | View application | Duplicate platform/thread event; already rejected; low confidence |
+| Email acknowledgement/newsletter/unrelated | None | No candidate push; update timeline only if matched application acknowledgement | — | Always suppressed from notifications |
 | CV stale | P3 | Separate preference only | Update CV | User opted out; active search not stale |
 
 ### 7.6 What we explicitly will not send
@@ -663,11 +711,12 @@ Values are starting points to calibrate; they must be configuration, not hard-co
 | `apps/matching` (Stawi CV backend) | Candidate profile/CV, preferences, match index, ranking, fit reasons/gaps, candidate application tracker API, reminder orchestration if `apps/applications` is folded in, placement outcome capture, candidate notification decisions. |
 | `apps/ats` (Stawi Hire backend) | Employer workspaces, company profiles, jobs/posts, job-specific applicant pipeline, employer notes/team roles, employer interview slots/scheduling, employer notifications, and source-of-truth hire/reject/withdraw events for Stawi Hire jobs. It must not render candidate journey pages or own candidate preference/notification policy. |
 | `apps/applications` (existing, undeployed) → Stawi CV candidate tracker | Candidate-side notes, reminders, attachments and event log for external and Stawi Hire-sourced applications; deploy it as part of Stawi CV or absorb it into `apps/matching`. Never include it in Stawi Hire. |
+| Stawi CV mailbox sync worker (new or within `apps/matching`) | Provider OAuth callbacks/token lifecycle, incremental mailbox sync, application-relevant matching/classification, idempotent `email_application_signal` storage and notification trigger hand-off. Isolated from Stawi Hire. |
 | `apps/worker` | Ingestion/fan-out background work; may host scheduled notification/reminder evaluation or Trustage workflows may invoke endpoints. |
 | `service-notification` | Shared delivery transport over email/SMS/WhatsApp with routing/preferences and idempotent message IDs. Candidate messages are decided by Stawi CV policy; employer messages are decided by Stawi Hire policy. |
 | `service-profile` / company profiles | Candidate profile/contact truth; employer-owned public company profile read by Stawi CV for job pages and interview research; never exposes employer private pipeline data. |
 | `service-files` | CV files, generated document storage, portfolio/media. |
-| Chat agent / LLM service | Grounded text generation (explanations, tailored documents, follow-up/prep drafts) with retrieval and prompt-injection defenses. |
+| Chat agent / LLM service | Grounded text generation (explanations, tailored documents, follow-up/prep drafts) and schema-validated email-signal extraction with untrusted-content/prompt-injection defenses. |
 | Trustage workflows | Scheduled sweeps/reminders (and explicit opt-in summaries), idempotent and observable; keep schedules explicit. |
 
 ### 8.2 Proposed core entities
@@ -676,8 +725,8 @@ These can be implemented as tables/models in the product DB; names are illustrat
 
 1. **`job_fit_explanation`** — per candidate/job/refresh:
    - `candidate_id`, `job_id`, `match_score`, `fit_band`, `requirements_met[]`, `gaps[]` (hard/soft), `evidence_sources[]`, `why_now[]`, `generated_at`, `model_version`.
-2. **`opportunity_offer` / active recommendation slot** — per candidate:
-   - `candidate_id`, `job_key`, `status` (`pending`, `progressed`, `dismissed`, `skipped`, `expired`, `filled`), `offered_at`, `responded_at`, `release_reason`, `match_score`, `explanation_ref`, `notification_decision_id`.
+2. **`active_job` / recommendation offer** — per candidate and job:
+   - `candidate_id`, `job_key`, `slot_status` (`pending_recommendation`, `active`, `terminal`, `dismissed`, `skipped`, `expired`), `stage`, `active_slot_rank`, `offered_at`, `responded_at`, `release_reason`, `match_score`, `explanation_ref`, `notification_decision_id`; active count must be enforced atomically against `candidate_preferences.active_job_limit`.
 3. **`candidate_application`** — unify existing application row with:
    - `source` (`stawi_hire`, `external`), `source_ref` (Stawi Hire application id/job ref where applicable), `submission_confirmed_at`, `stage`, `channel`, `job_snapshot` (title/employer/url), `documents_used[]`, `outcome` (interview/offer/hired/rejected/withdrawn), `outcome_verified`.
 4. **`application_document`** — generated and uploaded files:
@@ -689,11 +738,15 @@ These can be implemented as tables/models in the product DB; names are illustrat
 8. **`notification_decision` / outbox log** — `event_id`, `candidate_id`, `class`, `eligible`, `reason_codes[]`, `channel`, `scheduled_at`, `sent_at`, `message_id`, `action_at`, `dismissed_at`.
    - Crucial for auditing why a notification was sent or suppressed and for experiments/guardrail dashboards.
 9. **`placement_outcome`** — verified/confirmed final outcome with source (`stawi_hire_hired`, `external_confirmed`, `self_report`), timestamps and optional salary/role metadata for aggregate analysis.
+10. **`connected_mailbox`** — per candidate verified email connection:
+    - `candidate_id`, provider (`gmail`, `microsoft`, `forwarding`), normalized address, encrypted token reference (never plaintext in app tables), granted scopes, status (`active`, `paused`, `revoked`), backfill window, last_sync_at, last_error_code, consent/created timestamps.
+11. **`email_application_signal`** — minimal extracted insight linked to an application:
+    - `candidate_id`, `mailbox_id`, `application_id`, `message_id`/thread/root id, sender/domain verification, signal kind (`acknowledgement`, `screening`, `info_request`, `assessment`, `interview_invite`, `interview_change`, `interview_cancel`, `offer`, `rejection`, `recruiter_reply`), extracted fields (deadline/time/location/link/role), confidence, provenance excerpt, status (`suggested`, `confirmed`, `ignored`, `superseded`), received_at, dedupe key. Raw message bodies are not retained beyond a short-lived processing cache unless the candidate explicitly saves them.
 
 ### 8.3 Event flows
 
 **A. New listing ingested**
-`canonical listing upsert` → match fan-out/ranking → persist fit explanation and candidate matches → update the one active recommendation slot only if empty → notification eligibility check → if eligible and within budget, send one single-job notification; otherwise leave stored matches available for explicit browse or later slot selection. Never queue additional discovery notifications while an offer is pending.
+`canonical listing upsert` → match fan-out/ranking → persist fit explanation and candidate matches → update the pending recommendation only if none is pending and active jobs < `active_job_limit` → notification eligibility check → if eligible and within budget, send one single-job notification; otherwise leave stored matches available for explicit browse or later slot selection. Never queue additional discovery notifications while a recommendation is pending or the active-job limit is reached.
 
 **B. Candidate chooses job**
 `prepare application` → retrieve profile/CV + job + instructions → generate document pack → user edits/saves version → in-app submit or external confirmation → create/update application and timeline → schedule permitted reminder/follow-up candidate only.
@@ -704,16 +757,19 @@ Stawi Hire employer action → candidate-visible interview event → Stawi CV up
 **D. Outcome**
 Stawi Hire employer marks `hired`/`rejected` for its job, or candidate confirms an external outcome in Stawi CV → Stawi CV updates candidate application and placement outcome → suppress discovery (for hired) / adjust recommendations and analytics → feed anonymised learning set. Employer notes and internal reasons never cross into Stawi CV.
 
+**E. Connected-email application signal**
+Candidate connects mailbox → consent + provider authorization → bounded initial backfill + incremental sync → match to application/thread → schema-validated extraction with confidence → if high-confidence linked update timeline (platform-confirmed event wins) → if actionable, evaluate candidate notification policy/dedupe → send at most one candidate notification or simply update the app; ambiguous signals await user confirmation in-app. No mailbox content or signal ever flows to Stawi Hire.
+
 ### 8.4 AI design and safety
 
 - **Retrieval first:** selected profile fields, CV excerpts, job requirements and company profile snippets; never send the whole account history when not needed.
 - **Grounded generation:** every factual claim in a document/brief must trace to a retrieved source; post-generation checks compare entities (employer names, dates, degrees, titles, skills) against the candidate evidence.
-- **Untrusted content:** sanitise and delimit job descriptions/websites; strip/ignore instructions aimed at the model or tools; treat them as data only.
+- **Untrusted content:** sanitise and delimit job descriptions/websites and email content; strip/ignore instructions aimed at the model or tools; treat them as data only. Email links are never auto-opened or auto-clicked, and OAuth tokens never enter model context.
 - **Deterministic guardrails:** eligibility, notification caps, score floors, stage transitions and application state machine are deterministic; LLMs cannot directly send messages or change stages.
 - **Human confirmation:** candidate reviews generated content and explicitly confirms external actions.
 - **Fallbacks:** if the model times out/fails, preserve the base CV/note or deterministic templates and offer retry; do not block application tracking.
 - **Evaluation:** maintain a test set of CV/job pairs covering different occupations, languages and edge cases; measure faithfulness, gap recall, relevance, readability and latency. Manual review before enabling new templates/categories.
-- **Privacy:** redact secrets, avoid sending unnecessary identifiers, apply retention and deletion rules from account export/delete to generated text and embeddings.
+- **Privacy:** redact secrets, avoid sending unnecessary identifiers, apply retention and deletion rules from account export/delete to generated text, embeddings and mailbox-derived signals; store only minimal extraction/provenance, not entire mailboxes.
 - **Cost control:** quota per user/application, cache explanations/prep where safe, generate on explicit action, use smaller models for extraction/routing and larger only when justified.
 
 ### 8.5 Reliability, observability, security
@@ -723,6 +779,7 @@ Stawi Hire employer marks `hired`/`rejected` for its job, or candidate confirms 
 - Feature flags for each loop and notification class; kill switch for generated documents and any new notification type.
 - Dashboards for funnel, notification eligibility/suppression, outbox lag, model errors, document generation success and user feedback.
 - Role/permission and tenancy checks as in existing matching/ATS services; generated documents private to candidate owner; signed access only; employer-side queries never return candidate-private records and candidate queries never return employer-private fields.
+- Mailbox OAuth tokens in a secret store with encryption/rotation, least-privilege scopes, webhook signature verification, per-provider rate-limit/backoff, revocation on disconnect, and audit logging without message bodies.
 - No cross-tenant leakage through job/company/profile retrieval; preserve existing `account` delete/export behaviour including new application/reminder/document entities.
 
 ---
@@ -736,7 +793,7 @@ Stawi Hire employer marks `hired`/`rejected` for its job, or candidate confirms 
 - A placement is a Stawi Hire `hired` event for a Stawi Hire job (recorded as a platform-confirmed outcome in Stawi CV) or a candidate-confirmed external hire that passes verification/review policy. Keep verified vs self-reported distinct in reporting.
 
 **Funnel metrics**
-- `recommendation_offered`, `recommendation_progressed`, `recommendation_dismissed`, `prepare_start_rate`, `apply_submit_rate`, `application_response_rate`, `interview_rate`, `offer_rate`, `hire_rate`.
+- `recommendation_offered`, `recommendation_progressed`, `recommendation_dismissed`, active-job slot usage and limit changes, `prepare_start_rate`, `apply_submit_rate`, `application_response_rate`, `interview_rate`, `offer_rate`, `hire_rate`.
 - `applications_per_placement` (lower is better; avoid rewarding spray).
 - `days_match_to_interview`, `days_application_to_response`.
 - `candidate_effort_minutes` (survey/telemetry proxies; e.g. time on prepare/edit/submit).
@@ -746,10 +803,11 @@ Stawi Hire employer marks `hired`/`rejected` for its job, or candidate confirms 
 - Explanation feedback / regeneration rate / document edit rate.
 - Follow-up draft acceptance and interview conversion.
 - Interview prep helpfulness and conversion.
+- Email sync: connected rate, external-application coverage, extraction precision/recall, false stage-change rate, correction/ignore rate, time-to-detect and disconnect reasons.
 
 **Notification guardrails**
 - Delivery rate, action rate (by class), dismissal/snooze rate, complaint/opt-out rate, notifications per active user per week, percent suppressed for caps/eligibility.
-- Track per notification template/class, channel, country, language and plan tier.
+- Track per notification template/class, channel, country, language and plan tier; track email-derived signals deduped against platform-confirmed events.
 
 ### 9.2 Event instrumentation requirements
 
@@ -786,14 +844,14 @@ The plan is intentionally sequenced so the earliest phase reduces noise and crea
 **Deliverables**
 - Event taxonomy and analytics/telemetry instrumentation for the funnel and notification classes.
 - Placement outcome records for Stawi Hire `hired` events plus external candidate confirmation flow (minimum: candidate can mark a job hired with confirmation).
-- Notification decision/outbox logging and central eligibility policy with the one-active-job slot, one-job-per-message rule, caps, dedupe, quiet hours, active-pipeline pause and progress/release-based slot recovery.
-- Replace per-match/fan-out alert sends with the **one-active-job-slot** policy: one job per message, no new discovery notification while an offer is pending, no multi-job digest by default. Confirm weekly free digest remains off unless explicitly enabled for experiment.
+- Notification decision/outbox logging and central eligibility policy with pending/active-job slots, one-job-per-message rule, caps, dedupe, quiet hours, active-pipeline pause and progress/release-based slot recovery.
+- Replace per-match/fan-out alert sends with the **progression-gated active-job** policy: one job per message, at most one pending recommendation awaiting a decision, user-configurable active-job limit (default 1), no new discovery notification while pending, no multi-job digest by default. Confirm weekly free digest remains off unless explicitly enabled for experiment.
 - Start the boundary-first contract workstream (section above): publish event/apply contracts, map candidate-visible milestones, identify and schedule migration of candidate screens out of `ui/ats`.
 - Admin/ops dashboard for funnel and notification health.
 
 **Exit criteria**
 - Can report baseline north star, funnel conversion and notification action/opt-out rates.
-- No duplicate alert for the same job/event; a second qualifying match does not create a notification while the active job slot is pending.
+- No duplicate alert for the same job/event; a second qualifying match does not create a notification while a recommendation is pending or the active-job limit is reached.
 - All non-transactional sends pass through logged eligibility checks.
 
 ### Boundary-first contract and migration workstream (must run alongside Phases 0–3)
@@ -816,7 +874,7 @@ The separation in section 2 is not just documentation; these steps must be seque
 
 **Deliverables**
 - Structured `job_fit_explanation` (requirements met, hard/soft gaps, evidence and why-now) on the active recommendation/job page.
-- Single active job recommendation UI (plus explicit browse for more); fresh/open/dedupe filtering; feedback capture.
+- Single pending recommendation + active-jobs list UI (plus explicit browse for more) and active-job limit setting (default 1, increase/decrease); fresh/open/dedupe filtering; feedback capture.
 - Empty states and preference widening guidance; metric dashboards for recommendation quality and one-job progression.
 - Offline explanation evaluation set.
 
@@ -840,7 +898,7 @@ The separation in section 2 is not just documentation; these steps must be seque
 - User can prepare, edit and submit/confirm an application on mobile in under 5 minutes.
 - Track document version and application outcome; rollout feature flag by cohort.
 
-### Phase 3 — Track, reminders and follow-up (weeks 6–10)
+### Phase 3 — Track, email insight, reminders and follow-up (weeks 6–11)
 
 **Why now:** keeps live applications moving and provides the closed-loop feedback (responses/interviews/offers) needed to measure placement, without over-messaging.
 
@@ -848,15 +906,17 @@ The separation in section 2 is not just documentation; these steps must be seque
 - Unified Stawi CV tracker for Stawi Hire-sourced and external applications; consume candidate-visible Stawi Hire milestone events; manual stage correction.
 - Deploy/absorb `apps/applications` notes, reminders, attachments and event log into the live topology; mount endpoints and UI.
 - Candidate-opt-in reminder policy, snooze/dismiss/stop rules; timezone-aware scheduling through Trustage/worker.
-- Follow-up draft generation (explicit action, no auto-send).
+- Connected-email onboarding (OAuth provider flow and verified forwarding fallback), bounded backfill, incremental sync, application matching/provenance, schema-validated signal extraction, candidate confirmation/correction UI, dedupe with Stawi Hire events, privacy/disconnect/delete controls.
+- Follow-up draft generation (explicit action, no auto-send), optionally informed by the matched email thread.
 - External outcome confirmation flow feeding placement metrics.
 
 **Exit criteria**
 - Reminders are delivered only to opted-in/high-intent candidates and stop on stage change/withdrawal/close.
-- 0 duplicate reminder sends in integration tests under retries.
-- Dashboard shows reminder action/snooze/opt-out; guardrails within target thresholds.
+- 0 duplicate reminder sends in integration tests under retries; 0 duplicate candidate notifications between Stawi Hire milestone events and email signals.
+- Connected-email eval shows high extraction precision/false-stage rate below agreed threshold; candidate corrections and disconnects work; no mailbox data accessible from Stawi Hire.
+- Dashboard shows reminder action/snooze/opt-out and email signal accuracy/coverage; guardrails within target thresholds.
 
-### Phase 4 — Interview and offer support (weeks 8–12)
+### Phase 4 — Interview and offer support (weeks 10–14)
 
 **Deliverables**
 - Interview brief generation on interview proposal/scheduled (or manual external trigger): company/role context, likely questions, grounded answer outlines, checklist, logistics.
@@ -883,14 +943,17 @@ The separation in section 2 is not just documentation; these steps must be seque
 | Risk | Impact | Mitigation |
 |---|---|---|
 | Product boundary leakage | Candidate sees employer pipeline/other applicants or employer sees candidate private search; trust and privacy failure | Ownership matrix and contracts in section 2; candidate-visible projection events only; automated contract tests and access reviews; candidate-only screens moved out of Stawi Hire. |
-| Notification fatigue | Users ignore/disable alerts; missed placements | Central notification contract, one-active-job slot, caps, progression-gated sending, suppression, action-rate dashboards, feature flags. |
+| Notification fatigue | Users ignore/disable alerts; missed placements | Central notification contract, one pending recommendation at a time, user-controlled active-job limit (default 1), caps, progression-gated sending, suppression, action-rate dashboards, feature flags. |
 | LLM hallucination in CV/cover letter/answers | Candidate embarrassment, employer harm, legal/trust risk | Grounded retrieval, fact checks, user review, editable drafts, no auto-submit, evaluation set. |
 | External application tracking is inaccurate | Bad reminders/data | Explicit unverified/confirmed labels; no reminders until confirmed; user correction; optional consent-based reply/email capture later. |
 | Free-tier zero automatic matching limits placement learning/reach | Product invisible to free users; biased learning from paid cohort only | Treat as an explicit owner decision; test a small high-confidence free allowance (e.g. one strong match per week) with strict caps and measure incremental placement/upgrade without noise. |
 | Job feed contains scams/duplicates/stale roles | Bad recommendations and wasted effort | Existing source verification/expiry + duplicate suppression at fit/eligibility; report flow; never notify on hidden/held listings. |
 | LLM/prompt injection from job text | Manipulated output or unsafe instructions | Untrusted-data fencing, ignore instructions in listings, tool permissions restricted, human confirmation. |
 | Cost/latency of generation | Slow flows, high spend | Generate only on explicit action; cache/precompute where safe; quotas; async status; smaller/cheaper models for routine work; deterministic fallbacks. |
-| Privacy/data deletion gaps for new entities | Trust/compliance failure | Extend account export/delete to documents, reminders, application notes/events and prep; private storage and signed access. |
+| Privacy/data deletion gaps for new entities | Trust/compliance failure | Extend account export/delete to documents, reminders, application notes/events, prep, connected mailboxes and email signals; private storage, signed access, token revocation. |
+| Mailbox privacy/security or provider restrictions | Candidate trust loss, data breach, sync unusable | Explicit OAuth consent and least-privilege scopes, encrypted token store, bounded recent backfill, application-relevant extraction only, no whole-mailbox model calls, revocation/delete controls, provider quota/fallback, security review. |
+| Email extraction false positives or prompt injection | Wrong stage updates, unsafe actions | Schema-validated extraction + confidence thresholds, ambiguous match confirmation, user-visible provenance/corrections, untrusted-content fencing, no auto-reply/auto-click, dedupe with platform events, offline eval before rollout. |
+| Active-job limit too restrictive or confusing | Candidates miss opportunities or churn | Default 1 with a clear one-click settings control and active-jobs list; explain how to increase; test allow 2–5; measure conversions and dismissals; never hide jobs silently. |
 | Overfitting to one country/occupation/language | Poor service for others | Stratified evaluation, country/occupation dashboards, locale-aware UX, avoid unvalidated thresholds globally. |
 | Outcome bias (only successful users report) | Misleading north star | Stawi Hire verified hires + periodic verification of self-reported external placements; report both verified and self-reported separately. |
 
@@ -901,6 +964,8 @@ The separation in section 2 is not just documentation; these steps must be seque
 3. **External outcome verification policy:** what counts as a verified placement vs self-reported; whether receipts/email confirmation is required for incentives/reporting.
 4. **Generated document retention and deletion period**; language coverage for generated content.
 5. **Deployment ownership** for `apps/applications` vs merging reminder/notes into `apps/matching`.
+6. **Email providers and scope for first release:** confirm Gmail and Microsoft 365/Outlook first; whether verified forwarding alias ships with phase 3 or after; retention window for raw processing cache vs extracted signal; whether multiple mailboxes ship in first release.
+7. **Active-job limit cap:** initial range 1–5; confirm whether cap should be higher/lower by plan or globally, and whether default 1 is best for target cohorts.
 
 ---
 
@@ -915,10 +980,11 @@ The separation in section 2 is not just documentation; these steps must be seque
 
 ### B. User stories / acceptance scenarios
 
-1. **One job at a time:** Stawi CV sends one job to a candidate. New listings keep arriving, but no second job, digest or batch is sent while that recommendation is pending. If the candidate saves or starts preparing one job, the slot is released and one next job may be offered after cooldown/cap. If the candidate ignores it, no further job is pushed; if they tap “Not for me”, the slot is released and the next eligible recommendation can be chosen.
+1. **One pending recommendation, user-controlled active jobs:** Stawi CV sends one job to a candidate. New listings keep arriving, but no second job, digest or batch is sent while that recommendation is pending. If the candidate saves or starts preparing it, the job becomes active; with the default active-job limit of 1 no further job is offered until that job reaches a terminal state or is archived. If the candidate raises the active-job limit to 3 in settings, the next best job may be offered after cooldown/cap, still one job at a time. If they ignore the pending job, no further job is pushed. If they tap “Not for me”, the pending slot is released and the next eligible recommendation can be chosen if an active slot is free.
 2. **Prepare in minutes:** A candidate opens a job, clicks Prepare application, reviews an editable tailored CV and cover note with no fabricated facts, selects a version and submits in-app.
 3. **External apply honesty:** A candidate opens an external employer link, copies/downloads tailored documents and confirms submission; the application is labelled confirmed-external only after confirmation.
 4. **Timely follow-up:** A candidate applies externally and opts into follow-up; 7 days later one reminder offers a grounded draft; they snooze; no further message until snooze expires; when they mark “interview”, reminders stop.
+4a. **Connected email:** A candidate connects their Gmail account with read-only consent. An interview invitation from the employer's domain matches their outstanding application via thread/employer; Stawi CV updates the timeline as “Detected from email”, sends one actionable P0 notification with “Choose time / Prepare”, and shows the extracted interview details. A spoofed or ambiguous email creates no stage change or notification until the candidate confirms. Disconnect revokes access and deletes message caches/signals.
 5. **Interview prep:** Employer proposes interview; candidate receives P0 notification, books slot, opens a prep brief with role/employer facts, likely questions and evidence-based answer outlines, and gets a timezone-correct reminder.
 6. **Quiet when useless:** A candidate has no above-floor matches; no discovery alert is sent; the dashboard shows one actionable profile/preferences suggestion.
 7. **Outcome learning:** Stawi Hire marks a candidate hired for its job; Stawi CV records the placement outcome and feeds analytics; discovery alerts for that candidate pause; aggregate dashboard shows placements per 100 active seekers.
@@ -940,3 +1006,7 @@ The separation in section 2 is not just documentation; these steps must be seque
 - **Notification decision:** auditable record explaining whether a notification was sent or suppressed and why.
 - **Verified external application:** application confirmed by candidate after they submitted on an external site; not simply clicking the link.
 - **Hard blocker:** a requirement that makes the candidate ineligible (e.g. required licence absent) rather than a soft gap to address.
+- **Active job:** a job the candidate has chosen to pursue (saved, preparing or applied) that occupies one of their active-job slots until a terminal outcome or explicit archive/withdraw.
+- **Pending recommendation:** the single job currently awaiting a candidate decision; there is at most one at any time.
+- **Connected mailbox:** an email address explicitly linked by the candidate to Stawi CV under least-privilege read consent for application insights.
+- **Email application signal:** a structured, provenance-tagged insight extracted from a matched application email (stage/action/deadline/interview/offer) and shown/confirmed in the Stawi CV tracker.
