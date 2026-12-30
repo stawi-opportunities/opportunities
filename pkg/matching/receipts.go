@@ -13,11 +13,11 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 )
 
-// Match alerts are precise (owner decision 2026-12-09): one excellent match
-// beats several the seeker will not look at. An alert names only matches at
-// or above the alert floor, a paid one at most PaidAlertMaxMatches of them,
-// a free one at most FreeAlertMaxMatches, and never one already alerted. An
-// alert with nothing qualifying is not sent.
+// Match alerts are precise: one excellent match beats several the seeker
+// will not look at, and job discovery is one job per notification. An alert
+// names only matches at or above the alert floor, a paid one at most
+// PaidAlertMaxMatches (one), a free one at most FreeAlertMaxMatches (one),
+// and never one already alerted. An alert with nothing qualifying is not sent.
 const (
 	// DefaultAlertMinScore is the alert floor when MATCHING_ALERT_MIN_SCORE is
 	// unset. On DefaultFitCalibration a fit of 0.85 needs both the title and
@@ -28,8 +28,10 @@ const (
 	// and an unknown location (x0.9) needs both near the top anchors. The
 	// shortlist floor (MATCHING_MIN_SCORE, 0.70) stays where it is.
 	DefaultAlertMinScore = 0.85
-	// PaidAlertMaxMatches caps a paid alert (every-match alert or digest).
-	PaidAlertMaxMatches = 2
+	// PaidAlertMaxMatches caps a paid alert at one job: job discovery is
+	// one job per notification, with progression-gated follow-up. Digests
+	// use the same cap so they never become a backlog blast.
+	PaidAlertMaxMatches = 1
 	// FreeAlertMaxMatches caps a free alert.
 	FreeAlertMaxMatches = 1
 	// AlertReceiptChannel is the receipt channel every match alert records

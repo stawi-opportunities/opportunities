@@ -56,7 +56,7 @@ What the research and the market say (sources at the end):
 | Matches jobs to the CV, 70% fit floor | Yes; on request (refresh, rematch) only for subscribers, new listings in the background for everyone | `pkg/matching/free_shortlist.go`, `invoke.go`, `apps/matching/service/http/me/v1/handlers.go` |
 | Free: search every job yourself; no free shortlist (visibleMatches 0), only a count of background matches **capped at 6** | Yes, server-enforced | `ui/data/free_tier.json`, `pkg/freetier` |
 | Free: no match alerts or digests; at most one strong match (fit >= 85%) per 48 h, 48 h after it was found, with the count of more strong matches; 10 saved jobs; no fit score, no apply URL | Yes, server-enforced | `apps/matching/service/alerts/alerts.go`, `me_saved_jobs.go`, `me_opportunities.go` |
-| Paid: every match, fit score, how-to-apply text, alerts with the best 2 new matches (fit >= 85%, nothing sent when none qualify; on by default, can be turned off in Settings), digests twice daily/daily/weekly (same cap), unlimited saves | Yes | `me_apply.go`, `alerts.go`, `pkg/matching/receipts.go`, `pkg/matching/digest_schedule.go` |
+| Paid: every match, fit score, how-to-apply text, alerts with the strongest new match (fit >= 85%, nothing sent when none qualify; on by default, can be turned off in Settings), digests twice daily/daily/weekly (same one-job cap), unlimited saves | Yes | `me_apply.go`, `alerts.go`, `pkg/matching/receipts.go`, `pkg/matching/digest_schedule.go` |
 | Plans on sale | Starter (US$11 a month) and Managed (US$97 a month: everything in Starter, and the team applies for the subscriber) | `ui/data/plans.json` `offers.subscriptions`, `pkg/billing/catalog.go` `OfferedPlans` |
 | Dedicated agent, priority alerts, auto-apply, interview prep | **No** | `Priority` is never read; `MeAgent` never filled; auto-apply off |
 | US$7 ATS report: score /100 on 5 parts, priority fixes with a reason, keyword fit vs matched jobs (shortlist only for an unpaid buyer), emailed | Yes | `apps/matching/service/http/v1/ats_report.go`, `pkg/cv/scorer.go`, `pkg/cv/fixes.go` |
@@ -78,7 +78,7 @@ the limit.
 | Pain | Free shows it is solved (limited) | Paid gives the full relief |
 |---|---|---|
 | Not knowing which jobs fit | One very strong match every 2 days, and "N more matches are waiting" | Starter: every match above 70%, each with a fit score |
-| No time to search daily | One strong match at most every 2 days, 2 days after members | Your best 2 matches the moment they appear and a digest twice daily, daily or weekly |
+| No time to search daily | One strong match at most every 2 days, 2 days after members | Your best match the moment it appears and a digest twice daily, daily or weekly |
 | Missing deadlines | Closing date and days left on every listing; closed adverts removed | Alerts the day a match appears, not 2 days later, while the advert is still open |
 | Unclear how to apply | Apply button to the employer's page | How to apply: the email steps, contacts and portal notes pulled out of the advert |
 | CV rejected by ATS | Free job-fit check for one advert; free guide | US$7 ATS report: why the CV is filtered out and what to fix first |
@@ -130,7 +130,7 @@ the world", any wording that makes the product about one region (checked by
 
 | Objection | Answer (as on /pricing/ and /faq/) |
 |---|---|
-| Why pay when browsing is free? | Browsing shows everything, but you have to search. Starter does the searching: your best 2 matches the moment they appear instead of one match 2 days later, a fit score on every match, and the exact steps to apply. |
+| Why pay when browsing is free? | Browsing shows everything, but you have to search. Starter does the searching: your best match the moment it appears instead of one match 2 days later, a fit score on every match, and the exact steps to apply. |
 | Is it a scam itself? / Will I be charged again? | Card on a secure hosted checkout. A card plan renews every month until cancelled from the dashboard; mobile money pays one month at a time; CV reports and job posts are paid once. |
 | Are the jobs real? | From established job boards and employer sites, not forwarded chats; named employer and real apply link required; closed adverts removed; flag anything that asks for money. No check catches every fake (honest). |
 | Will anyone ask me to pay for a job? | Not through Stawi CV, and a real employer never will. |

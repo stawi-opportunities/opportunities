@@ -152,16 +152,15 @@ func dueNow(t *testing.T, ctx context.Context, db *sql.DB) {
 	require.NoError(t, err)
 }
 
-// A paid alert names at most the two best matches at or above the alert
-// floor, best first, at once, with the fit score and the apply link. A match
-// already alerted is never named again, and an alert with nothing qualifying
-// is not sent.
-func TestDispatcher_PaidAlertIsTheBestTwoStrongMatches(t *testing.T) {
+// A paid alert names one job at or above the alert floor, best first, with
+// the fit score and the apply link. A match already alerted is never named
+// again, and an alert with nothing qualifying is not sent.
+func TestDispatcher_PaidAlertNamesOneStrongMatch(t *testing.T) {
 	ctx := context.Background()
 	db := testhelpers.PostgresContainer(t, ctx)
 	capture, d := newDispatcher(t, db, freetier.Default())
 
-	paid := seed(t, ctx, db, "paid-1", "paid", true, 5) // 0.98 .. 0.94
+	paid := seed(t, ctx, db, "paid-1", "paid", true, 3) // 0.98, 0.97, 0.96
 	_, err := db.ExecContext(ctx, `INSERT INTO opportunities (canonical_id, slug, kind, title, apply_url, status)
 		VALUES ('weak-1', 'weak-1', 'job', 'Weak', 'https://x.test/weak-1', 'active')`)
 	require.NoError(t, err)
@@ -170,20 +169,20 @@ func TestDispatcher_PaidAlertIsTheBestTwoStrongMatches(t *testing.T) {
 	require.NoError(t, err)
 	weakMatch := alerts.Match{CanonicalID: "weak-1", Title: "Weak", ApplyURL: "https://x.test/weak-1", Score: 0.80}
 
-	// Out of order, with a weak one: the alert is the best two.
+	// Out of order, with a weak one: the alert names only the best job.
 	shuffled := alerts.Alert{CandidateID: "paid-1", BatchID: "b1",
-		Matches: []alerts.Match{weakMatch, paid.Matches[3], paid.Matches[0], paid.Matches[4], paid.Matches[1], paid.Matches[2]}}
+		Matches: []alerts.Match{weakMatch, paid.Matches[2], paid.Matches[0], paid.Matches[1]}}
 	require.NoError(t, d.Send(ctx, shuffled))
 	got := capture.take()
 	require.Len(t, got, 1, "a paid alert is immediate")
 	require.Equal(t, notify.DefaultTemplateMatchesReady, got[0].GetTemplate())
 	require.Empty(t, got[0].GetType(), "no channel: service-notification picks it from the profile's contact")
 	vars := got[0].GetPayload().AsMap()
-	require.EqualValues(t, 2, vars["count"], "count fills the WhatsApp template's {{1}}")
+	require.EqualValues(t, 1, vars["count"], "one job per notification")
+	require.EqualValues(t, false, vars["several"])
 	ms := matchesOf(t, got[0])
-	require.Len(t, ms, 2)
+	require.Len(t, ms, 1)
 	require.Equal(t, "paid-1-o01", ms[0]["canonical_id"])
-	require.Equal(t, "paid-1-o02", ms[1]["canonical_id"])
 	require.EqualValues(t, 98, ms[0]["fit_pct"])
 	require.Equal(t, "https://x.test/paid-1-o01", ms[0]["apply_url"])
 	parts := renderAll(t, got[0])
@@ -191,25 +190,22 @@ func TestDispatcher_PaidAlertIsTheBestTwoStrongMatches(t *testing.T) {
 	require.Contains(t, parts["html"], "https://x.test/paid-1-o01")
 	require.NotContains(t, parts["html"], "Weak")
 
-	// The same matches again (a redelivered run) and the next best: only
-	// the ones not yet alerted.
+	// The same alert again names the next unalerted strong match, once.
 	again := shuffled
 	again.BatchID = "b2"
 	require.NoError(t, d.Send(ctx, again))
 	got = capture.take()
 	require.Len(t, got, 1)
 	ms = matchesOf(t, got[0])
-	require.Len(t, ms, 2)
-	require.Equal(t, "paid-1-o03", ms[0]["canonical_id"])
-	require.Equal(t, "paid-1-o04", ms[1]["canonical_id"])
+	require.Len(t, ms, 1)
+	require.Equal(t, "paid-1-o02", ms[0]["canonical_id"])
 
 	// Only a weak match left to name: nothing is sent.
 	require.NoError(t, d.Send(ctx, alerts.Alert{CandidateID: "paid-1", BatchID: "b3", Matches: []alerts.Match{weakMatch}}))
 	require.Empty(t, capture.take(), "a weak alert is worse than none")
 
 	// The last strong one goes out alone.
-	again.BatchID = "b4"
-	require.NoError(t, d.Send(ctx, again))
+	require.NoError(t, d.Send(ctx, alerts.Alert{CandidateID: "paid-1", BatchID: "b4", Matches: paid.Matches}))
 	got = capture.take()
 	require.Len(t, got, 1)
 	require.Len(t, matchesOf(t, got[0]), 1)

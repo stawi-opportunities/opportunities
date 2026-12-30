@@ -187,6 +187,12 @@ func (c *OpportunityFanOutConsumer) notifyMatches(ctx context.Context, res match
 	if len(res.NewMatches) == 0 {
 		return
 	}
+
+	// Emit domain events for every new match (analytics/bus), but candidate
+	// notifications are one job per candidate per fan-out run: when several
+	// new listings match the same candidate, only the highest-scoring one is
+	// offered now. Later jobs wait in the stored matches for the next
+	// progression/release-gated opportunity, never a burst of alerts.
 	for _, m := range res.NewMatches {
 		row := eventsv1.MatchRow{
 			CanonicalID: m.OpportunityID,
@@ -195,7 +201,6 @@ func (c *OpportunityFanOutConsumer) notifyMatches(ctx context.Context, res match
 			ApplyURL:    m.ApplyURL,
 			Score:       m.Score,
 		}
-		// Domain event for analytics / bus bridges.
 		if c.deps.Svc != nil {
 			env := eventsv1.NewEnvelope(eventsv1.TopicCandidateMatchesReady, eventsv1.MatchesReadyV1{
 				CandidateID:  m.CandidateID,
@@ -207,14 +212,23 @@ func (c *OpportunityFanOutConsumer) notifyMatches(ctx context.Context, res match
 					Debug("opportunity_fanout: domain event emit failed")
 			}
 		}
+	}
 
-		// Per-match user notification: an every-match alert for a paid
+	for _, m := range bestNewMatchByCandidate(res.NewMatches) {
+		row := eventsv1.MatchRow{
+			CanonicalID: m.OpportunityID,
+			Title:       job.Title,
+			Company:     job.IssuingEntity,
+			ApplyURL:    m.ApplyURL,
+			Score:       m.Score,
+		}
+
+		// One candidate notification: an every-match alert for a paid
 		// candidate with match alerts on (domain.MatchAlertsOn: on unless
 		// they turned them off), the first match of one whose shortlist was
 		// empty (the empty state promised an email when one fits), or, for a
-		// free candidate, the delayed teaser. The dispatcher
-		// decides which by tier; only a match strong enough to be alerted
-		// goes further.
+		// free candidate, the delayed teaser. The dispatcher decides by tier;
+		// only a match strong enough to be alerted goes further.
 		if c.deps.DB == nil || !c.deps.Alerts.Qualifies(row.Score) {
 			continue
 		}
@@ -276,6 +290,30 @@ func (c *OpportunityFanOutConsumer) notifyMatches(ctx context.Context, res match
 			}
 		}
 	}
+}
+
+// bestNewMatchByCandidate keeps one job per candidate: the highest-scoring
+// new match (ties: lowest opportunity id for deterministic output), in the
+// order candidates first appear. A fan-out never sends more than one alert to
+// one candidate.
+func bestNewMatchByCandidate(ms []matching.Match) []matching.Match {
+	if len(ms) == 0 {
+		return nil
+	}
+	index := make(map[string]int, len(ms))
+	out := make([]matching.Match, 0, len(ms))
+	for _, m := range ms {
+		if i, ok := index[m.CandidateID]; ok {
+			cur := out[i]
+			if m.Score > cur.Score || (m.Score == cur.Score && m.OpportunityID < cur.OpportunityID) {
+				out[i] = m
+			}
+			continue
+		}
+		index[m.CandidateID] = len(out)
+		out = append(out, m)
+	}
+	return out
 }
 
 // markedNotForMe reports whether the candidate marked the listing "not for
