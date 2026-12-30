@@ -399,10 +399,8 @@ func TestDispatcher_LeavesOutNotForMe(t *testing.T) {
 	got := capture.take()
 	require.Len(t, got, 1)
 	ms := matchesOf(t, got[0])
-	require.Len(t, ms, 2)
-	for _, m := range ms {
-		require.NotEqual(t, "paid-nfm-o01", m["canonical_id"])
-	}
+	require.Len(t, ms, 1, "one job per notification, and never the hidden one")
+	require.NotEqual(t, "paid-nfm-o01", ms[0]["canonical_id"])
 
 	only := alerts.Alert{CandidateID: "paid-nfm", BatchID: "b2", Matches: a.Matches[:1]}
 	require.NoError(t, d.Send(ctx, only))
