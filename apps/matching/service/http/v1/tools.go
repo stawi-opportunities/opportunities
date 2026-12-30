@@ -125,6 +125,12 @@ type JobFitResult struct {
 	Method       string   `json:"method,omitempty"` // "keywords" | "vector+stored" | "vector+live"
 	VectorScore  *int     `json:"vector_score,omitempty"`
 	KeywordScore *int     `json:"keyword_score,omitempty"`
+	// MatchedKeywords are significant job terms present in the candidate's
+	// CV/profile text, in the order they appear in the listing. MissingKeywords
+	// are significant job terms not found in the CV text: gaps to check before
+	// applying (only claim skills that are genuinely held).
+	MatchedKeywords []string `json:"matched_keywords,omitempty"`
+	MissingKeywords []string `json:"missing_keywords,omitempty"`
 }
 
 func fitLabel(score int) string {
@@ -244,21 +250,26 @@ func heuristicJobFit(profile, job, title string) JobFitResult {
 		}
 	}
 	pTokens := significantTokens(p)
-	jTokens := significantTokens(j)
-	if len(jTokens) == 0 {
+	jobTokens := significantTokenList(j)
+	if len(jobTokens) == 0 {
 		return JobFitResult{Score: 0, Label: "weak", Method: "keywords", Title: title}
 	}
 	hits := 0
-	var matched []string
-	for t := range jTokens {
+	matched := make([]string, 0, 8)
+	missing := make([]string, 0, 8)
+	for _, t := range jobTokens {
 		if pTokens[t] {
 			hits++
 			if len(matched) < 8 {
 				matched = append(matched, t)
 			}
+			continue
+		}
+		if len(missing) < 8 {
+			missing = append(missing, t)
 		}
 	}
-	ratio := float64(hits) / float64(len(jTokens))
+	ratio := float64(hits) / float64(len(jobTokens))
 	score := int(ratio * 100)
 	if score > 100 {
 		score = 100
@@ -287,7 +298,7 @@ func heuristicJobFit(profile, job, title string) JobFitResult {
 	var suggestions []string
 	if score < 65 {
 		suggestions = append(suggestions,
-			"Mirror exact skill phrases from the job into your Skills section",
+			"Mirror exact skill phrases from the job into your Skills section — only where they are true",
 			"Quantify impact in recent roles (metrics, scale, outcomes)",
 		)
 	} else {
@@ -299,26 +310,58 @@ func heuristicJobFit(profile, job, title string) JobFitResult {
 	return JobFitResult{
 		Score: score, Label: fitLabel(score), Method: "keywords",
 		Signals: signals, Suggestions: suggestions, Title: title,
+		MatchedKeywords: matched, MissingKeywords: missing,
 	}
 }
 
+// significantTokens returns the unique significant terms in s.
 func significantTokens(s string) map[string]bool {
-	out := make(map[string]bool)
-	for _, w := range strings.Fields(s) {
-		w = strings.Trim(w, ".,;:()[]{}\"'`")
-		if len(w) < 4 {
-			continue
-		}
-		switch w {
-		case "with", "from", "that", "this", "have", "will", "your", "their",
-			"about", "into", "over", "under", "than", "then", "them", "were",
-			"been", "being", "also", "such", "more", "most", "other", "some",
-			"role", "team", "work", "working", "experience", "years", "using":
-			continue
-		}
-		out[w] = true
+	list := significantTokenList(s)
+	out := make(map[string]bool, len(list))
+	for _, t := range list {
+		out[t] = true
 	}
 	return out
+}
+
+// significantTokenList returns the unique significant terms in s in first
+// appearance order. It is deterministic so match/gap keyword lists do not
+// change between identical requests.
+func significantTokenList(s string) []string {
+	seen := map[string]bool{}
+	out := make([]string, 0, 12)
+	for _, w := range strings.Fields(strings.ToLower(s)) {
+		w = strings.Trim(w, ".,;:()[]{}\"'`“”‘’")
+		if len([]rune(w)) < 4 || jobFitFiller[w] || seen[w] {
+			continue
+		}
+		seen[w] = true
+		out = append(out, w)
+	}
+	return out
+}
+
+// jobFitFiller are words that carry no qualification signal in a job advert
+// or a CV summary. Kept as a map so token order stays deterministic.
+var jobFitFiller = map[string]bool{
+	"with": true, "from": true, "that": true, "this": true, "have": true, "will": true,
+	"your": true, "their": true, "about": true, "into": true, "over": true, "under": true,
+	"than": true, "then": true, "them": true, "were": true, "been": true, "being": true,
+	"also": true, "such": true, "more": true, "most": true, "other": true, "some": true,
+	"role": true, "team": true, "work": true, "working": true, "experience": true,
+	"years": true, "using": true,
+	// Common advert boilerplate; not evidence of a qualification.
+	"looking": true, "hiring": true, "need": true, "needs": true, "needed": true,
+	"skilled": true, "skills": true, "requirements": true, "responsibilities": true,
+	"benefits": true, "apply": true, "applicants": true, "candidate": true,
+	"candidates": true, "company": true, "position": true, "opportunity": true,
+	"required": true, "preferred": true, "join": true, "must": true, "ability": true,
+	"knows": true, "knowledge": true, "strong": true, "excellent": true, "good": true,
+	"great": true, "least": true, "plus": true, "bonus": true, "qualification": true,
+	"qualifications": true, "duties": true, "responsible": true, "including": true,
+	"across": true, "within": true, "where": true, "while": true, "which": true,
+	"what": true, "when": true, "would": true, "should": true, "could": true,
+	"able": true, "include": true, "includes": true, "included": true,
 }
 
 func loadCVForScore(ctx context.Context, db *sql.DB, candidateID string) (string, *extraction.CVFields) {

@@ -85,7 +85,8 @@ export function JobFitPanel({
         <div>
           <h2 className="text-lg font-bold">How well do you fit?</h2>
           <p className="mt-1 text-sm text-secondary">
-            A score for this job against your CV, with the skills you're missing.
+            A score for this job against your CV, with the skills we found and the gaps to check
+            before applying.
           </p>
         </div>
         <Button
@@ -139,11 +140,54 @@ export function JobFitPanel({
               )}
             </div>
           )}
-          {fit.signals.length > 0 && (
+          {((fit.matched_keywords?.length ?? 0) > 0 || (fit.missing_keywords?.length ?? 0) > 0) && (
+            <div className="grid gap-3 sm:grid-cols-2">
+              {fit.matched_keywords && fit.matched_keywords.length > 0 && (
+                <div className="rounded-lg border border-muted bg-surface-muted p-3">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-secondary">
+                    Found in your CV
+                  </p>
+                  <div className="mt-2 flex flex-wrap gap-1.5" data-testid="fit-matched-keywords">
+                    {fit.matched_keywords.map((k) => (
+                      <span
+                        key={k}
+                        className="rounded-full bg-brand-soft px-2.5 py-0.5 text-xs text-brand-ink"
+                      >
+                        {k}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {fit.missing_keywords && fit.missing_keywords.length > 0 && (
+                <div className="rounded-lg border border-warning/30 bg-warning-soft p-3">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-warning-ink">
+                    Not found in your CV
+                  </p>
+                  <div className="mt-2 flex flex-wrap gap-1.5" data-testid="fit-missing-keywords">
+                    {fit.missing_keywords.map((k) => (
+                      <span
+                        key={k}
+                        className="rounded-full bg-surface px-2.5 py-0.5 text-xs text-warning-ink"
+                      >
+                        {k}
+                      </span>
+                    ))}
+                  </div>
+                  <p className="mt-2 text-xs text-warning-ink">
+                    Check these before applying — only claim skills you genuinely have.
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
+          {fit.signals.filter((s) => !s.startsWith('Shared keywords:')).length > 0 && (
             <ul className="list-disc space-y-1 pl-5 text-sm text-main">
-              {fit.signals.map((s) => (
-                <li key={s}>{s}</li>
-              ))}
+              {fit.signals
+                .filter((s) => !s.startsWith('Shared keywords:'))
+                .map((s) => (
+                  <li key={s}>{s}</li>
+                ))}
             </ul>
           )}
           {fit.suggestions.length > 0 && (
