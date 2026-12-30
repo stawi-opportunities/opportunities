@@ -127,7 +127,7 @@ const matchesWhatsAppBody = "Hi! You have new job matches on " + brand.Name + "{
 // recipient inside the 24-hour window; outside it the Meta template is sent.
 const freeTeaserWhatsAppBody = "A strong match for you on " + brand.Name + ": {{.title}}{{if .company}} at {{.company}}{{end}}. {{.job_url}}\n" +
 	"Subscribers got it {{.delay_text}} ago.{{if and .more_count (ne (print .more_count) \"0\")}} You have {{.more_count}} more strong {{if .more_plural}}matches{{else}}match{{end}} waiting.{{end}} " +
-	"Get your best matches the moment they appear, with the fit score and the apply link: {{.plan_name}}, {{.price}} a month. Subscribe: {{.subscribe_url}}"
+	"Get your best match the moment it appears, with the fit score and the apply link: {{.plan_name}}, {{.price}} a month. Subscribe: {{.subscribe_url}}"
 
 // freeTeaserSMSBody is the free teaser for a seeker who chose SMS: short,
 // with the job link and the subscribe link.
@@ -138,7 +138,7 @@ func catalog(cfg Templates) []Definition {
 		{
 			Name:         cfg.Ready(),
 			LanguageCode: "en",
-			Description:  "Paid every-match alert: at most 2 matches at or above MATCHING_ALERT_MIN_SCORE, best first, never one already alerted (variables count, several, matches[title, company, fit_pct, apply_url, job_url], dashboard_url).",
+			Description:  "Paid every-match alert: at most one match at or above MATCHING_ALERT_MIN_SCORE, never one already alerted (variables count, several, matches[title, company, fit_pct, apply_url, job_url], dashboard_url).",
 			Extra:        matchesWhatsApp(),
 			Data: map[string]string{
 				"subject": "{{if index . \"several\"}}Your 2 best new matches{{else}}A strong new match{{end}}{{with index . \"matches\"}}: {{(index . 0).title}}{{end}}",
@@ -175,11 +175,11 @@ func catalog(cfg Templates) []Definition {
   {{if .company}}<p style="color:#64748b;margin-top:0">{{.company}}</p>{{end}}
   <p><a href="{{.job_url}}">See the job</a></p>
   <p>Subscribers got this match {{.delay_text}} ago.{{if and .more_count (ne (print .more_count) "0")}} You have {{.more_count}} more strong {{if .more_plural}}matches{{else}}match{{end}} waiting.{{end}}</p>
-  <p>With {{.plan_name}} you get your best 2 matches the moment they appear, each with its fit score and the link to apply. {{.plan_name}} is {{.price}} a month. Cancel any time.</p>
+  <p>With {{.plan_name}} you get your best match the moment it appears, with its fit score and the link to apply. {{.plan_name}} is {{.price}} a month. Cancel any time.</p>
   <p><a href="{{.subscribe_url}}" style="display:inline-block;padding:10px 16px;background:#219c3f;color:#fff;text-decoration:none;border-radius:8px">Subscribe for {{.price}} a month</a></p>
   <p style="font-size:12px;color:#94a3b8">` + brand.Name + ` · On the free plan you get one match like this every {{.delay_text}} at most.</p>
 </body></html>`,
-				"text":     "A strong match for you: {{.title}}{{if .company}} at {{.company}}{{end}}\nSee the job: {{.job_url}}\n\nSubscribers got this match {{.delay_text}} ago.{{if and .more_count (ne (print .more_count) \"0\")}} You have {{.more_count}} more strong {{if .more_plural}}matches{{else}}match{{end}} waiting.{{end}}\nWith {{.plan_name}} you get your best 2 matches the moment they appear, each with its fit score and the link to apply, for {{.price}} a month.\nSubscribe: {{.subscribe_url}}\n",
+				"text":     "A strong match for you: {{.title}}{{if .company}} at {{.company}}{{end}}\nSee the job: {{.job_url}}\n\nSubscribers got this match {{.delay_text}} ago.{{if and .more_count (ne (print .more_count) \"0\")}} You have {{.more_count}} more strong {{if .more_plural}}matches{{else}}match{{end}} waiting.{{end}}\nWith {{.plan_name}} you get your best match the moment it appears, with its fit score and the link to apply, for {{.price}} a month.\nSubscribe: {{.subscribe_url}}\n",
 				"whatsapp": freeTeaserWhatsAppBody,
 				"sms":      freeTeaserSMSBody,
 			},
@@ -187,7 +187,7 @@ func catalog(cfg Templates) []Definition {
 		{
 			Name:         cfg.Digest(),
 			LanguageCode: "en",
-			Description:  "Paid match digest: at most 2 unalerted matches at or above MATCHING_ALERT_MIN_SCORE; not sent when none qualify.",
+			Description:  "Paid match digest: at most one unalerted match at or above MATCHING_ALERT_MIN_SCORE; not sent when none qualify.",
 			Extra:        matchesWhatsApp(),
 			Data: map[string]string{
 				"subject": "{{if index . \"several\"}}Your 2 best new matches{{else}}A strong new match for you{{end}}",

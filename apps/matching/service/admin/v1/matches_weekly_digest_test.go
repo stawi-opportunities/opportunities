@@ -349,9 +349,9 @@ func TestMatchesDigestSkipsWhenNoUnseen(t *testing.T) {
 	}
 }
 
-// Sends at most the best two at or above the alert floor (0.85 by default)
-// and claims them before the send.
-func TestMatchesDigestSendsBestTwoStrongAndClaimsThem(t *testing.T) {
+// Sends at most the best one at or above the alert floor (0.85 by default)
+// and claims it before the send: job discovery is one job per notification.
+func TestMatchesDigestSendsBestStrongAndClaimsIt(t *testing.T) {
 	_, svc := newAdminSvc(t)
 	// Five unseen fixtures; handler must cap to 2.
 	unseen := &fakeUnseenSource{top: []matching.DigestMatch{
@@ -395,10 +395,10 @@ func TestMatchesDigestSendsBestTwoStrongAndClaimsThem(t *testing.T) {
 	}
 	unseen.mu.Lock()
 	defer unseen.mu.Unlock()
-	if len(unseen.receipts) != 2 {
-		t.Fatalf("receipts=%d want 2; items=%+v", len(unseen.receipts), unseen.receipts)
+	if len(unseen.receipts) != 1 {
+		t.Fatalf("receipts=%d want 1; items=%+v", len(unseen.receipts), unseen.receipts)
 	}
-	if unseen.receipts[0].MatchID != "m1" || unseen.receipts[1].MatchID != "m2" {
+	if unseen.receipts[0].MatchID != "m1" {
 		t.Fatalf("receipt match ids=%+v", unseen.receipts)
 	}
 	cap.mu.Lock()
@@ -411,11 +411,11 @@ func TestMatchesDigestSendsBestTwoStrongAndClaimsThem(t *testing.T) {
 	if !ok {
 		t.Fatalf("payload matches type %T", payload["matches"])
 	}
-	if len(matches) != 2 {
-		t.Fatalf("payload matches len=%d want 2", len(matches))
+	if len(matches) != 1 {
+		t.Fatalf("payload matches len=%d want 1", len(matches))
 	}
-	if payload["count"] != float64(2) {
-		t.Fatalf("count=%v want 2", payload["count"])
+	if payload["count"] != float64(1) {
+		t.Fatalf("count=%v want 1", payload["count"])
 	}
 	first := matches[0].(map[string]any)
 	if first["fit_pct"] != float64(95) || first["job_url"] != "https://example.com/jobs/" {
