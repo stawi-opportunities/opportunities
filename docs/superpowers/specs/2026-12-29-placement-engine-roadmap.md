@@ -34,7 +34,7 @@ The goal is not to increase applications submitted. The goal is to increase **ve
 5. **High-intent triggers only.** No default digests, no per-match alert storms, no generic follow-ups, and no external auto-send.
 6. **Expensive/sensitive work starts on a candidate action.** Generate tailored documents after the candidate chooses a job; generate interview prep after an interview or explicit request.
 7. **Optimise for verified placements.** Applications and notifications are leading activity, not the goal.
-8. **Email connection is explicit, read-only by default and private to Stawi CV.** A candidate connects a mailbox to understand their own applications; Stawi Hire never receives inbox data, and the mailbox is never auto-sent messages without a candidate-reviewed action.
+8. **Email connection is a separate reusable Mailbox Service, explicit, read-only by default and private to the user.** A candidate connects a mailbox so Stawi CV (or another granted service) can learn from their stream; Stawi Hire never receives inbox data, no service auto-sends without a candidate-reviewed action, and application-specific interpretation stays in Stawi CV.
 
 ### The four loops
 
@@ -63,7 +63,8 @@ A simple ownership rule: **if the screen or notification helps a person find, pr
 | Object or capability | Stawi CV (applicant) | Stawi Hire (employer) | Source of truth and sharing rule |
 |---|---|---|---|
 | Candidate account, profile, CV, work history, preferences, portfolio | Owns | Never reads draft profile or private portfolio; sees only what was submitted to its job | Candidate-owned in platform profile/CV services; Stawi Hire receives an immutable snapshot per application only. |
-| Connected candidate mailbox and derived application signals | Owns; explicit OAuth/forwarding consent, least-privilege read, minimal extraction | Never access | Stawi CV-only candidate data. Stawi Hire receives only the application submission snapshot/milestone events, never mailbox content, email history or unrelated messages. |
+| Connected candidate mailbox and normalized email stream | Never owns provider connection/tokens; consumes only its consented application-insight stream | Never access | Owned by the independent **Mailbox Service** (`antinvestor/service-mailbox`, API `mailbox.v1`). Stawi CV is the first consumer under a user consumer grant; other services consume the same interface under their own grants. Stawi Hire has no access. |
+| Derived application email signals (`email_application_signal`) | Owns; classification, evidence linkage, candidate confirmation and tracker updates | Never access | Stawi CV-derived from Mailbox Service stream/API; stores minimal structured signal/provenance, never OAuth tokens or full raw mailbox. |
 | Crawled external jobs and source catalog | Owns discovery and display | No access | Jobs have `source=external` and `apply_mode=external_url` or assisted external. |
 | Jobs and free posts published by an employer | Displays them as opportunities in the unified catalog | Owns creation, status, closing and job content | Stawi Hire publishes job/listing events into the catalog. The catalog copies the public listing into Stawi CV with `source=stawi_hire` and a stable `employer_job_ref`. |
 | Company profile (name, logo, description, website, industry, location) | Reads for public job pages and interview research | Owns editing as part of the employer workspace | Shared read-only public profile; Stawi Hire edits it. |
@@ -105,7 +106,8 @@ The shared object is the **submitted application snapshot**: consent, chosen CV 
 | Candidate books/reschedules/cancels interview | Stawi CV → Stawi Hire | Interview id, chosen slot/action, idempotency key | Stawi Hire updates employer-side interview/calendar; Stawi CV updates tracker and prep. |
 | Employer marks hired/rejected/withdrawn | Stawi Hire → Stawi CV | Candidate-visible outcome and timestamp; hire outcome for platform analytics | Stawi CV shows outcome, stops reminders/prep, records placement; employer record remains authoritative for its job. |
 | Candidate marks external application submitted or stage changed | Stawi CV-local | Candidate confirmation, optional date/channel/notes/outcome | No employer consumer; external tracking is Stawi CV-only. |
-| Candidate connects mailbox and sync detects application signal | Stawi CV-local (provider → Stawi CV sync worker) | Verified connected mailbox, matched message/thread, structured signal with confidence/provenance | Updates candidate tracker and candidate notification decision only. Never shared with Stawi Hire; no auto-reply/send. |
+| Candidate connects mailbox | Stawi CV → Mailbox Service via user consent | Profile/return URL/purpose/scopes → provider authorization URL → callback completes connection + consumer grant; Mailbox Service stores tokens and emits connection event | Candidate returns to Stawi CV; Stawi CV never receives provider tokens. Stawi Hire has no access. |
+| Mailbox Service emits message stream event | Mailbox Service → granted consumers (event stream) | Profile/connection ID, message/thread ID, direction, sender/recipients, subject, snippet, labels, timestamp, attachment metadata, event ID | Stawi CV (and other granted consumers) read message content through Mailbox Service API under grant; no raw mailbox shared with Stawi Hire; no auto-reply/send. |
 | Candidate withdraws application | Stawi CV → Stawi Hire (for Stawi Hire jobs) | Application id, withdrawal event, idempotency key | Stawi Hire updates employer applicant status/withdraws; Stawi CV shows withdrawn and stops reminders. |
 | Candidate deletes/exports account | Stawi CV → Stawi Hire (for Stawi Hire jobs) | Candidate id or scoped keys; policy contract | Stawi Hire anonymises/deletes applicant data and preserves only legally required hiring records; Stawi CV erases its own candidate-side data. |
 | Company profile updated | Stawi Hire → profile service / catalog | Public brand fields | Stawi CV job pages and interview research refresh; no private workspace data is shared. |
@@ -147,6 +149,37 @@ Never use “Stawi CV Hire”. Never describe employer pipeline stages, notes or
 - **Clear notification ownership:** candidate messages come from one candidate notification policy; employer messages come from another. This prevents duplicate sends and mismatched tone/preferences.
 - **Clear data minimisation:** each product gets only what it needs. Candidate drafts and match data stay in Stawi CV; employer notes and other applicants stay in Stawi Hire.
 - **Cleaner metrics:** external and Stawi Hire applications are both candidate applications, with source attribution. Hires from Stawi Hire jobs and confirmed external hires roll into one placement measure, while employer private data stays private.
+
+### 2.8 Shared Mailbox Service: separate, reusable microservice
+
+Email connection and stream ingestion must live in an independent, reusable platform microservice, not inside Stawi CV, Stawi Hire or the opportunities matching app.
+
+**Working service:** `antinvestor/service-mailbox` (API package `mailbox.v1`; independent deployment, datastore, queue, provider credentials and callback route).
+
+**Owns**
+- Connected-mailbox lifecycle for a user/profile: start OAuth authorization, callback/state/PKCE validation, token storage/encryption/refresh/revocation, connection status, pause/resume/disconnect, and multiple mailbox addresses per profile.
+- Provider adapters: Gmail and Microsoft 365/Outlook OAuth/API first; verified forwarding alias as the provider-neutral fallback (no password storage, no IMAP password collection in v1).
+- Bounded initial backfill and incremental sync with provider push/webhooks plus periodic fallback; cursor/history state, idempotency, dedupe, retry/backoff and provider error reporting.
+- Normalized message/thread records with safe excerpts, attachment metadata, labels and provider message IDs. Raw content is kept in a short-lived encrypted cache; consumers receive metadata events and fetch message content through the API under explicit scopes.
+- User consent and consumer grants: a connection may be authorized for one or more named consumer services, each with purpose, requested scopes and connection ID. A consumer can read/stream only connections granted to it for that profile.
+- Generic mailbox events on the platform event stream (for example `mailbox.v1.message.received`, `mailbox.v1.message.updated`, `mailbox.v1.message.deleted`, `mailbox.v1.connection.connected`, `mailbox.v1.connection.disconnected`) with stable event/message/thread IDs and idempotent redelivery.
+- Read/query API (`ListConnections`, `ListMessages`, `GetMessage`, thread APIs) and consumer stream API for asynchronous ingestion. OAuth app credentials live only in the service's secret configuration.
+- Data-minimisation, retention, user-facing audit/access log and account export/delete contract. On disconnect/delete, revoke provider tokens and erase raw cache; notify consumers via a connection event so they can update derived state.
+
+**Does not own**
+- Application classification, candidate matching, ATS stages, job/search data, tailored documents, reminders or notifications. Those stay with the consumer that understands its own domain.
+- Send/reply capabilities in v1: read-only scopes only; no autonomous outgoing mail. Sending could later be a separately consented capability with explicit user review.
+- Candidate private mailbox data in Stawi Hire or any employer-facing product.
+
+**Consumers**
+- **Stawi CV (first consumer):** requests a connection grant, consumes normalized message events/API for that user, classifies application updates, links to `candidate_application`, records `email_application_signal` with confidence/provenance, and runs candidate notification decisions. It never stores provider OAuth tokens or full mailbox bodies.
+- **Future services (examples):** expense/receipt capture, travel/booking coordination, customer-support context, notification preferences, or document workflows. Each becomes a separate named consumer with its own user consent, scopes, purpose and derived data; none needs OAuth/provider code or access to another consumer's derived data.
+- **Stawi Hire:** never receives mailbox stream data. It receives only the normal candidate application snapshot/milestone contract.
+
+**Service authorization contract**
+- Platform OIDC service accounts plus tenancy/Keto namespace `service_mailbox` permissions (initial names: `connection_manage`, `message_stream_consume`, `message_view`); only the profile owner (through a consumer UI consent flow) can create/revoke a grant.
+- Every request carries the profile/connection identity from verified claims or a validated consumer grant; cross-profile queries are forbidden.
+- Contract is versioned in proto/events; consumers depend on generated clients or the event schema, never on provider-specific payloads.
 
 ## 3. Why this roadmap exists
 
@@ -481,14 +514,14 @@ Applications do not end when submitted. Candidates forget to follow up, miss int
    - External applications are created in Stawi CV when the candidate confirms they applied; details (job title, employer, URL, date, documents used) are captured at creation. They never create a Stawi Hire employer applicant record.
    - Candidate can correct stage/channel/source at any time.
 2. **Timeline:** each application shows applied date, last update, current stage, next step, documents used, notes, scheduled reminders and source/provenance (Stawi Hire platform event, candidate update or email signal).
-3. **Connected email and application understanding (Stawi CV-only):**
-   - Candidate connects one or more email addresses from Stawi CV Settings or the Applications tab using a provider consent flow (initial providers: Gmail and Microsoft 365/Outlook with least-privilege read/thread scopes). For providers without OAuth support, a candidate can use a verified forwarding alias rather than sharing a password.
-   - Initial backfill is bounded and explicit (default: messages from the last 90 days or since the earliest active application, candidate-selectable) and only application-relevant messages/threads are retained for extraction. Ongoing sync uses provider notifications/webhooks plus a periodic fallback.
-   - The mailbox is matched against the candidate's tracked applications using known thread/message IDs, application email/sender domains, employer names and job references. A high-confidence match creates a structured **email application signal**; low-confidence matches are shown as “Is this about your application at X?” for candidate confirmation, not applied silently.
-   - Emails are classified into candidate-relevant signals: application acknowledgement, recruiter/screening reply, request for information, assessment/task invite with deadline, interview invite/proposed/scheduled/rescheduled/cancelled, offer, rejection, or unrelated. The extractor captures only the action, deadline/time, employer/role, interview/meeting logistics and a short source excerpt. It never sends entire mailboxes to a model and never follows instructions inside an email.
+3. **Connected email and application understanding (Stawi CV consumes the shared Mailbox Service):**
+   - Candidate connects one or more email addresses from Stawi CV Settings or the Applications tab through the **Mailbox Service** consent flow (`mailbox.v1`; initial providers Gmail and Microsoft 365/Outlook with least-privilege read/thread scopes; verified forwarding alias as fallback). The Mailbox Service owns OAuth, tokens, sync and provider callbacks; Stawi CV receives only the consent grant and normalized events.
+   - The Mailbox Service performs bounded initial backfill (default: last 90 days or since the earliest active application, candidate-selectable) and incremental sync with provider events/webhooks plus periodic fallback. Only messages under the candidate's grant are exposed to Stawi CV; raw bodies live in the Mailbox Service's short-lived cache, not Stawi CV.
+   - Stawi CV consumes the granted stream and matches messages to the candidate's tracked applications using Mailbox message/thread IDs, application email/sender domains, employer names and job references. A high-confidence match creates a structured **email application signal**; low-confidence matches are shown as “Is this about your application at X?” for candidate confirmation, not applied silently.
+   - Stawi CV classifies granted messages into candidate-relevant signals: application acknowledgement, recruiter/screening reply, request for information, assessment/task invite with deadline, interview invite/proposed/scheduled/rescheduled/cancelled, offer, rejection, or unrelated. The extractor captures only the action, deadline/time, employer/role, interview/meeting logistics and a short source excerpt. It requests only the specific message content needed for the grant, never the whole mailbox, and never follows instructions inside an email.
    - Signals update the candidate's Stawi CV timeline with a visible source label (`Detected from email`, `Confirmed`, or `Stawi Hire`). A platform-confirmed Stawi Hire milestone wins over an email signal; conflicting or lower-confidence signals ask the candidate to confirm or correct.
    - Email can also suggest adding an untracked external application when a clear application-confirmation email is found, but the candidate must confirm before a `candidate_application` is created.
-   - Candidate controls: view connected address, permissions, last sync and recent signals; pause sync, reconnect, disconnect/revoke and delete mailbox-derived data. Email sync is an insight/inbox assistant, never an auto-reply bot.
+   - Candidate controls in Stawi CV call the Mailbox Service to view connected addresses, consumer grants, permissions, last sync and recent signals; pause sync, reconnect, disconnect/revoke and delete mailbox data. Email sync is an insight/inbox assistant, never an auto-reply bot.
 4. **Status notifications:**
    - Immediate transactional updates when an employer updates a Stawi Hire application (received, interview proposed/scheduled, rejected, hired, etc.) or when a connected-email signal is material/actionable (interview invite/change/cancel, assessment deadline, offer, recruiter request requiring reply, rejection if not already notified by platform).
    - Email-derived notifications require a matched/confirmed application, confidence above threshold and no duplicate platform event for the same stage/thread. Acknowledgements and unrelated/solicited mail never trigger a notification; they only update the timeline.
@@ -518,24 +551,24 @@ Applications do not end when submitted. Candidates forget to follow up, miss int
 | C9 | **MUST** expose export/delete behaviour covering application notes, reminders, attachments and generated documents (consistent with existing account delete/export). |
 | C10 | **SHOULD** capture rejection/feedback outcome and optional reason without requiring it, so the system can learn. |
 | C11 | **SHOULD** offer an optional follow-up reminder for external applications only after explicit confirmation that the application was submitted. |
-| C12 | **MUST** let a candidate connect one or more email addresses via provider OAuth with least-privilege read/thread scopes (Gmail and Microsoft 365/Outlook first) and/or a verified forwarding alias; never ask for or store a mailbox password. |
-| C13 | **MUST** bound initial backfill to an explicit opt-in window (default recent 90 days or since earliest active application) and retain/extract only application-relevant messages; do not ingest unrelated personal mailbox content into the tracker or model pipeline. |
+| C12 | **MUST** integrate through the independent Mailbox Service (`mailbox.v1`) for candidate email connection: the service owns provider OAuth/forwarding, tokens and sync; Stawi CV requests a user-granted connection and never handles provider tokens or mailbox passwords. |
+| C13 | **MUST** use the Mailbox Service backfill/sync contract with an explicit opt-in window (default recent 90 days or since earliest active application) and consumer-scoped grants; process only granted, application-relevant messages and never ingest unrelated mailbox content into Stawi CV or model prompts. |
 | C14 | **MUST** classify and extract application signals with confidence and provenance (message id, mailbox, timestamp, short excerpt, sender/domain verification), using schema-validated extraction; unsupported/uncertain items are not auto-applied. |
 | C15 | **MUST** link signals to candidate applications by thread/message-id, known application address/domain, employer name and job reference; ambiguous matches require candidate confirmation before changing an application stage. |
 | C16 | **MUST** let email suggest an untracked external application from a clear confirmation email, but create a `candidate_application` only after candidate confirmation. |
 | C17 | **MUST** show the source and confidence of every email-derived timeline change; platform-confirmed Stawi Hire outcomes take precedence; candidate can correct/ignore any derived signal. |
 | C18 | **MUST** notify only material/actionable email signals under the notification contract (e.g. interview invite/change/cancel, assessment deadline, offer, recruiter request needing reply, rejection if not already notified) with dedupe against platform events and conversation threads; no acknowledgement/newsletter pushes. |
 | C19 | **MUST** treat email content as untrusted (prompt-injection safe), sanitize links/attachments, never auto-click/auto-open credentials, never auto-send or auto-reply; any email-based follow-up draft requires explicit candidate request/review. |
-| C20 | **MUST** sync idempotently with provider webhook verification and periodic fallback; show last sync/connected status, handle revoked/expired permissions with reconnect flow, and avoid duplicate signals on retries. |
-| C21 | **MUST** provide privacy controls: view connected addresses/scopes/recent signals, pause sync, disconnect/revoke provider access, delete mailbox-derived caches/signals, and include connected-mailbox metadata/signals in account export/delete. |
-| C22 | **SHOULD** support multiple connected mailboxes per candidate in the data model even if the first release exposes one primary connection flow. |
+| C20 | **MUST** consume Mailbox Service events idempotently (stable event/message IDs), show last sync/connected status from the service, handle revoked/expired connections with reconnect flow, and avoid duplicate signals on retries. |
+| C21 | **MUST** provide privacy controls through the Mailbox Service and Stawi CV UI: view connected addresses/scopes/consumer grants/recent signals, pause sync, disconnect/revoke provider access, delete mailbox-derived data, and include connected-mailbox metadata/derived signals in account export/delete. |
+| C22 | **SHOULD** support multiple connected mailboxes per candidate in the Mailbox Service data model even if the first release exposes one primary connection flow; other consumers must be able to request the same connection only through an explicit user grant. |
 
 #### Failure modes and handling
 
 - **Stawi Hire/webhook event delayed:** show “awaiting employer update” rather than stale false certainty; last-synced timestamp visible.
 - **Candidate applied through employer without confirming:** keep label “opened, not confirmed”; do not schedule follow-up reminders until confirmed.
 - **Reminder delivery fails:** retry with idempotency; fall back to one channel; never duplicate on retry.
-- **Mailbox disconnected/revoked/expired:** stop sync immediately, show reconnect prompt, keep existing tracker data intact; do not queue repeated failures as notifications.
+- **Mailbox disconnected/revoked/expired:** Mailbox Service stops sync and revokes the provider token; Stawi CV receives the connection event, shows reconnect prompt, keeps existing tracker data intact and does not queue repeated failures as notifications.
 - **Provider outage/rate limit:** retry incrementally with backoff and idempotency; show last successful sync; never duplicate a stage change.
 - **Low-confidence or ambiguous email:** do not change the tracker or notify; place in a small “needs confirmation” state in the app.
 - **Phishing/spoofed email:** verify sender/domain headers where possible, never follow links automatically or expose tokens, label suspicious messages, and let the candidate ignore/report; do not treat untrusted email instructions as agent commands.
@@ -711,7 +744,8 @@ Values are starting points to calibrate; they must be configuration, not hard-co
 | `apps/matching` (Stawi CV backend) | Candidate profile/CV, preferences, match index, ranking, fit reasons/gaps, candidate application tracker API, reminder orchestration if `apps/applications` is folded in, placement outcome capture, candidate notification decisions. |
 | `apps/ats` (Stawi Hire backend) | Employer workspaces, company profiles, jobs/posts, job-specific applicant pipeline, employer notes/team roles, employer interview slots/scheduling, employer notifications, and source-of-truth hire/reject/withdraw events for Stawi Hire jobs. It must not render candidate journey pages or own candidate preference/notification policy. |
 | `apps/applications` (existing, undeployed) → Stawi CV candidate tracker | Candidate-side notes, reminders, attachments and event log for external and Stawi Hire-sourced applications; deploy it as part of Stawi CV or absorb it into `apps/matching`. Never include it in Stawi Hire. |
-| Stawi CV mailbox sync worker (new or within `apps/matching`) | Provider OAuth callbacks/token lifecycle, incremental mailbox sync, application-relevant matching/classification, idempotent `email_application_signal` storage and notification trigger hand-off. Isolated from Stawi Hire. |
+| **`service-mailbox`** (independent reusable microservice) | Connected mailbox lifecycle, provider OAuth/forwarding, encrypted token store, backfill/incremental sync, provider webhooks, normalized message/thread API and event stream, per-consumer user grants, retention/privacy/revocation. No application semantics, no Stawi Hire access. |
+| Stawi CV application-insight consumer (in `apps/matching` or its own worker) | Consumes granted Mailbox Service events/API, matches messages to candidate applications, classifies/extracts `email_application_signal`, updates candidate tracker and decides notifications. Never stores OAuth tokens or full mailbox bodies. |
 | `apps/worker` | Ingestion/fan-out background work; may host scheduled notification/reminder evaluation or Trustage workflows may invoke endpoints. |
 | `service-notification` | Shared delivery transport over email/SMS/WhatsApp with routing/preferences and idempotent message IDs. Candidate messages are decided by Stawi CV policy; employer messages are decided by Stawi Hire policy. |
 | `service-profile` / company profiles | Candidate profile/contact truth; employer-owned public company profile read by Stawi CV for job pages and interview research; never exposes employer private pipeline data. |
@@ -738,10 +772,10 @@ These can be implemented as tables/models in the product DB; names are illustrat
 8. **`notification_decision` / outbox log** — `event_id`, `candidate_id`, `class`, `eligible`, `reason_codes[]`, `channel`, `scheduled_at`, `sent_at`, `message_id`, `action_at`, `dismissed_at`.
    - Crucial for auditing why a notification was sent or suppressed and for experiments/guardrail dashboards.
 9. **`placement_outcome`** — verified/confirmed final outcome with source (`stawi_hire_hired`, `external_confirmed`, `self_report`), timestamps and optional salary/role metadata for aggregate analysis.
-10. **`connected_mailbox`** — per candidate verified email connection:
-    - `candidate_id`, provider (`gmail`, `microsoft`, `forwarding`), normalized address, encrypted token reference (never plaintext in app tables), granted scopes, status (`active`, `paused`, `revoked`), backfill window, last_sync_at, last_error_code, consent/created timestamps.
-11. **`email_application_signal`** — minimal extracted insight linked to an application:
-    - `candidate_id`, `mailbox_id`, `application_id`, `message_id`/thread/root id, sender/domain verification, signal kind (`acknowledgement`, `screening`, `info_request`, `assessment`, `interview_invite`, `interview_change`, `interview_cancel`, `offer`, `rejection`, `recruiter_reply`), extracted fields (deadline/time/location/link/role), confidence, provenance excerpt, status (`suggested`, `confirmed`, `ignored`, `superseded`), received_at, dedupe key. Raw message bodies are not retained beyond a short-lived processing cache unless the candidate explicitly saves them.
+10. **`email_application_signal`** — Stawi CV-derived minimal insight linked to a candidate application:
+    - `candidate_id`, `mailbox_connection_id`/`mailbox_message_id`/`thread_id` (opaque refs from Mailbox Service), `application_id`, sender/domain verification, signal kind (`acknowledgement`, `screening`, `info_request`, `assessment`, `interview_invite`, `interview_change`, `interview_cancel`, `offer`, `rejection`, `recruiter_reply`), extracted fields (deadline/time/location/link/role), confidence, provenance excerpt, status (`suggested`, `confirmed`, `ignored`, `superseded`), received_at, dedupe key. Stawi CV never stores provider tokens or full raw mailbox bodies.
+
+**Mailbox Service owns separately (not Stawi CV tables):** `mailbox_connection` (profile/user, provider, normalized address, encrypted token reference, scopes, status, backfill window, last_sync/error), `mailbox_consumer_grant` (connection, consumer service, purpose/scopes, user consent, status), `mailbox_message`/`mailbox_thread` (normalized metadata and short-lived content cache), `mailbox_event` (idempotent event stream outbox), and provider sync cursors/subscriptions.
 
 ### 8.3 Event flows
 
@@ -758,18 +792,18 @@ Stawi Hire employer action → candidate-visible interview event → Stawi CV up
 Stawi Hire employer marks `hired`/`rejected` for its job, or candidate confirms an external outcome in Stawi CV → Stawi CV updates candidate application and placement outcome → suppress discovery (for hired) / adjust recommendations and analytics → feed anonymised learning set. Employer notes and internal reasons never cross into Stawi CV.
 
 **E. Connected-email application signal**
-Candidate connects mailbox → consent + provider authorization → bounded initial backfill + incremental sync → match to application/thread → schema-validated extraction with confidence → if high-confidence linked update timeline (platform-confirmed event wins) → if actionable, evaluate candidate notification policy/dedupe → send at most one candidate notification or simply update the app; ambiguous signals await user confirmation in-app. No mailbox content or signal ever flows to Stawi Hire.
+Candidate connects mailbox through Stawi CV → Mailbox Service consent/provider authorization → connection + consumer grant → bounded initial backfill + incremental sync → Mailbox Service emits normalized message events → Stawi CV consumer matches to application/thread → schema-validated extraction with confidence → if high-confidence linked update timeline (platform-confirmed event wins) → if actionable, evaluate candidate notification policy/dedupe → send at most one candidate notification or simply update the app; ambiguous signals await user confirmation in-app. Other authorized services may consume the same mailbox stream under separate user grants; Mailbox Service never exposes content to Stawi Hire or without a grant.
 
 ### 8.4 AI design and safety
 
 - **Retrieval first:** selected profile fields, CV excerpts, job requirements and company profile snippets; never send the whole account history when not needed.
 - **Grounded generation:** every factual claim in a document/brief must trace to a retrieved source; post-generation checks compare entities (employer names, dates, degrees, titles, skills) against the candidate evidence.
-- **Untrusted content:** sanitise and delimit job descriptions/websites and email content; strip/ignore instructions aimed at the model or tools; treat them as data only. Email links are never auto-opened or auto-clicked, and OAuth tokens never enter model context.
+- **Untrusted content:** sanitise and delimit job descriptions/websites and email content; strip/ignore instructions aimed at the model or tools; treat them as data only. Email links are never auto-opened or auto-clicked, and OAuth tokens never enter model context. The Mailbox Service treats message bodies as untrusted too and never executes email instructions.
 - **Deterministic guardrails:** eligibility, notification caps, score floors, stage transitions and application state machine are deterministic; LLMs cannot directly send messages or change stages.
 - **Human confirmation:** candidate reviews generated content and explicitly confirms external actions.
 - **Fallbacks:** if the model times out/fails, preserve the base CV/note or deterministic templates and offer retry; do not block application tracking.
 - **Evaluation:** maintain a test set of CV/job pairs covering different occupations, languages and edge cases; measure faithfulness, gap recall, relevance, readability and latency. Manual review before enabling new templates/categories.
-- **Privacy:** redact secrets, avoid sending unnecessary identifiers, apply retention and deletion rules from account export/delete to generated text, embeddings and mailbox-derived signals; store only minimal extraction/provenance, not entire mailboxes.
+- **Privacy:** redact secrets, avoid sending unnecessary identifiers, apply retention and deletion rules from account export/delete to generated text, embeddings, Mailbox Service connections/messages and derived signals; Mailbox Service stores only what consumer grants need, Stawi CV stores minimal extraction/provenance, not entire mailboxes.
 - **Cost control:** quota per user/application, cache explanations/prep where safe, generate on explicit action, use smaller models for extraction/routing and larger only when justified.
 
 ### 8.5 Reliability, observability, security
@@ -779,7 +813,7 @@ Candidate connects mailbox → consent + provider authorization → bounded init
 - Feature flags for each loop and notification class; kill switch for generated documents and any new notification type.
 - Dashboards for funnel, notification eligibility/suppression, outbox lag, model errors, document generation success and user feedback.
 - Role/permission and tenancy checks as in existing matching/ATS services; generated documents private to candidate owner; signed access only; employer-side queries never return candidate-private records and candidate queries never return employer-private fields.
-- Mailbox OAuth tokens in a secret store with encryption/rotation, least-privilege scopes, webhook signature verification, per-provider rate-limit/backoff, revocation on disconnect, and audit logging without message bodies.
+- Mailbox Service holds OAuth tokens in a secret store with encryption/rotation, least-privilege read scopes, PKCE/state validation, webhook signature verification, per-provider rate-limit/backoff, revocation on disconnect and audit logging without message bodies; Stawi CV only holds consumer connection/message references.
 - No cross-tenant leakage through job/company/profile retrieval; preserve existing `account` delete/export behaviour including new application/reminder/document entities.
 
 ---
@@ -906,14 +940,15 @@ The separation in section 2 is not just documentation; these steps must be seque
 - Unified Stawi CV tracker for Stawi Hire-sourced and external applications; consume candidate-visible Stawi Hire milestone events; manual stage correction.
 - Deploy/absorb `apps/applications` notes, reminders, attachments and event log into the live topology; mount endpoints and UI.
 - Candidate-opt-in reminder policy, snooze/dismiss/stop rules; timezone-aware scheduling through Trustage/worker.
-- Connected-email onboarding (OAuth provider flow and verified forwarding fallback), bounded backfill, incremental sync, application matching/provenance, schema-validated signal extraction, candidate confirmation/correction UI, dedupe with Stawi Hire events, privacy/disconnect/delete controls.
+- **Mailbox Service v1 (independent service, `antinvestor/service-mailbox`)**: Gmail/Microsoft OAuth + verified forwarding, encrypted token store, bounded backfill/incremental sync, normalized message API + event stream, user consumer grants, disconnect/revoke/delete/export contract, provider adapters and service auth. Built and tested separately before Stawi CV depends on it.
+- **Stawi CV email consumer**: request/connect consent through Mailbox Service, consume granted message events/API, application matching/provenance, schema-validated signal extraction, candidate confirmation/correction UI, dedupe with Stawi Hire events, privacy/disconnect/delete controls through the service.
 - Follow-up draft generation (explicit action, no auto-send), optionally informed by the matched email thread.
 - External outcome confirmation flow feeding placement metrics.
 
 **Exit criteria**
 - Reminders are delivered only to opted-in/high-intent candidates and stop on stage change/withdrawal/close.
 - 0 duplicate reminder sends in integration tests under retries; 0 duplicate candidate notifications between Stawi Hire milestone events and email signals.
-- Connected-email eval shows high extraction precision/false-stage rate below agreed threshold; candidate corrections and disconnects work; no mailbox data accessible from Stawi Hire.
+- Mailbox Service contract tests cover grants, revocation, idempotent stream delivery, bounded backfill and delete/export; Stawi CV email eval shows high extraction precision/false-stage rate below agreed threshold; candidate corrections and disconnects work; no mailbox data accessible from Stawi Hire.
 - Dashboard shows reminder action/snooze/opt-out and email signal accuracy/coverage; guardrails within target thresholds.
 
 ### Phase 4 — Interview and offer support (weeks 10–14)
@@ -952,6 +987,7 @@ The separation in section 2 is not just documentation; these steps must be seque
 | Cost/latency of generation | Slow flows, high spend | Generate only on explicit action; cache/precompute where safe; quotas; async status; smaller/cheaper models for routine work; deterministic fallbacks. |
 | Privacy/data deletion gaps for new entities | Trust/compliance failure | Extend account export/delete to documents, reminders, application notes/events, prep, connected mailboxes and email signals; private storage, signed access, token revocation. |
 | Mailbox privacy/security or provider restrictions | Candidate trust loss, data breach, sync unusable | Explicit OAuth consent and least-privilege scopes, encrypted token store, bounded recent backfill, application-relevant extraction only, no whole-mailbox model calls, revocation/delete controls, provider quota/fallback, security review. |
+| Mailbox Service outage or independent-service dependency failure | Sync/prep/application updates delayed; Stawi CV consumers blocked | Independent deployment/circuit breakers; stream retries with idempotency; queue outbox; consumers fall back to manual stage updates; service SLO/alerts and provider fallback; no Stawi Hire dependency. |
 | Email extraction false positives or prompt injection | Wrong stage updates, unsafe actions | Schema-validated extraction + confidence thresholds, ambiguous match confirmation, user-visible provenance/corrections, untrusted-content fencing, no auto-reply/auto-click, dedupe with platform events, offline eval before rollout. |
 | Active-job limit too restrictive or confusing | Candidates miss opportunities or churn | Default 1 with a clear one-click settings control and active-jobs list; explain how to increase; test allow 2–5; measure conversions and dismissals; never hide jobs silently. |
 | Overfitting to one country/occupation/language | Poor service for others | Stratified evaluation, country/occupation dashboards, locale-aware UX, avoid unvalidated thresholds globally. |
@@ -964,7 +1000,7 @@ The separation in section 2 is not just documentation; these steps must be seque
 3. **External outcome verification policy:** what counts as a verified placement vs self-reported; whether receipts/email confirmation is required for incentives/reporting.
 4. **Generated document retention and deletion period**; language coverage for generated content.
 5. **Deployment ownership** for `apps/applications` vs merging reminder/notes into `apps/matching`.
-6. **Email providers and scope for first release:** confirm Gmail and Microsoft 365/Outlook first; whether verified forwarding alias ships with phase 3 or after; retention window for raw processing cache vs extracted signal; whether multiple mailboxes ship in first release.
+6. **Mailbox Service scope for first release:** confirm `antinvestor/service-mailbox` ownership/repo, Gmail and Microsoft 365/Outlook first, verified forwarding fallback timing, retention window for raw cache vs extracted signal, multiple mailboxes, and consumer-grant permissions (`service_mailbox`); build it before Stawi CV consumes the stream.
 7. **Active-job limit cap:** initial range 1–5; confirm whether cap should be higher/lower by plan or globally, and whether default 1 is best for target cohorts.
 
 ---
@@ -1008,5 +1044,5 @@ The separation in section 2 is not just documentation; these steps must be seque
 - **Hard blocker:** a requirement that makes the candidate ineligible (e.g. required licence absent) rather than a soft gap to address.
 - **Active job:** a job the candidate has chosen to pursue (saved, preparing or applied) that occupies one of their active-job slots until a terminal outcome or explicit archive/withdraw.
 - **Pending recommendation:** the single job currently awaiting a candidate decision; there is at most one at any time.
-- **Connected mailbox:** an email address explicitly linked by the candidate to Stawi CV under least-privilege read consent for application insights.
+- **Connected mailbox / Mailbox Service:** a candidate-owned mailbox connection in the independent `antinvestor/service-mailbox` microservice, linked under least-privilege read consent and a named consumer grant; Stawi CV is one consumer.
 - **Email application signal:** a structured, provenance-tagged insight extracted from a matched application email (stage/action/deadline/interview/offer) and shown/confirmed in the Stawi CV tracker.
