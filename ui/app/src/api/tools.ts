@@ -10,6 +10,10 @@ export interface JobFitResult {
   method?: string;
   vector_score?: number;
   keyword_score?: number;
+  /** Significant job terms found in the CV/profile text. */
+  matched_keywords?: string[];
+  /** Significant job terms not found in the CV text: gaps to check before applying. */
+  missing_keywords?: string[];
 }
 
 /** Paid ATS report vs matched jobs — emailed after checkout. */
