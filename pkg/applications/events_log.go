@@ -36,6 +36,8 @@ const (
 	EventKindInterviewPrepEdited EventKind = "interview_prep_feedback"
 	EventKindOfferRecorded       EventKind = "offer_recorded"
 	EventKindOfferGuidanceMade   EventKind = "offer_guidance_generated"
+	EventKindEmployerMilestone   EventKind = "employer_milestone"
+	EventKindJobClosed           EventKind = "job_closed"
 )
 
 // Actor enumerates who/what produced an event.

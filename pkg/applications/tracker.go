@@ -407,9 +407,9 @@ func HireStageToStatus(stage, status string) (Status, string) {
 // Stawi Hire application, keyed by (candidate, job) with source_ref pointing
 // at the employer applicant record. Candidate notes/stage corrections are
 // preserved; no employer-private field is ever written here.
-func (s *Store) SyncHireApplication(ctx context.Context, candidateID string, h HireApplicationSync) (*Application, error) {
+func (s *Store) SyncHireApplication(ctx context.Context, candidateID string, h HireApplicationSync) (*Application, bool, error) {
 	if strings.TrimSpace(h.ApplicationID) == "" || strings.TrimSpace(h.JobID) == "" {
-		return nil, fmt.Errorf("%w: hire application_id and job_id required", ErrInvalidStageUpdate)
+		return nil, false, fmt.Errorf("%w: hire application_id and job_id required", ErrInvalidStageUpdate)
 	}
 	key := "stawi_hire:" + h.JobID
 	q := `SELECT ` + applicationColumns + `
@@ -422,7 +422,7 @@ LIMIT 1`
 	if errors.Is(err, sql.ErrNoRows) {
 		existing = nil
 	} else if err != nil {
-		return nil, fmt.Errorf("applications: sync hire lookup: %w", err)
+		return nil, false, fmt.Errorf("applications: sync hire lookup: %w", err)
 	}
 	status, currentStage := HireStageToStatus(h.Stage, h.Status)
 	createdAt := h.CreatedAt
@@ -456,7 +456,10 @@ LIMIT 1`
 			// A concurrent tracker read/apply inserted the pair first: update it.
 			return s.SyncHireApplication(ctx, candidateID, h)
 		}
-		return created, err
+		if err != nil {
+			return nil, false, err
+		}
+		return created, true, nil
 	}
 	title := existing.JobTitle
 	if strings.TrimSpace(h.JobTitle) != "" {
@@ -471,7 +474,7 @@ LIMIT 1`
 		existing.JobTitle != title || existing.EmployerName != employer ||
 		existing.SubmittedAt == nil || existing.SubmissionConfirmedAt == nil
 	if !changed && (lastEvent == nil || (existing.LastEmployerEventAt != nil && !existing.LastEmployerEventAt.Before(*lastEvent))) {
-		return existing, nil
+		return existing, false, nil
 	}
 	_, err = s.db.ExecContext(ctx, `
 UPDATE applications
@@ -494,7 +497,11 @@ UPDATE applications
 		existing.ApplicationID, h.ApplicationID, key, "hire_"+h.ApplicationID,
 		title, employer, string(status), currentStage, createdAt, nullableTime(lastEvent), candidateID)
 	if err != nil {
-		return nil, fmt.Errorf("applications: sync hire update: %w", err)
+		return nil, false, fmt.Errorf("applications: sync hire update: %w", err)
 	}
-	return s.GetByID(ctx, existing.ApplicationID)
+	updated, err := s.GetByID(ctx, existing.ApplicationID)
+	if err != nil {
+		return nil, false, err
+	}
+	return updated, changed, nil
 }

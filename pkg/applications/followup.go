@@ -23,10 +23,12 @@ type FollowupInput struct {
 // FollowupDraft is a short, polite, grounded follow-up message plus the
 // provenance of what was used and what was missing.
 type FollowupDraft struct {
-	Subject string   `json:"subject"`
-	Body    string   `json:"body"`
-	Facts   []string `json:"facts"`
-	Missing []string `json:"missing"`
+	Subject    string   `json:"subject"`
+	Body       string   `json:"body"`
+	Facts      []string `json:"facts"`
+	Missing    []string `json:"missing"`
+	Provenance string   `json:"provenance,omitempty"`
+	Model      string   `json:"model,omitempty"`
 }
 
 // GenerateFollowupDraft builds a short follow-up message from the real

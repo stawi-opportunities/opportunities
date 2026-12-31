@@ -41,6 +41,7 @@ type TrackerSuite struct {
 	mux   *http.ServeMux
 	hire  *fakeHireApplications
 	store *applications.Store
+	deps  *v1.TrackerDeps
 	now   time.Time
 }
 
@@ -69,6 +70,7 @@ func (s *TrackerSuite) SetupTest() {
 			return "id_" + string(rune('a'+idSeq))
 		},
 	}
+	s.deps = deps
 	auth := httpmw.NewCandidateAuth(nil)
 	s.mux = http.NewServeMux()
 	s.mux.Handle("GET /me/applications", auth(v1.TrackerListHandler(deps)))

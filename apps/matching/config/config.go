@@ -342,6 +342,31 @@ type CandidatesConfig struct {
 	EmailInsightAutoApply     float64       `env:"EMAIL_INSIGHT_AUTO_APPLY_THRESHOLD" envDefault:"0.90"`
 	EmailInsightBackfillDays  int           `env:"EMAIL_INSIGHT_BACKFILL_DAYS" envDefault:"90"`
 
+	// Candidate tracker reminder delivery outbox (service-notification). The
+	// worker is disabled gracefully when NOTIFICATION_SERVICE_URI is unset;
+	// queued rows stay pending and no loop errors.
+	ReminderDeliveryEnabled     bool          `env:"REMINDER_DELIVERY_ENABLED" envDefault:"true"`
+	ReminderDeliveryInterval    time.Duration `env:"REMINDER_DELIVERY_INTERVAL" envDefault:"1m"`
+	ReminderDeliveryLease       time.Duration `env:"REMINDER_DELIVERY_LEASE" envDefault:"2m"`
+	ReminderDeliveryBatch       int           `env:"REMINDER_DELIVERY_BATCH" envDefault:"50"`
+	ReminderDeliveryMaxAttempts int           `env:"REMINDER_DELIVERY_MAX_ATTEMPTS" envDefault:"8"`
+	ReminderDeliveryRetryBase   time.Duration `env:"REMINDER_DELIVERY_RETRY_BASE" envDefault:"1m"`
+	ReminderDeliveryRetryCap    time.Duration `env:"REMINDER_DELIVERY_RETRY_CAP" envDefault:"1h"`
+	ReminderDeliveryRetention   time.Duration `env:"REMINDER_DELIVERY_RETENTION" envDefault:"720h"`
+	// ReminderQuietStartHour / ReminderQuietEndHour are local-time quiet hours
+	// for reminders (default 20:00-08:00). Reminders due inside the window are
+	// deferred to its end; job-closed status updates are transactional and skip it.
+	ReminderQuietStartHour int    `env:"REMINDER_QUIET_START_HOUR" envDefault:"20"`
+	ReminderQuietEndHour   int    `env:"REMINDER_QUIET_END_HOUR" envDefault:"8"`
+	ReminderQuietTimezone  string `env:"REMINDER_QUIET_TIMEZONE" envDefault:"UTC"`
+
+	// JobClosureSweep scans tracked active applications whose linked
+	// opportunity closed/expired/was withdrawn, emitting one timeline event,
+	// stopping reminders and enqueueing one closure notification.
+	JobClosureSweepEnabled  bool          `env:"JOB_CLOSURE_SWEEP_ENABLED" envDefault:"true"`
+	JobClosureSweepInterval time.Duration `env:"JOB_CLOSURE_SWEEP_INTERVAL" envDefault:"5m"`
+	JobClosureSweepBatch    int           `env:"JOB_CLOSURE_SWEEP_BATCH" envDefault:"100"`
+
 	// NotificationServiceURI is service-notification. Candidate-facing
 	// messages use NotificationService.Send (same client setup as profile).
 	NotificationServiceURI string `env:"NOTIFICATION_SERVICE_URI" envDefault:""`
@@ -416,6 +441,10 @@ type CandidatesConfig struct {
 	// MessageTemplateATSApplicantNew is created by this setup Job for the
 	// ATS app's "new applicant" message to a free post's poster.
 	MessageTemplateATSApplicantNew string `env:"MESSAGE_TEMPLATE_ATS_APPLICANT_NEW" envDefault:"template.opportunities.ats.applicant.new"`
+	// Candidate tracker reminder/closure templates (owned by Stawi CV).
+	MessageTemplateReminderDue       string `env:"MESSAGE_TEMPLATE_REMINDER_DUE" envDefault:"template.opportunities.reminder.due"`
+	MessageTemplateInterviewReminder string `env:"MESSAGE_TEMPLATE_INTERVIEW_REMINDER" envDefault:"template.opportunities.interview.reminder"`
+	MessageTemplateJobClosed         string `env:"MESSAGE_TEMPLATE_JOB_CLOSED" envDefault:"template.opportunities.job.closed"`
 	// MessageTemplatePostIntakeLink / _Help / _Pay and
 	// MessageTemplatePostExpiring are created by this setup Job for the ATS
 	// app's job posting messages (the WhatsApp/SMS post intake replies and

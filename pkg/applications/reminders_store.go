@@ -105,7 +105,12 @@ func (s *RemindersStore) Create(ctx context.Context, r Reminder) (*Reminder, err
 	if r.Kind == "" {
 		r.Kind = ReminderKindFollowup
 	}
-	_, err := s.db.ExecContext(ctx,
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("applications: create reminder begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	_, err = tx.ExecContext(ctx,
 		`INSERT INTO application_reminders
 		   (reminder_id, application_id, due_at, status, kind, interview_id, note,
 		    snoozed_until, last_notified_at, stop_reason, opt_in_source)
@@ -114,6 +119,14 @@ func (s *RemindersStore) Create(ctx context.Context, r Reminder) (*Reminder, err
 		r.SnoozedUntil, r.LastNotifiedAt, r.StopReason, r.OptInSource)
 	if err != nil {
 		return nil, fmt.Errorf("applications: create reminder: %w", err)
+	}
+	if r.Status == ReminderPending {
+		if _, err := insertOutbox(ctx, tx, reminderOutboxItem(r.ApplicationID, r.ReminderID, string(r.Kind), r.InterviewID, r.DueAt)); err != nil {
+			return nil, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("applications: create reminder commit: %w", err)
 	}
 	return s.Get(ctx, r.ReminderID)
 }
@@ -146,7 +159,12 @@ type ReminderPatch struct {
 // Update applies a partial patch to a non-deleted reminder.
 // Transitioning to ReminderDone automatically sets completed_at.
 func (s *RemindersStore) Update(ctx context.Context, reminderID string, p ReminderPatch) (*Reminder, error) {
-	cur, err := s.Get(ctx, reminderID)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("applications: update reminder begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	cur, err := getReminderWith(ctx, tx, reminderID)
 	if err != nil {
 		return nil, err
 	}
@@ -191,7 +209,7 @@ func (s *RemindersStore) Update(ctx context.Context, reminderID string, p Remind
 			completedAt = time.Now().UTC()
 		}
 	}
-	_, err = s.db.ExecContext(ctx,
+	_, err = tx.ExecContext(ctx,
 		`UPDATE application_reminders
 		    SET due_at = $1, status = $2, note = NULLIF($3,''),
 		        snoozed_until = $4, last_notified_at = $5, stop_reason = $6,
@@ -202,12 +220,48 @@ func (s *RemindersStore) Update(ctx context.Context, reminderID string, p Remind
 	if err != nil {
 		return nil, fmt.Errorf("applications: update reminder: %w", err)
 	}
+	switch {
+	case status != ReminderPending:
+		if _, err := suppressOutboxByReminder(ctx, tx, reminderID, string(status)); err != nil {
+			return nil, err
+		}
+	case cur.Status != ReminderPending || !dueAt.Equal(cur.DueAt):
+		// Snoozed/rescheduled or reactivated: the old scheduled reminder
+		// delivery is superseded; queue the new due occurrence.
+		if _, err := suppressOutboxByReminder(ctx, tx, reminderID, "superseded"); err != nil {
+			return nil, err
+		}
+		if _, err := insertOutbox(ctx, tx, reminderOutboxItem(cur.ApplicationID, reminderID, string(cur.Kind), cur.InterviewID, dueAt)); err != nil {
+			return nil, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("applications: update reminder commit: %w", err)
+	}
 	return s.Get(ctx, reminderID)
+}
+
+func getReminderWith(ctx context.Context, q sqlQueryer, reminderID string) (*Reminder, error) {
+	row := q.QueryRowContext(ctx,
+		`SELECT `+reminderColumns+` FROM application_reminders WHERE reminder_id = $1`, reminderID)
+	r, err := scanReminder(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("applications: get reminder: %w", err)
+	}
+	return r, nil
 }
 
 // SoftDelete marks the reminder deleted without removing the row.
 func (s *RemindersStore) SoftDelete(ctx context.Context, reminderID string) error {
-	res, err := s.db.ExecContext(ctx,
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("applications: soft-delete reminder begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	res, err := tx.ExecContext(ctx,
 		`UPDATE application_reminders SET deleted_at = now(), updated_at = now()
 		  WHERE reminder_id = $1 AND deleted_at IS NULL`, reminderID)
 	if err != nil {
@@ -217,7 +271,10 @@ func (s *RemindersStore) SoftDelete(ctx context.Context, reminderID string) erro
 	if n == 0 {
 		return ErrNotFound
 	}
-	return nil
+	if _, err := suppressOutboxByReminder(ctx, tx, reminderID, "deleted"); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // ListActiveByApplication returns non-deleted reminders for an application,
@@ -290,30 +347,80 @@ func (s *RemindersStore) CountActiveInterviewReminders(ctx context.Context, inte
 // application (for example after a stage change, a response, hiring,
 // rejection or withdrawal). It returns how many rows changed.
 func (s *RemindersStore) CancelPendingFollowups(ctx context.Context, applicationID, reason string) (int, error) {
-	res, err := s.db.ExecContext(ctx,
-		`UPDATE application_reminders
-		    SET status = 'cancelled', stop_reason = $2, updated_at = now()
-		  WHERE application_id = $1 AND kind = 'followup' AND status = 'pending' AND deleted_at IS NULL`,
-		applicationID, reason)
-	if err != nil {
-		return 0, fmt.Errorf("applications: cancel pending followups: %w", err)
-	}
-	n, _ := res.RowsAffected()
-	return int(n), nil
+	return s.cancelPending(ctx,
+		`application_id = $1 AND kind = 'followup'`, []any{applicationID}, reason)
 }
 
 // CancelPendingInterviewReminders stops every pending reminder for an interview.
 func (s *RemindersStore) CancelPendingInterviewReminders(ctx context.Context, interviewID, reason string) (int, error) {
-	res, err := s.db.ExecContext(ctx,
-		`UPDATE application_reminders
-		    SET status = 'cancelled', stop_reason = $2, updated_at = now()
-		  WHERE interview_id = $1 AND kind = 'interview' AND status = 'pending' AND deleted_at IS NULL`,
-		interviewID, reason)
+	return s.cancelPending(ctx,
+		`interview_id = $1 AND kind = 'interview'`, []any{interviewID}, reason)
+}
+
+// CancelPendingByApplication stops every pending reminder (follow-up and
+// interview) for an application and suppresses their scheduled delivery.
+func (s *RemindersStore) CancelPendingByApplication(ctx context.Context, applicationID, reason string) (int, error) {
+	n, err := s.cancelPending(ctx, `application_id = $1`, []any{applicationID}, reason)
 	if err != nil {
-		return 0, fmt.Errorf("applications: cancel interview reminders: %w", err)
+		return n, err
 	}
-	n, _ := res.RowsAffected()
-	return int(n), nil
+	if _, err := suppressOutboxForApplicationReminders(ctx, s.db, applicationID, reason); err != nil {
+		return n, err
+	}
+	return n, nil
+}
+
+func (s *RemindersStore) cancelPending(ctx context.Context, where string, args []any, reason string) (int, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, fmt.Errorf("applications: cancel reminders begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	queryArgs := append(append([]any{}, args...), reason)
+	rows, err := tx.QueryContext(ctx, `
+UPDATE application_reminders
+   SET status = 'cancelled', stop_reason = $`+fmt.Sprint(len(queryArgs))+`, updated_at = now()
+ WHERE deleted_at IS NULL AND status = 'pending' AND `+where+`
+RETURNING reminder_id`, queryArgs...)
+	if err != nil {
+		return 0, fmt.Errorf("applications: cancel reminders: %w", err)
+	}
+	ids := make([]string, 0)
+	for rows.Next() {
+		var id string
+		if scanErr := rows.Scan(&id); scanErr != nil {
+			_ = rows.Close()
+			return 0, fmt.Errorf("applications: scan cancelled reminder: %w", scanErr)
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Close(); err != nil {
+		return 0, err
+	}
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	for _, id := range ids {
+		if _, err := suppressOutboxByReminder(ctx, tx, id, reason); err != nil {
+			return 0, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("applications: cancel reminders commit: %w", err)
+	}
+	return len(ids), nil
+}
+
+// MarkNotified records that a reminder notification was delivered. It does
+// not change the reminder's pending lifecycle or schedule another delivery.
+func (s *RemindersStore) MarkNotified(ctx context.Context, reminderID string, at time.Time) error {
+	_, err := s.db.ExecContext(ctx,
+		`UPDATE application_reminders SET last_notified_at = $2, updated_at = now() WHERE reminder_id = $1`,
+		reminderID, at.UTC())
+	if err != nil {
+		return fmt.Errorf("applications: mark reminder notified: %w", err)
+	}
+	return nil
 }
 
 // DefaultReminderSettings returns the settings a candidate has before opting in.

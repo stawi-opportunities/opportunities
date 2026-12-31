@@ -41,6 +41,11 @@ type Templates struct {
 	// RenewalDue is the "renewal due, pay now" notice of a monthly
 	// subscription whose renewal could not be charged automatically.
 	RenewalDue string
+	// ReminderDue is the follow-up reminder, InterviewReminder the
+	// pre-interview reminder, and JobClosed the tracked-job closure notice.
+	ReminderDue       string
+	InterviewReminder string
+	JobClosed         string
 
 	// WhatsApp* name the Meta template each notification is sent as on
 	// WhatsApp, once the owner has it approved and sets its
@@ -66,6 +71,21 @@ type Templates struct {
 // RenewalDueTemplate returns the subscription "renewal due" template.
 func (t Templates) RenewalDueTemplate() string {
 	return OrDefault(t.RenewalDue, DefaultTemplateRenewalDue)
+}
+
+// ReminderDueTemplate returns the follow-up reminder template.
+func (t Templates) ReminderDueTemplate() string {
+	return OrDefault(t.ReminderDue, DefaultTemplateReminderDue)
+}
+
+// InterviewReminderTemplate returns the pre-interview reminder template.
+func (t Templates) InterviewReminderTemplate() string {
+	return OrDefault(t.InterviewReminder, DefaultTemplateInterviewReminder)
+}
+
+// JobClosedTemplate returns the tracked-job closure template.
+func (t Templates) JobClosedTemplate() string {
+	return OrDefault(t.JobClosed, DefaultTemplateJobClosed)
 }
 
 // Ready returns the matches-ready template (every-match alert).
