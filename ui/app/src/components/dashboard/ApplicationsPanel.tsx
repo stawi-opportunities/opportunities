@@ -198,7 +198,11 @@ export function ApplicationsPanel() {
     });
 
   return (
-    <div className="space-y-6" data-testid="applications-tracker">
+    <div
+      className="space-y-6"
+      data-testid="site-applications"
+      data-testid-tracker="applications-tracker"
+    >
       <div>
         <h2 className="text-lg font-semibold text-main">Application pipeline</h2>
         <p className="mt-1 text-sm text-secondary">
@@ -306,7 +310,7 @@ export function ApplicationsPanel() {
                           )}
                           {app.submission_confirmed && (
                             <Badge variant="success" data-testid="submission-state">
-                              Submitted
+                              Sent
                             </Badge>
                           )}
                           {app.outcome_verification === 'platform_confirmed' && (
