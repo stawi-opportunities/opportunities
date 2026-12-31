@@ -17,6 +17,7 @@ import (
 
 	"github.com/stawi-opportunities/opportunities/pkg/billing"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
+	"github.com/stawi-opportunities/opportunities/pkg/emailinsight"
 	"github.com/stawi-opportunities/opportunities/pkg/portfolio"
 	"github.com/stawi-opportunities/opportunities/pkg/seekerdata"
 )
@@ -74,6 +75,14 @@ type Files interface {
 	DeleteObject(ctx context.Context, ref string) error
 }
 
+// MailboxData is Stawi CV's mailbox consumer account contract: export safe
+// mailbox connection metadata and erase the profile's mailbox connection data
+// in the shared Mailbox Service.
+type MailboxData interface {
+	ExportForAccount(ctx context.Context, profileID string) (*emailinsight.AccountExport, error)
+	DeleteProfileData(ctx context.Context, profileID string) (int64, error)
+}
+
 // Service deletes and exports a seeker's data.
 type Service struct {
 	Store    Store
@@ -90,7 +99,10 @@ type Service struct {
 	// when that store is not configured (a delete is then refused while
 	// such files exist).
 	Attachments Blobs
-	Now         func() time.Time
+	// Mailbox erases the seeker's mailbox connection data in the shared
+	// Mailbox Service; nil when no connected-email integration is deployed.
+	Mailbox MailboxData
+	Now     func() time.Time
 }
 
 // ErrAttachmentsUnavailable refuses a delete while files attached to tracked
@@ -101,6 +113,10 @@ var ErrAttachmentsUnavailable = errors.New("account: application attachment file
 // ErrOnSiteUnavailable refuses a delete while the seeker's applications to
 // employers cannot be removed, so they are never left behind.
 var ErrOnSiteUnavailable = errors.New("account: applications to employers cannot be removed right now")
+
+// ErrMailboxUnavailable refuses a delete while the seeker's connected mailbox
+// data cannot be erased, so no mailbox linkage is orphaned.
+var ErrMailboxUnavailable = errors.New("account: connected mailbox data cannot be removed right now")
 
 func (s *Service) now() time.Time {
 	if s.Now != nil {
@@ -196,6 +212,14 @@ func (s *Service) Delete(ctx context.Context, profileID string) (*Deleted, error
 		removed["candidate_portfolio_items"] = n
 	}
 
+	if s.Mailbox != nil {
+		n, err := s.Mailbox.DeleteProfileData(ctx, profileID)
+		if err != nil {
+			return nil, fmt.Errorf("account delete: mailbox: %w: %w", ErrMailboxUnavailable, err)
+		}
+		removed["mailbox_connections"] = n
+	}
+
 	erased, err := s.Store.Erase(ctx, keys)
 	if err != nil {
 		return nil, fmt.Errorf("account delete: %w", err)
@@ -256,6 +280,9 @@ type Bundle struct {
 	CV           *CV                      `json:"cv"`
 	SavedJobs    []seekerdata.SavedJob    `json:"saved_jobs"`
 	Applications []seekerdata.Application `json:"applications"`
+	EmailSignals []emailinsight.Signal    `json:"email_signals"`
+	// Mailbox is the seeker's connected-mailbox metadata (no tokens or bodies).
+	Mailbox *emailinsight.AccountExport `json:"mailbox,omitempty"`
 	// OnSiteApplications are the applications made on Stawi CV to an
 	// employer's job, as the employer received them.
 	OnSiteApplications []OnSiteApplication           `json:"onsite_applications"`
@@ -336,7 +363,9 @@ type Payment struct {
 const exportAbout = "Everything Stawi CV holds about you for job matching, as of exported_at, " +
 	"and the applications you made on Stawi CV to employers (onsite_applications: what each employer received). " +
 	"Your sign-in account (name, phone, email) is kept by the sign-in service and is not in this file. " +
-	"Lists longer than 2000 items hold the newest 2000 and are named in truncated."
+	"Lists longer than 2000 items hold the newest 2000 and are named in truncated. " +
+	"Connected mailbox metadata (connections and grants) and derived email application signals are included; " +
+	"provider tokens, passwords, full email bodies and full mailbox contents are never exported."
 
 // maxPayments bounds the payment history in an export.
 const maxPayments = 200
@@ -354,7 +383,11 @@ func (s *Service) Export(ctx context.Context, profileID string) (*Bundle, error)
 	b := &Bundle{
 		ExportedAt: s.now(), About: exportAbout, Preferences: data.Preferences,
 		SavedJobs: data.SavedJobs, Applications: data.Applications, Matches: data.Matches,
-		Feedback: data.Feedback, NotificationsSent: data.Notifications, Truncated: data.Truncated,
+		Feedback: data.Feedback, NotificationsSent: data.Notifications, EmailSignals: data.EmailSignals,
+		Truncated: data.Truncated,
+	}
+	if b.EmailSignals == nil {
+		b.EmailSignals = []emailinsight.Signal{}
 	}
 	var live *domain.CandidateProfile
 	for i := range rows {
@@ -409,6 +442,13 @@ func (s *Service) Export(ctx context.Context, profileID string) (*Bundle, error)
 		if !v.Empty() {
 			b.Portfolio = v
 		}
+	}
+	if s.Mailbox != nil {
+		mb, err := s.Mailbox.ExportForAccount(ctx, profileID)
+		if err != nil {
+			return nil, fmt.Errorf("account export: mailbox: %w", err)
+		}
+		b.Mailbox = mb
 	}
 	return b, nil
 }

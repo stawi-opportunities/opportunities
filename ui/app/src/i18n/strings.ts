@@ -504,6 +504,7 @@ export interface Strings {
   'settings.title': string;
   'settings.sectionProfile': string;
   'settings.sectionNotifications': string;
+  'settings.sectionEmail': string;
   'settings.sectionSecurity': string;
   'settings.sectionAccount': string;
   'settings.sectionLanguage': string;
@@ -1170,6 +1171,7 @@ const en: Strings = {
   'settings.title': 'Settings',
   'settings.sectionProfile': 'Profile',
   'settings.sectionNotifications': 'Notifications',
+  'settings.sectionEmail': 'Email',
   'settings.sectionSecurity': 'Security',
   'settings.sectionAccount': 'Account',
   'settings.sectionLanguage': 'Language',

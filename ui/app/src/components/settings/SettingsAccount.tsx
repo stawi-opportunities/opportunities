@@ -15,6 +15,7 @@ const REMOVED = [
   'Your job preferences and alert settings',
   'Your job matches, saved jobs and match feedback',
   'Your applications, notes and reminders',
+  'Your connected mailbox credentials, mailbox access, and application updates detected from email',
   'Your work photos, past work and links',
   'Your name, message and CV on every job you applied to here. The employer only sees "Applicant deleted their account".',
 ];
@@ -137,8 +138,10 @@ export function SettingsAccount({ t }: { t: (k: StringKey, fallback?: string) =>
       <Panel title={t('settings.dataExport', 'Your data')}>
         <p className="text-sm text-secondary">
           Get a copy of everything we keep about you for finding jobs: your profile, preferences, CV
-          details, saved jobs, applications, matches and work photos, and every job you applied to
-          here with the message the employer received. It downloads as one file you can keep.
+          details, saved jobs, applications, matches and work photos, every job you applied to here
+          with the message the employer received, and your connected-mailbox metadata and email
+          application updates (never your mailbox password or full emails). It downloads as one file
+          you can keep.
         </p>
         <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center">
           <Button

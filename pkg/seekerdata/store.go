@@ -25,6 +25,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/billing"
 	"github.com/stawi-opportunities/opportunities/pkg/candidatestore"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
+	"github.com/stawi-opportunities/opportunities/pkg/emailinsight"
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
 	"github.com/stawi-opportunities/opportunities/pkg/savedjobs"
@@ -168,6 +169,8 @@ func (s *Store) Erase(ctx context.Context, keys Keys) (Erased, error) {
 		{"cv_structure_jobs", &candidatestore.CVStructureJobRecord{}},
 		{"cv_upload_attempts", &candidatestore.CVUploadAttemptRecord{}},
 		{"candidate_cv_fixes", &candidatestore.CVFixesRecord{}},
+		{"email_application_signals", &emailinsight.Signal{}},
+		{"email_mailbox_watches", &emailinsight.MailboxWatch{}},
 	}
 	for _, t := range byCandidate {
 		if err := exec(t.table, db.Unscoped().Where("candidate_id IN ?", all).Delete(t.model)); err != nil {
@@ -213,13 +216,14 @@ var DefaultLimits = Limits{Rows: 2000}
 
 // Data is the seeker's own rows, as exported.
 type Data struct {
-	Preferences   *Preferences       `json:"preferences"`
-	CV            *CV                `json:"cv"`
-	SavedJobs     []SavedJob         `json:"saved_jobs"`
-	Applications  []Application      `json:"applications"`
-	Matches       []Match            `json:"matches"`
-	Feedback      []Feedback         `json:"match_feedback"`
-	Notifications []NotificationSent `json:"notifications_sent"`
+	Preferences   *Preferences          `json:"preferences"`
+	CV            *CV                   `json:"cv"`
+	SavedJobs     []SavedJob            `json:"saved_jobs"`
+	Applications  []Application         `json:"applications"`
+	Matches       []Match               `json:"matches"`
+	Feedback      []Feedback            `json:"match_feedback"`
+	Notifications []NotificationSent    `json:"notifications_sent"`
+	EmailSignals  []emailinsight.Signal `json:"email_signals"`
 	// Truncated names the lists cut at Limits.Rows.
 	Truncated []string `json:"truncated,omitempty"`
 }
@@ -306,7 +310,7 @@ type NotificationSent struct {
 func (s *Store) Export(ctx context.Context, keys Keys, lim Limits) (*Data, error) {
 	all := keys.All()
 	out := &Data{SavedJobs: []SavedJob{}, Applications: []Application{}, Matches: []Match{},
-		Feedback: []Feedback{}, Notifications: []NotificationSent{}}
+		Feedback: []Feedback{}, Notifications: []NotificationSent{}, EmailSignals: []emailinsight.Signal{}}
 	if len(all) == 0 {
 		return out, nil
 	}
@@ -387,6 +391,12 @@ func (s *Store) Export(ctx context.Context, keys Keys, lim Limits) (*Data, error
 	for _, n := range sent[:min(len(sent), lim.Rows)] {
 		out.Notifications = append(out.Notifications, NotificationSent{OpportunityID: n.OpportunityID, Channel: n.Channel, SentAt: n.SentAt})
 	}
+	var signals []emailinsight.Signal
+	if err := db.Where("candidate_id IN ?", all).Order("received_at DESC, created_at DESC").Limit(lim.Rows + 1).Find(&signals).Error; err != nil {
+		return nil, fmt.Errorf("seekerdata: export email signals: %w", err)
+	}
+	cut("email_signals", len(signals))
+	out.EmailSignals = append(out.EmailSignals, signals[:min(len(signals), lim.Rows)]...)
 	return out, nil
 }
 

@@ -38,6 +38,7 @@ How data is stored, why each shape exists, and whether it is fit for production.
 │                 engagement_events (AO), saved_jobs               │
 │  APPLY          applications, notes, attachments, reminders      │
 │                 application_events (AO), idempotency_keys        │
+│  EMAIL         email_application_signals, email_mailbox_watches  │
 │  BILLING        candidate_checkouts (+ profile subscription cols)│
 └──────────────────────────────────────────────────────────────────┘
          ▲ claim/lease              │ search / KNN
@@ -106,6 +107,8 @@ How data is stored, why each shape exists, and whether it is fit for production.
 | **`candidate_profiles`** | OLTP | Profile, plan, CV pointers, report cache | Soft-delete BaseModel | Wide row — acceptable for 1:1 profile |
 | **R2 archive** | Blob | Raw CV bytes | Content-hash keys | Good; keep hashes on profile for change detection |
 | **`candidate_applications`** | OLTP | **Legacy** still AutoMigrated | Dual with `applications` | **Debt — stop writing; drop after cutover** |
+| **`email_mailbox_watches`** | OLTP queue | Per-connection event cursor + lease for the email-insight worker | UK (candidate, connection); lease prevents replica overlap; cursor advances only after success | One small row per connected mailbox |
+| **`email_application_signals`** | OLTP | Derived application updates with confidence/excerpt/provenance (no bodies/tokens) | UK (candidate, connection, mailbox message) makes redelivery idempotent | Small rows; mailbox Service owns full content |
 
 **Verdict:** Profile + R2 pointer is right. Retire legacy `candidate_applications` when safe.
 

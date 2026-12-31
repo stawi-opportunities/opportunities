@@ -21,9 +21,11 @@ import (
 	apis "github.com/antinvestor/common/v3"
 	"github.com/antinvestor/common/v3/connection"
 	"github.com/antinvestor/common/v3/servicecatalog"
+	mailboxv1connect "github.com/antinvestor/service-mailbox/apps/default/gen/mailbox/v1/mailboxv1connect"
 	"github.com/pitabwire/frame/v3"
 	"github.com/pitabwire/frame/v3/cache"
 	framevalkey "github.com/pitabwire/frame/v3/cache/valkey"
+	"github.com/pitabwire/frame/v3/client"
 	"github.com/pitabwire/frame/v3/data"
 	"github.com/pitabwire/frame/v3/datastore"
 	"github.com/pitabwire/frame/v3/security"
@@ -63,6 +65,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/cv"
 	"github.com/stawi-opportunities/opportunities/pkg/definitions"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
+	"github.com/stawi-opportunities/opportunities/pkg/emailinsight"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/extraction"
 	"github.com/stawi-opportunities/opportunities/pkg/freetier"
@@ -1735,11 +1738,77 @@ func main() {
 		Admin: func(h http.Handler) http.Handler { return httpmw.RequireAdmin(adminAuth, h) },
 	}.Register(mux, portfolioSvc)
 
+	// Connected email insights (shared Mailbox Service consumer): candidate
+	// settings UI/API, leased event-stream worker and account export/delete.
+	var emailSvc *emailinsight.Service
+	var emailLoops []background.Loop
+	if sqlDB != nil {
+		var mailboxClient emailinsight.MailboxClient
+		if uri := strings.TrimSpace(cfg.MailboxServiceURI); uri != "" {
+			httpClient := svc.HTTPClientManager().Client(ctx, client.WithHTTPTimeout(45*time.Second))
+			cli, mErr := connection.NewServiceClient(ctx, &cfg, apis.ServiceTarget{
+				Endpoint:  uri,
+				ServiceID: servicecatalog.ServiceMailbox,
+			}, mailboxv1connect.NewMailboxServiceClient, apis.WithHTTPClient(httpClient))
+			if mErr != nil {
+				log.WithError(mErr).Error("email-insight: mailbox client unavailable; connected email disabled")
+			} else {
+				mailboxClient = cli
+				log.WithField("uri", redact.URL(uri)).Info("email-insight: shared Mailbox Service client enabled")
+			}
+		} else {
+			log.Warn("email-insight: MAILBOX_SERVICE_URI unset — connected email settings and worker disabled")
+		}
+		oauthProviders := make([]string, 0)
+		for _, raw := range strings.Split(cfg.MailboxOAuthProviders, ",") {
+			if p := strings.ToLower(strings.TrimSpace(raw)); p != "" {
+				oauthProviders = append(oauthProviders, p)
+			}
+		}
+		emailStore := emailinsight.NewStore(sqlDB)
+		emailSvc = &emailinsight.Service{
+			Store:               emailStore,
+			Mailbox:             mailboxClient,
+			Applications:        applications.NewStore(sqlDB),
+			OAuthProviders:      oauthProviders,
+			PublicSiteURL:       cfg.PublicSiteURL,
+			DefaultBackfillDays: cfg.EmailInsightBackfillDays,
+			Now:                 time.Now,
+		}
+		if mailboxClient != nil && cfg.EmailInsightEnabled {
+			var classifier emailinsight.Classifier
+			if extractor != nil {
+				classifier = &emailinsight.LLMClassifier{LLM: extractor}
+			}
+			if classifier == nil {
+				log.Warn("email-insight: worker disabled — AI inference is not configured (mailbox events will wait)")
+			} else {
+				worker := &emailinsight.Worker{
+					Store:              emailStore,
+					Mailbox:            mailboxClient,
+					Classifier:         classifier,
+					Applications:       applications.NewStore(sqlDB),
+					Interval:           cfg.EmailInsightInterval,
+					Lease:              cfg.EmailInsightLease,
+					EventsLimit:        int32(cfg.EmailInsightEventsLimit),
+					Batch:              cfg.EmailInsightBatch,
+					MaxPages:           cfg.EmailInsightMaxPages,
+					AutoApplyThreshold: cfg.EmailInsightAutoApply,
+					MinConfidence:      cfg.EmailInsightMinConfidence,
+				}
+				emailLoops = append(emailLoops, worker.Loop())
+				log.WithField("interval", cfg.EmailInsightInterval.String()).Info("email-insight: mailbox event worker enabled")
+			}
+		}
+		emailinsight.Routes{Seeker: authMW}.Register(mux, emailSvc)
+	}
+
 	// Settings, Account: delete everything the seeker owns here, or download
 	// it. The sign-in account itself stays with the profile service.
 	accountSvc := &account.Service{
 		Store:     seekerdata.NewStore(dbFn),
 		Portfolio: portfolioSvc,
+		Mailbox:   emailSvc,
 	}
 	if checkoutStore != nil {
 		accountSvc.Payments = checkoutStore
@@ -1796,6 +1865,7 @@ func main() {
 		},
 	}
 	loops := append(backgroundLoops, waWiring.loops...)
+	loops = append(loops, emailLoops...)
 	loops = append(loops,
 		matchAlerts.Loop(time.Minute),
 		placementReembed.Loop(time.Minute),

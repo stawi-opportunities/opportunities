@@ -73,6 +73,12 @@ export function resolveRoute(
   ) {
     return { section: 'settings', settingsTab: 'subscription' };
   }
+  if (
+    (params.get('email') === 'connected' || params.get('tab') === 'email') &&
+    (!hash || hash === 'settings')
+  ) {
+    return { section: 'settings', settingsTab: 'email' };
+  }
   if (hash === 'tools' || hash === 'preferences') {
     return { section: 'cv' };
   }
