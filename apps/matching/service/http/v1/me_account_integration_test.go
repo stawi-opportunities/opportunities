@@ -197,7 +197,11 @@ func (s *AccountSuite) seed(f seekerFixture, mutate func(*domain.CandidateProfil
 	must(&matching.MatchFeedbackRecord{CandidateID: key, OpportunityID: f.oppID, Vote: "good"})
 	must(&savedjobs.Record{CandidateID: key, OpportunityID: f.oppID})
 	seekerStage, channel := "interview", "in_person"
-	must(&applications.ApplicationRecord{ApplicationID: "app_" + key, CandidateID: key, OpportunityID: f.oppID, MatchID: "m_" + key, Status: "applied", SeekerStage: &seekerStage, Channel: &channel, Metadata: json.RawMessage(`{}`)})
+	confirmedAt := now
+	must(&applications.ApplicationRecord{ApplicationID: "app_" + key, CandidateID: key, OpportunityID: f.oppID, MatchID: "m_" + key, Status: "applied",
+		SeekerStage: &seekerStage, Channel: &channel, Source: "external", SourceRef: "ref_" + key,
+		JobTitle: "Cook", EmployerName: "Kitchen " + key, JobURL: "https://jobs.example/" + key, JobSource: "LinkedIn",
+		SubmissionConfirmedAt: &confirmedAt, Metadata: json.RawMessage(`{}`)})
 	must(&applications.NoteRecord{NoteID: "note_" + key, ApplicationID: "app_" + key, Body: "called back"})
 	must(&applications.ReminderRecord{ReminderID: "rem_" + key, ApplicationID: "app_" + key, DueAt: now, Status: "pending"})
 	must(&applications.AttachmentRecord{AttachmentID: "att_" + key, ApplicationID: "app_" + key, R2Key: "att/" + key, ContentType: "application/pdf", Bytes: 10})
@@ -394,7 +398,8 @@ func (s *AccountSuite) TestExport_ReturnsOnlyTheSeekersOwnData() {
 	}
 	for _, want := range []string{"I cook for prof_amina", "opp_amina", "summary of prof_amina", "my kitchen",
 		"Hotel prof_amina", "called back", "chk_cand_amina0001", "https://cv.example/", `"active_job_limit": 2`,
-		`"my_stage": "interview"`, `"how_applied": "in_person"`, "Head cook", "Serena", "I cook for 40"} {
+		`"my_stage": "interview"`, `"how_applied": "in_person"`, `"source": "external"`, `"source_ref": "ref_prof_amina"`,
+		`"job_title": "Cook"`, `"employer": "Kitchen prof_amina"`, `"job_source": "LinkedIn"`, "Head cook", "Serena", "I cook for 40"} {
 		s.Contains(body, want)
 	}
 	s.NotContains(body, "baraka", "another seeker's data leaked into the export")

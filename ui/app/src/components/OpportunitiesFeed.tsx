@@ -354,28 +354,10 @@ export function OpportunitiesFeed({
     async (id: string) => {
       setPendingItems((prev) => new Set(prev).add(id));
       const row = items.find((it) => it.opportunity_id === id);
-      const snapshot = items;
-      const now = new Date().toISOString();
       await openApplyAndTrack(id, row?.apply_url, {
+        title: row?.title,
+        employer: row?.company,
         toast: (msg, kind) => toast(msg, kind),
-        onTracked: () => {
-          setItems((prev) =>
-            prev.map((it) =>
-              it.opportunity_id === id
-                ? {
-                    ...it,
-                    application: {
-                      status: 'applied',
-                      applied_at: now,
-                      last_event_at: now,
-                      method: 'manual',
-                    },
-                  }
-                : it
-            )
-          );
-        },
-        onTrackFailed: () => setItems(snapshot),
       });
       setPendingItems((prev) => {
         const next = new Set(prev);

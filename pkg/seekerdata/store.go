@@ -265,13 +265,23 @@ type Application struct {
 	Status        string  `json:"status"`
 	Stage         *string `json:"stage,omitempty"`
 	// MyStage and HowApplied are what the seeker recorded themselves.
-	MyStage     *string         `json:"my_stage,omitempty"`
-	HowApplied  *string         `json:"how_applied,omitempty"`
-	SubmittedAt *time.Time      `json:"submitted_at,omitempty"`
-	CreatedAt   time.Time       `json:"created_at"`
-	Metadata    json.RawMessage `json:"metadata,omitempty"`
-	Notes       []string        `json:"notes,omitempty"`
-	Reminders   []Reminder      `json:"reminders,omitempty"`
+	MyStage *string `json:"my_stage,omitempty"`
+	// Source is external or stawi_hire; SourceRef links Stawi Hire records.
+	Source    string `json:"source"`
+	SourceRef string `json:"source_ref,omitempty"`
+	// JobSnapshot is the candidate-visible job details for the tracker.
+	JobTitle              string          `json:"job_title,omitempty"`
+	Employer              string          `json:"employer,omitempty"`
+	JobURL                string          `json:"job_url,omitempty"`
+	JobSource             string          `json:"job_source,omitempty"`
+	SubmissionConfirmedAt *time.Time      `json:"submission_confirmed_at,omitempty"`
+	HowApplied            *string         `json:"how_applied,omitempty"`
+	SubmittedAt           *time.Time      `json:"submitted_at,omitempty"`
+	LastEmployerEventAt   *time.Time      `json:"last_employer_event_at,omitempty"`
+	CreatedAt             time.Time       `json:"created_at"`
+	Metadata              json.RawMessage `json:"metadata,omitempty"`
+	Notes                 []string        `json:"notes,omitempty"`
+	Reminders             []Reminder      `json:"reminders,omitempty"`
 }
 
 // Reminder is an application reminder.
@@ -467,7 +477,11 @@ func (s *Store) exportApplications(db *gorm.DB, all []string, lim Limits, out *D
 	}
 	for _, a := range apps {
 		ex := Application{ApplicationID: a.ApplicationID, OpportunityID: a.OpportunityID, Status: a.Status,
-			Stage: a.CurrentStage, MyStage: a.SeekerStage, HowApplied: a.Channel, SubmittedAt: a.SubmittedAt, CreatedAt: a.CreatedAt, Metadata: a.Metadata}
+			Stage: a.CurrentStage, MyStage: a.SeekerStage, HowApplied: a.Channel,
+			Source: a.Source, SourceRef: a.SourceRef,
+			JobTitle: a.JobTitle, Employer: a.EmployerName, JobURL: a.JobURL, JobSource: a.JobSource,
+			SubmissionConfirmedAt: a.SubmissionConfirmedAt, SubmittedAt: a.SubmittedAt,
+			LastEmployerEventAt: a.LastEmployerEventAt, CreatedAt: a.CreatedAt, Metadata: a.Metadata}
 		for _, n := range notes {
 			if n.ApplicationID == a.ApplicationID {
 				ex.Notes = append(ex.Notes, n.Body)
