@@ -326,6 +326,34 @@ func (deps MatchesWeeklyDigestDeps) sendOne(
 		return
 	}
 
+	// A match digest is an automated job recommendation: obey the same
+	// single-pending/active-job-limit policy as every other discovery alert.
+	// Unit tests with no Store skip the policy wiring.
+	gate := deps.Store
+	var recID string
+	if gate != nil {
+		id, ok, err := gate.ReserveRecommendation(ctx, key, "", "", "")
+		if err != nil {
+			log.WithError(err).WithField("candidate_id", m.ID).Warn("matches-digest: reserve recommendation failed")
+			resp.Failed++
+			return
+		}
+		if !ok {
+			resp.Skipped++
+			return
+		}
+		recID = id
+	}
+	releaseRecommendation := func(reason string) {
+		if gate == nil || recID == "" {
+			return
+		}
+		if rErr := gate.ReleaseRecommendation(ctx, recID, matching.RecommendationReleased, reason); rErr != nil {
+			log.WithError(rErr).WithField("candidate_id", m.ID).Warn("matches-digest: release recommendation failed")
+		}
+		recID = ""
+	}
+
 	var res matching.GapFillResult
 	// KNN/Store may be nil in unit tests that only exercise prefs/index skips
 	// or inject Unseen fakes for the send path.
@@ -353,6 +381,7 @@ func (deps MatchesWeeklyDigestDeps) sendOne(
 		if runErr != nil {
 			log.WithError(runErr).WithField("candidate_id", m.ID).
 				Warn("matches-digest: match invoke failed")
+			releaseRecommendation("match_invoke_failed")
 			resp.Failed++
 			return
 		}
@@ -370,11 +399,13 @@ func (deps MatchesWeeklyDigestDeps) sendOne(
 			}
 			log.WithError(lErr).WithField("candidate_id", m.ID).
 				Warn("matches-digest: list unseen matches failed")
+			releaseRecommendation("list_failed")
 			resp.Failed++
 			return
 		}
 	}
 	if len(top) == 0 {
+		releaseRecommendation("no_match")
 		resp.Skipped++
 		return
 	}
@@ -384,10 +415,12 @@ func (deps MatchesWeeklyDigestDeps) sendOne(
 	ok, release, cErr := claimDigest(ctx, deps.Claimer, m.ID, m.EmailDigest, now)
 	if cErr != nil {
 		log.WithError(cErr).WithField("candidate_id", m.ID).Warn("matches-digest: claim failed")
+		releaseRecommendation("digest_claim_failed")
 		resp.Failed++
 		return
 	}
 	if !ok {
+		releaseRecommendation("digest_claimed_elsewhere")
 		resp.Skipped++ // another run sent or claimed it within the gap
 		return
 	}
@@ -403,6 +436,7 @@ func (deps MatchesWeeklyDigestDeps) sendOne(
 		if clErr != nil {
 			log.WithError(clErr).WithField("candidate_id", m.ID).Warn("matches-digest: claim matches failed")
 			release()
+			releaseRecommendation("claim_failed")
 			resp.Failed++
 			return
 		}
@@ -412,6 +446,7 @@ func (deps MatchesWeeklyDigestDeps) sendOne(
 		}
 		if len(top) == 0 {
 			release()
+			releaseRecommendation("no_match")
 			resp.Skipped++
 			return
 		}
@@ -423,6 +458,24 @@ func (deps MatchesWeeklyDigestDeps) sendOne(
 		if rErr := unseen.ReleaseAlertMatches(ctx, key, claimedIDs); rErr != nil {
 			log.WithError(rErr).WithField("candidate_id", m.ID).
 				Error("matches-digest: release matches failed; they will not be alerted")
+		}
+	}
+	if gate != nil && recID != "" {
+		confirmed, cErr := gate.ConfirmRecommendation(ctx, recID, key, top[0].OpportunityID, top[0].MatchID)
+		if cErr != nil {
+			log.WithError(cErr).WithField("candidate_id", m.ID).Warn("matches-digest: confirm recommendation failed")
+			releaseMatches()
+			release()
+			releaseRecommendation("confirm_failed")
+			resp.Failed++
+			return
+		}
+		if !confirmed {
+			releaseMatches()
+			release()
+			releaseRecommendation("not_eligible")
+			resp.Skipped++
+			return
 		}
 	}
 
@@ -479,6 +532,7 @@ func (deps MatchesWeeklyDigestDeps) sendOne(
 				Warn("matches-digest: notify send failed")
 			releaseMatches()
 			release()
+			releaseRecommendation("send_failed")
 			resp.Failed++
 			return
 		}
@@ -495,6 +549,7 @@ func (deps MatchesWeeklyDigestDeps) sendOne(
 	} else {
 		log.WithField("candidate_id", m.ID).
 			Warn("matches-digest: notification client nil — digest not queued")
+		releaseRecommendation("not_queued")
 	}
 
 	// Domain event for bus consumers / analytics (even if notify client nil).

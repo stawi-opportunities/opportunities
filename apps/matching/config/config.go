@@ -204,6 +204,11 @@ type CandidatesConfig struct {
 	// whose comment gives the calibration behind 0.85). It applies only to
 	// alerts: the shortlist floor stays MATCHING_MIN_SCORE.
 	MatchingAlertMinScore float64 `env:"MATCHING_ALERT_MIN_SCORE" envDefault:"0.85"`
+	// ActiveJobLimitMax is the server cap on the candidate's
+	// active_job_limit preference (default 1, minimum 1). Values above the
+	// cap are refused by the preferences API; lowering it never removes
+	// existing active jobs.
+	ActiveJobLimitMax int `env:"ACTIVE_JOB_LIMIT_MAX" envDefault:"5"`
 	// WeeklyJobsDigestEnabled turns on the free seekers' weekly "new jobs"
 	// email. Off: free seekers get no automatic matching or digests, only
 	// the single delayed match teaser (owner decision 2026-12-09).

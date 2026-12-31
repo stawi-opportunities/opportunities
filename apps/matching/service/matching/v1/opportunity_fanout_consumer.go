@@ -232,6 +232,12 @@ func (c *OpportunityFanOutConsumer) notifyMatches(ctx context.Context, res match
 		if c.deps.DB == nil || !c.deps.Alerts.Qualifies(row.Score) {
 			continue
 		}
+		// Discovery policy: no offer while a recommendation is pending or the
+		// candidate's active jobs fill their limit. Checked before any
+		// first-match promise is claimed so a blocked match does not consume it.
+		if !c.deps.Alerts.CanOffer(ctx, m.CandidateID) {
+			continue
+		}
 		ok, err := candidatestore.WantsMatchAlerts(ctx, c.deps.DB, m.CandidateID)
 		if err != nil {
 			util.Log(ctx).WithError(err).WithField("candidate_id", m.CandidateID).

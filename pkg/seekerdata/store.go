@@ -161,6 +161,7 @@ func (s *Store) Erase(ctx context.Context, keys Keys) (Erased, error) {
 		{"candidate_matches", &matching.CandidateMatchRecord{}},
 		{"match_notification_receipts", &matching.MatchNotificationReceiptRecord{}},
 		{"match_alert_outbox", &matching.MatchAlertOutboxRecord{}},
+		{"candidate_recommendations", &matching.CandidateRecommendationRecord{}},
 		{"placement_reembed_outbox", &matching.PlacementReembedOutboxRecord{}},
 		{"candidate_match_indexes", &matching.CandidateMatchIndexRecord{}},
 		{"candidate_preferences", &matching.CandidatePreferenceRecord{}},
@@ -238,6 +239,7 @@ type Preferences struct {
 	RemoteOnly     bool            `json:"remote_only"`
 	DailyCap       int             `json:"daily_cap,omitempty"`
 	WeeklyCap      int             `json:"weekly_cap,omitempty"`
+	ActiveJobLimit int             `json:"active_job_limit"`
 }
 
 // CV is what was read from the seeker's CV and conversations.
@@ -414,10 +416,18 @@ func (s *Store) exportPreferences(db *gorm.DB, all []string, out *Data) error {
 	if err := db.Where("candidate_id IN ?", all).Order("updated_at DESC").Limit(1).Find(&idx).Error; err != nil {
 		return fmt.Errorf("seekerdata: export match settings: %w", err)
 	}
-	if len(opt) == 0 && len(rules) == 0 && len(idx) == 0 {
+	var profiles []domain.CandidateProfile
+	if err := db.Select("active_job_limit").Where("profile_id IN ? OR id IN ?", all, all).
+		Order("updated_at DESC").Limit(1).Find(&profiles).Error; err != nil {
+		return fmt.Errorf("seekerdata: export active job limit: %w", err)
+	}
+	if len(opt) == 0 && len(rules) == 0 && len(idx) == 0 && len(profiles) == 0 {
 		return nil
 	}
 	p := &Preferences{}
+	if len(profiles) == 1 {
+		p.ActiveJobLimit = matching.NormalizeActiveJobLimit(profiles[0].ActiveJobLimit)
+	}
 	if len(opt) == 1 {
 		p.OptIns = opt[0].OptIns
 	}

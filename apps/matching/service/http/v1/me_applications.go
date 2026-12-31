@@ -13,6 +13,7 @@ import (
 
 	"github.com/stawi-opportunities/opportunities/pkg/applications"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
+	"github.com/stawi-opportunities/opportunities/pkg/matching"
 )
 
 // ApplicationStarter is the slice of business logic this handler
@@ -29,6 +30,9 @@ type ApplicationStarter interface {
 
 type ApplicationsDeps struct {
 	Starter ApplicationStarter
+	// Recommendations clears a pending recommendation when the candidate
+	// applies to the offered job (optional).
+	Recommendations PendingRecommendationReleaser
 }
 
 func ApplicationsHandler(deps ApplicationsDeps) http.HandlerFunc {
@@ -72,6 +76,7 @@ func ApplicationsHandler(deps ApplicationsDeps) http.HandlerFunc {
 			httpmw.ProblemJSON(w, http.StatusBadGateway, "apply_failed", "could not record application")
 			return
 		}
+		progressedRecommendation(ctx, deps.Recommendations, candidateID, oppID, "applied")
 
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusCreated)
@@ -91,6 +96,9 @@ type StageSetter interface {
 
 type ApplicationStageDeps struct {
 	Stages StageSetter
+	// Recommendations clears a pending recommendation when the candidate
+	// records progress or a terminal outcome on that job (optional).
+	Recommendations PendingRecommendationReleaser
 }
 
 // ApplicationStageHandler serves PUT /me/applications/{opportunity_id}/stage:
@@ -153,6 +161,11 @@ func ApplicationStageHandler(deps ApplicationStageDeps) http.HandlerFunc {
 				Error("me/applications: set stage failed")
 			httpmw.ProblemJSON(w, http.StatusBadGateway, "stage_failed", "could not save the stage")
 			return
+		}
+		if res.Stage == applications.SeekerHired || res.Stage == applications.SeekerRejected {
+			releasePendingRecommendation(ctx, deps.Recommendations, candidateID, oppID, matching.RecommendationReleased, "stage_"+string(res.Stage))
+		} else {
+			progressedRecommendation(ctx, deps.Recommendations, candidateID, oppID, "stage_updated")
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(applicationStageDTO{

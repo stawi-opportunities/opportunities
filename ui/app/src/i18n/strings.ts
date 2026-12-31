@@ -511,6 +511,21 @@ export interface Strings {
   'settings.sectionTheme': string;
   'settings.sectionSubscription': string;
   'settings.sectionPayments': string;
+  'settings.sectionJobSearch': string;
+  'settings.jobSearch': string;
+  'settings.jobSearchDescription': string;
+  'settings.jobSearchLoadError': string;
+  'settings.activeJobLimit': string;
+  'settings.activeJobLimitHint': string;
+  'settings.activeJobLimitHintOne': string;
+  'settings.activeJobLimitRange': string;
+  'settings.activeJobLimitSavingNote': string;
+  'settings.activeJobsUsage': string;
+  'settings.activeJobsAtLimit': string;
+  'settings.activeJobsOverLimit': string;
+  'settings.saveJobSearch': string;
+  'settings.jobSearchSaved': string;
+  'settings.jobSearchFailed': string;
   'settings.profile': string;
   'settings.name': string;
   'settings.email': string;
@@ -1178,6 +1193,26 @@ const en: Strings = {
   'settings.sectionTheme': 'Theme',
   'settings.sectionSubscription': 'Subscription',
   'settings.sectionPayments': 'Payments & language',
+  'settings.sectionJobSearch': 'Job search',
+  'settings.jobSearch': 'Job search',
+  'settings.jobSearchDescription':
+    'How many jobs you actively pursue, and when we suggest a new one.',
+  'settings.jobSearchLoadError': 'We could not load your job search settings.',
+  'settings.activeJobLimit': 'Active jobs at a time',
+  'settings.activeJobLimitHint':
+    'You can actively pursue up to {limit} jobs at a time. We send one job recommendation at a time and pause new ones while it waits for your decision or your active jobs fill the limit.',
+  'settings.activeJobLimitHintOne':
+    'You can actively pursue 1 job at a time. Raise this when you want to apply to more roles in parallel. We send one job recommendation at a time and pause new ones while it waits for your decision or your active jobs fill the limit.',
+  'settings.activeJobLimitRange': 'Choose a whole number from 1 to {max}.',
+  'settings.activeJobLimitSavingNote': 'Changing this never deletes jobs you saved or applied to.',
+  'settings.activeJobsUsage': 'Active job slots in use: {used} of {limit}.',
+  'settings.activeJobsAtLimit':
+    'Your active jobs are at the limit. New job recommendations are paused until a job finishes or is removed, or you raise the limit.',
+  'settings.activeJobsOverLimit':
+    'You have more active jobs than your new limit. We keep every existing job; new recommendations pause until you finish or remove enough of them, or raise the limit.',
+  'settings.saveJobSearch': 'Save job search settings',
+  'settings.jobSearchSaved': 'Job search preferences saved.',
+  'settings.jobSearchFailed': 'Could not save your job search preferences. Please try again.',
   'settings.profile': 'Profile',
   'settings.name': 'Full name',
   'settings.email': 'Email address',

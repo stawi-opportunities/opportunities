@@ -1,7 +1,8 @@
 import { authRuntime } from '@/auth/runtime';
 
-// Payment currency + message language, kept on the signed-in person's own
-// profile (GET/PUT /matching/me/preferences).
+// Payment currency + message language (kept on the signed-in person's own
+// profile) and the active-job limit (kept on candidate_profiles), read and
+// written through GET/PUT /matching/me/preferences.
 
 /** A currency the visitor's country may pay in. */
 export interface CurrencyOption {
@@ -12,6 +13,12 @@ export interface CurrencyOption {
 export interface LanguageOption {
   code: string;
   name: string;
+}
+
+export interface PendingRecommendation {
+  opportunity_id: string;
+  match_id?: string;
+  offered_at: string;
 }
 
 export interface MePreferences {
@@ -25,12 +32,21 @@ export interface MePreferences {
   language_options: LanguageOption[];
   /** The language messages are written in today ("en"). */
   messages_language: string;
+  /** How many jobs the seeker may actively pursue at once (default 1). */
+  active_job_limit: number;
+  /** Server cap for active_job_limit. */
+  max_active_job_limit: number;
+  /** Saved or non-terminal applied jobs currently occupying active slots. */
+  active_jobs_in_use: number;
+  /** The one recommendation awaiting the seeker's decision, when any. */
+  pending_recommendation?: PendingRecommendation;
 }
 
-/** A PUT body: an absent field keeps its value; "" clears it. */
+/** A PUT body: an absent field keeps its value; "" clears currency/language. */
 export interface PreferencesUpdate {
   preferred_currency?: string;
   preferred_language?: string;
+  active_job_limit?: number;
 }
 
 const PATHS = ['/matching/me/preferences', '/matching/api/me/preferences'] as const;
@@ -60,7 +76,7 @@ export function fetchPreferences(): Promise<MePreferences> {
   return call<MePreferences>({ method: 'GET' });
 }
 
-/** PUT /me/preferences. 400 currency_not_offered / language_not_supported. */
+/** PUT /me/preferences. 400 currency_not_offered / language_not_supported / active_job_limit_out_of_range. */
 export function updatePreferences(update: PreferencesUpdate): Promise<MePreferences> {
   return call<MePreferences>({
     method: 'PUT',

@@ -31,6 +31,9 @@ function prefs(over: Partial<MePreferences>): MePreferences {
     ],
     language_options: languages,
     messages_language: 'en',
+    active_job_limit: 1,
+    max_active_job_limit: 5,
+    active_jobs_in_use: 0,
     ...over,
   };
 }

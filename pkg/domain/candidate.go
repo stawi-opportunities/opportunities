@@ -99,6 +99,13 @@ type CandidateProfile struct {
 	SalaryMax          float32 `gorm:"type:real" json:"salary_max"`
 	Currency           string  `gorm:"type:varchar(10)" json:"currency"`
 
+	// ActiveJobLimit is how many jobs the seeker may have active at once
+	// (saved or with a non-terminal application). Default 1; the server cap
+	// is configured by ACTIVE_JOB_LIMIT_MAX. Lowering it never removes an
+	// active job; it only pauses new automated recommendations until the
+	// active count falls below the limit.
+	ActiveJobLimit int `gorm:"not null;default:1" json:"active_job_limit"`
+
 	// Onboarding domain fields
 	TargetJobTitle     string `gorm:"type:text" json:"target_job_title"`
 	ExperienceLevel    string `gorm:"type:varchar(30)" json:"experience_level"`
