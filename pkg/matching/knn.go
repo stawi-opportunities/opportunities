@@ -209,18 +209,21 @@ type OppHit struct {
 	// document passed to the cross-encoder reranker.
 	Text string
 	// Listing facts the seeker fit rules read (fit.go).
-	Title         string
-	IssuingEntity string
-	Remote        bool
-	RemoteType    string
-	LocationText  string
-	Language      string
+	Title            string
+	IssuingEntity    string
+	Remote           bool
+	RemoteType       string
+	LocationText     string
+	Language         string
+	SkillsRequired   []string
+	SkillsNiceToHave []string
 }
 
 // Facts returns the listing fields fit rules read.
 func (h OppHit) Facts() JobFacts {
 	return JobFacts{Title: h.Title, Country: h.Country, LocationText: h.LocationText,
-		Remote: h.Remote, RemoteType: h.RemoteType, Language: h.Language, Description: h.Text, Employer: h.IssuingEntity}
+		Remote: h.Remote, RemoteType: h.RemoteType, Language: h.Language, Description: h.Text, Employer: h.IssuingEntity,
+		SkillsRequired: h.SkillsRequired, SkillsNiceToHave: h.SkillsNiceToHave}
 }
 
 // reverseKNNSQL is semantic-first: ORDER BY embedding distance uses the
@@ -239,7 +242,9 @@ SELECT canonical_id,
        remote,
        COALESCE(attributes->>'remote_type','') AS remote_type,
        concat_ws(', ', NULLIF(attributes->>'location_text',''), NULLIF(city,''), NULLIF(region,'')) AS location_text,
-       COALESCE(attributes->>'language','') AS language
+       COALESCE(attributes->>'language','') AS language,
+       COALESCE(attributes->'skills','[]')::text AS skills,
+       COALESCE(attributes->'skills_nice_to_have','[]')::text AS skills_nice
 FROM opportunities
 WHERE status = 'active'
   AND hidden = false
@@ -288,12 +293,17 @@ func (k *KNN) ReverseKNN(ctx context.Context, p ReverseKNNParams) ([]OppHit, err
 	defer func() { _ = rows.Close() }()
 	out := make([]OppHit, 0, limit)
 	for rows.Next() {
-		var h OppHit
+		var (
+			h                  OppHit
+			skills, skillsNice string
+		)
 		if err := rows.Scan(&h.OpportunityID, &h.Distance, &h.Kind,
 			&h.Country, &h.FirstSeenAt, &h.Text, &h.Title, &h.IssuingEntity, &h.Remote,
-			&h.RemoteType, &h.LocationText, &h.Language); err != nil {
+			&h.RemoteType, &h.LocationText, &h.Language, &skills, &skillsNice); err != nil {
 			return nil, fmt.Errorf("matching: reverse knn scan: %w", err)
 		}
+		h.SkillsRequired = parseStringListJSON(skills)
+		h.SkillsNiceToHave = parseStringListJSON(skillsNice)
 		out = append(out, h)
 	}
 	if err := rows.Err(); err != nil {
@@ -310,8 +320,10 @@ SELECT COALESCE(title,''), COALESCE(country,''), remote,
        COALESCE(attributes->>'remote_type',''),
        concat_ws(', ', NULLIF(attributes->>'location_text',''), NULLIF(city,''), NULLIF(region,'')),
        COALESCE(attributes->>'language',''),
-       left(COALESCE(attributes->>'description',''), 1500),
-       COALESCE(issuing_entity,'')
+       left(COALESCE(NULLIF(description,''), attributes->>'description',''), 1500),
+       COALESCE(issuing_entity,''),
+       COALESCE(attributes->'skills','[]')::text,
+       COALESCE(attributes->'skills_nice_to_have','[]')::text
 FROM opportunities
 WHERE canonical_id = $1
 `
@@ -319,14 +331,20 @@ WHERE canonical_id = $1
 // OpportunityFacts reads the listing fields seeker fit rules need
 // (ok=false when the listing is not in the product database).
 func (k *KNN) OpportunityFacts(ctx context.Context, opportunityID string) (JobFacts, bool, error) {
-	var f JobFacts
+	var (
+		f                  JobFacts
+		skills, skillsNice string
+	)
 	err := k.db.QueryRowContext(ctx, opportunityFactsSQL, opportunityID).
-		Scan(&f.Title, &f.Country, &f.Remote, &f.RemoteType, &f.LocationText, &f.Language, &f.Description, &f.Employer)
+		Scan(&f.Title, &f.Country, &f.Remote, &f.RemoteType, &f.LocationText, &f.Language, &f.Description, &f.Employer,
+			&skills, &skillsNice)
 	if errors.Is(err, sql.ErrNoRows) {
 		return JobFacts{}, false, nil
 	}
 	if err != nil {
 		return JobFacts{}, false, fmt.Errorf("matching: opportunity facts %s: %w", opportunityID, err)
 	}
+	f.SkillsRequired = parseStringListJSON(skills)
+	f.SkillsNiceToHave = parseStringListJSON(skillsNice)
 	return f, true, nil
 }

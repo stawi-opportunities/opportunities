@@ -40,10 +40,15 @@ type feedItemDTO struct {
 	ApplyURL      string  `json:"apply_url,omitempty"`
 	Score         float64 `json:"score,omitempty"`
 	// Reason is the one-line "why this matches" for a scored match.
-	Reason      string                 `json:"reason,omitempty"`
-	Starred     bool                   `json:"starred"`
-	Application *applicationSummaryDTO `json:"application,omitempty"`
-	CreatedAt   time.Time              `json:"created_at"`
+	Reason string `json:"reason,omitempty"`
+	// FitExplanation is the structured qualification explanation for a
+	// matched opportunity (requirements met with evidence, hard/soft gaps,
+	// why-now reason and summary). Backwards-compatible addition; omitted
+	// when no explanation was persisted for the match.
+	FitExplanation *matching.FitExplanation `json:"fit_explanation,omitempty"`
+	Starred        bool                     `json:"starred"`
+	Application    *applicationSummaryDTO   `json:"application,omitempty"`
+	CreatedAt      time.Time                `json:"created_at"`
 	// Card enrichment from opportunities join (avoids public slug lookup by id).
 	Slug          string     `json:"slug,omitempty"`
 	Title         string     `json:"title,omitempty"`
@@ -216,27 +221,28 @@ func LoadFeed(ctx context.Context, deps OpportunitiesDeps, req FeedRequest) (Fee
 			continue
 		}
 		dto := feedItemDTO{
-			MatchID:       it.MatchID,
-			OpportunityID: it.OpportunityID,
-			ApplyURL:      it.ApplyURL,
-			Score:         it.Score,
-			Reason:        it.Reason,
-			Starred:       it.Starred,
-			CreatedAt:     it.CreatedAt,
-			Slug:          it.Slug,
-			Title:         it.Title,
-			Kind:          it.Kind,
-			Company:       it.IssuingEntity,
-			Country:       it.Country,
-			Region:        it.Region,
-			City:          it.City,
-			Remote:        it.Remote,
-			PostedAt:      it.PostedAt,
-			Deadline:      it.Deadline,
-			SalaryMin:     it.AmountMin,
-			SalaryMax:     it.AmountMax,
-			Currency:      it.Currency,
-			HasHowToApply: it.HasHowToApply,
+			MatchID:        it.MatchID,
+			OpportunityID:  it.OpportunityID,
+			ApplyURL:       it.ApplyURL,
+			Score:          it.Score,
+			Reason:         it.Reason,
+			FitExplanation: it.FitExplanation,
+			Starred:        it.Starred,
+			CreatedAt:      it.CreatedAt,
+			Slug:           it.Slug,
+			Title:          it.Title,
+			Kind:           it.Kind,
+			Company:        it.IssuingEntity,
+			Country:        it.Country,
+			Region:         it.Region,
+			City:           it.City,
+			Remote:         it.Remote,
+			PostedAt:       it.PostedAt,
+			Deadline:       it.Deadline,
+			SalaryMin:      it.AmountMin,
+			SalaryMax:      it.AmountMax,
+			Currency:       it.Currency,
+			HasHowToApply:  it.HasHowToApply,
 		}
 		if it.Application != nil {
 			dto.Application = &applicationSummaryDTO{
@@ -251,6 +257,7 @@ func LoadFeed(ctx context.Context, deps OpportunitiesDeps, req FeedRequest) (Fee
 		if it.Ended {
 			dto.Ended = true
 			dto.MatchID, dto.Reason, dto.Score = "", "", 0
+			dto.FitExplanation = nil
 			dto.ApplyURL, dto.HasHowToApply = "", false
 		}
 		if !view.ShowFitScore() {
@@ -293,6 +300,7 @@ func freeFeedKeep(it *matching.OpportunityFeedItem, view freetier.View, filter m
 	}
 	it.MatchID = ""
 	it.Reason = "" // a locked match says nothing about why it matched
+	it.FitExplanation = nil
 	return true
 }
 

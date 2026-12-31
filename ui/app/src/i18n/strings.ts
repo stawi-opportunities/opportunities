@@ -55,6 +55,12 @@ export interface Strings {
   'card.howToApply': string;
   'card.apply': string;
 
+  // ---- Fit explanation ----
+  'fit.whyNow': string;
+  'fit.requirementsMet': string;
+  'fit.hardBlockers': string;
+  'fit.softGaps': string;
+
   // ---- Job detail ----
   'job.postedOn': string;
   'job.remote': string;
@@ -751,6 +757,11 @@ const en: Strings = {
   'cta.retry': 'Retry',
   'card.howToApply': 'How to apply',
   'card.apply': 'Apply externally',
+
+  'fit.whyNow': 'Why you are seeing this',
+  'fit.requirementsMet': 'Requirements matched',
+  'fit.hardBlockers': 'Must-have blockers',
+  'fit.softGaps': 'Soft gaps to check',
   'cta.twoMinutes': 'Two minutes to set up.',
   'cta.twoMinutesHint': 'Upload your CV, tell us what you want, we take it from there.',
   'cta.getStarted': 'Get started',

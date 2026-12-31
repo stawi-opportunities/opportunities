@@ -13,6 +13,7 @@ import { isClosed, urgencyForDeadline } from '@/utils/deadline';
 import { scoreToPercent, whyMatched } from '@/utils/matchScore';
 import { opportunityHref } from '@/utils/opportunityHref';
 import { MatchFeedbackControls } from '@/components/feedback/MatchFeedbackControls';
+import { FitExplanationView } from '@/components/FitExplanationView';
 import { useMatchFeedbackStore } from '@/stores/matchFeedbackStore';
 import { useToast } from '@/hooks/useToast';
 
@@ -168,10 +169,16 @@ export function OpportunityCard({
         variant="full"
         className="mt-1 block text-sm text-secondary"
       />
-      {why && (
-        <p className="mt-1.5 text-xs leading-relaxed text-brand-ink" data-testid="why-matched">
-          {why}
-        </p>
+      {!ended && item.fit_explanation ? (
+        <div className="mt-2" data-testid="why-matched">
+          <FitExplanationView explanation={item.fit_explanation} compact />
+        </div>
+      ) : (
+        why && (
+          <p className="mt-1.5 text-xs leading-relaxed text-brand-ink" data-testid="why-matched">
+            {why}
+          </p>
+        )
       )}
     </>
   );

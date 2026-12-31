@@ -1,5 +1,6 @@
 import type { PlanId } from '@/utils/plans';
 import { authRuntime } from '@/auth/runtime';
+import type { FitExplanation } from '@/types/fitExplanation';
 
 // All auth'd candidate-service API calls go through the shared runtime.
 // @stawi/auth-runtime 1.0+ owns the token (no getAccessToken export),
@@ -422,6 +423,8 @@ export interface FeedItem {
   score?: number;
   /** One-line "why this matches" from the matcher (scored matches only). */
   reason?: string;
+  /** Structured fit explanation: requirements met with evidence, hard/soft gaps, why-now. */
+  fit_explanation?: FitExplanation;
   starred: boolean;
   application?: ApplicationSummary;
   created_at: string;

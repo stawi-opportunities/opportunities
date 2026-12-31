@@ -46,6 +46,55 @@ describe('JobFitPanel qualification', () => {
     expect(screen.queryByText(/Shared keywords:/)).toBeNull();
   });
 
+  it('renders structured requirement evidence and separates hard blockers from soft gaps', async () => {
+    vi.mocked(tools.fitJob).mockResolvedValue({
+      score: 64,
+      label: 'moderate',
+      signals: [],
+      suggestions: [],
+      method: 'vector+live',
+      fit_explanation: {
+        summary:
+          '1 requirement matched from your CV/profile; 1 must-have gap and 1 soft gap to check.',
+        why_now: {
+          reason: 'profile_preferences',
+          explanation: 'Shown because this role matches your CV and job preferences.',
+        },
+        requirements_met: [
+          { requirement: 'go', evidence: 'Your skills list includes "go"', source: 'skills' },
+        ],
+        gaps: [
+          {
+            requirement: 'rn licence',
+            kind: 'hard',
+            evidence: '"rn licence" was not found in your CV, profile or skills.',
+            action: 'Only apply if you can show this requirement.',
+          },
+          {
+            requirement: 'sql',
+            kind: 'soft',
+            evidence: '"sql" was not found in your CV or profile text.',
+            action:
+              'If you have real experience with "sql", add it to your CV and skills. Otherwise, highlight closely related work and target roles that do not require it.',
+          },
+        ],
+      },
+    });
+    render(<JobFitPanel opportunityId="o1" title="Data Analyst" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Check fit' }));
+    await waitFor(() => expect(screen.getByTestId('fit-explanation')).toBeInTheDocument());
+    expect(screen.getByTestId('fit-summary')).toHaveTextContent(/must-have gap/);
+    expect(screen.getByTestId('fit-why-now')).toHaveTextContent(
+      /matches your CV and job preferences/
+    );
+    expect(screen.getByTestId('fit-requirements-met')).toHaveTextContent(
+      /skills list includes "go"/
+    );
+    expect(screen.getByTestId('fit-hard-blockers')).toHaveTextContent(/rn licence/);
+    expect(screen.getByTestId('fit-soft-gaps')).toHaveTextContent(/sql/);
+    expect(screen.getByTestId('fit-soft-gaps')).toHaveTextContent(/do not require it/);
+  });
+
   it('does not claim gaps or matches when the API returns none', async () => {
     vi.mocked(tools.fitJob).mockResolvedValue({
       score: 0,
