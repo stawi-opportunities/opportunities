@@ -179,12 +179,14 @@ col sources.discovery_evidence jsonb
 col sources.discovery_review character varying(16) not null default ''::character varying
 col sources.extraction_prompt_extension text not null default ''::text
 col sources.extraction_recipe jsonb not null default '{}'::jsonb
+col sources.failure_run character varying(40) not null default ''::character varying
 col sources.frontier_enabled boolean not null default false
 col sources.health_score real not null default 1
 col sources.id character varying(20) not null
 col sources.informal boolean not null default false
 col sources.kinds text[] not null default '{job}'::text[]
 col sources.language character varying(10) not null default 'en'::character varying
+col sources.last_outcome_at timestamp with time zone
 col sources.last_seen_at timestamp with time zone
 col sources.last_stopped_at timestamp with time zone
 col sources.last_stopped_by character varying(64)
