@@ -1,0 +1,665 @@
+//go:build integration
+
+package emailinsight_test
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"connectrpc.com/connect/v2"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	mailboxv1 "github.com/antinvestor/service-mailbox/apps/default/gen/mailbox/v1"
+
+	"github.com/stawi-opportunities/opportunities/pkg/applications"
+	. "github.com/stawi-opportunities/opportunities/pkg/emailinsight"
+	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
+	"github.com/stawi-opportunities/opportunities/tests/integration/testhelpers"
+)
+
+var testReadOnlyScopes = []string{
+	"mailbox.connections.read",
+	"mailbox.messages.read",
+	"mailbox.events.consume",
+}
+
+type fakeMailbox struct {
+	nextID        int
+	connections   map[string]*mailboxv1.MailboxConnection
+	grants        map[string]*mailboxv1.MailboxGrant
+	events        map[string][]*mailboxv1.MailboxEvent
+	messages      map[string]*mailboxv1.MailboxMessage
+	connectReq    *mailboxv1.ConnectImapRequest
+	updateReq     *mailboxv1.UpdateImapCredentialsRequest
+	startReq      *mailboxv1.StartConnectionRequest
+	getBodyCalls  int
+	listEventCall int
+	failList      error
+	failUpdate    error
+}
+
+func newFakeMailbox() *fakeMailbox {
+	return &fakeMailbox{
+		connections: map[string]*mailboxv1.MailboxConnection{},
+		grants:      map[string]*mailboxv1.MailboxGrant{},
+		events:      map[string][]*mailboxv1.MailboxEvent{},
+		messages:    map[string]*mailboxv1.MailboxMessage{},
+	}
+}
+
+func (f *fakeMailbox) next(prefix string) string {
+	f.nextID++
+	return prefix + "-" + string(rune('0'+f.nextID))
+}
+
+func (f *fakeMailbox) StartConnection(_ context.Context, req *mailboxv1.StartConnectionRequest) (*mailboxv1.StartConnectionResponse, error) {
+	f.startReq = req
+	return &mailboxv1.StartConnectionResponse{AuthorizationUrl: "https://provider.test/authorize?state=s", State: "s", ExpiresAt: timestamppb.New(time.Now().Add(time.Minute))}, nil
+}
+
+func (f *fakeMailbox) ConnectImap(_ context.Context, req *mailboxv1.ConnectImapRequest) (*mailboxv1.ConnectImapResponse, error) {
+	f.connectReq = req
+	id := f.next("conn")
+	conn := &mailboxv1.MailboxConnection{
+		Id: id, ProfileId: req.GetProfileId(), Provider: mailboxv1.Provider_PROVIDER_IMAP,
+		Address: req.GetEmailAddress(), Status: mailboxv1.ConnectionStatus_CONNECTION_STATUS_ACTIVE,
+		ProviderScopes: []string{"imap.read"}, BackfillWindowDays: req.GetBackfillWindowDays(),
+		Verified: true, CreatedAt: timestamppb.Now(), UpdatedAt: timestamppb.Now(),
+		Imap: &mailboxv1.ImapConnectionInfo{
+			ImapHost: req.GetImapHost(), ImapPort: req.GetImapPort(), ImapTlsMode: req.GetImapTlsMode(),
+			Username: req.GetUsername(),
+		},
+	}
+	f.connections[id] = conn
+	grant := &mailboxv1.MailboxGrant{
+		Id: f.next("grant"), ConnectionId: id, Consumer: req.GetConsumer(), Purpose: req.GetPurpose(),
+		Scopes: append([]string{}, req.GetScopes()...), Status: mailboxv1.GrantStatus_GRANT_STATUS_ACTIVE,
+		CreatedAt: timestamppb.Now(),
+	}
+	f.grants[grant.Id] = grant
+	return &mailboxv1.ConnectImapResponse{Connection: conn, Grant: grant}, nil
+}
+
+func (f *fakeMailbox) UpdateImapCredentials(_ context.Context, req *mailboxv1.UpdateImapCredentialsRequest) (*mailboxv1.UpdateImapCredentialsResponse, error) {
+	f.updateReq = req
+	conn := f.connections[req.GetConnectionId()]
+	if conn == nil {
+		return nil, connect.NewError(connect.CodeNotFound, "not found")
+	}
+	if f.failUpdate != nil {
+		return nil, connect.NewError(connect.CodeUnavailable, "mail provider is unavailable")
+	}
+	if req.GetImapHost() != "" && conn.Imap != nil {
+		conn.Imap.ImapHost = req.GetImapHost()
+	}
+	if req.GetImapPort() != 0 && conn.Imap != nil {
+		conn.Imap.ImapPort = req.GetImapPort()
+	}
+	if req.GetEmailAddress() != "" {
+		conn.Address = req.GetEmailAddress()
+	}
+	conn.Status = mailboxv1.ConnectionStatus_CONNECTION_STATUS_ACTIVE
+	conn.LastErrorCode = ""
+	return &mailboxv1.UpdateImapCredentialsResponse{Connection: conn}, nil
+}
+
+func (f *fakeMailbox) ListConnections(_ context.Context, req *mailboxv1.ListConnectionsRequest) (*mailboxv1.ListConnectionsResponse, error) {
+	out := make([]*mailboxv1.MailboxConnection, 0)
+	for _, c := range f.connections {
+		if c.GetProfileId() == req.GetProfileId() && (req.GetIncludeRevoked() || c.GetStatus() != mailboxv1.ConnectionStatus_CONNECTION_STATUS_REVOKED) {
+			out = append(out, c)
+		}
+	}
+	return &mailboxv1.ListConnectionsResponse{Connections: out}, nil
+}
+
+func (f *fakeMailbox) GetConnection(_ context.Context, req *mailboxv1.GetConnectionRequest) (*mailboxv1.GetConnectionResponse, error) {
+	c := f.connections[req.GetConnectionId()]
+	if c == nil {
+		return nil, connect.NewError(connect.CodeNotFound, "not found")
+	}
+	return &mailboxv1.GetConnectionResponse{Connection: c}, nil
+}
+
+func (f *fakeMailbox) PauseConnection(_ context.Context, req *mailboxv1.PauseConnectionRequest) (*mailboxv1.PauseConnectionResponse, error) {
+	c := f.connections[req.GetConnectionId()]
+	c.Status = mailboxv1.ConnectionStatus_CONNECTION_STATUS_PAUSED
+	return &mailboxv1.PauseConnectionResponse{Connection: c}, nil
+}
+
+func (f *fakeMailbox) ResumeConnection(_ context.Context, req *mailboxv1.ResumeConnectionRequest) (*mailboxv1.ResumeConnectionResponse, error) {
+	c := f.connections[req.GetConnectionId()]
+	c.Status = mailboxv1.ConnectionStatus_CONNECTION_STATUS_ACTIVE
+	return &mailboxv1.ResumeConnectionResponse{Connection: c}, nil
+}
+
+func (f *fakeMailbox) DisconnectConnection(_ context.Context, req *mailboxv1.DisconnectConnectionRequest) (*mailboxv1.DisconnectConnectionResponse, error) {
+	c := f.connections[req.GetConnectionId()]
+	c.Status = mailboxv1.ConnectionStatus_CONNECTION_STATUS_REVOKED
+	for _, g := range f.grants {
+		if g.ConnectionId == c.Id {
+			g.Status = mailboxv1.GrantStatus_GRANT_STATUS_REVOKED
+		}
+	}
+	return &mailboxv1.DisconnectConnectionResponse{Connection: c}, nil
+}
+
+func (f *fakeMailbox) ListGrants(_ context.Context, req *mailboxv1.ListGrantsRequest) (*mailboxv1.ListGrantsResponse, error) {
+	out := make([]*mailboxv1.MailboxGrant, 0)
+	for _, g := range f.grants {
+		c := f.connections[g.ConnectionId]
+		if c != nil && (req.GetProfileId() == "" || c.ProfileId == req.GetProfileId()) &&
+			(req.GetConnectionId() == "" || g.ConnectionId == req.GetConnectionId()) {
+			out = append(out, g)
+		}
+	}
+	return &mailboxv1.ListGrantsResponse{Grants: out}, nil
+}
+
+func (f *fakeMailbox) RevokeGrant(_ context.Context, req *mailboxv1.RevokeGrantRequest) (*mailboxv1.RevokeGrantResponse, error) {
+	g := f.grants[req.GetGrantId()]
+	if g == nil {
+		return nil, connect.NewError(connect.CodeNotFound, "not found")
+	}
+	g.Status = mailboxv1.GrantStatus_GRANT_STATUS_REVOKED
+	return &mailboxv1.RevokeGrantResponse{Grant: g}, nil
+}
+
+func (f *fakeMailbox) ListEvents(_ context.Context, req *mailboxv1.ListEventsRequest) (*mailboxv1.ListEventsResponse, error) {
+	f.listEventCall++
+	if f.failList != nil {
+		return nil, f.failList
+	}
+	all := f.events[req.GetProfileId()]
+	out := make([]*mailboxv1.MailboxEvent, 0)
+	for _, ev := range all {
+		if ev.ConnectionId != req.GetConnectionId() || ev.Sequence <= req.GetAfterSequence() {
+			continue
+		}
+		out = append(out, ev)
+		if int32(len(out)) >= req.GetLimit() {
+			break
+		}
+	}
+	return &mailboxv1.ListEventsResponse{Events: out}, nil
+}
+
+func (f *fakeMailbox) GetMessage(_ context.Context, req *mailboxv1.GetMessageRequest) (*mailboxv1.GetMessageResponse, error) {
+	m := f.messages[req.GetMessageId()]
+	if m == nil {
+		return nil, connect.NewError(connect.CodeNotFound, "not found")
+	}
+	clone := &mailboxv1.MailboxMessage{
+		Id: m.Id, ConnectionId: m.ConnectionId, ProfileId: m.ProfileId,
+		ProviderMessageId: m.ProviderMessageId, ThreadId: m.ThreadId, Direction: m.Direction,
+		FromAddress: m.FromAddress, ToAddresses: m.ToAddresses, CcAddresses: m.CcAddresses,
+		Subject: m.Subject, Snippet: m.Snippet, Labels: m.Labels, AttachmentCount: m.AttachmentCount,
+		ReceivedAt: m.ReceivedAt, UpdatedAt: m.UpdatedAt, Deleted: m.Deleted,
+	}
+	if req.GetIncludeBody() {
+		f.getBodyCalls++
+		clone.BodyText = m.BodyText
+	}
+	return &mailboxv1.GetMessageResponse{Message: clone}, nil
+}
+
+func (f *fakeMailbox) ExportProfileData(_ context.Context, req *mailboxv1.ExportProfileDataRequest) (*mailboxv1.ExportProfileDataResponse, error) {
+	conns := make([]*mailboxv1.MailboxConnection, 0)
+	grants := make([]*mailboxv1.MailboxGrant, 0)
+	for _, c := range f.connections {
+		if c.ProfileId == req.GetProfileId() {
+			conns = append(conns, c)
+		}
+	}
+	for _, g := range f.grants {
+		if c := f.connections[g.ConnectionId]; c != nil && c.ProfileId == req.GetProfileId() {
+			grants = append(grants, g)
+		}
+	}
+	return &mailboxv1.ExportProfileDataResponse{ProfileId: req.GetProfileId(), Connections: conns, Grants: grants}, nil
+}
+
+func (f *fakeMailbox) DeleteProfileData(_ context.Context, req *mailboxv1.DeleteProfileDataRequest) (*mailboxv1.DeleteProfileDataResponse, error) {
+	var count int32
+	for id, c := range f.connections {
+		if c.ProfileId == req.GetProfileId() {
+			count++
+			delete(f.connections, id)
+		}
+	}
+	for id, g := range f.grants {
+		if c := f.connections[g.ConnectionId]; c == nil {
+			delete(f.grants, id)
+		}
+	}
+	delete(f.events, req.GetProfileId())
+	return &mailboxv1.DeleteProfileDataResponse{Connections: count}, nil
+}
+
+type fakeClassifier struct {
+	calls   int
+	outputs []*Classification
+	errs    []error
+}
+
+func (f *fakeClassifier) Classify(_ context.Context, _ ClassifyInput) (*Classification, error) {
+	f.calls++
+	if len(f.errs) > 0 {
+		err := f.errs[0]
+		f.errs = f.errs[1:]
+		if err != nil {
+			return nil, err
+		}
+	}
+	if len(f.outputs) == 0 {
+		return &Classification{Relevant: false, SignalKind: KindUnrelated}, nil
+	}
+	out := f.outputs[0]
+	f.outputs = f.outputs[1:]
+	return out, nil
+}
+
+type testEnv struct {
+	ctx      context.Context
+	db       *sql.DB
+	store    *Store
+	mailbox  *fakeMailbox
+	apps     *applications.Store
+	svc      *Service
+	worker   *Worker
+	classify *fakeClassifier
+	now      time.Time
+}
+
+func newTestEnv(t *testing.T) *testEnv {
+	t.Helper()
+	ctx := context.Background()
+	db := testhelpers.PostgresContainer(t, ctx)
+	store := NewStore(db)
+	mailbox := newFakeMailbox()
+	apps := applications.NewStore(db)
+	now := time.Date(2026, 12, 31, 10, 0, 0, 0, time.UTC)
+	svc := &Service{
+		Store: store, Mailbox: mailbox, Applications: apps,
+		OAuthProviders: []string{"gmail"}, PublicSiteURL: "https://opportunities.test",
+		DefaultBackfillDays: 90,
+	}
+	classify := &fakeClassifier{}
+	worker := &Worker{
+		Store: store, Mailbox: mailbox, Classifier: classify, Applications: apps,
+		Interval: time.Minute, Lease: time.Minute, EventsLimit: 50, Batch: 10, MaxPages: 3,
+		AutoApplyThreshold: 0.90, MinConfidence: 0.45,
+	}
+	env := &testEnv{ctx: ctx, db: db, store: store, mailbox: mailbox, apps: apps, svc: svc, worker: worker, classify: classify, now: now}
+	svc.Now = func() time.Time { return env.now }
+	worker.Now = func() time.Time { return env.now }
+	return env
+}
+
+func (e *testEnv) insertApplication(t *testing.T, candidateID, appID, oppID, title, employer string) {
+	t.Helper()
+	_, err := e.db.ExecContext(e.ctx, `INSERT INTO opportunities (canonical_id, slug, kind, title, issuing_entity, apply_url, status)
+		VALUES ($1::varchar, $2::text, 'job', $3, $4, 'https://apply.test', 'active') ON CONFLICT DO NOTHING`, oppID, oppID, title, employer)
+	require.NoError(t, err)
+	_, err = e.apps.Create(e.ctx, applications.Application{
+		ApplicationID: appID, CandidateID: candidateID, OpportunityID: oppID, MatchID: "manual-" + appID,
+		Status: applications.StatusSubmitted,
+	})
+	require.NoError(t, err)
+}
+
+func (e *testEnv) addMessage(t *testing.T, profile, connectionID, messageID, from, subject, snippet, body string) {
+	t.Helper()
+	received := e.now.Add(-time.Minute)
+	e.mailbox.messages[messageID] = &mailboxv1.MailboxMessage{
+		Id: messageID, ConnectionId: connectionID, ProfileId: profile,
+		ProviderMessageId: "provider-" + messageID, ThreadId: "thread-" + messageID,
+		Direction:   mailboxv1.MessageDirection_MESSAGE_DIRECTION_INBOUND,
+		FromAddress: from, ToAddresses: []string{profile}, Subject: subject, Snippet: snippet,
+		ReceivedAt: timestamppb.New(received), UpdatedAt: timestamppb.New(received), BodyText: body,
+	}
+	e.mailbox.events[profile] = append(e.mailbox.events[profile], &mailboxv1.MailboxEvent{
+		Id: "ev-" + messageID, Sequence: int64(len(e.mailbox.events[profile]) + 1),
+		Type: mailboxv1.EventType_EVENT_TYPE_MESSAGE_RECEIVED, ConnectionId: connectionID,
+		ProfileId: profile, MessageId: messageID, OccurredAt: timestamppb.New(received),
+	})
+}
+
+func TestEmailInsightServiceConnectionLifecycleAndSecurity(t *testing.T) {
+	e := newTestEnv(t)
+	profileA := "profile-a"
+	view, err := e.svc.ConnectImap(e.ctx, profileA, ConnectImapInput{
+		IMAPHost: "imap.fastmail.com", IMAPPort: 993, IMAPTLSMode: "tls",
+		Username: "a@example.com", Password: "app-password", EmailAddress: "a@example.com",
+	})
+	require.NoError(t, err)
+	require.Equal(t, "imap", view.Provider)
+	require.Equal(t, "a@example.com", view.Address)
+	require.Equal(t, "active", view.Status)
+	require.True(t, view.Verified)
+	require.NotNil(t, view.IMAP)
+	require.Equal(t, "imap.fastmail.com", view.IMAP.IMAPHost)
+	require.NotNil(t, e.mailbox.connectReq)
+	require.Equal(t, "stawi-cv", e.mailbox.connectReq.GetConsumer())
+	require.Equal(t, testReadOnlyScopes, e.mailbox.connectReq.GetScopes(), "connected email must request read-only scopes only")
+	require.Equal(t, 90, int(e.mailbox.connectReq.GetBackfillWindowDays()))
+	require.NotContains(t, e.mailbox.connectReq.GetScopes(), "mailbox.drafts.write")
+
+	// No password/token can leak through any JSON view.
+	raw, err := json.Marshal(view)
+	require.NoError(t, err)
+	require.NotContains(t, string(raw), "app-password")
+	status, err := e.svc.Status(e.ctx, profileA)
+	require.NoError(t, err)
+	require.True(t, status.Configured)
+	require.Len(t, status.Connections, 1)
+	require.Len(t, status.Connections[0].Grants, 1)
+	rawStatus, err := json.Marshal(status)
+	require.NoError(t, err)
+	require.NotContains(t, string(rawStatus), "app-password")
+	require.NotContains(t, string(rawStatus), "password")
+
+	// A second candidate cannot see or act on candidate A's connection.
+	otherStatus, err := e.svc.Status(e.ctx, "profile-b")
+	require.NoError(t, err)
+	require.Empty(t, otherStatus.Connections)
+	_, err = e.svc.Pause(e.ctx, "profile-b", view.ID)
+	require.ErrorIs(t, err, ErrNotFound)
+	_, err = e.svc.RotateImapCredentials(e.ctx, "profile-b", view.ID, UpdateImapInput{Password: "app-password"})
+	require.ErrorIs(t, err, ErrNotFound)
+
+	// Rotation verifies the new password through the Mailbox Service and
+	// keeps the same connection id; a failed rotation leaves no bad state.
+	e.mailbox.failUpdate = errors.New("provider down")
+	_, err = e.svc.RotateImapCredentials(e.ctx, profileA, view.ID, UpdateImapInput{Password: "bad"})
+	require.ErrorIs(t, err, ErrProvider)
+	e.mailbox.failUpdate = nil
+	rotated, err := e.svc.RotateImapCredentials(e.ctx, profileA, view.ID, UpdateImapInput{Password: "new-password", IMAPHost: "imap.fastmail.com"})
+	require.NoError(t, err)
+	require.Equal(t, view.ID, rotated.ID)
+	require.Equal(t, "new-password", e.mailbox.updateReq.GetPassword())
+	require.NotContains(t, mustJSON(t, rotated), "new-password")
+
+	// Pause/resume/disconnect update both sides and the local worker watch.
+	paused, err := e.svc.Pause(e.ctx, profileA, view.ID)
+	require.NoError(t, err)
+	require.Equal(t, "paused", paused.Status)
+	watch, err := e.store.ClaimDueWatch(e.ctx, e.now.Add(time.Hour), time.Minute)
+	require.NoError(t, err)
+	require.Nil(t, watch, "paused connection must not be claimed by the worker")
+	resumed, err := e.svc.Resume(e.ctx, profileA, view.ID)
+	require.NoError(t, err)
+	require.Equal(t, "active", resumed.Status)
+	watch, err = e.store.ClaimDueWatch(e.ctx, e.now.Add(time.Hour), time.Minute)
+	require.NoError(t, err)
+	require.NotNil(t, watch, "resumed connection becomes pollable")
+	require.NoError(t, e.store.FinishWatch(e.ctx, watch.ID, 0, e.now, "", false, e.now))
+
+	disconnected, err := e.svc.Disconnect(e.ctx, profileA, view.ID)
+	require.NoError(t, err)
+	require.Equal(t, "revoked", disconnected.Status)
+	require.NotNil(t, e.mailbox.connections[view.ID])
+	require.Equal(t, mailboxv1.ConnectionStatus_CONNECTION_STATUS_REVOKED, e.mailbox.connections[view.ID].GetStatus())
+
+	// A reconnect gets a fresh active connection and grant; another candidate
+	// cannot revoke it, the owner can; account export metadata is safe and
+	// delete removes mailbox data.
+	view2, err := e.svc.ConnectImap(e.ctx, profileA, ConnectImapInput{IMAPHost: "imap.fastmail.com", Username: "a@example.com", Password: "app-password", EmailAddress: "a@example.com"})
+	require.NoError(t, err)
+	require.Len(t, view2.Grants, 1)
+	err = e.svc.RevokeGrant(e.ctx, "profile-b", view2.Grants[0].ID)
+	require.ErrorIs(t, err, ErrNotFound)
+	require.NoError(t, e.svc.RevokeGrant(e.ctx, profileA, view2.Grants[0].ID))
+	require.Equal(t, mailboxv1.GrantStatus_GRANT_STATUS_REVOKED, e.mailbox.grants[view2.Grants[0].ID].GetStatus())
+	export, err := e.svc.ExportForAccount(e.ctx, profileA)
+	require.NoError(t, err)
+	require.Len(t, export.Connections, 2)
+	require.NotContains(t, mustJSON(t, export), "app-password")
+	n, err := e.svc.DeleteProfileData(e.ctx, profileA)
+	require.NoError(t, err)
+	require.Equal(t, int64(2), n)
+	require.Empty(t, e.mailbox.connections)
+}
+
+func fakeConnectionID(e *testEnv) string {
+	for id := range e.mailbox.connections {
+		return id
+	}
+	return ""
+}
+
+func mustJSON(t *testing.T, v any) string {
+	t.Helper()
+	raw, err := json.Marshal(v)
+	require.NoError(t, err)
+	return string(raw)
+}
+
+func TestEmailInsightOAuthStartOnlyConfiguredProvidersReadOnly(t *testing.T) {
+	e := newTestEnv(t)
+	url, state, _, err := e.svc.StartOAuth(e.ctx, "profile-a", "gmail")
+	require.NoError(t, err)
+	require.Contains(t, url, "provider.test")
+	require.Equal(t, "s", state)
+	require.NotNil(t, e.mailbox.startReq)
+	require.Equal(t, mailboxv1.Provider_PROVIDER_GMAIL, e.mailbox.startReq.GetProvider())
+	require.Equal(t, testReadOnlyScopes, e.mailbox.startReq.GetScopes())
+	require.Equal(t, "https://opportunities.test/?email=connected#settings", e.mailbox.startReq.GetReturnUrl())
+	_, _, _, err = e.svc.StartOAuth(e.ctx, "profile-a", "microsoft")
+	require.ErrorIs(t, err, ErrInvalid)
+}
+
+func TestEmailInsightWorkerClassifiesAppliesAndConfirmsIdempotently(t *testing.T) {
+	e := newTestEnv(t)
+	profile := "profile-worker"
+	e.insertApplication(t, profile, "app-1", "opp-1", "Backend Engineer", "Acme Ltd")
+	// A second application to verify the classifier grounds the right one.
+	e.insertApplication(t, profile, "app-2", "opp-2", "Data Analyst", "Beta Corp")
+	view, err := e.svc.ConnectImap(e.ctx, profile, ConnectImapInput{IMAPHost: "imap.fastmail.com", Username: "candidate@example.com", Password: "pw", EmailAddress: "candidate@example.com"})
+	require.NoError(t, err)
+	connID := view.ID
+
+	// Unrelated mail passes metadata gate=false and never fetches a body.
+	e.addMessage(t, profile, connID, "msg-news", "news@shop.test", "50% off this weekend", "Sale ends soon", "unrelated body")
+	// Relevant interview invite, high confidence and linked -> auto-applied.
+	e.addMessage(t, profile, connID, "msg-interview", "Recruiter <jobs@myworkdayjobs.com>", "Interview invitation - Backend Engineer", "Let's schedule your interview", "We would like to invite you to an interview for Backend Engineer on Jan 5 at 9:30. Meeting: https://meet.example.com/abc")
+	// Relevant but medium confidence -> suggested for candidate review.
+	e.addMessage(t, profile, connID, "msg-screen", "talent@acme.test", "Your application update", "We reviewed your application", "We reviewed your application for Backend Engineer and would like to know more.")
+	// Deleted event later supersedes a suggested signal.
+
+	eventTime := time.Date(2027, 1, 5, 9, 30, 0, 0, time.UTC)
+	e.classify.outputs = []*Classification{
+		{Relevant: true, SignalKind: KindInterviewInvite, Confidence: 0.95, ApplicationID: "app-1", Stage: "interview", Employer: "Acme Ltd", Role: "Backend Engineer", MeetingLink: "https://meet.example.com/abc", EventTime: &eventTime, Excerpt: "We would like to invite you to an interview"},
+		{Relevant: true, SignalKind: KindScreening, Confidence: 0.72, ApplicationID: "app-1", Stage: "responded", Employer: "Acme Ltd", Role: "Backend Engineer", Excerpt: "We reviewed your application"},
+	}
+
+	sum, err := e.worker.RunOnce(e.ctx)
+	require.NoError(t, err)
+	require.Equal(t, 1, sum.Watches)
+	require.Equal(t, 0, sum.Errors)
+	require.Equal(t, 2, sum.Signals)
+	require.Equal(t, 1, sum.AutoApplied)
+	require.Equal(t, 2, e.classify.calls, "unrelated mail skips the model")
+	require.Equal(t, 2, e.mailbox.getBodyCalls, "unrelated mail skips body fetch")
+
+	signals, err := e.store.ListSignals(e.ctx, profile, "", 10)
+	require.NoError(t, err)
+	require.Len(t, signals, 2)
+	byMsg := map[string]Signal{}
+	for _, sig := range signals {
+		byMsg[sig.MailboxMessageID] = sig
+	}
+	interview := byMsg["msg-interview"]
+	require.Equal(t, SignalStatusConfirmed, interview.Status)
+	require.Equal(t, ConfirmationAuto, interview.ConfirmationSource)
+	require.Equal(t, "app-1", interview.ApplicationID)
+	require.Equal(t, "opp-1", interview.OpportunityID)
+	require.True(t, interview.SenderVerified)
+	require.Equal(t, "https://meet.example.com/abc", interview.MeetingLink)
+	require.NotNil(t, interview.EventTime)
+	require.NotContains(t, mustJSON(t, interview), "We would like to invite you to an interview for Backend Engineer on Jan 5", "full body is not stored")
+
+	app1, err := e.apps.GetByPair(e.ctx, profile, "opp-1")
+	require.NoError(t, err)
+	require.Equal(t, "interview", app1.SeekerStage, "high-confidence linked update auto-applies once")
+
+	screen := byMsg["msg-screen"]
+	require.Equal(t, SignalStatusSuggested, screen.Status)
+	require.Equal(t, "app-1", screen.ApplicationID)
+	app1, _ = e.apps.GetByPair(e.ctx, profile, "opp-1")
+	require.Equal(t, "interview", app1.SeekerStage, "suggested update does not overwrite tracker")
+
+	// Another candidate cannot confirm/ignore the signal.
+	_, err = e.svc.ConfirmSignal(e.ctx, "other-profile", screen.ID, "responded")
+	require.ErrorIs(t, err, ErrNotFound)
+	// Candidate confirms with a corrected stage -> tracker updates.
+	confirmed, err := e.svc.ConfirmSignal(e.ctx, profile, screen.ID, "offer")
+	require.NoError(t, err)
+	require.Equal(t, SignalStatusConfirmed, confirmed.Status)
+	require.Equal(t, ConfirmationCandidate, confirmed.ConfirmationSource)
+	app1, _ = e.apps.GetByPair(e.ctx, profile, "opp-1")
+	require.Equal(t, "offer", app1.SeekerStage)
+	// Repeat confirmation is idempotently accepted (same state).
+	again, err := e.svc.ConfirmSignal(e.ctx, profile, screen.ID, "")
+	require.NoError(t, err)
+	require.Equal(t, SignalStatusConfirmed, again.Status)
+
+	// Redelivery of the same events (cursor reset) does not create duplicates
+	// or call the model/body fetch again.
+	_, err = e.db.ExecContext(e.ctx, `UPDATE email_mailbox_watches SET event_cursor = 0, next_poll_at = $1, lease_until = NULL WHERE candidate_id = $2`, e.now.Add(-time.Minute), profile)
+	require.NoError(t, err)
+	callsBefore := e.classify.calls
+	bodyBefore := e.mailbox.getBodyCalls
+	sum, err = e.worker.RunOnce(e.ctx)
+	require.NoError(t, err)
+	require.Equal(t, 0, sum.Signals)
+	require.Equal(t, callsBefore, e.classify.calls)
+	require.Equal(t, bodyBefore, e.mailbox.getBodyCalls)
+
+	// A deleted mailbox message supersedes a still-suggested signal.
+	e.addMessage(t, profile, connID, "msg-reject", "no-reply@lever.co", "Update on your application", "We won't be moving forward", "We regret to inform you...")
+	e.classify.outputs = []*Classification{{Relevant: true, SignalKind: KindRejection, Confidence: 0.72, ApplicationID: "app-2", Stage: "rejected", Employer: "Beta Corp", Role: "Data Analyst", Excerpt: "We won't be moving forward"}}
+	_, err = e.db.ExecContext(e.ctx, `UPDATE email_mailbox_watches SET next_poll_at = $1, lease_until = NULL WHERE candidate_id = $2`, e.now.Add(-time.Minute), profile)
+	require.NoError(t, err)
+	sum, err = e.worker.RunOnce(e.ctx)
+	require.NoError(t, err)
+	require.Equal(t, 1, sum.Signals)
+	signals, _ = e.store.ListSignals(e.ctx, profile, "", 10)
+	var rejectID string
+	for _, sig := range signals {
+		if sig.MailboxMessageID == "msg-reject" {
+			rejectID = sig.ID
+			require.Equal(t, SignalStatusSuggested, sig.Status)
+		}
+	}
+	require.NotEmpty(t, rejectID)
+	seq := int64(len(e.mailbox.events[profile]) + 1)
+	e.mailbox.events[profile] = append(e.mailbox.events[profile], &mailboxv1.MailboxEvent{
+		Id: "ev-delete", Sequence: seq, Type: mailboxv1.EventType_EVENT_TYPE_MESSAGE_DELETED,
+		ConnectionId: connID, ProfileId: profile, MessageId: "msg-reject", OccurredAt: timestamppb.New(e.now),
+	})
+	_, err = e.db.ExecContext(e.ctx, `UPDATE email_mailbox_watches SET next_poll_at = $1, lease_until = NULL WHERE candidate_id = $2`, e.now.Add(-time.Minute), profile)
+	require.NoError(t, err)
+	_, err = e.worker.RunOnce(e.ctx)
+	require.NoError(t, err)
+	sig, err := e.store.SignalByID(e.ctx, profile, rejectID)
+	require.NoError(t, err)
+	require.Equal(t, SignalStatusSuperseded, sig.Status)
+}
+
+func TestEmailInsightWorkerFailureRetriesWithoutAdvancingCursor(t *testing.T) {
+	e := newTestEnv(t)
+	profile := "profile-retry"
+	e.insertApplication(t, profile, "app-1", "opp-1", "Engineer", "Acme")
+	view, err := e.svc.ConnectImap(e.ctx, profile, ConnectImapInput{IMAPHost: "imap.fastmail.com", Username: "x@example.com", Password: "pw", EmailAddress: "x@example.com"})
+	require.NoError(t, err)
+	e.addMessage(t, profile, view.ID, "msg-1", "jobs@acme.test", "Interview invitation", "Schedule", "Interview invite body")
+	e.classify.errs = []error{errors.New("model unavailable")}
+	e.classify.outputs = []*Classification{{Relevant: true, SignalKind: KindInterviewInvite, Confidence: 0.7, ApplicationID: "app-1", Stage: "interview"}}
+
+	_, err = e.worker.RunOnce(e.ctx)
+	require.NoError(t, err)
+	// Cursor stays at the prior value, lease is released and backoff is set.
+	watches, err := e.store.WatchesForCandidate(e.ctx, profile)
+	require.NoError(t, err)
+	require.Len(t, watches, 1)
+	require.Equal(t, int64(0), watches[0].EventCursor)
+	require.Equal(t, "worker_failed", watches[0].LastErrorCode)
+	require.True(t, watches[0].NextPollAt.After(e.now))
+
+	// Nothing to process before the backoff expires.
+	sum, err := e.worker.RunOnce(e.ctx)
+	require.NoError(t, err)
+	require.Equal(t, 0, sum.Watches)
+
+	// After backoff, the same event retries and succeeds exactly once.
+	watches, _ = e.store.WatchesForCandidate(e.ctx, profile)
+	e.now = watches[0].NextPollAt.Add(time.Second)
+	sum, err = e.worker.RunOnce(e.ctx)
+	require.NoError(t, err)
+	require.Equal(t, 1, sum.Signals)
+	signals, err := e.store.ListSignals(e.ctx, profile, "", 10)
+	require.NoError(t, err)
+	require.Len(t, signals, 1)
+}
+
+func TestEmailInsightHandlersEndToEnd(t *testing.T) {
+	e := newTestEnv(t)
+	mux := http.NewServeMux()
+	Routes{Seeker: httpmw.NewCandidateAuth(nil)}.Register(mux, e.svc)
+
+	// Unconfigured service returns a structured 200 with configured=false.
+	unconfigured := &Service{Store: e.store}
+	h := httpmw.NewCandidateAuth(nil)(EmailStatusHandler(unconfigured))
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/me/email", nil)
+	req.Header.Set("X-Candidate-ID", "profile-api")
+	h.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Contains(t, rec.Body.String(), `"configured":false`)
+
+	// Missing auth is refused.
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodGet, "/me/email", nil)
+	mux.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusUnauthorized, rec.Code)
+
+	// Connect IMAP over HTTP; response never echoes the app password.
+	body := `{"imap_host":"imap.fastmail.com","username":"a@example.com","password":"secret-app-password","email_address":"a@example.com"}`
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/me/email/connect/imap", strings.NewReader(body))
+	req.Header.Set("X-Candidate-ID", "profile-api")
+	req.Header.Set("Content-Type", "application/json")
+	mux.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+	require.NotContains(t, rec.Body.String(), "secret-app-password")
+
+	// GET status lists it without any secret.
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodGet, "/me/email", nil)
+	req.Header.Set("X-Candidate-ID", "profile-api")
+	mux.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Contains(t, rec.Body.String(), `"configured":true`)
+	require.Contains(t, rec.Body.String(), "imap.fastmail.com")
+	require.NotContains(t, rec.Body.String(), "secret-app-password")
+	require.NotContains(t, rec.Body.String(), "password")
+
+	// Provider verification failure maps to a safe 422 without echoing secrets.
+	e.mailbox.failUpdate = errors.New("smtp login failed")
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPut, "/me/email/connections/"+fakeConnectionID(e)+"/credentials", strings.NewReader(`{"password":"bad-secret"}`))
+	req.Header.Set("X-Candidate-ID", "profile-api")
+	req.Header.Set("Content-Type", "application/json")
+	mux.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusUnprocessableEntity, rec.Code, rec.Body.String())
+	require.NotContains(t, rec.Body.String(), "bad-secret")
+}

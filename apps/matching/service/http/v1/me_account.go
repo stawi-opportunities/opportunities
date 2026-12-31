@@ -64,6 +64,11 @@ func MeDeleteAccountHandler(svc AccountService) http.HandlerFunc {
 			httpmw.ProblemJSON(w, http.StatusServiceUnavailable, "employer_applications_unavailable",
 				"We could not remove your applications to employers just now, so nothing was deleted. Please try again in a few minutes.")
 			return
+		case errors.Is(err, account.ErrMailboxUnavailable):
+			util.Log(ctx).WithError(err).WithField("profile_id", profileID).Error("me/delete: connected mailbox data not removed")
+			httpmw.ProblemJSON(w, http.StatusServiceUnavailable, "mailbox_unavailable",
+				"We could not disconnect and remove your connected mailbox data just now, so nothing was deleted. Please try again in a few minutes.")
+			return
 		case err != nil:
 			util.Log(ctx).WithError(err).WithField("profile_id", profileID).Error("me/delete: account delete failed")
 			httpmw.ProblemJSON(w, http.StatusBadGateway, "delete_failed",

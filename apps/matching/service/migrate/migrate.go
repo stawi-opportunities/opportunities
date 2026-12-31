@@ -17,6 +17,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/catalogfix"
 	"github.com/stawi-opportunities/opportunities/pkg/destination"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
+	"github.com/stawi-opportunities/opportunities/pkg/emailinsight"
 	"github.com/stawi-opportunities/opportunities/pkg/fx"
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
@@ -69,6 +70,7 @@ func Models() []any {
 	models = append(models, destination.Schema()...)
 	models = append(models, whatsappbot.Schema()...)
 	models = append(models, portfolio.Schema()...)
+	models = append(models, emailinsight.Schema()...)
 	models = append(models, catalogfix.Schema()...)
 	// Stawi CV moderation settings (alert contacts), written by the api.
 	models = append(models, moderation.Schema()...)

@@ -313,6 +313,30 @@ type CandidatesConfig struct {
 	// there, and the export lists them, with the seeker's own token (no
 	// service credentials). Unset: account delete is refused.
 	ATSServiceURI string `env:"ATS_SERVICE_URI" envDefault:""`
+	// MailboxServiceURI is the shared Mailbox Service (antinvestor/service-mailbox).
+	// When set, candidates can connect a mailbox (IMAP/SMTP app password or
+	// configured OAuth provider) and Stawi CV consumes its normalized event
+	// stream to surface application updates. Empty disables the connected
+	// email settings/worker gracefully.
+	MailboxServiceURI string `env:"MAILBOX_SERVICE_URI" envDefault:""`
+	// MailboxOAuthProviders lists OAuth providers enabled on the deployment
+	// (comma-separated: gmail,microsoft). The Mailbox Service itself owns the
+	// OAuth client secrets; this only controls which connect buttons Stawi CV
+	// offers after an operator enables them.
+	MailboxOAuthProviders string `env:"MAILBOX_OAUTH_PROVIDERS" envDefault:""`
+	// EmailInsightEnabled turns on the background mailbox-event consumer. It
+	// still requires MAILBOX_SERVICE_URI and AI inference; with either absent
+	// the worker stays off while local signals/API remain available.
+	EmailInsightEnabled       bool          `env:"EMAIL_INSIGHT_ENABLED" envDefault:"true"`
+	EmailInsightInterval      time.Duration `env:"EMAIL_INSIGHT_INTERVAL" envDefault:"2m"`
+	EmailInsightLease         time.Duration `env:"EMAIL_INSIGHT_LEASE" envDefault:"5m"`
+	EmailInsightBatch         int           `env:"EMAIL_INSIGHT_BATCH" envDefault:"10"`
+	EmailInsightEventsLimit   int           `env:"EMAIL_INSIGHT_EVENT_LIMIT" envDefault:"100"`
+	EmailInsightMaxPages      int           `env:"EMAIL_INSIGHT_MAX_PAGES" envDefault:"5"`
+	EmailInsightMinConfidence float64       `env:"EMAIL_INSIGHT_MIN_CONFIDENCE" envDefault:"0.45"`
+	EmailInsightAutoApply     float64       `env:"EMAIL_INSIGHT_AUTO_APPLY_THRESHOLD" envDefault:"0.90"`
+	EmailInsightBackfillDays  int           `env:"EMAIL_INSIGHT_BACKFILL_DAYS" envDefault:"90"`
+
 	// NotificationServiceURI is service-notification. Candidate-facing
 	// messages use NotificationService.Send (same client setup as profile).
 	NotificationServiceURI string `env:"NOTIFICATION_SERVICE_URI" envDefault:""`
