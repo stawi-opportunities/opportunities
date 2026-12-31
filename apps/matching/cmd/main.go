@@ -446,9 +446,13 @@ func main() {
 			profiles, notify.TemplateChannels(notify.SyncCatalog(notifyTemplatesFromConfig(&cfg))))
 		if transient, perr := notify.ProbeSender(ctx, cli, notify.RequiredTemplateNamesFor(notifyTemplatesFromConfig(&cfg))...); perr != nil {
 			if !transient {
-				log.WithError(perr).Fatal("notify: sender partition not ready (run the setup Job)")
+				// A rolling deploy can start this pod just before the setup Job
+				// finishes syncing new templates. Keep serving and let queued
+				// notifications retry instead of crash-looping the release.
+				log.WithError(perr).Error("notify: sender partition not ready; queued sends will retry until the setup Job completes")
+			} else {
+				log.WithError(perr).Warn("notify: notification unreachable at boot; sends retry")
 			}
-			log.WithError(perr).Warn("notify: notification unreachable at boot; sends retry")
 		}
 		log.WithField("uri", redact.URL(uri)).Info("notify: service-notification client enabled")
 	} else {
