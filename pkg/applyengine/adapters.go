@@ -3,9 +3,8 @@ package applyengine
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"strings"
-
-	"github.com/stawi-opportunities/opportunities/pkg/destination"
 )
 
 // InternalApplyRequest is what the Stawi CV internal adapter sends through
@@ -189,6 +188,29 @@ type ATSAdapter struct {
 	Platform string
 }
 
+// atsPlatform detects the common hosted ATS hosts without importing the
+// destination package (which integration tests import via testhelpers).
+var atsHostPlatforms = map[string]string{
+	"greenhouse.io": "greenhouse", "lever.co": "lever", "workable.com": "workable",
+	"smartrecruiters.com": "smartrecruiters", "ashbyhq.com": "ashby",
+	"myworkdayjobs.com": "workday", "bamboohr.com": "bamboohr",
+	"recruitee.com": "recruitee", "personio.de": "personio", "personio.com": "personio",
+}
+
+func atsPlatform(rawURL string) string {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return ""
+	}
+	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	for suffix, platform := range atsHostPlatforms {
+		if host == suffix || strings.HasSuffix(host, "."+suffix) {
+			return platform
+		}
+	}
+	return ""
+}
+
 func (a ATSAdapter) platform() string { return strings.ToLower(strings.TrimSpace(a.Platform)) }
 
 func (a ATSAdapter) Capabilities(Opportunity) Capabilities {
@@ -206,7 +228,7 @@ func (a ATSAdapter) Matches(opp Opportunity) bool {
 	if strings.EqualFold(strings.TrimSpace(opp.ATSPlatform), p) {
 		return true
 	}
-	if destination.ATSPlatform(opp.ApplyURL) == p {
+	if atsPlatform(opp.ApplyURL) == p {
 		return true
 	}
 	// Destination enrichment stores a method like "ats:greenhouse".
