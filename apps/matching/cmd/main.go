@@ -1166,10 +1166,18 @@ func main() {
 	// what's already shipped").
 	var appStarter httpv1.ApplicationStarter
 	var appStages httpv1.StageSetter
+	trackerDeps := &httpv1.TrackerDeps{}
 	if gdb := dbFn(ctx, false); gdb != nil {
 		if sqlDB, dbErr := gdb.DB(); dbErr == nil {
 			appStarter = &directApplicationStarter{db: sqlDB}
 			appStages = applications.NewStore(sqlDB)
+			trackerDeps.Store = applications.NewStore(sqlDB)
+			trackerDeps.EventLog = applications.NewEventLog(sqlDB)
+			trackerDeps.NotesStore = applications.NewNotesStore(sqlDB)
+			trackerDeps.RemindersStore = applications.NewRemindersStore(sqlDB)
+			if atsTracker := account.NewATSApplications(ctx, strings.TrimSpace(cfg.ATSServiceURI)); atsTracker != nil {
+				trackerDeps.HireApplications = atsTracker
+			}
 		} else {
 			log.WithError(dbErr).Warn("me/applications: sql.DB unwrap failed; apply will 502")
 		}
@@ -1182,6 +1190,19 @@ func main() {
 	mux.Handle("PUT /me/applications/{opportunity_id}/stage", authMW(
 		httpv1.ApplicationStageHandler(httpv1.ApplicationStageDeps{Stages: appStages, Recommendations: matching.NewStore(sqlDB)}),
 	))
+	// Unified Stawi CV candidate tracker: Stawi Hire + External applications
+	// in one list, with candidate confirmation and stage corrections.
+	mux.Handle("GET /me/applications", authMW(httpv1.TrackerListHandler(trackerDeps)))
+	mux.Handle("POST /me/applications/external", authMW(httpv1.TrackerCreateExternalHandler(trackerDeps)))
+	mux.Handle("GET /me/applications/{id}", authMW(httpv1.TrackerDetailHandler(trackerDeps)))
+	mux.Handle("PATCH /me/applications/{id}", authMW(httpv1.TrackerPatchHandler(trackerDeps)))
+	mux.Handle("POST /me/applications/{id}/confirm", authMW(httpv1.TrackerConfirmHandler(trackerDeps)))
+	mux.Handle("POST /me/applications/{id}/notes", authMW(httpv1.TrackerNoteHandler(trackerDeps)))
+	mux.Handle("PATCH /me/applications/{id}/notes/{note_id}", authMW(httpv1.TrackerNoteHandler(trackerDeps)))
+	mux.Handle("DELETE /me/applications/{id}/notes/{note_id}", authMW(httpv1.TrackerNoteHandler(trackerDeps)))
+	mux.Handle("POST /me/applications/{id}/reminders", authMW(httpv1.TrackerReminderHandler(trackerDeps)))
+	mux.Handle("PATCH /me/applications/{id}/reminders/{rid}", authMW(httpv1.TrackerReminderHandler(trackerDeps)))
+	mux.Handle("DELETE /me/applications/{id}/reminders/{rid}", authMW(httpv1.TrackerReminderHandler(trackerDeps)))
 
 	// --- Billing / payments + subscription ---------------------------------
 	// The gateway strips /matching, so the UI's /billing/* calls land here.
@@ -2172,14 +2193,20 @@ func (a *directApplicationStarter) StartApplication(ctx context.Context, candida
 		candidateID, opportunityID,
 	).Scan(&matchID)
 
+	now := time.Now().UTC()
 	store := applications.NewStore(a.db)
 	app, err := store.Create(ctx, applications.Application{
-		ApplicationID: xid.New().String(),
-		CandidateID:   candidateID,
-		OpportunityID: opportunityID,
-		MatchID:       matchID,
-		Status:        applications.StatusSubmitted,
-		Metadata:      map[string]any{"method": method},
+		ApplicationID:         xid.New().String(),
+		CandidateID:           candidateID,
+		OpportunityID:         opportunityID,
+		MatchID:               matchID,
+		Status:                applications.StatusSubmitted,
+		CurrentStage:          "applied",
+		SeekerStage:           string(applications.SeekerApplied),
+		Source:                string(applications.SourceExternal),
+		SubmissionConfirmedAt: &now,
+		SubmittedAt:           &now,
+		Metadata:              map[string]any{"method": method},
 	})
 	if errors.Is(err, applications.ErrAlreadyExists) {
 		// Idempotent: return the existing row.
@@ -2196,8 +2223,7 @@ func (a *directApplicationStarter) StartApplication(ctx context.Context, candida
 	if err != nil {
 		return "", time.Time{}, fmt.Errorf("applications: create: %w", err)
 	}
-	// Stamp submitted_at (Create does not set it) and mark the match applied.
-	now := time.Now().UTC()
+	// Stamp submitted_at for older rows and mark the match applied.
 	_, _ = a.db.ExecContext(ctx,
 		`UPDATE applications SET submitted_at = COALESCE(submitted_at, $2) WHERE application_id = $1`,
 		app.ApplicationID, now)

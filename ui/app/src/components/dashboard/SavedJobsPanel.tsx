@@ -146,28 +146,10 @@ export function SavedJobsPanel({
     async (id: string) => {
       setPendingItems((prev) => new Set(prev).add(id));
       const row = items.find((it) => it.opportunity_id === id);
-      const snapshot = items;
-      const now = new Date().toISOString();
       const result = await openApplyAndTrack(id, row?.apply_url, {
+        title: row?.title,
+        employer: row?.company,
         toast: (msg, kind) => toast(msg, kind),
-        onTracked: () => {
-          setItems((prev) =>
-            prev.map((it) =>
-              it.opportunity_id === id
-                ? {
-                    ...it,
-                    application: {
-                      status: 'applied',
-                      applied_at: now,
-                      last_event_at: now,
-                      method: 'manual',
-                    },
-                  }
-                : it
-            )
-          );
-        },
-        onTrackFailed: () => setItems(snapshot),
       });
       if (result === 'no_url') {
         /* toast already shown */

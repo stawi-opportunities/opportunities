@@ -16,12 +16,27 @@ type ApplicationRecord struct {
 	// kept apart from Status and CurrentStage, which the platform drives.
 	SeekerStage *string `gorm:"type:text"`
 	// Channel is how the seeker applied: online, phone or in_person.
-	Channel     *string         `gorm:"type:text"`
-	Metadata    json.RawMessage `gorm:"type:jsonb;not null;default:'{}'"`
-	SubmittedAt *time.Time
-	LastEventID *string   `gorm:"type:text"`
-	CreatedAt   time.Time `gorm:"not null;default:now();index:applications_candidate_status_idx,priority:3,sort:desc"`
-	UpdatedAt   time.Time `gorm:"not null;default:now()"`
+	Channel *string `gorm:"type:text"`
+	// Source is the Stawi CV tracker source: external or stawi_hire.
+	Source string `gorm:"type:text;not null;default:'external'"`
+	// SourceRef links a Stawi Hire tracker row to the employer-side
+	// applicant record (ATS application id). It is never an employer note.
+	SourceRef string `gorm:"type:text;not null;default:''"`
+	// Job snapshot for the candidate's own tracker (especially external jobs
+	// that are not in the opportunities catalogue).
+	JobTitle     string          `gorm:"type:text;not null;default:''"`
+	EmployerName string          `gorm:"type:text;not null;default:''"`
+	JobURL       string          `gorm:"type:text;not null;default:''"`
+	JobSource    string          `gorm:"type:text;not null;default:''"`
+	Metadata     json.RawMessage `gorm:"type:jsonb;not null;default:'{}'"`
+	// SubmissionConfirmedAt is when the candidate confirmed they submitted
+	// an external application; nil means the external link was only opened.
+	SubmissionConfirmedAt *time.Time
+	SubmittedAt           *time.Time
+	LastEmployerEventAt   *time.Time
+	LastEventID           *string   `gorm:"type:text"`
+	CreatedAt             time.Time `gorm:"not null;default:now();index:applications_candidate_status_idx,priority:3,sort:desc"`
+	UpdatedAt             time.Time `gorm:"not null;default:now()"`
 }
 
 func (ApplicationRecord) TableName() string { return "applications" }

@@ -76,7 +76,7 @@ export const PHONE = '+254712345678';
 export const WORKSPACE_ID = 'ws_me';
 const DAY = 86_400_000;
 
-export function postingBackend(seed: PostingSeed = {}) {
+export function postingBackend(seed: PostingSeed = {}, onApply?: () => void) {
   const posts: MockPost[] = structuredClone(seed.posts ?? []);
   const board: Record<string, BoardState> = { ...(seed.board ?? {}) };
   const calls: { method: string; body: Record<string, unknown>; headers: Record<string, string> }[] = [];
@@ -222,6 +222,7 @@ export function postingBackend(seed: PostingSeed = {}) {
         ...(b.cover_note ? { cover_note: String(b.cover_note) } : {}),
       };
       applications.unshift(a);
+      onApply?.();
       return { application: a, created: true };
     },
     ListMyApplications: () => ({ applications }),

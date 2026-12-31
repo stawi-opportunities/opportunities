@@ -105,6 +105,8 @@ export interface CandidateState {
    * PUT /me/applications/{id}/stage updates their `application`.
    */
   applied?: unknown[];
+  /** Unified Stawi CV tracker rows served by GET /me/applications. */
+  tracker?: Record<string, unknown>[];
   /** Answer PUT /me/applications/{id}/stage with this status instead. */
   stageError?: number;
   /** Make DELETE /me fail with this status and problem body. */
@@ -445,6 +447,84 @@ async function candidateApi(route: Route, s: CandidateState) {
   if (path === '/me/portfolio' || path.startsWith('/me/portfolio/') || path.startsWith('/portfolio/photos/')) {
     return portfolioApi(route, s, path, method);
   }
+  if (path === '/me/applications' && method === 'GET') {
+    return json(200, { items: s.tracker ?? [] });
+  }
+  if (path === '/me/applications/external' && method === 'POST') {
+    const b = (s.posts[path]?.at(-1) ?? {}) as Record<string, unknown>;
+    const confirmed = b.confirmed === true || b.submitted === true;
+    const id = `ext-${(s.tracker?.length ?? 0) + 1}`;
+    const item: Record<string, unknown> = {
+      application_id: id,
+      opportunity_id: String(b.opportunity_id ?? `external:${id}`),
+      source: 'external',
+      source_label: 'External',
+      job_title: String(b.job_title ?? 'External job'),
+      employer: String(b.employer ?? ''),
+      job_url: String(b.job_url ?? ''),
+      job_source: String(b.job_source ?? ''),
+      stage: confirmed ? String(b.stage ?? 'applied') : '',
+      submission_confirmed: confirmed,
+      submission_state: confirmed ? 'confirmed' : 'opened',
+      ...(confirmed ? { applied_at: iso(NOW), confirmed_at: iso(NOW) } : {}),
+      opened_at: iso(NOW),
+      last_update_at: iso(NOW),
+      provenance: confirmed ? 'candidate' : 'opened',
+      ...(confirmed ? { stage_provenance: 'candidate' } : {}),
+    };
+    const existing = (s.tracker ?? []).find((x) => x.opportunity_id === item.opportunity_id);
+    if (existing) return json(200, existing);
+    s.tracker = [...(s.tracker ?? []), item];
+    return json(201, item);
+  }
+  const confirmPath = /^\/me\/applications\/([^/]+)\/confirm$/.exec(path);
+  if (confirmPath && method === 'POST') {
+    const id = decodeURIComponent(confirmPath[1]);
+    const item = (s.tracker ?? []).find((x) => x.application_id === id);
+    if (!item) return json(404, { type: 'about:blank', title: 'application_not_found', status: 404 });
+    item.submission_confirmed = true;
+    item.submission_state = 'confirmed';
+    item.stage = item.stage || 'applied';
+    item.applied_at = iso(NOW);
+    item.confirmed_at = iso(NOW);
+    item.last_update_at = iso(NOW);
+    item.provenance = 'candidate';
+    item.stage_provenance = 'candidate';
+    return json(200, item);
+  }
+  if (/^\/me\/applications\/[^/]+\/notes(?:\/[^/]+)?$/.test(path)) return json(200, {});
+  if (/^\/me\/applications\/[^/]+\/reminders(?:\/[^/]+)?$/.test(path)) return json(200, {});
+  const trackerDetail = /^\/me\/applications\/([^/]+)$/.exec(path);
+  if (trackerDetail && method === 'GET') {
+    const id = decodeURIComponent(trackerDetail[1]);
+    const item = (s.tracker ?? []).find((x) => x.application_id === id);
+    if (!item) return json(404, { type: 'about:blank', title: 'application_not_found', status: 404 });
+    return json(200, { application: item, events: [], notes: [], reminders: [] });
+  }
+  if (trackerDetail && method === 'PATCH') {
+    if (s.stageError) return json(s.stageError, { error: 'unavailable' });
+    const id = decodeURIComponent(trackerDetail[1]);
+    const item = (s.tracker ?? []).find((x) => x.application_id === id);
+    if (!item) return json(404, { type: 'about:blank', title: 'application_not_found', status: 404 });
+    const b = (s.posts[path]?.at(-1) ?? {}) as Record<string, unknown>;
+    if (b.confirm_submitted) {
+      item.submission_confirmed = true;
+      item.submission_state = 'confirmed';
+      item.stage = item.stage || 'applied';
+      item.applied_at = iso(NOW);
+      item.confirmed_at = iso(NOW);
+    }
+    if (typeof b.stage === 'string') item.stage = b.stage;
+    if (typeof b.channel === 'string') item.channel = b.channel;
+    if (typeof b.job_title === 'string') item.job_title = b.job_title;
+    if (typeof b.employer === 'string') item.employer = b.employer;
+    if (typeof b.job_url === 'string') item.job_url = b.job_url;
+    if (typeof b.job_source === 'string') item.job_source = b.job_source;
+    item.provenance = item.source === 'stawi_hire' ? 'candidate_update' : 'candidate';
+    item.stage_provenance = item.provenance;
+    item.last_update_at = iso(NOW);
+    return json(200, item);
+  }
   const stagePath = /^\/me\/applications\/([^/]+)\/stage$/.exec(path);
   if (stagePath && method === 'PUT') {
     if (s.stageError) return json(s.stageError, { error: 'unavailable' });
@@ -459,6 +539,11 @@ async function candidateApi(route: Route, s: CandidateState) {
     // A row without `stage` is one the seeker never moved (unset).
     if (b.stage && (!b.if_unset || !app.stage)) app.stage = b.stage;
     if (b.channel && (!b.if_unset || !app.channel)) app.channel = b.channel;
+    const tracked = (s.tracker ?? []).find((x) => x.opportunity_id === id);
+    if (tracked) {
+      if (b.stage && (!b.if_unset || !tracked.stage)) tracked.stage = b.stage === 'rejected' ? 'not_selected' : b.stage;
+      if (b.channel && (!b.if_unset || !tracked.channel)) tracked.channel = b.channel;
+    }
     return json(200, {
       opportunity_id: id,
       application_id: `app-${id}`,

@@ -59,32 +59,52 @@ type createApplicationReq struct {
 }
 
 type applicationResp struct {
-	ApplicationID string         `json:"application_id"`
-	CandidateID   string         `json:"candidate_id"`
-	OpportunityID string         `json:"opportunity_id"`
-	MatchID       string         `json:"match_id"`
-	Status        string         `json:"status"`
-	CurrentStage  string         `json:"current_stage,omitempty"`
-	Metadata      map[string]any `json:"metadata"`
-	SubmittedAt   *time.Time     `json:"submitted_at,omitempty"`
-	LastEventID   string         `json:"last_event_id,omitempty"`
-	CreatedAt     time.Time      `json:"created_at"`
-	UpdatedAt     time.Time      `json:"updated_at"`
+	ApplicationID         string         `json:"application_id"`
+	CandidateID           string         `json:"candidate_id"`
+	OpportunityID         string         `json:"opportunity_id"`
+	MatchID               string         `json:"match_id"`
+	Status                string         `json:"status"`
+	CurrentStage          string         `json:"current_stage,omitempty"`
+	SeekerStage           string         `json:"seeker_stage,omitempty"`
+	Channel               string         `json:"channel,omitempty"`
+	Source                string         `json:"source,omitempty"`
+	SourceRef             string         `json:"source_ref,omitempty"`
+	JobTitle              string         `json:"job_title,omitempty"`
+	Employer              string         `json:"employer,omitempty"`
+	JobURL                string         `json:"job_url,omitempty"`
+	JobSource             string         `json:"job_source,omitempty"`
+	Metadata              map[string]any `json:"metadata"`
+	SubmissionConfirmedAt *time.Time     `json:"submission_confirmed_at,omitempty"`
+	SubmittedAt           *time.Time     `json:"submitted_at,omitempty"`
+	LastEmployerEventAt   *time.Time     `json:"last_employer_event_at,omitempty"`
+	LastEventID           string         `json:"last_event_id,omitempty"`
+	CreatedAt             time.Time      `json:"created_at"`
+	UpdatedAt             time.Time      `json:"updated_at"`
 }
 
 func toAppResp(a *applications.Application) applicationResp {
 	return applicationResp{
-		ApplicationID: a.ApplicationID,
-		CandidateID:   a.CandidateID,
-		OpportunityID: a.OpportunityID,
-		MatchID:       a.MatchID,
-		Status:        string(a.Status),
-		CurrentStage:  a.CurrentStage,
-		Metadata:      a.Metadata,
-		SubmittedAt:   a.SubmittedAt,
-		LastEventID:   a.LastEventID,
-		CreatedAt:     a.CreatedAt,
-		UpdatedAt:     a.UpdatedAt,
+		ApplicationID:         a.ApplicationID,
+		CandidateID:           a.CandidateID,
+		OpportunityID:         a.OpportunityID,
+		MatchID:               a.MatchID,
+		Status:                string(a.Status),
+		CurrentStage:          a.CurrentStage,
+		SeekerStage:           a.SeekerStage,
+		Channel:               a.Channel,
+		Source:                a.Source,
+		SourceRef:             a.SourceRef,
+		JobTitle:              a.JobTitle,
+		Employer:              a.EmployerName,
+		JobURL:                a.JobURL,
+		JobSource:             a.JobSource,
+		Metadata:              a.Metadata,
+		SubmissionConfirmedAt: a.SubmissionConfirmedAt,
+		SubmittedAt:           a.SubmittedAt,
+		LastEmployerEventAt:   a.LastEmployerEventAt,
+		LastEventID:           a.LastEventID,
+		CreatedAt:             a.CreatedAt,
+		UpdatedAt:             a.UpdatedAt,
 	}
 }
 

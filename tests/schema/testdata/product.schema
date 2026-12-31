@@ -45,12 +45,20 @@ col applications.candidate_id text not null
 col applications.channel text
 col applications.created_at timestamp with time zone not null default now()
 col applications.current_stage text
+col applications.employer_name text not null default ''::text
+col applications.job_source text not null default ''::text
+col applications.job_title text not null default ''::text
+col applications.job_url text not null default ''::text
+col applications.last_employer_event_at timestamp with time zone
 col applications.last_event_id text
 col applications.match_id text not null
 col applications.metadata jsonb not null default '{}'::jsonb
 col applications.opportunity_id text not null
 col applications.seeker_stage text
+col applications.source text not null default 'external'::text
+col applications.source_ref text not null default ''::text
 col applications.status text not null
+col applications.submission_confirmed_at timestamp with time zone
 col applications.submitted_at timestamp with time zone
 col applications.updated_at timestamp with time zone not null default now()
 col billing_lifecycle_receipts.candidate_id text not null default ''::text

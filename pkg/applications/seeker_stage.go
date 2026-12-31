@@ -13,18 +13,24 @@ import (
 type SeekerStage string
 
 const (
-	SeekerApplied   SeekerStage = "applied"
+	SeekerApplied     SeekerStage = "applied"
+	SeekerInReview    SeekerStage = "in_review"
+	SeekerInterview   SeekerStage = "interview"
+	SeekerOffer       SeekerStage = "offer"
+	SeekerHired       SeekerStage = "hired"
+	SeekerNotSelected SeekerStage = "not_selected"
+	SeekerWithdrawn   SeekerStage = "withdrawn"
+	// Legacy seeker-stage values kept accepted for older clients, local
+	// stage migrations and stored rows. New writes use the canonical names.
 	SeekerResponded SeekerStage = "responded"
-	SeekerInterview SeekerStage = "interview"
-	SeekerOffer     SeekerStage = "offer"
-	SeekerHired     SeekerStage = "hired"
 	SeekerRejected  SeekerStage = "rejected"
 )
 
 // Valid reports whether s is one of the seeker stages.
 func (s SeekerStage) Valid() bool {
 	switch s {
-	case SeekerApplied, SeekerResponded, SeekerInterview, SeekerOffer, SeekerHired, SeekerRejected:
+	case SeekerApplied, SeekerInReview, SeekerInterview, SeekerOffer, SeekerHired, SeekerNotSelected, SeekerWithdrawn,
+		SeekerResponded, SeekerRejected:
 		return true
 	}
 	return false

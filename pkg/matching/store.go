@@ -694,6 +694,9 @@ func (s *Store) ListOpportunitiesForCandidate(ctx context.Context, p ListOpportu
 	const matchActive = `status NOT IN ('overflow','dismissed','retired')`
 	// Effective fit score prefers cross-encoder rerank when present.
 	const effScore = `COALESCE(rerank_score, score)`
+	// An external application is only in the applied feed once the candidate
+	// confirmed submission (or it is a legacy submitted row).
+	const confirmedApplication = `(a.source <> 'external' OR a.submission_confirmed_at IS NOT NULL OR a.submitted_at IS NOT NULL OR a.status NOT IN ('new','applying'))`
 
 	minScore := p.MinScore
 	if p.Filter == FilterMatches && minScore <= 0 {
@@ -747,7 +750,7 @@ WITH base AS (
   FROM applications a
   LEFT JOIN candidate_matches m
     ON m.candidate_id = a.candidate_id AND m.opportunity_id = a.opportunity_id AND m.` + matchActive + onlyUnlockedM + `
-  WHERE a.candidate_id = $1
+  WHERE a.candidate_id = $1 AND ` + confirmedApplication + `
 )`
 	default: // FilterAll
 		baseCTE = `
@@ -767,7 +770,7 @@ WITH base AS (
       FROM applications a
       LEFT JOIN candidate_matches m
         ON m.candidate_id = a.candidate_id AND m.opportunity_id = a.opportunity_id AND m.` + matchActive + onlyUnlockedM + `
-      WHERE a.candidate_id = $1
+      WHERE a.candidate_id = $1 AND ` + confirmedApplication + `
   ) combined
   ORDER BY opportunity_id, score DESC, match_id ASC NULLS LAST
 )`
@@ -821,7 +824,7 @@ JOIN opportunities o ON o.canonical_id = b.opportunity_id
 LEFT JOIN candidate_saved_jobs s
   ON s.candidate_id = $1 AND s.opportunity_id = b.opportunity_id
 LEFT JOIN applications a
-  ON a.candidate_id = $1 AND a.opportunity_id = b.opportunity_id
+  ON a.candidate_id = $1 AND a.opportunity_id = b.opportunity_id AND ` + confirmedApplication + `
 LEFT JOIN candidate_matches cm ON cm.match_id = b.match_id
 WHERE ` + listed + cursorWhere + `
 ORDER BY b.score DESC, b.created_at DESC, b.opportunity_id ASC
