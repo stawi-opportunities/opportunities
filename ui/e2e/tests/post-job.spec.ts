@@ -454,8 +454,27 @@ test.describe('applying on a Stawi CV Hire job', () => {
   });
 
   test('the same apply panel, with the Hire job id; no outside apply link', async ({ page }) => {
-    const backend = postingBackend();
-    await signIn(page, candidateState(), `/jobs/${HIRE_SLUG}/`, `/jobs/${HIRE_SLUG}/`, backend.install);
+    const state = candidateState();
+    const backend = postingBackend({}, () => {
+      const a = backend.applications[0];
+      state.tracker = [
+        {
+          application_id: a.id,
+          opportunity_id: a.job_id,
+          source: 'stawi_hire',
+          source_label: 'Stawi Hire',
+          job_title: 'Line cook',
+          stage: a.stage,
+          submission_confirmed: true,
+          submission_state: 'confirmed',
+          applied_at: a.created_at,
+          opened_at: a.created_at,
+          last_update_at: a.created_at,
+          provenance: 'stawi_hire_platform',
+        },
+      ];
+    });
+    await signIn(page, state, `/jobs/${HIRE_SLUG}/`, `/jobs/${HIRE_SLUG}/`, backend.install);
     await expect(page.getByTestId('apply-button')).toHaveCount(0);
     await expect(page.getByTestId('apply-in-site').filter({ visible: true })).toHaveText('Apply');
     const panel = page.getByTestId('apply-panel');
