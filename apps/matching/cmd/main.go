@@ -1175,6 +1175,10 @@ func main() {
 			trackerDeps.EventLog = applications.NewEventLog(sqlDB)
 			trackerDeps.NotesStore = applications.NewNotesStore(sqlDB)
 			trackerDeps.RemindersStore = applications.NewRemindersStore(sqlDB)
+			trackerDeps.DraftsStore = applications.NewDraftStore(sqlDB)
+			trackerDeps.InterviewsStore = applications.NewInterviewStore(sqlDB)
+			trackerDeps.PrepsStore = applications.NewPrepStore(sqlDB)
+			trackerDeps.OffersStore = applications.NewOfferStore(sqlDB)
 			if atsTracker := account.NewATSApplications(ctx, strings.TrimSpace(cfg.ATSServiceURI)); atsTracker != nil {
 				trackerDeps.HireApplications = atsTracker
 			}
@@ -1200,9 +1204,23 @@ func main() {
 	mux.Handle("POST /me/applications/{id}/notes", authMW(httpv1.TrackerNoteHandler(trackerDeps)))
 	mux.Handle("PATCH /me/applications/{id}/notes/{note_id}", authMW(httpv1.TrackerNoteHandler(trackerDeps)))
 	mux.Handle("DELETE /me/applications/{id}/notes/{note_id}", authMW(httpv1.TrackerNoteHandler(trackerDeps)))
+	mux.Handle("GET /me/applications/reminder-settings", authMW(httpv1.TrackerReminderSettingsHandler(trackerDeps)))
+	mux.Handle("PATCH /me/applications/reminder-settings", authMW(httpv1.TrackerReminderSettingsHandler(trackerDeps)))
 	mux.Handle("POST /me/applications/{id}/reminders", authMW(httpv1.TrackerReminderHandler(trackerDeps)))
 	mux.Handle("PATCH /me/applications/{id}/reminders/{rid}", authMW(httpv1.TrackerReminderHandler(trackerDeps)))
 	mux.Handle("DELETE /me/applications/{id}/reminders/{rid}", authMW(httpv1.TrackerReminderHandler(trackerDeps)))
+	mux.Handle("POST /me/applications/{id}/follow-up-draft", authMW(httpv1.TrackerDraftHandler(trackerDeps)))
+	mux.Handle("PATCH /me/applications/{id}/drafts/{draft_id}", authMW(httpv1.TrackerDraftHandler(trackerDeps)))
+	mux.Handle("GET /me/applications/{id}/interviews", authMW(httpv1.TrackerInterviewHandler(trackerDeps)))
+	mux.Handle("POST /me/applications/{id}/interviews", authMW(httpv1.TrackerInterviewHandler(trackerDeps)))
+	mux.Handle("GET /me/applications/{id}/interviews/{iid}", authMW(httpv1.TrackerInterviewHandler(trackerDeps)))
+	mux.Handle("PATCH /me/applications/{id}/interviews/{iid}", authMW(httpv1.TrackerInterviewHandler(trackerDeps)))
+	mux.Handle("POST /me/applications/{id}/interview-prep", authMW(httpv1.TrackerInterviewPrepHandler(trackerDeps)))
+	mux.Handle("PATCH /me/applications/{id}/interview-prep/{prep_id}", authMW(httpv1.TrackerInterviewPrepHandler(trackerDeps)))
+	mux.Handle("GET /me/applications/{id}/offer", authMW(httpv1.TrackerOfferHandler(trackerDeps)))
+	mux.Handle("PUT /me/applications/{id}/offer", authMW(httpv1.TrackerOfferHandler(trackerDeps)))
+	mux.Handle("POST /me/applications/{id}/offer-guidance", authMW(httpv1.TrackerOfferGuidanceHandler(trackerDeps)))
+	mux.Handle("POST /me/applications/{id}/offer-drafts", authMW(httpv1.TrackerOfferDraftHandler(trackerDeps)))
 
 	// --- Billing / payments + subscription ---------------------------------
 	// The gateway strips /matching, so the UI's /billing/* calls land here.

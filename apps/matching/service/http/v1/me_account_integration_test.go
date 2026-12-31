@@ -5,6 +5,7 @@ package v1
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -112,6 +113,7 @@ var ownedTables = []struct {
 	{"candidate_match_feedback", "candidate_id", false},
 	{"candidate_saved_jobs", "candidate_id", false},
 	{"applications", "candidate_id", false},
+	{"candidate_reminder_settings", "candidate_id", false},
 	{"idempotency_keys", "candidate_id", false},
 	{"candidate_applications", "candidate_id", true},
 	{"cv_structure_jobs", "candidate_id", false},
@@ -125,6 +127,7 @@ func (s *AccountSuite) SetupTest() {
 		s.Require().NoError(s.gdb.Exec(`TRUNCATE ` + tb.table + ` CASCADE`).Error)
 	}
 	for _, tb := range []string{"application_notes", "application_reminders", "application_attachments",
+		"application_drafts", "application_interviews", "interview_preps", "application_offers",
 		"candidate_checkouts", "billing_lifecycle_receipts"} {
 		s.Require().NoError(s.gdb.Exec(`TRUNCATE ` + tb).Error)
 	}
@@ -205,6 +208,17 @@ func (s *AccountSuite) seed(f seekerFixture, mutate func(*domain.CandidateProfil
 	must(&applications.NoteRecord{NoteID: "note_" + key, ApplicationID: "app_" + key, Body: "called back"})
 	must(&applications.ReminderRecord{ReminderID: "rem_" + key, ApplicationID: "app_" + key, DueAt: now, Status: "pending"})
 	must(&applications.AttachmentRecord{AttachmentID: "att_" + key, ApplicationID: "app_" + key, R2Key: "att/" + key, ContentType: "application/pdf", Bytes: 10})
+	must(&applications.ReminderSettingsRecord{CandidateID: key, FollowupOptIn: true, InterviewOptIn: true, FollowupDelayDays: 7})
+	must(&applications.DraftRecord{DraftID: "draft_" + key, ApplicationID: "app_" + key, Kind: "followup",
+		Subject: "Follow up on Cook", Body: "Hello Kitchen " + key, Facts: json.RawMessage(`["Role: Cook"]`), Missing: json.RawMessage(`[]`)})
+	must(&applications.InterviewRecord{InterviewID: "iv_" + key, ApplicationID: "app_" + key, StageType: "technical",
+		ScheduledAt: &now, Timezone: "Africa/Nairobi", Location: "Nairobi office", MeetingLink: "https://meet.example/" + key, Status: "scheduled"})
+	must(&applications.InterviewPrepRecord{PrepID: "prep_" + key, ApplicationID: "app_" + key, InterviewID: "iv_" + key,
+		Content: json.RawMessage(`{"role_summary":"Cook at Kitchen ` + key + `"}`)})
+	must(&applications.OfferRecord{OfferID: "offer_" + key, ApplicationID: "app_" + key, BaseSalary: "180000",
+		Currency: "KES", StartDate: "1 March 2027", Guidance: json.RawMessage(`{}`)})
+	must(&applications.EventRecord{EventID: "evt_" + key + "_" + fmt.Sprint(now.UnixNano()), OccurredAt: now,
+		ApplicationID: "app_" + key, CandidateID: key, Kind: "state_changed", Actor: "user", Data: json.RawMessage(`{}`)})
 	must(&applications.IdempotencyRecord{CandidateID: key, Key: "k1", RouteGroup: "apply", StatusCode: 200, ResponseBody: json.RawMessage(`{}`), ExpiresAt: now.Add(time.Hour)})
 	must(&domain.CandidateApplication{CandidateID: f.candidateID, CanonicalJobID: "job1", Status: "pending"})
 	must(&candidatestore.CVStructureJobRecord{CandidateID: key, Status: "done"})
@@ -270,7 +284,8 @@ func (s *AccountSuite) TestDelete_RemovesEveryOwnedRowAndLeavesOtherSeekers() {
 	var soft int64
 	s.Require().NoError(s.gdb.Unscoped().Model(&domain.CandidateProfile{}).Where("id = ?", amina.candidateID).Count(&soft).Error)
 	s.Zero(soft)
-	for _, tb := range []string{"application_notes", "application_reminders", "application_attachments"} {
+	for _, tb := range []string{"application_notes", "application_reminders", "application_attachments",
+		"application_drafts", "application_interviews", "interview_preps", "application_offers"} {
 		s.Zero(s.count(tb, "application_id", "app_"+amina.profileID), tb)
 		s.Equal(int64(1), s.count(tb, "application_id", "app_"+baraka.profileID), tb)
 	}
@@ -393,13 +408,19 @@ func (s *AccountSuite) TestExport_ReturnsOnlyTheSeekersOwnData() {
 	var bundle map[string]json.RawMessage
 	s.Require().NoError(json.Unmarshal([]byte(body), &bundle))
 	for _, section := range []string{"exported_at", "profile", "preferences", "cv", "saved_jobs", "applications",
-		"matches", "match_feedback", "portfolio", "notifications", "subscription", "onsite_applications"} {
+		"matches", "match_feedback", "portfolio", "notifications", "subscription", "onsite_applications",
+		"reminder_settings", "application_drafts", "application_interviews", "interview_preps",
+		"application_offers", "application_events"} {
 		s.Contains(bundle, section)
 	}
 	for _, want := range []string{"I cook for prof_amina", "opp_amina", "summary of prof_amina", "my kitchen",
 		"Hotel prof_amina", "called back", "chk_cand_amina0001", "https://cv.example/", `"active_job_limit": 2`,
 		`"my_stage": "interview"`, `"how_applied": "in_person"`, `"source": "external"`, `"source_ref": "ref_prof_amina"`,
-		`"job_title": "Cook"`, `"employer": "Kitchen prof_amina"`, `"job_source": "LinkedIn"`, "Head cook", "Serena", "I cook for 40"} {
+		`"job_title": "Cook"`, `"employer": "Kitchen prof_amina"`, `"job_source": "LinkedIn"`, "Head cook", "Serena", "I cook for 40",
+		`"followup_opt_in": true`, `"draft_prof_amina"`, `"interview_id": "iv_prof_amina"`,
+		`"location": "Nairobi office"`, `"meeting_link": "https://meet.example/prof_amina"`,
+		`"role_summary": "Cook at Kitchen prof_amina"`, `"base_salary": "180000"`,
+		`"start_date": "1 March 2027"`, `"application_events"`} {
 		s.Contains(body, want)
 	}
 	s.NotContains(body, "baraka", "another seeker's data leaked into the export")

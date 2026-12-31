@@ -25,6 +25,17 @@ const (
 	EventKindAttachmentDeleted   EventKind = "attachment_deleted"
 	EventKindReminderSet         EventKind = "reminder_set"
 	EventKindReminderDone        EventKind = "reminder_done"
+	EventKindReminderSnoozed     EventKind = "reminder_snoozed"
+	EventKindReminderDismissed   EventKind = "reminder_dismissed"
+	EventKindReminderActioned    EventKind = "reminder_actioned"
+	EventKindReminderCancelled   EventKind = "reminder_cancelled"
+	EventKindDraftGenerated      EventKind = "draft_generated"
+	EventKindDraftEdited         EventKind = "draft_edited"
+	EventKindInterviewRecorded   EventKind = "interview_recorded"
+	EventKindInterviewPrepMade   EventKind = "interview_prep_generated"
+	EventKindInterviewPrepEdited EventKind = "interview_prep_feedback"
+	EventKindOfferRecorded       EventKind = "offer_recorded"
+	EventKindOfferGuidanceMade   EventKind = "offer_guidance_generated"
 )
 
 // Actor enumerates who/what produced an event.

@@ -30,6 +30,10 @@ type TrackerDeps struct {
 	EventLog         *applications.EventLog
 	NotesStore       *applications.NotesStore
 	RemindersStore   *applications.RemindersStore
+	DraftsStore      *applications.DraftStore
+	InterviewsStore  *applications.InterviewStore
+	PrepsStore       *applications.PrepStore
+	OffersStore      *applications.OfferStore
 	HireApplications HireApplicationLister
 	Now              func() time.Time
 	NewID            func() string
@@ -186,11 +190,30 @@ type trackerNoteDTO struct {
 }
 
 type trackerReminderDTO struct {
-	ReminderID  string     `json:"reminder_id"`
-	DueAt       time.Time  `json:"due_at"`
-	Status      string     `json:"status"`
-	Note        string     `json:"note,omitempty"`
-	CompletedAt *time.Time `json:"completed_at,omitempty"`
+	ReminderID     string     `json:"reminder_id"`
+	DueAt          time.Time  `json:"due_at"`
+	Status         string     `json:"status"`
+	Kind           string     `json:"kind"`
+	InterviewID    string     `json:"interview_id,omitempty"`
+	Note           string     `json:"note,omitempty"`
+	SnoozedUntil   *time.Time `json:"snoozed_until,omitempty"`
+	LastNotifiedAt *time.Time `json:"last_notified_at,omitempty"`
+	StopReason     string     `json:"stop_reason,omitempty"`
+	OptInSource    string     `json:"opt_in_source,omitempty"`
+	CompletedAt    *time.Time `json:"completed_at,omitempty"`
+}
+
+func toTrackerReminderDTO(rr *applications.Reminder) trackerReminderDTO {
+	kind := string(rr.Kind)
+	if kind == "" {
+		kind = string(applications.ReminderKindFollowup)
+	}
+	return trackerReminderDTO{
+		ReminderID: rr.ReminderID, DueAt: rr.DueAt, Status: string(rr.Status), Kind: kind,
+		InterviewID: rr.InterviewID, Note: rr.Note, SnoozedUntil: rr.SnoozedUntil,
+		LastNotifiedAt: rr.LastNotifiedAt, StopReason: rr.StopReason, OptInSource: rr.OptInSource,
+		CompletedAt: rr.CompletedAt,
+	}
 }
 
 func (d *TrackerDeps) syncHireApplications(ctx context.Context, candidateID string) {
@@ -248,7 +271,7 @@ func (d *TrackerDeps) syncHireApplications(ctx context.Context, candidateID stri
 		if updated.IsZero() {
 			updated = created
 		}
-		if _, err := d.Store.SyncHireApplication(ctx, candidateID, applications.HireApplicationSync{
+		synced, err := d.Store.SyncHireApplication(ctx, candidateID, applications.HireApplicationSync{
 			ApplicationID: row.ID,
 			JobID:         row.JobID,
 			JobTitle:      row.JobTitle,
@@ -257,9 +280,19 @@ func (d *TrackerDeps) syncHireApplications(ctx context.Context, candidateID stri
 			Status:        row.Status,
 			CreatedAt:     created,
 			UpdatedAt:     updated,
-		}); err != nil {
+		})
+		if err != nil {
 			util.Log(ctx).WithError(err).WithField("candidate_id", candidateID).WithField("hire_application_id", row.ID).
 				Warn("me/applications: sync Stawi Hire application failed")
+			continue
+		}
+		// A platform milestone beyond submitted (screening, interview, offer,
+		// hired, rejected, withdrawn) is a response: stop pending follow-ups.
+		if d.RemindersStore != nil && synced != nil &&
+			synced.Status != applications.StatusNew && synced.Status != applications.StatusApplying && synced.Status != applications.StatusSubmitted {
+			if n, cErr := d.RemindersStore.CancelPendingFollowups(ctx, synced.ApplicationID, "stage_changed:platform"); cErr == nil && n > 0 {
+				d.writeEvent(ctx, applications.EventKindReminderCancelled, synced, applications.ActorSystem, map[string]any{"count": n, "reason": "stage_changed:platform"})
+			}
 		}
 	}
 }
@@ -353,18 +386,53 @@ func TrackerDetailHandler(deps *TrackerDeps) http.HandlerFunc {
 		reminders := make([]trackerReminderDTO, 0)
 		if deps.RemindersStore != nil {
 			if rows, rErr := deps.RemindersStore.ListActiveByApplication(ctx, app.ApplicationID); rErr == nil {
-				for _, rr := range rows {
-					reminders = append(reminders, trackerReminderDTO{ReminderID: rr.ReminderID, DueAt: rr.DueAt, Status: string(rr.Status), Note: rr.Note, CompletedAt: rr.CompletedAt})
+				for i := range rows {
+					reminders = append(reminders, toTrackerReminderDTO(&rows[i]))
 				}
+			}
+		}
+		interviews := make([]trackerInterviewDTO, 0)
+		if deps.InterviewsStore != nil {
+			if rows, iErr := deps.InterviewsStore.ListByApplication(ctx, app.ApplicationID); iErr == nil {
+				for i := range rows {
+					interviews = append(interviews, toTrackerInterviewDTO(&rows[i]))
+				}
+			}
+		}
+		drafts := make([]trackerDraftDTO, 0)
+		if deps.DraftsStore != nil {
+			if rows, dErr := deps.DraftsStore.ListByApplication(ctx, app.ApplicationID); dErr == nil {
+				for i := range rows {
+					drafts = append(drafts, toTrackerDraftDTO(&rows[i]))
+				}
+			}
+		}
+		var prep *trackerPrepDTO
+		if deps.PrepsStore != nil {
+			if p, pErr := deps.PrepsStore.LatestByApplication(ctx, app.ApplicationID); pErr == nil {
+				conv := toTrackerPrepDTO(p)
+				prep = &conv
+			}
+		}
+		var offer *trackerOfferDTO
+		if deps.OffersStore != nil {
+			if o, oErr := deps.OffersStore.GetByApplication(ctx, app.ApplicationID); oErr == nil {
+				conv := toTrackerOfferDTO(o)
+				offer = &conv
 			}
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(struct {
-			Application trackerApplicationDTO `json:"application"`
-			Events      []trackerEventDTO     `json:"events"`
-			Notes       []trackerNoteDTO      `json:"notes"`
-			Reminders   []trackerReminderDTO  `json:"reminders"`
-		}{Application: toTrackerApplicationDTO(app), Events: events, Notes: notes, Reminders: reminders})
+			Application   trackerApplicationDTO `json:"application"`
+			Events        []trackerEventDTO     `json:"events"`
+			Notes         []trackerNoteDTO      `json:"notes"`
+			Reminders     []trackerReminderDTO  `json:"reminders"`
+			Interviews    []trackerInterviewDTO `json:"interviews"`
+			InterviewPrep *trackerPrepDTO       `json:"interview_prep,omitempty"`
+			Offer         *trackerOfferDTO      `json:"offer,omitempty"`
+			Drafts        []trackerDraftDTO     `json:"drafts"`
+		}{Application: toTrackerApplicationDTO(app), Events: events, Notes: notes, Reminders: reminders,
+			Interviews: interviews, InterviewPrep: prep, Offer: offer, Drafts: drafts})
 	}
 }
 
@@ -725,6 +793,7 @@ func TrackerPatchHandler(deps *TrackerDeps) http.HandlerFunc {
 			channel = &ch
 		}
 		if stage != nil || channel != nil {
+			beforeStage := applications.CanonicalTrackerStage(app.SeekerStage, app.Status)
 			update := applications.StageUpdate{Stage: stage, Channel: channel}
 			res, err := deps.Store.SetStageByID(ctx, candidateID, id, update)
 			if err != nil {
@@ -737,6 +806,11 @@ func TrackerPatchHandler(deps *TrackerDeps) http.HandlerFunc {
 					data["channel"] = string(res.Channel)
 				}
 				deps.writeEvent(ctx, applications.EventKindStateChanged, app, applications.ActorUser, data)
+				if stage != nil && res.Stage != beforeStage && deps.RemindersStore != nil {
+					if n, cErr := deps.RemindersStore.CancelPendingFollowups(ctx, app.ApplicationID, "stage_changed:"+string(res.Stage)); cErr == nil && n > 0 {
+						deps.writeEvent(ctx, applications.EventKindReminderCancelled, app, applications.ActorUser, map[string]any{"count": n, "reason": "stage_changed:" + string(res.Stage)})
+					}
+				}
 			}
 		}
 		fresh, err := deps.Store.GetByID(ctx, id)
@@ -872,151 +946,6 @@ func TrackerNoteHandler(deps *TrackerDeps) http.HandlerFunc {
 				return
 			}
 			deps.writeEvent(ctx, applications.EventKindNoteDeleted, app, applications.ActorUser, map[string]any{"note_id": noteID})
-			w.WriteHeader(http.StatusNoContent)
-		default:
-			w.Header().Set("Allow", "POST, PATCH, DELETE")
-			httpmw.ProblemJSON(w, http.StatusMethodNotAllowed, "method_not_allowed", "use POST, PATCH or DELETE")
-		}
-	}
-}
-
-// TrackerReminderHandler serves POST /me/applications/{id}/reminders,
-// PATCH /me/applications/{id}/reminders/{rid} and DELETE .../{rid}.
-func TrackerReminderHandler(deps *TrackerDeps) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if deps == nil || deps.Store == nil || deps.RemindersStore == nil {
-			httpmw.ProblemJSON(w, http.StatusServiceUnavailable, "unavailable", "application reminders unavailable")
-			return
-		}
-		ctx := r.Context()
-		candidateID := httpmw.CandidateFromContext(ctx)
-		appID := strings.TrimSpace(r.PathValue("id"))
-		app, ok := loadOwnTrackerApp(w, deps, ctx, candidateID, appID)
-		if !ok {
-			return
-		}
-		rid := strings.TrimSpace(r.PathValue("rid"))
-		switch r.Method {
-		case http.MethodPost:
-			if rid != "" {
-				httpmw.ProblemJSON(w, http.StatusMethodNotAllowed, "method_not_allowed", "use PATCH or DELETE")
-				return
-			}
-			if !trackerAppConfirmed(app) {
-				trackerProblem(w, applications.ErrSubmissionNotConfirmed)
-				return
-			}
-			var in struct {
-				DueAt string `json:"due_at"`
-				Note  string `json:"note"`
-			}
-			if err := json.NewDecoder(io.LimitReader(r.Body, 8*1024)).Decode(&in); err != nil {
-				httpmw.ProblemJSON(w, http.StatusBadRequest, "invalid_json", "request body is not valid JSON")
-				return
-			}
-			due, err := time.Parse(time.RFC3339, strings.TrimSpace(in.DueAt))
-			if err != nil {
-				httpmw.ProblemJSON(w, http.StatusBadRequest, "invalid_due_at", "due_at must be an RFC3339 time")
-				return
-			}
-			note := strings.TrimSpace(in.Note)
-			if len([]rune(note)) > 1000 {
-				httpmw.ProblemJSON(w, http.StatusBadRequest, "invalid_note", "reminder note is too long")
-				return
-			}
-			rr, err := deps.RemindersStore.Create(ctx, applications.Reminder{
-				ReminderID: deps.newID(), ApplicationID: app.ApplicationID, DueAt: due.UTC(), Status: applications.ReminderPending, Note: note,
-			})
-			if err != nil {
-				trackerProblem(w, err)
-				return
-			}
-			deps.writeEvent(ctx, applications.EventKindReminderSet, app, applications.ActorUser, map[string]any{"reminder_id": rr.ReminderID, "due_at": rr.DueAt})
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusCreated)
-			_ = json.NewEncoder(w).Encode(trackerReminderDTO{ReminderID: rr.ReminderID, DueAt: rr.DueAt, Status: string(rr.Status), Note: rr.Note, CompletedAt: rr.CompletedAt})
-		case http.MethodPatch:
-			if rid == "" {
-				httpmw.ProblemJSON(w, http.StatusBadRequest, "reminder_id_required", "reminder_id is required")
-				return
-			}
-			cur, err := deps.RemindersStore.Get(ctx, rid)
-			if errors.Is(err, applications.ErrNotFound) || (err == nil && cur.ApplicationID != app.ApplicationID) || (err == nil && cur.DeletedAt != nil) {
-				httpmw.ProblemJSON(w, http.StatusNotFound, "reminder_not_found", "reminder not found")
-				return
-			}
-			if err != nil {
-				trackerProblem(w, err)
-				return
-			}
-			var in struct {
-				DueAt  *string `json:"due_at"`
-				Status *string `json:"status"`
-				Note   *string `json:"note"`
-			}
-			if err := json.NewDecoder(io.LimitReader(r.Body, 8*1024)).Decode(&in); err != nil {
-				httpmw.ProblemJSON(w, http.StatusBadRequest, "invalid_json", "request body is not valid JSON")
-				return
-			}
-			patch := applications.ReminderPatch{}
-			if in.DueAt != nil {
-				due, err := time.Parse(time.RFC3339, strings.TrimSpace(*in.DueAt))
-				if err != nil {
-					httpmw.ProblemJSON(w, http.StatusBadRequest, "invalid_due_at", "due_at must be an RFC3339 time")
-					return
-				}
-				u := due.UTC()
-				patch.DueAt = &u
-			}
-			if in.Status != nil {
-				st := applications.ReminderStatus(strings.TrimSpace(*in.Status))
-				switch st {
-				case applications.ReminderPending, applications.ReminderDone, applications.ReminderCancelled:
-					patch.Status = &st
-				default:
-					httpmw.ProblemJSON(w, http.StatusBadRequest, "invalid_status", "unknown reminder status")
-					return
-				}
-			}
-			if in.Note != nil {
-				note := strings.TrimSpace(*in.Note)
-				if len([]rune(note)) > 1000 {
-					httpmw.ProblemJSON(w, http.StatusBadRequest, "invalid_note", "reminder note is too long")
-					return
-				}
-				patch.Note = &note
-			}
-			rr, err := deps.RemindersStore.Update(ctx, rid, patch)
-			if err != nil {
-				trackerProblem(w, err)
-				return
-			}
-			kind := applications.EventKindReminderSet
-			if rr.Status == applications.ReminderDone {
-				kind = applications.EventKindReminderDone
-			}
-			deps.writeEvent(ctx, kind, app, applications.ActorUser, map[string]any{"reminder_id": rr.ReminderID, "status": string(rr.Status)})
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(trackerReminderDTO{ReminderID: rr.ReminderID, DueAt: rr.DueAt, Status: string(rr.Status), Note: rr.Note, CompletedAt: rr.CompletedAt})
-		case http.MethodDelete:
-			if rid == "" {
-				httpmw.ProblemJSON(w, http.StatusBadRequest, "reminder_id_required", "reminder_id is required")
-				return
-			}
-			cur, err := deps.RemindersStore.Get(ctx, rid)
-			if errors.Is(err, applications.ErrNotFound) || (err == nil && cur.ApplicationID != app.ApplicationID) {
-				httpmw.ProblemJSON(w, http.StatusNotFound, "reminder_not_found", "reminder not found")
-				return
-			}
-			if err != nil {
-				trackerProblem(w, err)
-				return
-			}
-			if err := deps.RemindersStore.SoftDelete(ctx, rid); err != nil {
-				trackerProblem(w, err)
-				return
-			}
-			deps.writeEvent(ctx, applications.EventKindReminderDone, app, applications.ActorUser, map[string]any{"reminder_id": rid, "dismissed": true})
 			w.WriteHeader(http.StatusNoContent)
 		default:
 			w.Header().Set("Allow", "POST, PATCH, DELETE")

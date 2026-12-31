@@ -71,9 +71,152 @@ export interface TrackerNote {
 export interface TrackerReminder {
   reminder_id: string;
   due_at: string;
-  status: 'pending' | 'done' | 'cancelled' | string;
+  status: 'pending' | 'done' | 'cancelled' | 'dismissed' | string;
+  kind?: 'followup' | 'interview' | string;
+  interview_id?: string;
   note?: string;
+  snoozed_until?: string;
+  last_notified_at?: string;
+  stop_reason?: string;
+  opt_in_source?: string;
   completed_at?: string;
+}
+
+export interface TrackerReminderSettings {
+  followup_opt_in: boolean;
+  interview_opt_in: boolean;
+  followup_delay_days: number;
+  updated_at?: string;
+  scheduled_count?: number;
+  cancelled_count?: number;
+}
+
+export interface TrackerDraft {
+  draft_id: string;
+  application_id: string;
+  kind: string;
+  subject: string;
+  body: string;
+  facts: string[];
+  missing: string[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface TrackerInterview {
+  interview_id: string;
+  application_id: string;
+  stage_type: 'screening' | 'technical' | 'final' | 'other' | string;
+  scheduled_at?: string;
+  timezone?: string;
+  location?: string;
+  meeting_link?: string;
+  notes?: string;
+  status: 'scheduled' | 'completed' | 'cancelled' | string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface TrackerInterviewResponse {
+  interview: TrackerInterview;
+  reminders: TrackerReminder[];
+  reminders_scheduled: number;
+  reminders_skipped?: string;
+}
+
+export interface BriefFact {
+  label: string;
+  value: string;
+  source: string;
+}
+
+export interface StarOutline {
+  situation: string;
+  task: string;
+  action: string;
+  result: string;
+  evidence?: string[];
+  missing: boolean;
+}
+
+export interface BriefQuestion {
+  question: string;
+  basis: string;
+  evidence?: string;
+  likelihood: string;
+  gap_note?: string;
+  answer_outline: StarOutline;
+}
+
+export interface QuestionToAsk {
+  question: string;
+  why: string;
+  basis: string;
+}
+
+export interface TrackerInterviewBrief {
+  generated_at: string;
+  role_summary: string;
+  job_snapshot: { title: string; employer?: string; url?: string; source?: string };
+  facts: BriefFact[];
+  inferences: BriefFact[];
+  company_context: BriefFact[];
+  company_context_note: string;
+  likely_questions: BriefQuestion[];
+  questions_to_ask: QuestionToAsk[];
+  logistics: {
+    scheduled_at?: string;
+    local_time?: string;
+    timezone?: string;
+    location?: string;
+    meeting_link?: string;
+    stage_type?: string;
+    missing?: string[];
+  };
+  checklist: string[];
+  missing_evidence: string[];
+  disclaimers: string[];
+}
+
+export interface TrackerInterviewPrep {
+  prep_id: string;
+  interview_id?: string;
+  brief: TrackerInterviewBrief;
+  user_feedback?: string;
+  status: string;
+  generated_at: string;
+  updated_at: string;
+}
+
+export interface TrackerOfferGuidance {
+  disclaimer: string;
+  facts: BriefFact[];
+  missing: string[];
+  typically_negotiable: string[];
+  usually_fixed: string[];
+  questions_to_ask: QuestionToAsk[];
+  script: string;
+  market_data_note: string;
+}
+
+export interface TrackerOfferInput {
+  base_salary?: string;
+  bonus?: string;
+  equity?: string;
+  benefits?: string;
+  location?: string;
+  start_date?: string;
+  currency?: string;
+  notes?: string;
+}
+
+export interface TrackerOffer extends Required<TrackerOfferInput> {
+  offer_id: string;
+  application_id: string;
+  guidance?: TrackerOfferGuidance;
+  guidance_generated_at?: string;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface TrackerDetail {
@@ -81,6 +224,10 @@ export interface TrackerDetail {
   events: TrackerEvent[];
   notes: TrackerNote[];
   reminders: TrackerReminder[];
+  interviews: TrackerInterview[];
+  interview_prep?: TrackerInterviewPrep;
+  offer?: TrackerOffer;
+  drafts: TrackerDraft[];
 }
 
 export interface CreateExternalInput {
@@ -178,7 +325,7 @@ export async function deleteTrackerNote(id: string, noteId: string): Promise<voi
 
 export async function addTrackerReminder(
   id: string,
-  input: { due_at: string; note?: string }
+  input: { due_at: string; note?: string; kind?: string; interview_id?: string }
 ): Promise<TrackerReminder> {
   return authRuntime().fetch<TrackerReminder>(
     `/matching/me/applications/${encodeURIComponent(id)}/reminders`,
@@ -193,7 +340,7 @@ export async function addTrackerReminder(
 export async function updateTrackerReminder(
   id: string,
   reminderId: string,
-  patch: { due_at?: string; status?: string; note?: string }
+  patch: { due_at?: string; status?: string; note?: string; action?: string }
 ): Promise<TrackerReminder> {
   return authRuntime().fetch<TrackerReminder>(
     `/matching/me/applications/${encodeURIComponent(id)}/reminders/${encodeURIComponent(reminderId)}`,
@@ -209,5 +356,156 @@ export async function deleteTrackerReminder(id: string, reminderId: string): Pro
   await authRuntime().fetch(
     `/matching/me/applications/${encodeURIComponent(id)}/reminders/${encodeURIComponent(reminderId)}`,
     { method: 'DELETE' }
+  );
+}
+
+export async function fetchTrackerReminderSettings(): Promise<TrackerReminderSettings> {
+  return authRuntime().fetch<TrackerReminderSettings>(
+    '/matching/me/applications/reminder-settings'
+  );
+}
+
+export async function updateTrackerReminderSettings(
+  patch: Partial<
+    Pick<TrackerReminderSettings, 'followup_opt_in' | 'interview_opt_in' | 'followup_delay_days'>
+  >
+): Promise<TrackerReminderSettings> {
+  return authRuntime().fetch<TrackerReminderSettings>(
+    '/matching/me/applications/reminder-settings',
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(patch),
+    }
+  );
+}
+
+export async function generateFollowUpDraft(id: string, context?: string): Promise<TrackerDraft> {
+  return authRuntime().fetch<TrackerDraft>(
+    `/matching/me/applications/${encodeURIComponent(id)}/follow-up-draft`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(context ? { context } : {}),
+    }
+  );
+}
+
+export async function updateTrackerDraft(
+  id: string,
+  draftId: string,
+  patch: { subject?: string; body?: string }
+): Promise<TrackerDraft> {
+  return authRuntime().fetch<TrackerDraft>(
+    `/matching/me/applications/${encodeURIComponent(id)}/drafts/${encodeURIComponent(draftId)}`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(patch),
+    }
+  );
+}
+
+export interface TrackerInterviewInput {
+  stage_type?: string;
+  scheduled_at?: string;
+  timezone?: string;
+  location?: string;
+  meeting_link?: string;
+  notes?: string;
+  status?: string;
+  reminder_offsets_hours?: number[];
+}
+
+export async function createTrackerInterview(
+  id: string,
+  input: TrackerInterviewInput
+): Promise<TrackerInterviewResponse> {
+  return authRuntime().fetch<TrackerInterviewResponse>(
+    `/matching/me/applications/${encodeURIComponent(id)}/interviews`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    }
+  );
+}
+
+export async function updateTrackerInterview(
+  id: string,
+  interviewId: string,
+  patch: TrackerInterviewInput
+): Promise<TrackerInterviewResponse> {
+  return authRuntime().fetch<TrackerInterviewResponse>(
+    `/matching/me/applications/${encodeURIComponent(id)}/interviews/${encodeURIComponent(interviewId)}`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(patch),
+    }
+  );
+}
+
+export async function generateInterviewPrep(
+  id: string,
+  interviewId?: string
+): Promise<TrackerInterviewPrep> {
+  return authRuntime().fetch<TrackerInterviewPrep>(
+    `/matching/me/applications/${encodeURIComponent(id)}/interview-prep`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(interviewId ? { interview_id: interviewId } : {}),
+    }
+  );
+}
+
+export async function updateInterviewPrep(
+  id: string,
+  prepId: string,
+  patch: { user_feedback?: string; status?: string }
+): Promise<TrackerInterviewPrep> {
+  return authRuntime().fetch<TrackerInterviewPrep>(
+    `/matching/me/applications/${encodeURIComponent(id)}/interview-prep/${encodeURIComponent(prepId)}`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(patch),
+    }
+  );
+}
+
+export async function saveTrackerOffer(
+  id: string,
+  input: TrackerOfferInput
+): Promise<TrackerOffer> {
+  return authRuntime().fetch<TrackerOffer>(
+    `/matching/me/applications/${encodeURIComponent(id)}/offer`,
+    {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    }
+  );
+}
+
+export async function generateOfferGuidance(id: string): Promise<TrackerOffer> {
+  return authRuntime().fetch<TrackerOffer>(
+    `/matching/me/applications/${encodeURIComponent(id)}/offer-guidance`,
+    { method: 'POST' }
+  );
+}
+
+export async function generateOfferDraft(
+  id: string,
+  kind: 'accept' | 'negotiate' | 'decline'
+): Promise<TrackerDraft> {
+  return authRuntime().fetch<TrackerDraft>(
+    `/matching/me/applications/${encodeURIComponent(id)}/offer-drafts`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ kind }),
+    }
   );
 }

@@ -273,14 +273,20 @@ func (s *Service) checkBilling(ctx context.Context, rows []domain.CandidateProfi
 
 // Bundle is the seeker's data export.
 type Bundle struct {
-	ExportedAt   time.Time                `json:"exported_at"`
-	About        string                   `json:"about"`
-	Profile      *Profile                 `json:"profile"`
-	Preferences  *seekerdata.Preferences  `json:"preferences"`
-	CV           *CV                      `json:"cv"`
-	SavedJobs    []seekerdata.SavedJob    `json:"saved_jobs"`
-	Applications []seekerdata.Application `json:"applications"`
-	EmailSignals []emailinsight.Signal    `json:"email_signals"`
+	ExportedAt        time.Time                    `json:"exported_at"`
+	About             string                       `json:"about"`
+	Profile           *Profile                     `json:"profile"`
+	Preferences       *seekerdata.Preferences      `json:"preferences"`
+	CV                *CV                          `json:"cv"`
+	SavedJobs         []seekerdata.SavedJob        `json:"saved_jobs"`
+	Applications      []seekerdata.Application     `json:"applications"`
+	ReminderSettings  *seekerdata.ReminderSettings `json:"reminder_settings,omitempty"`
+	ApplicationDrafts []seekerdata.Draft           `json:"application_drafts"`
+	Interviews        []seekerdata.Interview       `json:"application_interviews"`
+	InterviewPreps    []seekerdata.InterviewPrep   `json:"interview_preps"`
+	Offers            []seekerdata.Offer           `json:"application_offers"`
+	ApplicationEvents []seekerdata.TimelineEvent   `json:"application_events"`
+	EmailSignals      []emailinsight.Signal        `json:"email_signals"`
 	// Mailbox is the seeker's connected-mailbox metadata (no tokens or bodies).
 	Mailbox *emailinsight.AccountExport `json:"mailbox,omitempty"`
 	// OnSiteApplications are the applications made on Stawi CV to an
@@ -364,6 +370,8 @@ const exportAbout = "Everything Stawi CV holds about you for job matching, as of
 	"and the applications you made on Stawi CV to employers (onsite_applications: what each employer received). " +
 	"Your sign-in account (name, phone, email) is kept by the sign-in service and is not in this file. " +
 	"Lists longer than 2000 items hold the newest 2000 and are named in truncated. " +
+	"Application notes, reminders, generated follow-up/offer drafts, interview details, interview prep briefs, " +
+	"offer details, negotiation guidance and the application timeline are included. " +
 	"Connected mailbox metadata (connections and grants) and derived email application signals are included; " +
 	"provider tokens, passwords, full email bodies and full mailbox contents are never exported."
 
@@ -383,7 +391,10 @@ func (s *Service) Export(ctx context.Context, profileID string) (*Bundle, error)
 	b := &Bundle{
 		ExportedAt: s.now(), About: exportAbout, Preferences: data.Preferences,
 		SavedJobs: data.SavedJobs, Applications: data.Applications, Matches: data.Matches,
-		Feedback: data.Feedback, NotificationsSent: data.Notifications, EmailSignals: data.EmailSignals,
+		ReminderSettings: data.ReminderSettings, ApplicationDrafts: data.ApplicationDrafts,
+		Interviews: data.Interviews, InterviewPreps: data.InterviewPreps, Offers: data.Offers,
+		ApplicationEvents: data.TimelineEvents,
+		Feedback:          data.Feedback, NotificationsSent: data.Notifications, EmailSignals: data.EmailSignals,
 		Truncated: data.Truncated,
 	}
 	if b.EmailSignals == nil {

@@ -11,13 +11,18 @@ import {
   deleteTrackerReminder,
   fetchTrackerApplications,
   fetchTrackerDetail,
+  fetchTrackerReminderSettings,
+  generateFollowUpDraft,
   patchTrackerApplication,
   updateTrackerReminder,
+  updateTrackerReminderSettings,
   type TrackerApplication,
   type TrackerDetail,
+  type TrackerReminderSettings,
   type TrackerSource,
   type TrackerStage,
 } from '@/api/applications';
+import { DraftCard, TrackerInterviewSection, TrackerOfferSection } from './TrackerWorkflow';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { Field } from '@/components/ui/Field';
@@ -100,6 +105,12 @@ export function ApplicationsPanel() {
   const [sourceFilter, setSourceFilter] = useState<'all' | TrackerSource>('all');
   const [saving, setSaving] = useState<Set<string>>(new Set());
   const [expanded, setExpanded] = useState<string | null>(null);
+  const [settings, setSettings] = useState<TrackerReminderSettings>({
+    followup_opt_in: false,
+    interview_opt_in: false,
+    followup_delay_days: 7,
+  });
+  const [savingSettings, setSavingSettings] = useState(false);
   const updateItem = useCallback((updated: TrackerApplication) => {
     setItems((prev) => replaceItem(prev, updated));
   }, []);
@@ -118,9 +129,38 @@ export function ApplicationsPanel() {
     }
   }, []);
 
+  const loadSettings = useCallback(async () => {
+    try {
+      const s = await fetchTrackerReminderSettings();
+      setSettings((cur) => ({ ...cur, ...s }));
+    } catch {
+      // The tracker itself still works when reminder settings cannot load.
+    }
+  }, []);
+
   useEffect(() => {
     void load();
-  }, [load]);
+    void loadSettings();
+  }, [load, loadSettings]);
+
+  const saveSettings = async (patch: Partial<TrackerReminderSettings>) => {
+    setSavingSettings(true);
+    try {
+      const updated = await updateTrackerReminderSettings(patch);
+      setSettings((cur) => ({ ...cur, ...updated }));
+      if (updated.scheduled_count) {
+        toast(`${updated.scheduled_count} suggested reminder(s) scheduled.`, 'success');
+      } else if (updated.cancelled_count) {
+        toast(`${updated.cancelled_count} pending reminder(s) stopped.`, 'success');
+      } else {
+        toast('Reminder settings saved.', 'success');
+      }
+    } catch {
+      toast('Could not save reminder settings. Try again.', 'error');
+    } finally {
+      setSavingSettings(false);
+    }
+  };
 
   const counts = useMemo(
     () => ({
@@ -210,6 +250,41 @@ export function ApplicationsPanel() {
           external applications are labelled by where they came from.
         </p>
       </div>
+
+      <section
+        className="rounded-lg border border-muted bg-surface p-4"
+        data-testid="tracker-reminder-settings"
+        aria-labelledby="tracker-reminder-settings-heading"
+      >
+        <h3 id="tracker-reminder-settings-heading" className="text-base font-semibold text-main">
+          Reminders & follow-ups
+        </h3>
+        <p className="mt-1 text-sm text-secondary">
+          Both are off by default. Follow-up reminders suggest one check-in 7 days after you apply;
+          interview reminders are scheduled only for interviews you record and choose to be reminded
+          about. Turn either off at any time to stop pending reminders.
+        </p>
+        <div className="mt-3 flex flex-col gap-2 text-sm">
+          <label className="inline-flex items-center gap-2 text-main">
+            <input
+              type="checkbox"
+              checked={settings.followup_opt_in}
+              disabled={savingSettings}
+              onChange={(e) => void saveSettings({ followup_opt_in: e.target.checked })}
+            />
+            Follow-up reminders for my applications
+          </label>
+          <label className="inline-flex items-center gap-2 text-main">
+            <input
+              type="checkbox"
+              checked={settings.interview_opt_in}
+              disabled={savingSettings}
+              onChange={(e) => void saveSettings({ interview_opt_in: e.target.checked })}
+            />
+            Pre-interview reminders
+          </label>
+        </div>
+      </section>
 
       <AddExternalForm
         onCreated={(created) => {
@@ -603,6 +678,7 @@ function ApplicationDetail({
   const [note, setNote] = useState('');
   const [reminderDue, setReminderDue] = useState('');
   const [reminderNote, setReminderNote] = useState('');
+  const [followupContext, setFollowupContext] = useState('');
   const [busy, setBusy] = useState(false);
 
   const loadDetail = useCallback(async () => {
@@ -671,13 +747,37 @@ function ApplicationDetail({
     }
   }
 
-  async function updateReminder(reminderId: string, status: string) {
+  async function reminderAction(
+    reminderId: string,
+    action: string,
+    extra: { due_at?: string } = {}
+  ) {
     setBusy(true);
     try {
-      await updateTrackerReminder(app.application_id, reminderId, { status });
+      await updateTrackerReminder(app.application_id, reminderId, { action, ...extra });
       await loadDetail();
+      toast('Reminder updated.', 'success');
     } catch {
       toast('Could not update that reminder.', 'error');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function snoozeReminder(reminderId: string) {
+    const due = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000);
+    await reminderAction(reminderId, 'snooze', { due_at: due.toISOString() });
+  }
+
+  async function draftFollowup() {
+    setBusy(true);
+    try {
+      await generateFollowUpDraft(app.application_id, followupContext.trim() || undefined);
+      setFollowupContext('');
+      await loadDetail();
+      toast('Follow-up draft ready — edit and send it yourself.', 'success');
+    } catch {
+      toast('Could not draft a follow-up. Check your connection and try again.', 'error');
     } finally {
       setBusy(false);
     }
@@ -695,7 +795,7 @@ function ApplicationDetail({
     }
   }
 
-  const current = detail?.application ?? app;
+  const current = { ...(detail?.application ?? app), ...app };
 
   return (
     <section
@@ -811,25 +911,60 @@ function ApplicationDetail({
                   <li key={r.reminder_id} className="rounded-md bg-surface-muted p-2">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-main">
+                        <span className="mr-1 rounded bg-surface px-1 py-0.5 text-[10px] font-medium uppercase tracking-wide text-secondary">
+                          {r.kind === 'interview' ? 'Interview' : 'Follow-up'}
+                        </span>
                         {formatDate(r.due_at)}
                         {r.note ? ` — ${r.note}` : ''}
+                        {r.snoozed_until ? ` · snoozed to ${formatDate(r.snoozed_until)}` : ''}
                       </span>
-                      <span className="text-xs text-secondary capitalize">{r.status}</span>
+                      <span className="text-xs text-secondary capitalize">
+                        {r.status}
+                        {r.stop_reason ? ` (${r.stop_reason.replace(/_/g, ' ')})` : ''}
+                      </span>
                     </div>
-                    <div className="mt-1 flex gap-3 text-xs">
+                    <div className="mt-1 flex flex-wrap gap-3 text-xs">
                       {r.status === 'pending' && (
-                        <button
-                          type="button"
-                          className="font-medium text-brand-ink hover:underline"
-                          onClick={() => void updateReminder(r.reminder_id, 'done')}
-                          disabled={busy}
-                        >
-                          Mark done
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            className="font-medium text-brand-ink hover:underline"
+                            onClick={() => void snoozeReminder(r.reminder_id)}
+                            disabled={busy}
+                          >
+                            Snooze 3 days
+                          </button>
+                          <button
+                            type="button"
+                            className="font-medium text-brand-ink hover:underline"
+                            onClick={() =>
+                              void reminderAction(r.reminder_id, 'already_followed_up')
+                            }
+                            disabled={busy}
+                          >
+                            I already followed up
+                          </button>
+                          <button
+                            type="button"
+                            className="font-medium text-brand-ink hover:underline"
+                            onClick={() => void reminderAction(r.reminder_id, 'mark_response')}
+                            disabled={busy}
+                          >
+                            Mark response
+                          </button>
+                          <button
+                            type="button"
+                            className="font-medium text-brand-ink hover:underline"
+                            onClick={() => void reminderAction(r.reminder_id, 'dismiss')}
+                            disabled={busy}
+                          >
+                            Dismiss
+                          </button>
+                        </>
                       )}
                       <button
                         type="button"
-                        className="font-medium text-brand-ink hover:underline"
+                        className="font-medium text-secondary hover:underline"
                         onClick={() => void removeReminder(r.reminder_id)}
                         disabled={busy}
                       >
@@ -880,9 +1015,76 @@ function ApplicationDetail({
                 Add reminder
               </Button>
             </form>
+            <div className="mt-3 rounded-md border border-muted p-3">
+              <h5 className="text-xs font-semibold text-main">Follow-up draft</h5>
+              <p className="mt-1 text-xs text-secondary">
+                On request, Stawi drafts a short message from your real role, employer and
+                application date. You edit and send it yourself — it is never sent automatically.
+              </p>
+              <label
+                className="field-label mt-2"
+                htmlFor={`followup-context-${current.application_id}`}
+              >
+                Optional context to include
+              </label>
+              <input
+                id={`followup-context-${current.application_id}`}
+                className="input min-h-[44px]"
+                value={followupContext}
+                maxLength={1000}
+                onChange={(e) => setFollowupContext(e.target.value)}
+                placeholder="e.g. I spoke with the recruiter on Monday"
+              />
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                className="mt-2"
+                loading={busy}
+                onClick={() => void draftFollowup()}
+              >
+                Draft follow-up
+              </Button>
+            </div>
           </>
         )}
       </div>
+
+      {(detail?.drafts ?? []).length > 0 && (
+        <div data-testid="tracker-drafts">
+          <h4 className="text-sm font-semibold text-main">Your drafts</h4>
+          <p className="mt-1 text-xs text-secondary">
+            Drafts are saved here for you to edit and copy. Stawi has no send button.
+          </p>
+          <div className="mt-2 space-y-2">
+            {(detail?.drafts ?? []).map((d) => (
+              <DraftCard
+                key={d.draft_id}
+                appId={current.application_id}
+                draft={d}
+                onSaved={() => void loadDetail()}
+              />
+            ))}
+          </div>
+        </div>
+      )}
+
+      {current.submission_confirmed && (
+        <div className="border-t border-muted pt-4">
+          <TrackerInterviewSection
+            app={current}
+            interviews={detail?.interviews ?? []}
+            prep={detail?.interview_prep}
+            onReload={loadDetail}
+          />
+        </div>
+      )}
+
+      {(current.stage === 'offer' || detail?.offer) && (
+        <div className="border-t border-muted pt-4" data-testid="tracker-offer-wrapper">
+          <TrackerOfferSection app={current} offer={detail?.offer} onReload={loadDetail} />
+        </div>
+      )}
     </section>
   );
 }
