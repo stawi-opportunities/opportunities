@@ -17,6 +17,7 @@ import (
 
 	"github.com/stawi-opportunities/opportunities/apps/matching/service/business/account"
 	"github.com/stawi-opportunities/opportunities/pkg/applications"
+	"github.com/stawi-opportunities/opportunities/pkg/applyengine"
 	"github.com/stawi-opportunities/opportunities/pkg/archive"
 	"github.com/stawi-opportunities/opportunities/pkg/billing"
 	"github.com/stawi-opportunities/opportunities/pkg/candidatestore"
@@ -113,6 +114,11 @@ var ownedTables = []struct {
 	{"candidate_match_feedback", "candidate_id", false},
 	{"candidate_saved_jobs", "candidate_id", false},
 	{"applications", "candidate_id", false},
+	{"application_outcome_events", "candidate_id", false},
+	{"application_outcome_states", "candidate_id", false},
+	{"application_submit_preferences", "candidate_id", false},
+	{"application_submission_attempts", "candidate_id", false},
+	{"application_submission_events", "candidate_id", false},
 	{"application_notification_outbox", "candidate_id", false},
 	{"candidate_reminder_settings", "candidate_id", false},
 	{"idempotency_keys", "candidate_id", false},
@@ -227,6 +233,19 @@ func (s *AccountSuite) seed(f seekerFixture, mutate func(*domain.CandidateProfil
 		Currency: "KES", StartDate: "1 March 2027", Guidance: json.RawMessage(`{}`)})
 	must(&applications.EventRecord{EventID: "evt_" + key + "_" + fmt.Sprint(now.UnixNano()), OccurredAt: now,
 		ApplicationID: "app_" + key, CandidateID: key, Kind: "state_changed", Actor: "user", Data: json.RawMessage(`{}`)})
+	must(&applications.OutcomeEventRecord{EventID: "oe_" + key, DedupeKey: "oe:" + key, CandidateID: key,
+		ApplicationID: "app_" + key, EventType: "applied", Outcome: "applied", Verification: "candidate_reported",
+		Source: "external", Actor: "user", OccurredAt: now, RecordedAt: now, Data: json.RawMessage(`{}`)})
+	must(&applications.OutcomeStateRecord{ApplicationID: "app_" + key, CandidateID: key, Source: "external",
+		CurrentOutcome: "applied", Verification: "candidate_reported", AppliedAt: &now, LastEventID: "oe_" + key,
+		LastEventAt: now, CreatedAt: now, UpdatedAt: now})
+	must(&applyengine.SubmitPreferenceRecord{CandidateID: key, Enabled: true, ConsentVersion: applyengine.ConsentVersion, ConsentAt: &now})
+	must(&applyengine.SubmissionAttemptRecord{AttemptID: "att_" + key, CandidateID: key,
+		IdempotencyKey: "idem_" + key, OpportunityID: f.oppID, JobTitle: "Cook", Employer: "Kitchen " + key,
+		AdapterKey: "external", Mode: "external_deeplink", Status: "external_deeplink", Source: "external",
+		ConsentVersion: applyengine.ConsentVersion, ConsentAt: &now, Request: json.RawMessage(`{}`), Result: json.RawMessage(`{}`)})
+	must(&applyengine.SubmissionEventRecord{EventID: "se_" + key, AttemptID: "att_" + key, CandidateID: key,
+		Status: "external_deeplink", Detail: "prepared"})
 	must(&applications.IdempotencyRecord{CandidateID: key, Key: "k1", RouteGroup: "apply", StatusCode: 200, ResponseBody: json.RawMessage(`{}`), ExpiresAt: now.Add(time.Hour)})
 	must(&domain.CandidateApplication{CandidateID: f.candidateID, CanonicalJobID: "job1", Status: "pending"})
 	must(&candidatestore.CVStructureJobRecord{CandidateID: key, Status: "done"})
@@ -418,7 +437,10 @@ func (s *AccountSuite) TestExport_ReturnsOnlyTheSeekersOwnData() {
 	for _, section := range []string{"exported_at", "profile", "preferences", "cv", "saved_jobs", "applications",
 		"matches", "match_feedback", "portfolio", "notifications", "subscription", "onsite_applications",
 		"reminder_settings", "application_drafts", "application_interviews", "interview_preps",
-		"application_offers", "application_events", "application_notification_outbox"} {
+		"application_offers", "application_events", "application_outcome_events",
+		"application_outcome_states", "application_submit_preferences",
+		"application_submission_attempts", "application_submission_events",
+		"application_notification_outbox"} {
 		s.Contains(bundle, section)
 	}
 	for _, want := range []string{"I cook for prof_amina", "opp_amina", "summary of prof_amina", "my kitchen",
@@ -428,7 +450,10 @@ func (s *AccountSuite) TestExport_ReturnsOnlyTheSeekersOwnData() {
 		`"followup_opt_in": true`, `"draft_prof_amina"`, `"interview_id": "iv_prof_amina"`,
 		`"location": "Nairobi office"`, `"meeting_link": "https://meet.example/prof_amina"`,
 		`"role_summary": "Cook at Kitchen prof_amina"`, `"base_salary": "180000"`,
-		`"start_date": "1 March 2027"`, `"application_events"`, `"application_notification_outbox"`, `"ob_prof_amina"`, `"provenance": "deterministic"`} {
+		`"start_date": "1 March 2027"`, `"application_events"`, `"application_notification_outbox"`, `"ob_prof_amina"`, `"provenance": "deterministic"`,
+		`"application_outcome_events"`, `"application_outcome_states"`, `"oe_prof_amina"`,
+		`"application_submit_preferences"`, `"application_submission_attempts"`, `"application_submission_events"`,
+		`"att_prof_amina"`, `"se_prof_amina"`} {
 		s.Contains(body, want)
 	}
 	s.NotContains(body, "baraka", "another seeker's data leaked into the export")

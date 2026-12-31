@@ -534,3 +534,14 @@ older release can write the old format over a rebuilt vector:
 - Upsert is score-monotonic and terminal-safe (dismissed/applied preserved).
 - Digest receipts prevent re-sending the same match IDs in later digests.
 - Nil notification client degrades to logged skip (matching still boots).
+
+## Candidate outcome metrics and auto-apply
+
+- **Outcome metrics:** `application_outcome_events` (idempotent ledger) and
+  `application_outcome_states` (per-application projection) record candidate
+  and platform-confirmed outcomes; admin aggregate query at
+  `GET /_admin/applications/outcomes/metrics`. See
+  `docs/ops/outcome-metrics.md`.
+- **Auto-apply foundations:** consent-first adapter pipeline in
+  `pkg/applyengine`, candidate APIs under `/me/applications/auto-apply/*` and a
+  minimal job-page preview/confirm hook. See `docs/ops/auto-apply.md`.

@@ -365,6 +365,9 @@ ORDER BY COALESCE(a.submitted_at, a.created_at) DESC, a.application_id ASC`
 type HireApplicationSync struct {
 	ApplicationID string
 	JobID         string
+	// OpportunityID optionally links the tracker row to a catalogue
+	// opportunity (canonical id/slug) when applying from a job page.
+	OpportunityID string
 	JobTitle      string
 	EmployerName  string
 	Stage         string
@@ -403,6 +406,29 @@ func HireStageToStatus(stage, status string) (Status, string) {
 	}
 }
 
+// HireOutcome maps a Stawi Hire employer-visible stage/status to a candidate
+// outcome for the metrics pipeline. Unknown values fall back to applied;
+// internal employer stages are never invented.
+func HireOutcome(stage, status string) (Outcome, bool) {
+	st, _ := HireStageToStatus(stage, status)
+	switch st {
+	case StatusScreening:
+		return OutcomeInReview, true
+	case StatusInterview:
+		return OutcomeInterview, true
+	case StatusOffer:
+		return OutcomeOffer, true
+	case StatusAccepted:
+		return OutcomeHired, true
+	case StatusRejected:
+		return OutcomeNotSelected, true
+	case StatusWithdrawn:
+		return OutcomeWithdrawn, true
+	default:
+		return OutcomeApplied, true
+	}
+}
+
 // SyncHireApplication upserts the candidate-side tracker record for one
 // Stawi Hire application, keyed by (candidate, job) with source_ref pointing
 // at the employer applicant record. Candidate notes/stage corrections are
@@ -412,13 +438,17 @@ func (s *Store) SyncHireApplication(ctx context.Context, candidateID string, h H
 		return nil, false, fmt.Errorf("%w: hire application_id and job_id required", ErrInvalidStageUpdate)
 	}
 	key := "stawi_hire:" + h.JobID
+	preferredOpp := strings.TrimSpace(h.OpportunityID)
+	if preferredOpp == "" {
+		preferredOpp = key
+	}
 	q := `SELECT ` + applicationColumns + `
 FROM applications a
 WHERE a.candidate_id = $1
-  AND ((a.source = 'stawi_hire' AND a.source_ref = $2) OR a.opportunity_id IN ($3, $4))
-ORDER BY CASE WHEN a.source_ref = $2 THEN 0 ELSE 1 END
+  AND ((a.source = 'stawi_hire' AND a.source_ref = $2) OR a.opportunity_id IN ($3, $4, $5))
+ORDER BY CASE WHEN a.source_ref = $2 THEN 0 WHEN a.opportunity_id = $5 THEN 1 ELSE 2 END
 LIMIT 1`
-	existing, err := scanApplication(s.db.QueryRowContext(ctx, q, candidateID, h.ApplicationID, key, h.JobID))
+	existing, err := scanApplication(s.db.QueryRowContext(ctx, q, candidateID, h.ApplicationID, key, h.JobID, preferredOpp))
 	if errors.Is(err, sql.ErrNoRows) {
 		existing = nil
 	} else if err != nil {
@@ -438,7 +468,7 @@ LIMIT 1`
 		app := Application{
 			ApplicationID:         xid.New().String(),
 			CandidateID:           candidateID,
-			OpportunityID:         key,
+			OpportunityID:         preferredOpp,
 			MatchID:               "hire_" + h.ApplicationID,
 			Status:                status,
 			CurrentStage:          currentStage,
@@ -469,8 +499,14 @@ LIMIT 1`
 	if strings.TrimSpace(h.EmployerName) != "" {
 		employer = h.EmployerName
 	}
+	targetOpp := existing.OpportunityID
+	if existing.Source != string(SourceStawiHire) && strings.TrimSpace(h.OpportunityID) != "" {
+		targetOpp = preferredOpp
+	} else if targetOpp == "" {
+		targetOpp = preferredOpp
+	}
 	changed := existing.Source != string(SourceStawiHire) || existing.SourceRef != h.ApplicationID ||
-		existing.OpportunityID != key || existing.Status != status || existing.CurrentStage != currentStage ||
+		existing.OpportunityID != targetOpp || existing.Status != status || existing.CurrentStage != currentStage ||
 		existing.JobTitle != title || existing.EmployerName != employer ||
 		existing.SubmittedAt == nil || existing.SubmissionConfirmedAt == nil
 	if !changed && (lastEvent == nil || (existing.LastEmployerEventAt != nil && !existing.LastEmployerEventAt.Before(*lastEvent))) {
@@ -494,7 +530,7 @@ UPDATE applications
        updated_at              = CASE WHEN $10::timestamptz IS NULL THEN updated_at
                                        WHEN $10::timestamptz > updated_at THEN $10::timestamptz ELSE updated_at END
  WHERE application_id = $1 AND candidate_id = $11`,
-		existing.ApplicationID, h.ApplicationID, key, "hire_"+h.ApplicationID,
+		existing.ApplicationID, h.ApplicationID, targetOpp, "hire_"+h.ApplicationID,
 		title, employer, string(status), currentStage, createdAt, nullableTime(lastEvent), candidateID)
 	if err != nil {
 		return nil, false, fmt.Errorf("applications: sync hire update: %w", err)

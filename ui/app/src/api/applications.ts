@@ -509,3 +509,156 @@ export async function generateOfferDraft(
     }
   );
 }
+
+/** Consent statement version the backend expects for opt-in. */
+export const AUTO_APPLY_CONSENT_VERSION = 'application_submit_v1';
+
+export type AutoApplyMode =
+  | 'auto_submit'
+  | 'assisted_prepare'
+  | 'external_deeplink'
+  | 'unsupported';
+
+export interface AutoApplyPreferences {
+  enabled: boolean;
+  consent_version?: string;
+  consent_at?: string;
+  updated_at?: string;
+}
+
+export interface AutoApplyCapabilities {
+  key: string;
+  kind: string;
+  modes: AutoApplyMode[];
+  supports_server_submit: boolean;
+  requires_consent: boolean;
+  requires_confirmation: boolean;
+  third_party_credentials: boolean;
+  browser_automation: boolean;
+}
+
+export interface AutoApplyCandidatePack {
+  name?: string;
+  headline?: string;
+  summary?: string;
+  skills?: string[];
+  education?: string;
+  certifications?: string;
+  languages?: string[];
+}
+
+export interface AutoApplyPlan {
+  opportunity_id: string;
+  job_id?: string;
+  job_title: string;
+  employer?: string;
+  source?: string;
+  target_kind: string;
+  adapter_key: string;
+  mode: AutoApplyMode;
+  eligible: boolean;
+  blocked_reason?: string;
+  apply_url?: string;
+  instructions?: string;
+  required_info: string[];
+  required_documents: string[];
+  missing: string[];
+  warnings: string[];
+  consent_required: boolean;
+  confirmation_required: boolean;
+  consent_version: string;
+  capabilities: AutoApplyCapabilities;
+  pack?: AutoApplyCandidatePack;
+  opted_in: boolean;
+  consent_recorded: boolean;
+}
+
+export interface AutoApplySubmissionEvent {
+  event_id: string;
+  attempt_id: string;
+  status: string;
+  detail?: string;
+  created_at: string;
+}
+
+export interface AutoApplySubmission {
+  attempt_id: string;
+  opportunity_id: string;
+  job_title: string;
+  employer?: string;
+  job_url?: string;
+  adapter_key: string;
+  mode: AutoApplyMode;
+  status: string;
+  application_id?: string;
+  source?: string;
+  idempotency_key?: string;
+  consent_version?: string;
+  consent_at?: string;
+  result?: {
+    submitted?: boolean;
+    created?: boolean;
+    apply_url?: string;
+    message?: string;
+    warnings?: string[];
+    pack?: AutoApplyCandidatePack;
+  };
+  error?: string;
+  replayed?: boolean;
+  created_at: string;
+  updated_at: string;
+  events: AutoApplySubmissionEvent[];
+}
+
+export async function fetchAutoApplyPreferences(): Promise<AutoApplyPreferences> {
+  return authRuntime().fetch<AutoApplyPreferences>(
+    '/matching/me/applications/auto-apply/preferences'
+  );
+}
+
+export async function updateAutoApplyPreferences(input: {
+  enabled: boolean;
+  consent_version?: string;
+  accept?: boolean;
+}): Promise<AutoApplyPreferences> {
+  return authRuntime().fetch<AutoApplyPreferences>(
+    '/matching/me/applications/auto-apply/preferences',
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    }
+  );
+}
+
+export async function planAutoApply(opportunityId: string): Promise<AutoApplyPlan> {
+  return authRuntime().fetch<AutoApplyPlan>('/matching/me/applications/auto-apply/plan', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ opportunity_id: opportunityId }),
+  });
+}
+
+export async function submitAutoApply(input: {
+  opportunity_id: string;
+  confirmed: boolean;
+  consent: boolean;
+  cover_note?: string;
+  idempotency_key: string;
+}): Promise<AutoApplySubmission> {
+  return authRuntime().fetch<AutoApplySubmission>('/matching/me/applications/auto-apply/submit', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Idempotency-Key': input.idempotency_key,
+    },
+    body: JSON.stringify(input),
+  });
+}
+
+export async function fetchAutoApplySubmissions(): Promise<AutoApplySubmission[]> {
+  const body = await authRuntime().fetch<{ items?: AutoApplySubmission[] }>(
+    '/matching/me/applications/auto-apply/submissions'
+  );
+  return body.items ?? [];
+}

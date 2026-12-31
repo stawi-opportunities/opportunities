@@ -94,6 +94,23 @@ func (a ATSApplications) List(ctx context.Context, profileID string) ([]OnSiteAp
 	}
 }
 
+// ApplyToJob applies to a Stawi Hire job or free post through the ATS's
+// candidate apply contract, carrying the seeker's own bearer token. The ATS
+// is idempotent for an active application and returns created=false then.
+func (a ATSApplications) ApplyToJob(ctx context.Context, profileID, jobID, coverNote string, consent bool) (OnSiteApplication, bool, error) {
+	callCtx, err := a.selfCall(ctx, profileID)
+	if err != nil {
+		return OnSiteApplication{}, false, err
+	}
+	resp, err := a.Client.ApplyToJob(callCtx, &atsv1.ApplyToJobRequest{
+		JobId: jobID, Consent: consent, CoverNote: coverNote,
+	})
+	if err != nil {
+		return OnSiteApplication{}, false, fmt.Errorf("ats: apply to job: %w", err)
+	}
+	return onSiteOf(resp.GetApplication()), resp.GetCreated(), nil
+}
+
 // Delete withdraws and anonymises the seeker's applications at every
 // employer.
 func (a ATSApplications) Delete(ctx context.Context, profileID string) (int64, error) {

@@ -90,11 +90,18 @@ var atsDomains = map[string]string{
 // atsName returns the platform name of an ATS host, or "".
 func atsName(host string) string { return atsDomains[domainOf(host)] }
 
-// IsATSURL reports whether rawURL is on a known ATS platform.
-func IsATSURL(rawURL string) bool {
-	u, err := url.Parse(rawURL)
-	return err == nil && atsName(u.Hostname()) != ""
+// ATSPlatform returns the detected ATS platform name for rawURL (for example
+// "greenhouse", "lever", "workday"), or "" when it is not a known ATS host.
+func ATSPlatform(rawURL string) string {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || u.Hostname() == "" {
+		return ""
+	}
+	return atsName(u.Hostname())
 }
+
+// IsATSURL reports whether rawURL is on a known ATS platform.
+func IsATSURL(rawURL string) bool { return ATSPlatform(rawURL) != "" }
 
 // nonDestinationDomains are never a job's destination: social networks,
 // share widgets, mail, app stores, maps and the like.

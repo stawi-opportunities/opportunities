@@ -30,6 +30,9 @@ type ApplicationStarter interface {
 
 type ApplicationsDeps struct {
 	Starter ApplicationStarter
+	// Store and Outcomes feed the outcome metrics pipeline (optional).
+	Store    *applications.Store
+	Outcomes *applications.OutcomeStore
 	// Recommendations clears a pending recommendation when the candidate
 	// applies to the offered job (optional).
 	Recommendations PendingRecommendationReleaser
@@ -77,6 +80,18 @@ func ApplicationsHandler(deps ApplicationsDeps) http.HandlerFunc {
 			return
 		}
 		progressedRecommendation(ctx, deps.Recommendations, candidateID, oppID, "applied")
+		if deps.Outcomes != nil && deps.Store != nil {
+			if app, getErr := deps.Store.GetByID(ctx, appID); getErr == nil && app != nil {
+				_, _ = deps.Outcomes.Record(ctx, applications.OutcomeEventInput{
+					CandidateID: candidateID, ApplicationID: app.ApplicationID,
+					EventType: applications.OutcomeEventApplied, Outcome: applications.OutcomeApplied,
+					Verification: applications.VerificationCandidateReported,
+					Source:       applications.SourceExternal, Channel: app.Channel, JobSource: app.JobSource,
+					Actor: applications.ActorUser, OccurredAt: appliedAt,
+					AppliedAt: &appliedAt, DedupeKey: "applied:" + app.ApplicationID,
+				})
+			}
+		}
 
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusCreated)
@@ -96,6 +111,9 @@ type StageSetter interface {
 
 type ApplicationStageDeps struct {
 	Stages StageSetter
+	// Store and Outcomes feed the outcome metrics pipeline (optional).
+	Store    *applications.Store
+	Outcomes *applications.OutcomeStore
 	// Recommendations clears a pending recommendation when the candidate
 	// records progress or a terminal outcome on that job (optional).
 	Recommendations PendingRecommendationReleaser
@@ -161,6 +179,27 @@ func ApplicationStageHandler(deps ApplicationStageDeps) http.HandlerFunc {
 				Error("me/applications: set stage failed")
 			httpmw.ProblemJSON(w, http.StatusBadGateway, "stage_failed", "could not save the stage")
 			return
+		}
+		if res.Updated && deps.Outcomes != nil && deps.Store != nil {
+			if app, getErr := deps.Store.GetByID(ctx, res.ApplicationID); getErr == nil && app != nil {
+				canonical, ok := applications.CanonicalSeekerStage(string(res.Stage))
+				if !ok {
+					canonical = applications.SeekerApplied
+				}
+				outcome := applications.Outcome(canonical)
+				eventType := applications.OutcomeEventStageChanged
+				if outcome.Terminal() {
+					eventType = applications.OutcomeEventOutcome
+				}
+				verification := applications.VerificationCandidateReported
+				_, _ = deps.Outcomes.Record(ctx, applications.OutcomeEventInput{
+					CandidateID: candidateID, ApplicationID: app.ApplicationID,
+					EventType: eventType, Outcome: outcome, Verification: verification,
+					Source: applications.Source(app.Source), Channel: app.Channel, JobSource: app.JobSource,
+					Actor: applications.ActorUser, OccurredAt: time.Now().UTC(), AppliedAt: app.SubmittedAt,
+					Data: map[string]any{"stage": string(res.Stage)},
+				})
+			}
 		}
 		if res.Stage == applications.SeekerHired || res.Stage == applications.SeekerRejected {
 			releasePendingRecommendation(ctx, deps.Recommendations, candidateID, oppID, matching.RecommendationReleased, "stage_"+string(res.Stage))

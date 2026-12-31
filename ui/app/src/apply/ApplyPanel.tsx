@@ -8,6 +8,7 @@ import { useSubscription } from '@/hooks/useSubscription';
 import { onboardingComplete, onboardingPathFor } from '@/utils/onboardingGate';
 import { atsJobId, isPostListing, posterLine } from '@/utils/postListing';
 import type { OpportunitySnapshot } from '@/types/snapshot';
+import { AutoApplyAssist } from './AutoApplyAssist';
 import { applyCopy as c } from './copy';
 import { COVER_NOTE_MAX, applyToJob, newApplyKey, type ApplyOutcome } from './api';
 
@@ -101,6 +102,7 @@ export function ApplyPanel({ snap, expired }: { snap: OpportunitySnapshot; expir
       </h2>
       {post && <p className="mt-1 text-sm text-secondary">{posterLine(snap)}</p>}
       <div aria-live="polite">{body}</div>
+      {signedIn && !expired && sent.kind === 'idle' && snap.id && <AutoApplyAssist snap={snap} />}
       {post && (
         <p className="mt-4 text-sm text-secondary">
           {c('safety.lead')}

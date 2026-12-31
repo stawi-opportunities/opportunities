@@ -22,6 +22,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/stawi-opportunities/opportunities/pkg/applications"
+	"github.com/stawi-opportunities/opportunities/pkg/applyengine"
 	"github.com/stawi-opportunities/opportunities/pkg/billing"
 	"github.com/stawi-opportunities/opportunities/pkg/candidatestore"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
@@ -159,6 +160,11 @@ func (s *Store) Erase(ctx context.Context, keys Keys) (Erased, error) {
 		model any
 	}{
 		{"applications", &applications.ApplicationRecord{}},
+		{"application_outcome_events", &applications.OutcomeEventRecord{}},
+		{"application_outcome_states", &applications.OutcomeStateRecord{}},
+		{"application_submit_preferences", &applyengine.SubmitPreferenceRecord{}},
+		{"application_submission_events", &applyengine.SubmissionEventRecord{}},
+		{"application_submission_attempts", &applyengine.SubmissionAttemptRecord{}},
 		{"application_notification_outbox", &applications.NotificationOutboxRecord{}},
 		{"candidate_reminder_settings", &applications.ReminderSettingsRecord{}},
 		{"idempotency_keys", &applications.IdempotencyRecord{}},
@@ -233,6 +239,11 @@ type Data struct {
 	InterviewPreps     []InterviewPrep       `json:"interview_preps"`
 	Offers             []Offer               `json:"application_offers"`
 	TimelineEvents     []TimelineEvent       `json:"application_events"`
+	OutcomeEvents      []OutcomeEvent        `json:"application_outcome_events"`
+	OutcomeStates      []OutcomeState        `json:"application_outcome_states"`
+	SubmitPreferences  *SubmitPreferences    `json:"application_submit_preferences,omitempty"`
+	SubmissionAttempts []SubmissionAttempt   `json:"application_submission_attempts"`
+	SubmissionEvents   []SubmissionEvent     `json:"application_submission_events"`
 	NotificationOutbox []NotificationOutbox  `json:"application_notification_outbox"`
 	Matches            []Match               `json:"matches"`
 	Feedback           []Feedback            `json:"match_feedback"`
@@ -337,6 +348,81 @@ type Draft struct {
 
 // NotificationOutbox is one candidate reminder/closure notification record
 // kept for the seeker's export. Internal lease/claim fields are never exported.
+// OutcomeEvent is one entry from the idempotent outcome event ledger.
+type OutcomeEvent struct {
+	EventID         string          `json:"event_id"`
+	ApplicationID   string          `json:"application_id"`
+	EventType       string          `json:"event_type"`
+	Outcome         string          `json:"outcome"`
+	PreviousOutcome string          `json:"previous_outcome,omitempty"`
+	Verification    string          `json:"verification,omitempty"`
+	Source          string          `json:"source,omitempty"`
+	Channel         string          `json:"channel,omitempty"`
+	JobSource       string          `json:"job_source,omitempty"`
+	Actor           string          `json:"actor,omitempty"`
+	OccurredAt      time.Time       `json:"occurred_at"`
+	RecordedAt      time.Time       `json:"recorded_at"`
+	Data            json.RawMessage `json:"data,omitempty"`
+}
+
+// OutcomeState is the candidate's current outcome projection for one application.
+type OutcomeState struct {
+	ApplicationID    string     `json:"application_id"`
+	Source           string     `json:"source,omitempty"`
+	Channel          string     `json:"channel,omitempty"`
+	JobSource        string     `json:"job_source,omitempty"`
+	CurrentOutcome   string     `json:"current_outcome,omitempty"`
+	Verification     string     `json:"verification,omitempty"`
+	AppliedAt        *time.Time `json:"applied_at,omitempty"`
+	FirstResponseAt  *time.Time `json:"first_response_at,omitempty"`
+	FirstInterviewAt *time.Time `json:"first_interview_at,omitempty"`
+	FirstOfferAt     *time.Time `json:"first_offer_at,omitempty"`
+	TerminalOutcome  string     `json:"terminal_outcome,omitempty"`
+	TerminalAt       *time.Time `json:"terminal_at,omitempty"`
+	JobClosedAt      *time.Time `json:"job_closed_at,omitempty"`
+	UpdatedAt        time.Time  `json:"updated_at"`
+}
+
+// SubmitPreferences is the candidate's auto-apply opt-in/consent state.
+type SubmitPreferences struct {
+	Enabled        bool       `json:"enabled"`
+	ConsentVersion string     `json:"consent_version,omitempty"`
+	ConsentAt      *time.Time `json:"consent_at,omitempty"`
+	UpdatedAt      time.Time  `json:"updated_at"`
+}
+
+// SubmissionAttempt is one auto-apply submission attempt.
+type SubmissionAttempt struct {
+	AttemptID      string          `json:"attempt_id"`
+	OpportunityID  string          `json:"opportunity_id,omitempty"`
+	JobTitle       string          `json:"job_title,omitempty"`
+	Employer       string          `json:"employer,omitempty"`
+	JobURL         string          `json:"job_url,omitempty"`
+	JobSource      string          `json:"job_source,omitempty"`
+	AdapterKey     string          `json:"adapter_key,omitempty"`
+	Mode           string          `json:"mode,omitempty"`
+	Status         string          `json:"status"`
+	ApplicationID  string          `json:"application_id,omitempty"`
+	Source         string          `json:"source,omitempty"`
+	IdempotencyKey string          `json:"idempotency_key,omitempty"`
+	ConsentVersion string          `json:"consent_version,omitempty"`
+	ConsentAt      *time.Time      `json:"consent_at,omitempty"`
+	Request        json.RawMessage `json:"request,omitempty"`
+	Result         json.RawMessage `json:"result,omitempty"`
+	Error          string          `json:"error,omitempty"`
+	CreatedAt      time.Time       `json:"created_at"`
+	UpdatedAt      time.Time       `json:"updated_at"`
+}
+
+// SubmissionEvent is one status-history entry for an attempt.
+type SubmissionEvent struct {
+	EventID   string    `json:"event_id"`
+	AttemptID string    `json:"attempt_id"`
+	Status    string    `json:"status"`
+	Detail    string    `json:"detail,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
 type NotificationOutbox struct {
 	ID            string     `json:"id"`
 	ApplicationID string     `json:"application_id"`
@@ -718,6 +804,70 @@ func (s *Store) exportApplicationExtras(ctx context.Context, db *gorm.DB, all []
 		out.TimelineEvents = append(out.TimelineEvents, TimelineEvent{EventID: e.EventID,
 			OccurredAt: e.OccurredAt, ApplicationID: e.ApplicationID, Kind: e.Kind,
 			Actor: e.Actor, FromStatus: derefStr(e.FromStatus), ToStatus: derefStr(e.ToStatus), Data: e.Data})
+	}
+	var outcomeEvents []applications.OutcomeEventRecord
+	if err := db.Where("candidate_id IN ?", all).Order("occurred_at DESC").Limit(lim.Rows + 1).Find(&outcomeEvents).Error; err != nil {
+		return fmt.Errorf("seekerdata: export outcome events: %w", err)
+	}
+	cut("application_outcome_events", len(outcomeEvents))
+	for _, e := range outcomeEvents[:min(len(outcomeEvents), lim.Rows)] {
+		out.OutcomeEvents = append(out.OutcomeEvents, OutcomeEvent{
+			EventID: e.EventID, ApplicationID: e.ApplicationID, EventType: e.EventType,
+			Outcome: e.Outcome, PreviousOutcome: e.PreviousOutcome, Verification: e.Verification,
+			Source: e.Source, Channel: e.Channel, JobSource: e.JobSource, Actor: e.Actor,
+			OccurredAt: e.OccurredAt, RecordedAt: e.RecordedAt, Data: e.Data,
+		})
+	}
+	var outcomeStates []applications.OutcomeStateRecord
+	if err := db.Where("candidate_id IN ?", all).Order("updated_at DESC").Limit(lim.Rows + 1).Find(&outcomeStates).Error; err != nil {
+		return fmt.Errorf("seekerdata: export outcome states: %w", err)
+	}
+	cut("application_outcome_states", len(outcomeStates))
+	for _, st := range outcomeStates[:min(len(outcomeStates), lim.Rows)] {
+		out.OutcomeStates = append(out.OutcomeStates, OutcomeState{
+			ApplicationID: st.ApplicationID, Source: st.Source, Channel: st.Channel,
+			JobSource: st.JobSource, CurrentOutcome: st.CurrentOutcome, Verification: st.Verification,
+			AppliedAt: st.AppliedAt, FirstResponseAt: st.FirstResponseAt,
+			FirstInterviewAt: st.FirstInterviewAt, FirstOfferAt: st.FirstOfferAt,
+			TerminalOutcome: st.TerminalOutcome, TerminalAt: st.TerminalAt,
+			JobClosedAt: st.JobClosedAt, UpdatedAt: st.UpdatedAt,
+		})
+	}
+	var pref []applyengine.SubmitPreferenceRecord
+	if err := db.Where("candidate_id IN ?", all).Order("updated_at DESC").Limit(1).Find(&pref).Error; err != nil {
+		return fmt.Errorf("seekerdata: export submit preferences: %w", err)
+	}
+	if len(pref) == 1 {
+		p := pref[0]
+		out.SubmitPreferences = &SubmitPreferences{Enabled: p.Enabled, ConsentVersion: p.ConsentVersion,
+			ConsentAt: p.ConsentAt, UpdatedAt: p.UpdatedAt}
+	}
+	var attempts []applyengine.SubmissionAttemptRecord
+	if err := db.Where("candidate_id IN ?", all).Order("created_at DESC").Limit(lim.Rows + 1).Find(&attempts).Error; err != nil {
+		return fmt.Errorf("seekerdata: export submission attempts: %w", err)
+	}
+	cut("application_submission_attempts", len(attempts))
+	for _, a := range attempts[:min(len(attempts), lim.Rows)] {
+		out.SubmissionAttempts = append(out.SubmissionAttempts, SubmissionAttempt{
+			AttemptID: a.AttemptID, OpportunityID: a.OpportunityID, JobTitle: a.JobTitle,
+			Employer: a.Employer, JobURL: a.JobURL, JobSource: a.JobSource,
+			AdapterKey: a.AdapterKey, Mode: a.Mode, Status: a.Status,
+			ApplicationID: a.ApplicationID, Source: a.Source,
+			IdempotencyKey: a.IdempotencyKey, ConsentVersion: a.ConsentVersion,
+			ConsentAt: a.ConsentAt, Request: a.Request, Result: a.Result,
+			Error: a.ErrorText, CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt,
+		})
+	}
+	var submissionEvents []applyengine.SubmissionEventRecord
+	if err := db.Where("candidate_id IN ?", all).Order("created_at DESC").Limit(lim.Rows + 1).Find(&submissionEvents).Error; err != nil {
+		return fmt.Errorf("seekerdata: export submission events: %w", err)
+	}
+	cut("application_submission_events", len(submissionEvents))
+	for _, e := range submissionEvents[:min(len(submissionEvents), lim.Rows)] {
+		out.SubmissionEvents = append(out.SubmissionEvents, SubmissionEvent{
+			EventID: e.EventID, AttemptID: e.AttemptID, Status: e.Status,
+			Detail: e.Detail, CreatedAt: e.CreatedAt,
+		})
 	}
 	_ = ctx
 	return nil

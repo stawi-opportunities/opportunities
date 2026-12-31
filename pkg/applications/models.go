@@ -250,5 +250,7 @@ func Schema() []any {
 		&IdempotencyRecord{},
 		&EventRecord{},
 		&NotificationOutboxRecord{},
+		&OutcomeEventRecord{},
+		&OutcomeStateRecord{},
 	}
 }

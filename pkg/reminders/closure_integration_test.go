@@ -109,7 +109,8 @@ func TestClosureSweep_ClosesActiveAppsOnceAndSuppressesTerminal(t *testing.T) {
 	require.NoError(t, err)
 
 	release := &recordingRelease{}
-	sweep := &reminders.ClosureSweep{DB: f.db, Outbox: f.outbox, Release: release, Batch: 50, Now: func() time.Time { return time.Now().UTC() }}
+	outcomes := applications.NewOutcomeStore(f.db)
+	sweep := &reminders.ClosureSweep{DB: f.db, Outbox: f.outbox, Outcomes: outcomes, Release: release, Batch: 50, Now: func() time.Time { return time.Now().UTC() }}
 	sum, err := sweep.RunOnce(f.ctx)
 	require.NoError(t, err)
 	require.Equal(t, 5, sum.Closed)
@@ -144,6 +145,9 @@ func TestClosureSweep_ClosesActiveAppsOnceAndSuppressesTerminal(t *testing.T) {
 			}
 		}
 		require.Equal(t, 1, closedEvents, appID)
+		state, stateErr := outcomes.GetState(f.ctx, appID)
+		require.NoError(t, stateErr)
+		require.NotNil(t, state.JobClosedAt, appID)
 	}
 	for _, untouched := range []string{"app_open", "app_missing", "app_terminal", "app_unconfirmed"} {
 		app, err := f.apps.GetByID(f.ctx, untouched)
@@ -184,6 +188,9 @@ func TestClosureSweep_ClosesActiveAppsOnceAndSuppressesTerminal(t *testing.T) {
 	var events int
 	require.NoError(t, f.db.QueryRowContext(f.ctx, `SELECT count(*) FROM application_events WHERE kind='job_closed'`).Scan(&events))
 	require.Equal(t, 5, events)
+	var outcomeEvents int
+	require.NoError(t, f.db.QueryRowContext(f.ctx, `SELECT count(*) FROM application_outcome_events WHERE event_type='job_closed'`).Scan(&outcomeEvents))
+	require.Equal(t, 5, outcomeEvents)
 
 	// Closure notifications deliver once through the outbox worker.
 	w := f.worker()

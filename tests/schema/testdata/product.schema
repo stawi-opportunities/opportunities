@@ -88,6 +88,39 @@ col application_offers.notes text not null default ''::text
 col application_offers.offer_id text not null
 col application_offers.start_date text not null default ''::text
 col application_offers.updated_at timestamp with time zone not null default now()
+col application_outcome_events.actor text not null default ''::text
+col application_outcome_events.application_id text not null
+col application_outcome_events.candidate_id text not null
+col application_outcome_events.channel text not null default ''::text
+col application_outcome_events.data jsonb not null default '{}'::jsonb
+col application_outcome_events.dedupe_key text not null
+col application_outcome_events.event_id text not null
+col application_outcome_events.event_type text not null
+col application_outcome_events.job_source text not null default ''::text
+col application_outcome_events.occurred_at timestamp with time zone not null default now()
+col application_outcome_events.outcome text not null default ''::text
+col application_outcome_events.previous_outcome text not null default ''::text
+col application_outcome_events.recorded_at timestamp with time zone not null default now()
+col application_outcome_events.source text not null default ''::text
+col application_outcome_events.verification text not null default ''::text
+col application_outcome_states.application_id text not null
+col application_outcome_states.applied_at timestamp with time zone
+col application_outcome_states.candidate_id text not null
+col application_outcome_states.channel text not null default ''::text
+col application_outcome_states.created_at timestamp with time zone not null default now()
+col application_outcome_states.current_outcome text not null default ''::text
+col application_outcome_states.first_interview_at timestamp with time zone
+col application_outcome_states.first_offer_at timestamp with time zone
+col application_outcome_states.first_response_at timestamp with time zone
+col application_outcome_states.job_closed_at timestamp with time zone
+col application_outcome_states.job_source text not null default ''::text
+col application_outcome_states.last_event_at timestamp with time zone not null default now()
+col application_outcome_states.last_event_id text not null default ''::text
+col application_outcome_states.source text not null default ''::text
+col application_outcome_states.terminal_at timestamp with time zone
+col application_outcome_states.terminal_outcome text not null default ''::text
+col application_outcome_states.updated_at timestamp with time zone not null default now()
+col application_outcome_states.verification text not null default ''::text
 col application_reminders.application_id text not null
 col application_reminders.completed_at timestamp with time zone
 col application_reminders.created_at timestamp with time zone not null default now()
@@ -103,6 +136,38 @@ col application_reminders.snoozed_until timestamp with time zone
 col application_reminders.status text not null
 col application_reminders.stop_reason text not null default ''::text
 col application_reminders.updated_at timestamp with time zone not null default now()
+col application_submission_attempts.adapter_key text not null default ''::text
+col application_submission_attempts.application_id text not null default ''::text
+col application_submission_attempts.attempt_id text not null
+col application_submission_attempts.candidate_id text not null
+col application_submission_attempts.consent_at timestamp with time zone
+col application_submission_attempts.consent_version text not null default ''::text
+col application_submission_attempts.created_at timestamp with time zone not null default now()
+col application_submission_attempts.employer text not null default ''::text
+col application_submission_attempts.error_text text not null default ''::text
+col application_submission_attempts.idempotency_key text not null
+col application_submission_attempts.job_source text not null default ''::text
+col application_submission_attempts.job_title text not null default ''::text
+col application_submission_attempts.job_url text not null default ''::text
+col application_submission_attempts.mode text not null default ''::text
+col application_submission_attempts.opportunity_id text not null default ''::text
+col application_submission_attempts.request jsonb not null default '{}'::jsonb
+col application_submission_attempts.result jsonb not null default '{}'::jsonb
+col application_submission_attempts.source text not null default ''::text
+col application_submission_attempts.status text not null default 'pending'::text
+col application_submission_attempts.updated_at timestamp with time zone not null default now()
+col application_submission_events.attempt_id text not null
+col application_submission_events.candidate_id text not null
+col application_submission_events.created_at timestamp with time zone not null default now()
+col application_submission_events.detail text not null default ''::text
+col application_submission_events.event_id text not null
+col application_submission_events.status text not null
+col application_submit_preferences.candidate_id text not null
+col application_submit_preferences.consent_at timestamp with time zone
+col application_submit_preferences.consent_version text not null default ''::text
+col application_submit_preferences.created_at timestamp with time zone not null default now()
+col application_submit_preferences.enabled boolean not null default false
+col application_submit_preferences.updated_at timestamp with time zone not null default now()
 col applications.application_id text not null
 col applications.candidate_id text not null
 col applications.channel text
@@ -696,7 +761,12 @@ con application_interviews application_interviews_pkey PRIMARY KEY (interview_id
 con application_notes application_notes_pkey PRIMARY KEY (note_id)
 con application_notification_outbox application_notification_outbox_pkey PRIMARY KEY (id)
 con application_offers application_offers_pkey PRIMARY KEY (offer_id)
+con application_outcome_events application_outcome_events_pkey PRIMARY KEY (event_id)
+con application_outcome_states application_outcome_states_pkey PRIMARY KEY (application_id)
 con application_reminders application_reminders_pkey PRIMARY KEY (reminder_id)
+con application_submission_attempts application_submission_attempts_pkey PRIMARY KEY (attempt_id)
+con application_submission_events application_submission_events_pkey PRIMARY KEY (event_id)
+con application_submit_preferences application_submit_preferences_pkey PRIMARY KEY (candidate_id)
 con applications applications_pkey PRIMARY KEY (application_id)
 con billing_lifecycle_receipts billing_lifecycle_receipts_pkey PRIMARY KEY (key)
 con billing_plan_bindings billing_plan_bindings_pkey PRIMARY KEY (billing_plan_id)
@@ -771,10 +841,24 @@ idx application_notification_outbox_dedupe_idx CREATE UNIQUE INDEX application_n
 idx application_notification_outbox_due_idx CREATE INDEX application_notification_outbox_due_idx ON public.application_notification_outbox USING btree (status, next_attempt_at)
 idx application_notification_outbox_pkey CREATE UNIQUE INDEX application_notification_outbox_pkey ON public.application_notification_outbox USING btree (id)
 idx application_offers_pkey CREATE UNIQUE INDEX application_offers_pkey ON public.application_offers USING btree (offer_id)
+idx application_outcome_events_app_idx CREATE INDEX application_outcome_events_app_idx ON public.application_outcome_events USING btree (application_id)
+idx application_outcome_events_candidate_idx CREATE INDEX application_outcome_events_candidate_idx ON public.application_outcome_events USING btree (candidate_id, occurred_at DESC)
+idx application_outcome_events_dedupe_idx CREATE UNIQUE INDEX application_outcome_events_dedupe_idx ON public.application_outcome_events USING btree (dedupe_key)
+idx application_outcome_events_pkey CREATE UNIQUE INDEX application_outcome_events_pkey ON public.application_outcome_events USING btree (event_id)
+idx application_outcome_states_applied_idx CREATE INDEX application_outcome_states_applied_idx ON public.application_outcome_states USING btree (applied_at)
+idx application_outcome_states_candidate_idx CREATE INDEX application_outcome_states_candidate_idx ON public.application_outcome_states USING btree (candidate_id)
+idx application_outcome_states_pkey CREATE UNIQUE INDEX application_outcome_states_pkey ON public.application_outcome_states USING btree (application_id)
 idx application_reminders_app_idx CREATE INDEX application_reminders_app_idx ON public.application_reminders USING btree (application_id, due_at) WHERE (deleted_at IS NULL)
 idx application_reminders_due_idx CREATE INDEX application_reminders_due_idx ON public.application_reminders USING btree (due_at) WHERE ((status = 'pending'::text) AND (deleted_at IS NULL))
 idx application_reminders_interview_idx CREATE INDEX application_reminders_interview_idx ON public.application_reminders USING btree (interview_id) WHERE (deleted_at IS NULL)
 idx application_reminders_pkey CREATE UNIQUE INDEX application_reminders_pkey ON public.application_reminders USING btree (reminder_id)
+idx application_submission_attempts_candidate_idx CREATE INDEX application_submission_attempts_candidate_idx ON public.application_submission_attempts USING btree (candidate_id, status DESC)
+idx application_submission_attempts_idem_idx CREATE UNIQUE INDEX application_submission_attempts_idem_idx ON public.application_submission_attempts USING btree (candidate_id, idempotency_key)
+idx application_submission_attempts_pkey CREATE UNIQUE INDEX application_submission_attempts_pkey ON public.application_submission_attempts USING btree (attempt_id)
+idx application_submission_events_attempt_idx CREATE INDEX application_submission_events_attempt_idx ON public.application_submission_events USING btree (attempt_id, created_at DESC)
+idx application_submission_events_candidate_idx CREATE INDEX application_submission_events_candidate_idx ON public.application_submission_events USING btree (candidate_id)
+idx application_submission_events_pkey CREATE UNIQUE INDEX application_submission_events_pkey ON public.application_submission_events USING btree (event_id)
+idx application_submit_preferences_pkey CREATE UNIQUE INDEX application_submit_preferences_pkey ON public.application_submit_preferences USING btree (candidate_id)
 idx applications_candidate_opportunity CREATE UNIQUE INDEX applications_candidate_opportunity ON public.applications USING btree (candidate_id, opportunity_id)
 idx applications_candidate_status_idx CREATE INDEX applications_candidate_status_idx ON public.applications USING btree (candidate_id, status, created_at DESC)
 idx applications_pkey CREATE UNIQUE INDEX applications_pkey ON public.applications USING btree (application_id)

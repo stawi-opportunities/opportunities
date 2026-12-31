@@ -34,6 +34,7 @@ type TrackerDeps struct {
 	InterviewsStore  *applications.InterviewStore
 	PrepsStore       *applications.PrepStore
 	OffersStore      *applications.OfferStore
+	Outcomes         *applications.OutcomeStore
 	HireApplications HireApplicationLister
 	// FollowupLLM is the in-cluster LLM gateway used only when the candidate
 	// finally requests a follow-up draft; nil falls back to deterministic.
@@ -74,6 +75,58 @@ func (d *TrackerDeps) writeEvent(ctx context.Context, kind applications.EventKin
 	}); err != nil {
 		util.Log(ctx).WithError(err).Warn("me/applications: write event failed")
 	}
+}
+
+// recordOutcome writes one idempotent outcome metric event for a tracker
+// transition. It is best-effort: a metrics write must never break the
+// candidate-facing tracker write that already succeeded.
+func (d *TrackerDeps) recordOutcome(ctx context.Context, app *applications.Application, eventType applications.OutcomeEventType, outcome applications.Outcome, verification applications.OutcomeVerification, actor applications.Actor, at time.Time, dedupeKey string, data map[string]any) {
+	if d == nil || d.Outcomes == nil || app == nil {
+		return
+	}
+	if at.IsZero() {
+		at = d.now()
+	}
+	src := applications.Source(app.Source)
+	if !src.Valid() {
+		src = applications.SourceExternal
+	}
+	if verification == "" {
+		if src == applications.SourceStawiHire {
+			verification = applications.VerificationPlatformConfirmed
+		} else {
+			verification = applications.VerificationCandidateReported
+		}
+	}
+	if data == nil {
+		data = map[string]any{}
+	}
+	if _, err := d.Outcomes.Record(ctx, applications.OutcomeEventInput{
+		CandidateID: app.CandidateID, ApplicationID: app.ApplicationID,
+		EventType: eventType, Outcome: outcome, Verification: verification,
+		Source: src, Channel: app.Channel, JobSource: app.JobSource,
+		Actor: actor, OccurredAt: at, AppliedAt: app.SubmittedAt,
+		DedupeKey: dedupeKey, Data: data,
+	}); err != nil {
+		util.Log(ctx).WithError(err).WithField("application_id", app.ApplicationID).
+			Warn("me/applications: outcome metric event failed")
+	}
+}
+
+func (d *TrackerDeps) recordStageOutcome(ctx context.Context, app *applications.Application, stage applications.SeekerStage, actor applications.Actor, at time.Time) {
+	if app == nil {
+		return
+	}
+	outcome := applications.Outcome(stage)
+	verification := applications.VerificationCandidateReported
+	if actor == applications.ActorSystem && applications.Source(app.Source) == applications.SourceStawiHire {
+		verification = applications.VerificationPlatformConfirmed
+	}
+	eventType := applications.OutcomeEventStageChanged
+	if outcome.Terminal() {
+		eventType = applications.OutcomeEventOutcome
+	}
+	d.recordOutcome(ctx, app, eventType, outcome, verification, actor, at, "", map[string]any{"stage": string(outcome)})
 }
 
 func (d *TrackerDeps) followupContextFor(ctx context.Context, app *applications.Application, extra string) applications.FollowupContext {
@@ -373,6 +426,18 @@ func (d *TrackerDeps) syncHireApplications(ctx context.Context, candidateID stri
 				"source": "stawi_hire_platform", "stage": applications.CanonicalTrackerStage(synced.SeekerStage, synced.Status),
 				"status": string(synced.Status), "employer_stage": row.Stage, "employer_status": row.Status,
 			})
+			// Record the employer-visible milestone as platform-confirmed. The
+			// mapping uses the employer stage/status, never employer notes.
+			if stage, ok := applications.HireOutcome(row.Stage, row.Status); ok {
+				at := updated
+				if at.IsZero() {
+					at = d.now()
+				}
+				dedupe := "hire:" + synced.ApplicationID + ":" + string(stage) + ":" + row.Stage + ":" + row.Status + ":" + at.UTC().Format(time.RFC3339Nano)
+				d.recordOutcome(ctx, synced, applications.OutcomeEventEmployer, applications.Outcome(stage),
+					applications.VerificationPlatformConfirmed, applications.ActorSystem, at, dedupe,
+					map[string]any{"source": "stawi_hire_platform", "employer_stage": row.Stage, "employer_status": row.Status})
+			}
 		}
 		// A platform milestone beyond submitted (screening, interview, offer,
 		// hired, rejected, withdrawn) is a response: stop pending follow-ups.
@@ -681,6 +746,13 @@ func TrackerCreateExternalHandler(deps *TrackerDeps) http.HandlerFunc {
 		})
 		if confirmed {
 			deps.writeEvent(ctx, applications.EventKindSubmissionSucceeded, app, applications.ActorUser, map[string]any{"confirmed_by": "candidate"})
+			occurred := deps.now()
+			if appliedAt != nil {
+				occurred = *appliedAt
+			}
+			deps.recordOutcome(ctx, app, applications.OutcomeEventApplied, applications.OutcomeApplied,
+				applications.VerificationCandidateReported, applications.ActorUser, occurred,
+				"applied:"+app.ApplicationID, map[string]any{"source": "external"})
 		} else {
 			deps.writeEvent(ctx, applications.EventKindSubmissionAttempted, app, applications.ActorUser, map[string]any{"opened_only": true})
 		}
@@ -764,6 +836,9 @@ func TrackerConfirmHandler(deps *TrackerDeps) http.HandlerFunc {
 		}
 		if !wasConfirmed {
 			deps.writeEvent(ctx, applications.EventKindSubmissionSucceeded, updated, applications.ActorUser, map[string]any{"confirmed_by": "candidate"})
+			deps.recordOutcome(ctx, updated, applications.OutcomeEventApplied, applications.OutcomeApplied,
+				applications.VerificationCandidateReported, applications.ActorUser, when,
+				"applied:"+updated.ApplicationID, map[string]any{"confirmed_by": "candidate"})
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(toTrackerApplicationDTO(updated))
@@ -861,6 +936,9 @@ func TrackerPatchHandler(deps *TrackerDeps) http.HandlerFunc {
 			}
 			app = updated
 			deps.writeEvent(ctx, applications.EventKindSubmissionSucceeded, app, applications.ActorUser, map[string]any{"confirmed_by": "candidate"})
+			deps.recordOutcome(ctx, app, applications.OutcomeEventApplied, applications.OutcomeApplied,
+				applications.VerificationCandidateReported, applications.ActorUser, when,
+				"applied:"+app.ApplicationID, map[string]any{"confirmed_by": "candidate"})
 		}
 		var stage *applications.SeekerStage
 		if in.Stage != nil {
@@ -894,6 +972,9 @@ func TrackerPatchHandler(deps *TrackerDeps) http.HandlerFunc {
 					data["channel"] = string(res.Channel)
 				}
 				deps.writeEvent(ctx, applications.EventKindStateChanged, app, applications.ActorUser, data)
+				if stage != nil && res.Stage != beforeStage {
+					deps.recordStageOutcome(ctx, app, res.Stage, applications.ActorUser, deps.now())
+				}
 				if stage != nil && res.Stage != beforeStage && deps.RemindersStore != nil {
 					if n, cErr := deps.RemindersStore.CancelPendingFollowups(ctx, app.ApplicationID, "stage_changed:"+string(res.Stage)); cErr == nil && n > 0 {
 						deps.writeEvent(ctx, applications.EventKindReminderCancelled, app, applications.ActorUser, map[string]any{"count": n, "reason": "stage_changed:" + string(res.Stage)})

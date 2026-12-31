@@ -63,6 +63,7 @@ func (s *TrackerSuite) SetupTest() {
 		InterviewsStore:  applications.NewInterviewStore(s.db),
 		PrepsStore:       applications.NewPrepStore(s.db),
 		OffersStore:      applications.NewOfferStore(s.db),
+		Outcomes:         applications.NewOutcomeStore(s.db),
 		HireApplications: s.hire,
 		Now:              func() time.Time { return s.now },
 		NewID: func() string {
