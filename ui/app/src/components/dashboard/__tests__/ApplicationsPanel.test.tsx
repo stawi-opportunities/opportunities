@@ -20,6 +20,17 @@ vi.mock('@/api/applications', async (orig) => {
     addTrackerReminder: vi.fn(),
     updateTrackerReminder: vi.fn(),
     deleteTrackerReminder: vi.fn(),
+    fetchTrackerReminderSettings: vi.fn(),
+    updateTrackerReminderSettings: vi.fn(),
+    generateFollowUpDraft: vi.fn(),
+    updateTrackerDraft: vi.fn(),
+    createTrackerInterview: vi.fn(),
+    updateTrackerInterview: vi.fn(),
+    generateInterviewPrep: vi.fn(),
+    updateInterviewPrep: vi.fn(),
+    saveTrackerOffer: vi.fn(),
+    generateOfferGuidance: vi.fn(),
+    generateOfferDraft: vi.fn(),
   };
 });
 
@@ -27,6 +38,17 @@ const fetchApps = api.fetchTrackerApplications as ReturnType<typeof vi.fn>;
 const createExternal = api.createExternalApplication as ReturnType<typeof vi.fn>;
 const confirmApp = api.confirmTrackerApplication as ReturnType<typeof vi.fn>;
 const patchApp = api.patchTrackerApplication as ReturnType<typeof vi.fn>;
+const fetchSettings = api.fetchTrackerReminderSettings as ReturnType<typeof vi.fn>;
+const patchSettings = api.updateTrackerReminderSettings as ReturnType<typeof vi.fn>;
+const updateReminder = api.updateTrackerReminder as ReturnType<typeof vi.fn>;
+const generateDraft = api.generateFollowUpDraft as ReturnType<typeof vi.fn>;
+const updateDraft = api.updateTrackerDraft as ReturnType<typeof vi.fn>;
+const createInterview = api.createTrackerInterview as ReturnType<typeof vi.fn>;
+const generatePrep = api.generateInterviewPrep as ReturnType<typeof vi.fn>;
+const updatePrep = api.updateInterviewPrep as ReturnType<typeof vi.fn>;
+const saveOffer = api.saveTrackerOffer as ReturnType<typeof vi.fn>;
+const offerGuidance = api.generateOfferGuidance as ReturnType<typeof vi.fn>;
+const offerDraft = api.generateOfferDraft as ReturnType<typeof vi.fn>;
 
 const base = {
   opened_at: '2026-12-01T10:00:00Z',
@@ -91,7 +113,20 @@ beforeEach(() => {
     events: [],
     notes: [],
     reminders: [],
+    interviews: [],
+    drafts: [],
   });
+  fetchSettings.mockResolvedValue({
+    followup_opt_in: false,
+    interview_opt_in: true,
+    followup_delay_days: 7,
+  });
+  patchSettings.mockImplementation(async (patch: Record<string, unknown>) => ({
+    followup_opt_in: false,
+    interview_opt_in: true,
+    followup_delay_days: 7,
+    ...patch,
+  }));
 });
 
 describe('ApplicationsPanel unified tracker', () => {
@@ -190,5 +225,370 @@ describe('ApplicationsPanel unified tracker', () => {
         expect.objectContaining({ confirmed: true, stage: 'interview' })
       )
     );
+  });
+
+  it('opts into follow-up reminders from the tracker settings', async () => {
+    fetchApps.mockResolvedValue([hireApp]);
+    patchSettings.mockResolvedValue({
+      followup_opt_in: true,
+      interview_opt_in: true,
+      followup_delay_days: 7,
+      scheduled_count: 1,
+    });
+    render(<ApplicationsPanel />);
+    const toggle = await screen.findByLabelText('Follow-up reminders for my applications');
+    expect(fetchSettings).toHaveBeenCalled();
+    expect(toggle).not.toBeChecked();
+    fireEvent.click(toggle);
+    await waitFor(() => expect(patchSettings).toHaveBeenCalledWith({ followup_opt_in: true }));
+    await waitFor(() => expect(toggle).toBeChecked());
+  });
+
+  it('makes reminders actionable: snooze, already followed up, mark response, dismiss', async () => {
+    fetchApps.mockResolvedValue([hireApp]);
+    const reminder = {
+      reminder_id: 'rem_1',
+      due_at: '2026-12-10T10:00:00Z',
+      status: 'pending' as const,
+      kind: 'followup' as const,
+      note: 'Check in',
+    };
+    const detail = {
+      application: hireApp,
+      events: [],
+      notes: [],
+      reminders: [reminder],
+      interviews: [],
+      drafts: [],
+    };
+    (api.fetchTrackerDetail as ReturnType<typeof vi.fn>).mockResolvedValue(detail);
+    updateReminder.mockResolvedValue({ ...reminder, status: 'done' });
+    render(<ApplicationsPanel />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Details' }));
+    const snooze = await screen.findByRole('button', { name: 'Snooze 3 days' });
+    fireEvent.click(snooze);
+    await waitFor(() =>
+      expect(updateReminder).toHaveBeenCalledWith(
+        'hire_1',
+        'rem_1',
+        expect.objectContaining({ action: 'snooze', due_at: expect.any(String) })
+      )
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'I already followed up' }));
+    await waitFor(() =>
+      expect(updateReminder).toHaveBeenCalledWith('hire_1', 'rem_1', {
+        action: 'already_followed_up',
+      })
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Mark response' }));
+    await waitFor(() =>
+      expect(updateReminder).toHaveBeenCalledWith('hire_1', 'rem_1', {
+        action: 'mark_response',
+      })
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    await waitFor(() =>
+      expect(updateReminder).toHaveBeenCalledWith('hire_1', 'rem_1', { action: 'dismiss' })
+    );
+  });
+
+  it('drafts a grounded follow-up on request and lets the candidate edit/copy it', async () => {
+    fetchApps.mockResolvedValue([hireApp]);
+    const draft = {
+      draft_id: 'dr_1',
+      application_id: 'hire_1',
+      kind: 'followup',
+      subject: 'Follow-up on my Operations Supervisor application',
+      body: 'Hello Acme Logistics hiring team, I am following up on my application.',
+      facts: ['Role: Operations Supervisor (from your application record)'],
+      missing: ['Employer name is not recorded'],
+      created_at: '2026-12-31T10:00:00Z',
+      updated_at: '2026-12-31T10:00:00Z',
+    };
+    const baseDetail = {
+      application: hireApp,
+      events: [],
+      notes: [],
+      reminders: [],
+      interviews: [],
+      drafts: [] as (typeof draft)[],
+    };
+    (api.fetchTrackerDetail as ReturnType<typeof vi.fn>)
+      .mockResolvedValueOnce(baseDetail)
+      .mockResolvedValue({ ...baseDetail, drafts: [draft] });
+    generateDraft.mockResolvedValue(draft);
+    updateDraft.mockResolvedValue({ ...draft, subject: 'Edited subject' });
+    const originalClipboard = navigator.clipboard;
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    });
+    render(<ApplicationsPanel />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Details' }));
+    fireEvent.change(await screen.findByLabelText('Optional context to include'), {
+      target: { value: 'I spoke to HR on Monday' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Draft follow-up' }));
+    await waitFor(() =>
+      expect(generateDraft).toHaveBeenCalledWith('hire_1', 'I spoke to HR on Monday')
+    );
+    const card = await screen.findByTestId('tracker-draft');
+    expect(within(card).getByText(/Stawi never sends messages for you/)).toBeInTheDocument();
+    fireEvent.change(within(card).getByLabelText('Subject'), {
+      target: { value: 'Edited subject' },
+    });
+    fireEvent.click(within(card).getByRole('button', { name: 'Save draft edits' }));
+    await waitFor(() =>
+      expect(updateDraft).toHaveBeenCalledWith(
+        'hire_1',
+        'dr_1',
+        expect.objectContaining({ subject: 'Edited subject' })
+      )
+    );
+    fireEvent.click(within(card).getByRole('button', { name: 'Copy draft' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalled());
+    Object.defineProperty(navigator, 'clipboard', { value: originalClipboard, configurable: true });
+  });
+
+  it('records interview details, schedules reminders and generates a grounded prep brief on request', async () => {
+    fetchApps.mockResolvedValue([hireApp]);
+    const interview = {
+      interview_id: 'iv_1',
+      application_id: 'hire_1',
+      stage_type: 'technical',
+      scheduled_at: '2027-01-05T15:00:00Z',
+      timezone: 'UTC',
+      location: 'Nairobi office',
+      meeting_link: 'https://meet.example/abc',
+      status: 'scheduled',
+      created_at: '2026-12-31T10:00:00Z',
+      updated_at: '2026-12-31T10:00:00Z',
+    };
+    const brief = {
+      generated_at: '2026-12-31T10:00:00Z',
+      role_summary: 'Operations Supervisor at Acme Logistics',
+      job_snapshot: { title: 'Operations Supervisor', employer: 'Acme Logistics' },
+      facts: [
+        { label: 'Role', value: 'Operations Supervisor', source: 'job_posting' },
+        { label: 'Employer', value: 'Acme Logistics', source: 'job_posting' },
+      ],
+      inferences: [
+        {
+          label: 'Likely evaluation areas (inference)',
+          value: 'Derived from job posting',
+          source: 'job_posting_keywords',
+        },
+      ],
+      company_context: [],
+      company_context_note:
+        'Employer context is limited to the job posting; no external company website was fetched.',
+      likely_questions: [
+        {
+          question: 'Tell me about your experience with logistics.',
+          basis: 'job_posting',
+          evidence: 'Job posting mentions logistics',
+          likelihood: 'high',
+          gap_note: 'No direct evidence of "logistics" was found in your CV/profile.',
+          answer_outline: {
+            situation: '[Choose a real example from your own experience.]',
+            task: '[Describe the goal.]',
+            action: '[Describe what you personally did.]',
+            result: '[State the real outcome.]',
+            evidence: [],
+            missing: true,
+          },
+        },
+      ],
+      questions_to_ask: [
+        {
+          question: 'What does success look like in 90 days?',
+          why: 'Clarifies expectations',
+          basis: 'inference',
+        },
+      ],
+      logistics: {
+        local_time: 'Tue, 5 Jan 2027 at 15:00 UTC',
+        timezone: 'UTC',
+        location: 'Nairobi office',
+        missing: ['Interview duration was not recorded.'],
+      },
+      checklist: ['Confirm the interview time in UTC.'],
+      missing_evidence: ['No direct evidence of "logistics" was found in your CV/profile.'],
+      disclaimers: [
+        'Facts are labelled; inference is not an employer statement.',
+        'No application email, message or stage is sent or changed automatically.',
+      ],
+    };
+    const prep = {
+      prep_id: 'prep_1',
+      interview_id: 'iv_1',
+      brief,
+      status: 'active',
+      generated_at: '2026-12-31T10:00:00Z',
+      updated_at: '2026-12-31T10:00:00Z',
+    };
+    const baseDetail = {
+      application: hireApp,
+      events: [],
+      notes: [],
+      reminders: [],
+      interviews: [interview],
+      drafts: [],
+    };
+    (api.fetchTrackerDetail as ReturnType<typeof vi.fn>)
+      .mockResolvedValueOnce(baseDetail)
+      .mockResolvedValue({ ...baseDetail, interview_prep: prep });
+    createInterview.mockResolvedValue({ interview, reminders: [], reminders_scheduled: 2 });
+    generatePrep.mockResolvedValue(prep);
+    updatePrep.mockResolvedValue({ ...prep, user_feedback: 'helpful' });
+    render(<ApplicationsPanel />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Details' }));
+    const interviewSection = await screen.findByTestId('tracker-interview-section');
+    expect(within(interviewSection).getByText(/technical interview/)).toBeInTheDocument();
+    fireEvent.change(within(interviewSection).getByLabelText('Timezone (IANA)'), {
+      target: { value: 'UTC' },
+    });
+    fireEvent.change(
+      within(interviewSection).getByLabelText('Date and time (in the timezone below)'),
+      {
+        target: { value: '2027-01-05T15:00' },
+      }
+    );
+    fireEvent.change(within(interviewSection).getByLabelText('Location'), {
+      target: { value: 'Nairobi office' },
+    });
+    fireEvent.change(within(interviewSection).getByLabelText('Meeting link'), {
+      target: { value: 'https://meet.example/abc' },
+    });
+    fireEvent.click(within(interviewSection).getByRole('button', { name: 'Save interview' }));
+    await waitFor(() =>
+      expect(createInterview).toHaveBeenCalledWith(
+        'hire_1',
+        expect.objectContaining({
+          scheduled_at: '2027-01-05T15:00:00.000Z',
+          timezone: 'UTC',
+          location: 'Nairobi office',
+          meeting_link: 'https://meet.example/abc',
+          reminder_offsets_hours: [24, 1],
+        })
+      )
+    );
+    fireEvent.click(
+      within(interviewSection).getByRole('button', { name: 'Prepare for interview' })
+    );
+    await waitFor(() => expect(generatePrep).toHaveBeenCalledWith('hire_1', undefined));
+    const briefEl = await screen.findByTestId('interview-prep-brief');
+    expect(
+      within(briefEl).getByText(/Operations Supervisor at Acme Logistics/)
+    ).toBeInTheDocument();
+    expect(within(briefEl).getByTestId('prep-facts')).toHaveTextContent('Operations Supervisor');
+    expect(within(briefEl).getByTestId('prep-inferences')).toHaveTextContent('inference');
+    expect(within(briefEl).getByTestId('prep-missing-evidence')).toHaveTextContent(
+      'No direct evidence'
+    );
+    expect(within(briefEl).getByText(/Gap note:/)).toBeInTheDocument();
+    expect(
+      within(briefEl).getByText(/Stawi never sends|never sent|No application email/)
+    ).toBeInTheDocument();
+    fireEvent.click(within(briefEl).getByRole('button', { name: 'Helpful' }));
+    await waitFor(() =>
+      expect(updatePrep).toHaveBeenCalledWith('hire_1', 'prep_1', { user_feedback: 'helpful' })
+    );
+  });
+
+  it('captures offer details and generates guidance and reply drafts only in offer stage', async () => {
+    const offerApp: api.TrackerApplication = {
+      ...hireApp,
+      application_id: 'offer_app',
+      stage: 'offer',
+      provenance: 'candidate_update',
+    };
+    fetchApps.mockResolvedValue([offerApp]);
+    const offer = {
+      offer_id: 'of_1',
+      application_id: 'offer_app',
+      base_salary: '180000',
+      bonus: '',
+      equity: '',
+      benefits: 'Medical cover',
+      location: '',
+      start_date: '1 March 2027',
+      currency: 'KES',
+      notes: '',
+      created_at: '2026-12-31T10:00:00Z',
+      updated_at: '2026-12-31T10:00:00Z',
+    };
+    const guidance = {
+      disclaimer: 'General guidance only — not legal or financial advice.',
+      market_data_note: 'No market salary estimate is shown; Stawi does not invent a range.',
+      facts: [{ label: 'Base salary', value: 'KES 180000', source: 'candidate_entered_offer' }],
+      missing: ['Bonus was not entered.'],
+      typically_negotiable: ['Base salary, where the employer has room within its salary band.'],
+      usually_fixed: ['Pay scales set by a published grade.'],
+      questions_to_ask: [
+        {
+          question: 'Could you send the full offer in writing?',
+          why: 'Check details.',
+          basis: 'inference',
+        },
+      ],
+      script:
+        'Thank you for offering me the Operations Supervisor role. The offer records KES 180000.',
+    };
+    const baseDetail = {
+      application: offerApp,
+      events: [],
+      notes: [],
+      reminders: [],
+      interviews: [],
+      drafts: [],
+      offer,
+    };
+    (api.fetchTrackerDetail as ReturnType<typeof vi.fn>)
+      .mockResolvedValueOnce(baseDetail)
+      .mockResolvedValue({ ...baseDetail, offer: { ...offer, guidance } });
+    saveOffer.mockResolvedValue(offer);
+    offerGuidance.mockResolvedValue({ ...offer, guidance });
+    offerDraft.mockResolvedValue({
+      draft_id: 'dr_offer',
+      application_id: 'offer_app',
+      kind: 'offer_negotiate',
+      subject: 'Regarding Operations Supervisor offer',
+      body: 'Hello Acme Logistics team, ...',
+      facts: ['Role: Operations Supervisor'],
+      missing: ['Your name is not added automatically'],
+      created_at: '2026-12-31T10:00:00Z',
+      updated_at: '2026-12-31T10:00:00Z',
+    });
+    render(<ApplicationsPanel />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Details' }));
+    const section = await screen.findByTestId('tracker-offer-section');
+    fireEvent.change(within(section).getByLabelText('Base salary'), {
+      target: { value: '180000' },
+    });
+    fireEvent.change(within(section).getByLabelText('Currency'), { target: { value: 'KES' } });
+    fireEvent.change(within(section).getByLabelText('Start date'), {
+      target: { value: '1 March 2027' },
+    });
+    fireEvent.click(within(section).getByRole('button', { name: 'Save offer details' }));
+    await waitFor(() =>
+      expect(saveOffer).toHaveBeenCalledWith(
+        'offer_app',
+        expect.objectContaining({
+          base_salary: '180000',
+          currency: 'KES',
+          start_date: '1 March 2027',
+        })
+      )
+    );
+    fireEvent.click(within(section).getByRole('button', { name: 'Get negotiation guidance' }));
+    await waitFor(() => expect(offerGuidance).toHaveBeenCalledWith('offer_app'));
+    const guidanceEl = await screen.findByTestId('offer-guidance');
+    expect(guidanceEl).toHaveTextContent('not legal or financial advice');
+    expect(guidanceEl).toHaveTextContent('KES 180000');
+    expect(guidanceEl).toHaveTextContent('does not invent a range');
+    fireEvent.click(within(section).getByRole('button', { name: 'Draft negotiation' }));
+    await waitFor(() => expect(offerDraft).toHaveBeenCalledWith('offer_app', 'negotiate'));
   });
 });

@@ -70,14 +70,109 @@ type ReminderRecord struct {
 	ApplicationID string    `gorm:"type:text;not null;index:application_reminders_app_idx,priority:1,where:deleted_at IS NULL"`
 	DueAt         time.Time `gorm:"not null;index:application_reminders_due_idx,where:status = 'pending' AND deleted_at IS NULL;index:application_reminders_app_idx,priority:2,where:deleted_at IS NULL"`
 	Status        string    `gorm:"type:text;not null"`
-	Note          *string   `gorm:"type:text"`
-	CompletedAt   *time.Time
-	DeletedAt     *time.Time
-	CreatedAt     time.Time `gorm:"not null;default:now()"`
-	UpdatedAt     time.Time `gorm:"not null;default:now()"`
+	// Kind is followup or interview; interview reminders are tied to
+	// InterviewID and capped at two active reminders per interview.
+	Kind           string  `gorm:"type:text;not null;default:'followup'"`
+	InterviewID    string  `gorm:"type:text;not null;default:'';index:application_reminders_interview_idx,priority:1,where:deleted_at IS NULL"`
+	Note           *string `gorm:"type:text"`
+	SnoozedUntil   *time.Time
+	LastNotifiedAt *time.Time
+	StopReason     string `gorm:"type:text;not null;default:''"`
+	OptInSource    string `gorm:"type:text;not null;default:''"`
+	CompletedAt    *time.Time
+	DeletedAt      *time.Time
+	CreatedAt      time.Time `gorm:"not null;default:now()"`
+	UpdatedAt      time.Time `gorm:"not null;default:now()"`
 }
 
 func (ReminderRecord) TableName() string { return "application_reminders" }
+
+// ReminderSettingsRecord is the candidate's opt-in state for follow-up and
+// interview reminders. Both default off; a candidate enables them explicitly.
+type ReminderSettingsRecord struct {
+	CandidateID       string    `gorm:"primaryKey;type:text"`
+	FollowupOptIn     bool      `gorm:"not null;default:false"`
+	InterviewOptIn    bool      `gorm:"not null;default:false"`
+	FollowupDelayDays int       `gorm:"not null;default:7"`
+	CreatedAt         time.Time `gorm:"not null;default:now()"`
+	UpdatedAt         time.Time `gorm:"not null;default:now()"`
+}
+
+func (ReminderSettingsRecord) TableName() string { return "candidate_reminder_settings" }
+
+// DraftRecord is a candidate-owned generated draft (follow-up or offer
+// reply). Stawi never sends it; the candidate edits and sends it themselves.
+type DraftRecord struct {
+	DraftID       string          `gorm:"primaryKey;type:text"`
+	ApplicationID string          `gorm:"type:text;not null;index:application_drafts_app_idx,priority:1,where:deleted_at IS NULL"`
+	Kind          string          `gorm:"type:text;not null;default:'followup'"`
+	Subject       string          `gorm:"type:text;not null;default:''"`
+	Body          string          `gorm:"type:text;not null;default:''"`
+	Facts         json.RawMessage `gorm:"type:jsonb;not null;default:'[]'"`
+	Missing       json.RawMessage `gorm:"type:jsonb;not null;default:'[]'"`
+	CreatedAt     time.Time       `gorm:"not null;default:now();index:application_drafts_app_idx,priority:2,sort:desc,where:deleted_at IS NULL"`
+	UpdatedAt     time.Time       `gorm:"not null;default:now()"`
+	DeletedAt     *time.Time
+}
+
+func (DraftRecord) TableName() string { return "application_drafts" }
+
+// InterviewRecord is one candidate-recorded interview (external or a Stawi
+// Hire interview the candidate is tracking). Times are stored in UTC and the
+// candidate's IANA timezone is kept for display and reminder scheduling.
+type InterviewRecord struct {
+	InterviewID   string `gorm:"primaryKey;type:text"`
+	ApplicationID string `gorm:"type:text;not null;index:application_interviews_app_idx,priority:1,where:deleted_at IS NULL"`
+	StageType     string `gorm:"type:text;not null;default:'other'"`
+	ScheduledAt   *time.Time
+	Timezone      string    `gorm:"type:text;not null;default:''"`
+	Location      string    `gorm:"type:text;not null;default:''"`
+	MeetingLink   string    `gorm:"type:text;not null;default:''"`
+	Notes         string    `gorm:"type:text;not null;default:''"`
+	Status        string    `gorm:"type:text;not null;default:'scheduled'"`
+	CreatedAt     time.Time `gorm:"not null;default:now();index:application_interviews_app_idx,priority:2,sort:desc,where:deleted_at IS NULL"`
+	UpdatedAt     time.Time `gorm:"not null;default:now()"`
+	DeletedAt     *time.Time
+}
+
+func (InterviewRecord) TableName() string { return "application_interviews" }
+
+// InterviewPrepRecord is one persisted grounded interview brief per
+// application/interview. Content is the structured InterviewBrief JSON.
+type InterviewPrepRecord struct {
+	PrepID        string          `gorm:"primaryKey;type:text"`
+	ApplicationID string          `gorm:"type:text;not null;uniqueIndex:uq_interview_preps_app_interview,priority:1"`
+	InterviewID   string          `gorm:"type:text;not null;default:'';uniqueIndex:uq_interview_preps_app_interview,priority:2"`
+	Content       json.RawMessage `gorm:"type:jsonb;not null;default:'{}'"`
+	UserFeedback  string          `gorm:"type:text;not null;default:''"`
+	Status        string          `gorm:"type:text;not null;default:'active'"`
+	GeneratedAt   time.Time       `gorm:"not null;default:now()"`
+	UpdatedAt     time.Time       `gorm:"not null;default:now()"`
+}
+
+func (InterviewPrepRecord) TableName() string { return "interview_preps" }
+
+// OfferRecord stores the offer components the candidate records and the
+// deterministic negotiation guidance generated only on explicit request once
+// the application is in the offer stage.
+type OfferRecord struct {
+	OfferID             string          `gorm:"primaryKey;type:text"`
+	ApplicationID       string          `gorm:"type:text;not null;uniqueIndex:uq_application_offers_app"`
+	BaseSalary          string          `gorm:"type:text;not null;default:''"`
+	Bonus               string          `gorm:"type:text;not null;default:''"`
+	Equity              string          `gorm:"type:text;not null;default:''"`
+	Benefits            string          `gorm:"type:text;not null;default:''"`
+	Location            string          `gorm:"type:text;not null;default:''"`
+	StartDate           string          `gorm:"type:text;not null;default:''"`
+	Currency            string          `gorm:"type:text;not null;default:''"`
+	Notes               string          `gorm:"type:text;not null;default:''"`
+	Guidance            json.RawMessage `gorm:"type:jsonb;not null;default:'{}'"`
+	GuidanceGeneratedAt *time.Time
+	CreatedAt           time.Time `gorm:"not null;default:now()"`
+	UpdatedAt           time.Time `gorm:"not null;default:now()"`
+}
+
+func (OfferRecord) TableName() string { return "application_offers" }
 
 type IdempotencyRecord struct {
 	CandidateID     string          `gorm:"primaryKey;type:text"`
@@ -112,6 +207,11 @@ func Schema() []any {
 		&NoteRecord{},
 		&AttachmentRecord{},
 		&ReminderRecord{},
+		&ReminderSettingsRecord{},
+		&DraftRecord{},
+		&InterviewRecord{},
+		&InterviewPrepRecord{},
+		&OfferRecord{},
 		&IdempotencyRecord{},
 		&EventRecord{},
 	}

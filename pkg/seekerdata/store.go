@@ -144,6 +144,10 @@ func (s *Store) Erase(ctx context.Context, keys Keys) (Erased, error) {
 		{"application_notes", &applications.NoteRecord{}},
 		{"application_reminders", &applications.ReminderRecord{}},
 		{"application_attachments", &applications.AttachmentRecord{}},
+		{"application_drafts", &applications.DraftRecord{}},
+		{"application_interviews", &applications.InterviewRecord{}},
+		{"interview_preps", &applications.InterviewPrepRecord{}},
+		{"application_offers", &applications.OfferRecord{}},
 	} {
 		if err := exec(child.table, db.Where("application_id IN (?)", apps).Delete(child.model)); err != nil {
 			return out, err
@@ -155,6 +159,7 @@ func (s *Store) Erase(ctx context.Context, keys Keys) (Erased, error) {
 		model any
 	}{
 		{"applications", &applications.ApplicationRecord{}},
+		{"candidate_reminder_settings", &applications.ReminderSettingsRecord{}},
 		{"idempotency_keys", &applications.IdempotencyRecord{}},
 		{"candidate_applications", &domain.CandidateApplication{}},
 		{"candidate_saved_jobs", &savedjobs.Record{}},
@@ -217,14 +222,20 @@ var DefaultLimits = Limits{Rows: 2000}
 
 // Data is the seeker's own rows, as exported.
 type Data struct {
-	Preferences   *Preferences          `json:"preferences"`
-	CV            *CV                   `json:"cv"`
-	SavedJobs     []SavedJob            `json:"saved_jobs"`
-	Applications  []Application         `json:"applications"`
-	Matches       []Match               `json:"matches"`
-	Feedback      []Feedback            `json:"match_feedback"`
-	Notifications []NotificationSent    `json:"notifications_sent"`
-	EmailSignals  []emailinsight.Signal `json:"email_signals"`
+	Preferences       *Preferences          `json:"preferences"`
+	ReminderSettings  *ReminderSettings     `json:"reminder_settings,omitempty"`
+	CV                *CV                   `json:"cv"`
+	SavedJobs         []SavedJob            `json:"saved_jobs"`
+	Applications      []Application         `json:"applications"`
+	ApplicationDrafts []Draft               `json:"application_drafts"`
+	Interviews        []Interview           `json:"application_interviews"`
+	InterviewPreps    []InterviewPrep       `json:"interview_preps"`
+	Offers            []Offer               `json:"application_offers"`
+	TimelineEvents    []TimelineEvent       `json:"application_events"`
+	Matches           []Match               `json:"matches"`
+	Feedback          []Feedback            `json:"match_feedback"`
+	Notifications     []NotificationSent    `json:"notifications_sent"`
+	EmailSignals      []emailinsight.Signal `json:"email_signals"`
 	// Truncated names the lists cut at Limits.Rows.
 	Truncated []string `json:"truncated,omitempty"`
 }
@@ -286,9 +297,95 @@ type Application struct {
 
 // Reminder is an application reminder.
 type Reminder struct {
-	DueAt  time.Time `json:"due_at"`
-	Status string    `json:"status"`
-	Note   *string   `json:"note,omitempty"`
+	ReminderID     string     `json:"reminder_id,omitempty"`
+	DueAt          time.Time  `json:"due_at"`
+	Status         string     `json:"status"`
+	Kind           string     `json:"kind,omitempty"`
+	InterviewID    string     `json:"interview_id,omitempty"`
+	Note           *string    `json:"note,omitempty"`
+	SnoozedUntil   *time.Time `json:"snoozed_until,omitempty"`
+	LastNotifiedAt *time.Time `json:"last_notified_at,omitempty"`
+	StopReason     string     `json:"stop_reason,omitempty"`
+	OptInSource    string     `json:"opt_in_source,omitempty"`
+	CompletedAt    *time.Time `json:"completed_at,omitempty"`
+}
+
+// ReminderSettings is the candidate's reminder opt-in state.
+type ReminderSettings struct {
+	FollowupOptIn     bool      `json:"followup_opt_in"`
+	InterviewOptIn    bool      `json:"interview_opt_in"`
+	FollowupDelayDays int       `json:"followup_delay_days"`
+	UpdatedAt         time.Time `json:"updated_at"`
+}
+
+// Draft is a persisted generated follow-up or offer reply draft.
+type Draft struct {
+	DraftID       string    `json:"draft_id"`
+	ApplicationID string    `json:"application_id"`
+	Kind          string    `json:"kind"`
+	Subject       string    `json:"subject"`
+	Body          string    `json:"body"`
+	Facts         []string  `json:"facts,omitempty"`
+	Missing       []string  `json:"missing,omitempty"`
+	CreatedAt     time.Time `json:"created_at"`
+	UpdatedAt     time.Time `json:"updated_at"`
+}
+
+// Interview is a candidate-recorded interview.
+type Interview struct {
+	InterviewID   string     `json:"interview_id"`
+	ApplicationID string     `json:"application_id"`
+	StageType     string     `json:"stage_type"`
+	ScheduledAt   *time.Time `json:"scheduled_at,omitempty"`
+	Timezone      string     `json:"timezone,omitempty"`
+	Location      string     `json:"location,omitempty"`
+	MeetingLink   string     `json:"meeting_link,omitempty"`
+	Notes         string     `json:"notes,omitempty"`
+	Status        string     `json:"status"`
+	CreatedAt     time.Time  `json:"created_at"`
+	UpdatedAt     time.Time  `json:"updated_at"`
+}
+
+// InterviewPrep is a persisted grounded interview brief.
+type InterviewPrep struct {
+	PrepID        string          `json:"prep_id"`
+	ApplicationID string          `json:"application_id"`
+	InterviewID   string          `json:"interview_id,omitempty"`
+	Brief         json.RawMessage `json:"brief"`
+	UserFeedback  string          `json:"user_feedback,omitempty"`
+	Status        string          `json:"status"`
+	GeneratedAt   time.Time       `json:"generated_at"`
+	UpdatedAt     time.Time       `json:"updated_at"`
+}
+
+// Offer is a candidate-recorded offer and any generated negotiation guidance.
+type Offer struct {
+	OfferID             string          `json:"offer_id"`
+	ApplicationID       string          `json:"application_id"`
+	BaseSalary          string          `json:"base_salary,omitempty"`
+	Bonus               string          `json:"bonus,omitempty"`
+	Equity              string          `json:"equity,omitempty"`
+	Benefits            string          `json:"benefits,omitempty"`
+	Location            string          `json:"location,omitempty"`
+	StartDate           string          `json:"start_date,omitempty"`
+	Currency            string          `json:"currency,omitempty"`
+	Notes               string          `json:"notes,omitempty"`
+	Guidance            json.RawMessage `json:"guidance,omitempty"`
+	GuidanceGeneratedAt *time.Time      `json:"guidance_generated_at,omitempty"`
+	CreatedAt           time.Time       `json:"created_at"`
+	UpdatedAt           time.Time       `json:"updated_at"`
+}
+
+// TimelineEvent is one row of the append-only application timeline.
+type TimelineEvent struct {
+	EventID       string          `json:"event_id"`
+	OccurredAt    time.Time       `json:"occurred_at"`
+	ApplicationID string          `json:"application_id"`
+	Kind          string          `json:"kind"`
+	Actor         string          `json:"actor"`
+	FromStatus    string          `json:"from_status,omitempty"`
+	ToStatus      string          `json:"to_status,omitempty"`
+	Data          json.RawMessage `json:"data,omitempty"`
 }
 
 // Match is one listing matched to the seeker.
@@ -321,7 +418,9 @@ type NotificationSent struct {
 // Export reads the seeker's rows. It writes nothing.
 func (s *Store) Export(ctx context.Context, keys Keys, lim Limits) (*Data, error) {
 	all := keys.All()
-	out := &Data{SavedJobs: []SavedJob{}, Applications: []Application{}, Matches: []Match{},
+	out := &Data{SavedJobs: []SavedJob{}, Applications: []Application{}, ApplicationDrafts: []Draft{},
+		Interviews: []Interview{}, InterviewPreps: []InterviewPrep{}, Offers: []Offer{},
+		TimelineEvents: []TimelineEvent{}, Matches: []Match{},
 		Feedback: []Feedback{}, Notifications: []NotificationSent{}, EmailSignals: []emailinsight.Signal{}}
 	if len(all) == 0 {
 		return out, nil
@@ -364,6 +463,12 @@ func (s *Store) Export(ctx context.Context, keys Keys, lim Limits) (*Data, error
 	}
 
 	if err := s.exportApplications(db, all, lim, out, cut); err != nil {
+		return nil, err
+	}
+	if err := s.exportReminderSettings(db, all, out); err != nil {
+		return nil, err
+	}
+	if err := s.exportApplicationExtras(ctx, db, all, lim, out, cut); err != nil {
 		return nil, err
 	}
 
@@ -489,12 +594,105 @@ func (s *Store) exportApplications(db *gorm.DB, all []string, lim Limits, out *D
 		}
 		for _, r := range reminders {
 			if r.ApplicationID == a.ApplicationID {
-				ex.Reminders = append(ex.Reminders, Reminder{DueAt: r.DueAt, Status: r.Status, Note: r.Note})
+				ex.Reminders = append(ex.Reminders, Reminder{
+					ReminderID: r.ReminderID, DueAt: r.DueAt, Status: r.Status, Kind: r.Kind,
+					InterviewID: r.InterviewID, Note: r.Note, SnoozedUntil: r.SnoozedUntil,
+					LastNotifiedAt: r.LastNotifiedAt, StopReason: r.StopReason,
+					OptInSource: r.OptInSource, CompletedAt: r.CompletedAt,
+				})
 			}
 		}
 		out.Applications = append(out.Applications, ex)
 	}
 	return nil
+}
+
+func (s *Store) exportReminderSettings(db *gorm.DB, all []string, out *Data) error {
+	var rows []applications.ReminderSettingsRecord
+	if err := db.Where("candidate_id IN ?", all).Order("updated_at DESC").Limit(1).Find(&rows).Error; err != nil {
+		return fmt.Errorf("seekerdata: export reminder settings: %w", err)
+	}
+	if len(rows) == 1 {
+		r := rows[0]
+		out.ReminderSettings = &ReminderSettings{FollowupOptIn: r.FollowupOptIn, InterviewOptIn: r.InterviewOptIn,
+			FollowupDelayDays: r.FollowupDelayDays, UpdatedAt: r.UpdatedAt}
+	}
+	return nil
+}
+
+func (s *Store) exportApplicationExtras(ctx context.Context, db *gorm.DB, all []string, lim Limits, out *Data, cut func(string, int)) error {
+	var appIDs []string
+	if err := db.Model(&applications.ApplicationRecord{}).Where("candidate_id IN ?", all).
+		Order("created_at DESC").Limit(lim.Rows).Pluck("application_id", &appIDs).Error; err != nil {
+		return fmt.Errorf("seekerdata: export application ids: %w", err)
+	}
+	if len(appIDs) > 0 {
+		var drafts []applications.DraftRecord
+		if err := db.Where("application_id IN ? AND deleted_at IS NULL", appIDs).Order("created_at DESC").Limit(lim.Rows + 1).Find(&drafts).Error; err != nil {
+			return fmt.Errorf("seekerdata: export application drafts: %w", err)
+		}
+		cut("application_drafts", len(drafts))
+		for _, d := range drafts[:min(len(drafts), lim.Rows)] {
+			var facts, missing []string
+			_ = json.Unmarshal(d.Facts, &facts)
+			_ = json.Unmarshal(d.Missing, &missing)
+			out.ApplicationDrafts = append(out.ApplicationDrafts, Draft{DraftID: d.DraftID,
+				ApplicationID: d.ApplicationID, Kind: d.Kind, Subject: d.Subject, Body: d.Body,
+				Facts: facts, Missing: missing, CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt})
+		}
+		var interviews []applications.InterviewRecord
+		if err := db.Where("application_id IN ? AND deleted_at IS NULL", appIDs).Order("created_at DESC").Limit(lim.Rows + 1).Find(&interviews).Error; err != nil {
+			return fmt.Errorf("seekerdata: export interviews: %w", err)
+		}
+		cut("application_interviews", len(interviews))
+		for _, iv := range interviews[:min(len(interviews), lim.Rows)] {
+			out.Interviews = append(out.Interviews, Interview{InterviewID: iv.InterviewID,
+				ApplicationID: iv.ApplicationID, StageType: iv.StageType, ScheduledAt: iv.ScheduledAt,
+				Timezone: iv.Timezone, Location: iv.Location, MeetingLink: iv.MeetingLink,
+				Notes: iv.Notes, Status: iv.Status, CreatedAt: iv.CreatedAt, UpdatedAt: iv.UpdatedAt})
+		}
+		var preps []applications.InterviewPrepRecord
+		if err := db.Where("application_id IN ?", appIDs).Order("generated_at DESC").Limit(lim.Rows + 1).Find(&preps).Error; err != nil {
+			return fmt.Errorf("seekerdata: export interview preps: %w", err)
+		}
+		cut("interview_preps", len(preps))
+		for _, p := range preps[:min(len(preps), lim.Rows)] {
+			out.InterviewPreps = append(out.InterviewPreps, InterviewPrep{PrepID: p.PrepID,
+				ApplicationID: p.ApplicationID, InterviewID: p.InterviewID, Brief: p.Content,
+				UserFeedback: p.UserFeedback, Status: p.Status, GeneratedAt: p.GeneratedAt, UpdatedAt: p.UpdatedAt})
+		}
+		var offers []applications.OfferRecord
+		if err := db.Where("application_id IN ?", appIDs).Order("updated_at DESC").Limit(lim.Rows + 1).Find(&offers).Error; err != nil {
+			return fmt.Errorf("seekerdata: export offers: %w", err)
+		}
+		cut("application_offers", len(offers))
+		for _, o := range offers[:min(len(offers), lim.Rows)] {
+			out.Offers = append(out.Offers, Offer{OfferID: o.OfferID, ApplicationID: o.ApplicationID,
+				BaseSalary: o.BaseSalary, Bonus: o.Bonus, Equity: o.Equity, Benefits: o.Benefits,
+				Location: o.Location, StartDate: o.StartDate, Currency: o.Currency, Notes: o.Notes,
+				Guidance: o.Guidance, GuidanceGeneratedAt: o.GuidanceGeneratedAt,
+				CreatedAt: o.CreatedAt, UpdatedAt: o.UpdatedAt})
+		}
+	}
+	var events []applications.EventRecord
+	if err := db.Where("candidate_id IN ?", all).Order("occurred_at DESC").Limit(lim.Rows + 1).Find(&events).Error; err != nil {
+		return fmt.Errorf("seekerdata: export application events: %w", err)
+	}
+	cut("application_events", len(events))
+	for _, e := range events[:min(len(events), lim.Rows)] {
+		out.TimelineEvents = append(out.TimelineEvents, TimelineEvent{EventID: e.EventID,
+			OccurredAt: e.OccurredAt, ApplicationID: e.ApplicationID, Kind: e.Kind,
+			Actor: e.Actor, FromStatus: derefStr(e.FromStatus), ToStatus: derefStr(e.ToStatus), Data: e.Data})
+	}
+	_ = ctx
+	return nil
+}
+
+func derefStr(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
 }
 
 // AttachmentKeys are the stored object keys of every file the seeker

@@ -16,6 +16,16 @@ col application_attachments.created_at timestamp with time zone not null default
 col application_attachments.deleted_at timestamp with time zone
 col application_attachments.filename text
 col application_attachments.r2_key text not null
+col application_drafts.application_id text not null
+col application_drafts.body text not null default ''::text
+col application_drafts.created_at timestamp with time zone not null default now()
+col application_drafts.deleted_at timestamp with time zone
+col application_drafts.draft_id text not null
+col application_drafts.facts jsonb not null default '[]'::jsonb
+col application_drafts.kind text not null default 'followup'::text
+col application_drafts.missing jsonb not null default '[]'::jsonb
+col application_drafts.subject text not null default ''::text
+col application_drafts.updated_at timestamp with time zone not null default now()
 col application_events.actor text not null
 col application_events.application_id text not null
 col application_events.candidate_id text not null
@@ -25,20 +35,52 @@ col application_events.from_status text
 col application_events.kind text not null
 col application_events.occurred_at timestamp with time zone not null default now()
 col application_events.to_status text
+col application_interviews.application_id text not null
+col application_interviews.created_at timestamp with time zone not null default now()
+col application_interviews.deleted_at timestamp with time zone
+col application_interviews.interview_id text not null
+col application_interviews.location text not null default ''::text
+col application_interviews.meeting_link text not null default ''::text
+col application_interviews.notes text not null default ''::text
+col application_interviews.scheduled_at timestamp with time zone
+col application_interviews.stage_type text not null default 'other'::text
+col application_interviews.status text not null default 'scheduled'::text
+col application_interviews.timezone text not null default ''::text
+col application_interviews.updated_at timestamp with time zone not null default now()
 col application_notes.application_id text not null
 col application_notes.body text not null
 col application_notes.created_at timestamp with time zone not null default now()
 col application_notes.deleted_at timestamp with time zone
 col application_notes.note_id text not null
 col application_notes.updated_at timestamp with time zone not null default now()
+col application_offers.application_id text not null
+col application_offers.base_salary text not null default ''::text
+col application_offers.benefits text not null default ''::text
+col application_offers.bonus text not null default ''::text
+col application_offers.created_at timestamp with time zone not null default now()
+col application_offers.currency text not null default ''::text
+col application_offers.equity text not null default ''::text
+col application_offers.guidance jsonb not null default '{}'::jsonb
+col application_offers.guidance_generated_at timestamp with time zone
+col application_offers.location text not null default ''::text
+col application_offers.notes text not null default ''::text
+col application_offers.offer_id text not null
+col application_offers.start_date text not null default ''::text
+col application_offers.updated_at timestamp with time zone not null default now()
 col application_reminders.application_id text not null
 col application_reminders.completed_at timestamp with time zone
 col application_reminders.created_at timestamp with time zone not null default now()
 col application_reminders.deleted_at timestamp with time zone
 col application_reminders.due_at timestamp with time zone not null
+col application_reminders.interview_id text not null default ''::text
+col application_reminders.kind text not null default 'followup'::text
+col application_reminders.last_notified_at timestamp with time zone
 col application_reminders.note text
+col application_reminders.opt_in_source text not null default ''::text
 col application_reminders.reminder_id text not null
+col application_reminders.snoozed_until timestamp with time zone
 col application_reminders.status text not null
+col application_reminders.stop_reason text not null default ''::text
 col application_reminders.updated_at timestamp with time zone not null default now()
 col applications.application_id text not null
 col applications.candidate_id text not null
@@ -315,6 +357,12 @@ col candidate_recommendations.release_reason text not null default ''::text
 col candidate_recommendations.responded_at timestamp with time zone
 col candidate_recommendations.status text not null default 'pending'::text
 col candidate_recommendations.updated_at timestamp with time zone not null default now()
+col candidate_reminder_settings.candidate_id text not null
+col candidate_reminder_settings.created_at timestamp with time zone not null default now()
+col candidate_reminder_settings.followup_delay_days bigint not null default 7
+col candidate_reminder_settings.followup_opt_in boolean not null default false
+col candidate_reminder_settings.interview_opt_in boolean not null default false
+col candidate_reminder_settings.updated_at timestamp with time zone not null default now()
 col candidate_saved_jobs.candidate_id text not null
 col candidate_saved_jobs.created_at timestamp with time zone not null default now()
 col candidate_saved_jobs.opportunity_id text not null
@@ -422,6 +470,14 @@ col idempotency_keys.response_body jsonb not null
 col idempotency_keys.response_headers jsonb not null default '{}'::jsonb
 col idempotency_keys.route_group text not null
 col idempotency_keys.status_code bigint not null
+col interview_preps.application_id text not null
+col interview_preps.content jsonb not null default '{}'::jsonb
+col interview_preps.generated_at timestamp with time zone not null default now()
+col interview_preps.interview_id text not null default ''::text
+col interview_preps.prep_id text not null
+col interview_preps.status text not null default 'active'::text
+col interview_preps.updated_at timestamp with time zone not null default now()
+col interview_preps.user_feedback text not null default ''::text
 col match_alert_outbox.attempts bigint not null default 0
 col match_alert_outbox.candidate_id text not null
 col match_alert_outbox.claim_token character varying(40) not null default ''::character varying
@@ -613,8 +669,11 @@ col whatsapp_sessions.window_count bigint not null default 0
 col whatsapp_sessions.window_start timestamp with time zone not null
 con admin_audit_log admin_audit_log_pkey PRIMARY KEY (id)
 con application_attachments application_attachments_pkey PRIMARY KEY (attachment_id)
+con application_drafts application_drafts_pkey PRIMARY KEY (draft_id)
 con application_events application_events_pkey PRIMARY KEY (event_id, occurred_at)
+con application_interviews application_interviews_pkey PRIMARY KEY (interview_id)
 con application_notes application_notes_pkey PRIMARY KEY (note_id)
+con application_offers application_offers_pkey PRIMARY KEY (offer_id)
 con application_reminders application_reminders_pkey PRIMARY KEY (reminder_id)
 con applications applications_pkey PRIMARY KEY (application_id)
 con billing_lifecycle_receipts billing_lifecycle_receipts_pkey PRIMARY KEY (key)
@@ -634,6 +693,7 @@ con candidate_portfolio_items candidate_portfolio_items_pkey PRIMARY KEY (id)
 con candidate_preferences candidate_preferences_pkey PRIMARY KEY (candidate_id)
 con candidate_profiles candidate_profiles_pkey PRIMARY KEY (id)
 con candidate_recommendations candidate_recommendations_pkey PRIMARY KEY (id)
+con candidate_reminder_settings candidate_reminder_settings_pkey PRIMARY KEY (candidate_id)
 con candidate_saved_jobs candidate_saved_jobs_pkey PRIMARY KEY (candidate_id, opportunity_id)
 con catalog_repairs catalog_repairs_pkey PRIMARY KEY (id)
 con cv_structure_jobs cv_structure_jobs_pkey PRIMARY KEY (id)
@@ -644,6 +704,7 @@ con employer_listings employer_listings_pkey PRIMARY KEY (job_id)
 con engagement_events engagement_events_pkey PRIMARY KEY (event_id, occurred_at)
 con fx_rates fx_rates_pkey PRIMARY KEY (set_id, currency)
 con idempotency_keys idempotency_keys_pkey PRIMARY KEY (candidate_id, key, route_group)
+con interview_preps interview_preps_pkey PRIMARY KEY (prep_id)
 con match_alert_outbox match_alert_outbox_pkey PRIMARY KEY (id)
 con match_notification_receipts match_notification_receipts_pkey PRIMARY KEY (candidate_id, match_id, channel)
 con match_rules match_rules_pkey PRIMARY KEY (candidate_id)
@@ -673,13 +734,19 @@ fn opportunities_held_at() aa8b7adeeddf0c99294918a63d79f5f4
 idx admin_audit_log_pkey CREATE UNIQUE INDEX admin_audit_log_pkey ON public.admin_audit_log USING btree (id)
 idx application_attachments_app_idx CREATE INDEX application_attachments_app_idx ON public.application_attachments USING btree (application_id, created_at DESC, deleted_at) WHERE (deleted_at IS NULL)
 idx application_attachments_pkey CREATE UNIQUE INDEX application_attachments_pkey ON public.application_attachments USING btree (attachment_id)
+idx application_drafts_app_idx CREATE INDEX application_drafts_app_idx ON public.application_drafts USING btree (application_id, created_at DESC) WHERE (deleted_at IS NULL)
+idx application_drafts_pkey CREATE UNIQUE INDEX application_drafts_pkey ON public.application_drafts USING btree (draft_id)
 idx application_events_app_time_idx CREATE INDEX application_events_app_time_idx ON public.application_events USING btree (application_id, occurred_at DESC)
 idx application_events_candidate_time_idx CREATE INDEX application_events_candidate_time_idx ON public.application_events USING btree (candidate_id, occurred_at DESC)
 idx application_events_pkey CREATE UNIQUE INDEX application_events_pkey ON public.application_events USING btree (event_id, occurred_at)
+idx application_interviews_app_idx CREATE INDEX application_interviews_app_idx ON public.application_interviews USING btree (application_id, created_at DESC) WHERE (deleted_at IS NULL)
+idx application_interviews_pkey CREATE UNIQUE INDEX application_interviews_pkey ON public.application_interviews USING btree (interview_id)
 idx application_notes_app_idx CREATE INDEX application_notes_app_idx ON public.application_notes USING btree (application_id, created_at DESC, deleted_at) WHERE (deleted_at IS NULL)
 idx application_notes_pkey CREATE UNIQUE INDEX application_notes_pkey ON public.application_notes USING btree (note_id)
+idx application_offers_pkey CREATE UNIQUE INDEX application_offers_pkey ON public.application_offers USING btree (offer_id)
 idx application_reminders_app_idx CREATE INDEX application_reminders_app_idx ON public.application_reminders USING btree (application_id, due_at) WHERE (deleted_at IS NULL)
 idx application_reminders_due_idx CREATE INDEX application_reminders_due_idx ON public.application_reminders USING btree (due_at) WHERE ((status = 'pending'::text) AND (deleted_at IS NULL))
+idx application_reminders_interview_idx CREATE INDEX application_reminders_interview_idx ON public.application_reminders USING btree (interview_id) WHERE (deleted_at IS NULL)
 idx application_reminders_pkey CREATE UNIQUE INDEX application_reminders_pkey ON public.application_reminders USING btree (reminder_id)
 idx applications_candidate_opportunity CREATE UNIQUE INDEX applications_candidate_opportunity ON public.applications USING btree (candidate_id, opportunity_id)
 idx applications_candidate_status_idx CREATE INDEX applications_candidate_status_idx ON public.applications USING btree (candidate_id, status, created_at DESC)
@@ -715,6 +782,7 @@ idx candidate_recommendations_one_pending CREATE UNIQUE INDEX candidate_recommen
 idx candidate_recommendations_opportunity_idx CREATE INDEX candidate_recommendations_opportunity_idx ON public.candidate_recommendations USING btree (opportunity_id)
 idx candidate_recommendations_pkey CREATE UNIQUE INDEX candidate_recommendations_pkey ON public.candidate_recommendations USING btree (id)
 idx candidate_recommendations_status_idx CREATE INDEX candidate_recommendations_status_idx ON public.candidate_recommendations USING btree (status)
+idx candidate_reminder_settings_pkey CREATE UNIQUE INDEX candidate_reminder_settings_pkey ON public.candidate_reminder_settings USING btree (candidate_id)
 idx candidate_saved_jobs_pkey CREATE UNIQUE INDEX candidate_saved_jobs_pkey ON public.candidate_saved_jobs USING btree (candidate_id, opportunity_id)
 idx catalog_repairs_fixture_row_idx CREATE UNIQUE INDEX catalog_repairs_fixture_row_idx ON public.catalog_repairs USING btree (fixture, canonical_id)
 idx catalog_repairs_pkey CREATE UNIQUE INDEX catalog_repairs_pkey ON public.catalog_repairs USING btree (id)
@@ -796,6 +864,7 @@ idx idx_post_review_notices_deleted_at CREATE INDEX idx_post_review_notices_dele
 idx idx_post_review_notices_job_id CREATE INDEX idx_post_review_notices_job_id ON public.post_review_notices USING btree (job_id)
 idx idx_whatsapp_inbound_messages_created_at CREATE INDEX idx_whatsapp_inbound_messages_created_at ON public.whatsapp_inbound_messages USING btree (created_at)
 idx idx_whatsapp_sessions_expires_at CREATE INDEX idx_whatsapp_sessions_expires_at ON public.whatsapp_sessions USING btree (expires_at)
+idx interview_preps_pkey CREATE UNIQUE INDEX interview_preps_pkey ON public.interview_preps USING btree (prep_id)
 idx match_alert_outbox_due_idx CREATE INDEX match_alert_outbox_due_idx ON public.match_alert_outbox USING btree (status, next_attempt_at)
 idx match_alert_outbox_pkey CREATE UNIQUE INDEX match_alert_outbox_pkey ON public.match_alert_outbox USING btree (id)
 idx match_notification_receipts_cand_sent_idx CREATE INDEX match_notification_receipts_cand_sent_idx ON public.match_notification_receipts USING btree (candidate_id, sent_at DESC)
@@ -834,9 +903,11 @@ idx placement_reembed_outbox_pkey CREATE UNIQUE INDEX placement_reembed_outbox_p
 idx post_review_notices_due_idx CREATE INDEX post_review_notices_due_idx ON public.post_review_notices USING btree (status, next_attempt_at)
 idx post_review_notices_pkey CREATE UNIQUE INDEX post_review_notices_pkey ON public.post_review_notices USING btree (id)
 idx uidx_candidate_checkouts_session_ref CREATE UNIQUE INDEX uidx_candidate_checkouts_session_ref ON public.candidate_checkouts USING btree (billing_session_ref) WHERE (billing_session_ref <> ''::text)
+idx uq_application_offers_app CREATE UNIQUE INDEX uq_application_offers_app ON public.application_offers USING btree (application_id)
 idx uq_candidate_profiles_profile_id CREATE UNIQUE INDEX uq_candidate_profiles_profile_id ON public.candidate_profiles USING btree (profile_id) WHERE (((profile_id)::text <> ''::text) AND (deleted_at IS NULL))
 idx uq_email_mailbox_watches_conn CREATE UNIQUE INDEX uq_email_mailbox_watches_conn ON public.email_mailbox_watches USING btree (candidate_id, connection_id)
 idx uq_email_signal_message CREATE UNIQUE INDEX uq_email_signal_message ON public.email_application_signals USING btree (candidate_id, connection_id, mailbox_message_id)
+idx uq_interview_preps_app_interview CREATE UNIQUE INDEX uq_interview_preps_app_interview ON public.interview_preps USING btree (application_id, interview_id)
 idx whatsapp_inbound_messages_pkey CREATE UNIQUE INDEX whatsapp_inbound_messages_pkey ON public.whatsapp_inbound_messages USING btree (message_id)
 idx whatsapp_sessions_pkey CREATE UNIQUE INDEX whatsapp_sessions_pkey ON public.whatsapp_sessions USING btree (contact_id)
 pol candidate_match_feedback candidate_match_feedback_delete PERMISSIVE DELETE public USING (candidate_id = ( SELECT NULLIF(current_setting('stawi.feedback_candidate'::text, true), ''::text) AS "nullif")) CHECK 
