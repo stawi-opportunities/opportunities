@@ -84,6 +84,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/profilecontacts"
 	"github.com/stawi-opportunities/opportunities/pkg/queueurl"
 	"github.com/stawi-opportunities/opportunities/pkg/redact"
+	"github.com/stawi-opportunities/opportunities/pkg/reminders"
 	"github.com/stawi-opportunities/opportunities/pkg/repository"
 	"github.com/stawi-opportunities/opportunities/pkg/savedjobs"
 	"github.com/stawi-opportunities/opportunities/pkg/seekerdata"
@@ -465,6 +466,9 @@ func main() {
 		WhatsAppFreeTeaser: cfg.WhatsAppTemplateFreeTeaser,
 
 		RenewalDue:                cfg.MessageTemplateRenewalDue,
+		ReminderDue:               cfg.MessageTemplateReminderDue,
+		InterviewReminder:         cfg.MessageTemplateInterviewReminder,
+		JobClosed:                 cfg.MessageTemplateJobClosed,
 		WhatsAppRenewalDue:        cfg.WhatsAppTemplateRenewalDue,
 		WhatsAppPassEnding:        cfg.WhatsAppTemplatePassEnding,
 		WhatsAppPassEnded:         cfg.WhatsAppTemplatePassEnded,
@@ -1179,6 +1183,10 @@ func main() {
 			trackerDeps.InterviewsStore = applications.NewInterviewStore(sqlDB)
 			trackerDeps.PrepsStore = applications.NewPrepStore(sqlDB)
 			trackerDeps.OffersStore = applications.NewOfferStore(sqlDB)
+			if extractor != nil {
+				trackerDeps.FollowupLLM = extractor
+				trackerDeps.FollowupModel = infModel
+			}
 			if atsTracker := account.NewATSApplications(ctx, strings.TrimSpace(cfg.ATSServiceURI)); atsTracker != nil {
 				trackerDeps.HireApplications = atsTracker
 			}
@@ -1912,6 +1920,40 @@ func main() {
 	}
 	loops := append(backgroundLoops, waWiring.loops...)
 	loops = append(loops, emailLoops...)
+	if sqlDB != nil {
+		outbox := applications.NewOutboxStore(sqlDB)
+		if cfg.JobClosureSweepEnabled {
+			sweep := &reminders.ClosureSweep{
+				DB: sqlDB, Outbox: outbox, Release: matching.NewStore(sqlDB),
+				Batch: cfg.JobClosureSweepBatch, Interval: cfg.JobClosureSweepInterval,
+			}
+			loops = append(loops, sweep.Loop())
+			log.WithField("interval", cfg.JobClosureSweepInterval.String()).
+				WithField("batch", cfg.JobClosureSweepBatch).Info("job-closure-sweep: worker enabled")
+		}
+		if cfg.ReminderDeliveryEnabled {
+			if notificationCli == nil {
+				log.Warn("reminder-delivery: NOTIFICATION_SERVICE_URI unset — delivery worker disabled; queued reminders stay pending")
+			} else {
+				worker := &reminders.Worker{
+					Outbox: outbox, Applications: applications.NewStore(sqlDB),
+					Reminders:  applications.NewRemindersStore(sqlDB),
+					Interviews: applications.NewInterviewStore(sqlDB),
+					Notify:     notificationCli, Templates: notifyTemplates,
+					ProfileID: profileIDForCandidate, SiteURL: cfg.PublicSiteURL,
+					Interval: cfg.ReminderDeliveryInterval, Lease: cfg.ReminderDeliveryLease,
+					Batch: cfg.ReminderDeliveryBatch, MaxAttempts: cfg.ReminderDeliveryMaxAttempts,
+					RetryBase: cfg.ReminderDeliveryRetryBase, RetryCap: cfg.ReminderDeliveryRetryCap,
+					Retention:      cfg.ReminderDeliveryRetention,
+					QuietStartHour: cfg.ReminderQuietStartHour, QuietEndHour: cfg.ReminderQuietEndHour,
+					QuietLocation: matching.LoadLocationOrUTC(cfg.ReminderQuietTimezone),
+				}
+				loops = append(loops, worker.Loop())
+				log.WithField("interval", cfg.ReminderDeliveryInterval.String()).
+					WithField("batch", cfg.ReminderDeliveryBatch).Info("reminder-delivery: worker enabled")
+			}
+		}
+	}
 	loops = append(loops,
 		matchAlerts.Loop(time.Minute),
 		placementReembed.Loop(time.Minute),
@@ -2337,6 +2379,9 @@ func notifyTemplatesFromConfig(cfg *candidatesconfig.CandidatesConfig) notify.Te
 		WhatsAppFreeTeaser: cfg.WhatsAppTemplateFreeTeaser,
 
 		RenewalDue:                cfg.MessageTemplateRenewalDue,
+		ReminderDue:               cfg.MessageTemplateReminderDue,
+		InterviewReminder:         cfg.MessageTemplateInterviewReminder,
+		JobClosed:                 cfg.MessageTemplateJobClosed,
 		WhatsAppRenewalDue:        cfg.WhatsAppTemplateRenewalDue,
 		WhatsAppPassEnding:        cfg.WhatsAppTemplatePassEnding,
 		WhatsAppPassEnded:         cfg.WhatsAppTemplatePassEnded,

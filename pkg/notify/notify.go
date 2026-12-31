@@ -61,6 +61,14 @@ const (
 	// when an application is received, rejected or hired
 	// (apps/ats MESSAGE_TEMPLATE_ATS_APPLICATION_UPDATED).
 	DefaultTemplateATSApplicationUpdated = "template.opportunities.ats.application.updated"
+	// DefaultTemplateReminderDue is the candidate-requested follow-up reminder
+	// delivered by Stawi CV's reminder outbox.
+	DefaultTemplateReminderDue = "template.opportunities.reminder.due"
+	// DefaultTemplateInterviewReminder is the timezone-aware pre-interview
+	// reminder (at most two per interview).
+	DefaultTemplateInterviewReminder = "template.opportunities.interview.reminder"
+	// DefaultTemplateJobClosed tells a candidate a tracked active job closed.
+	DefaultTemplateJobClosed = "template.opportunities.job.closed"
 )
 
 // Message is one templated outbound notification — same fields profile uses

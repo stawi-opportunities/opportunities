@@ -401,6 +401,55 @@ func catalog(cfg Templates) []Definition {
 			},
 		},
 		{
+			Name:         cfg.ReminderDueTemplate(),
+			LanguageCode: "en",
+			Description:  "Candidate follow-up reminder: one reminder due for a tracked active application (variables job_title, employer, application_url, reminder_url, application_id, reminder_id).",
+			Data: map[string]string{
+				"subject": "Reminder: follow up on {{if .job_title}}{{.job_title}}{{else}}your application{{end}}",
+				"html": `<!DOCTYPE html>
+<html><body style="font-family:system-ui,sans-serif;line-height:1.5;color:#0f172a">
+  <p>You planned to follow up on your application{{if .job_title}} for <strong>{{.job_title}}</strong>{{end}}{{if .employer}} at {{.employer}}{{end}}.</p>
+  <p>Review a follow-up draft, mark a response, snooze or dismiss it in your tracker.</p>
+  <p><a href="{{.application_url}}" style="display:inline-block;padding:10px 16px;background:#219c3f;color:#fff;text-decoration:none;border-radius:8px">Open your application</a></p>
+  <p style="font-size:12px;color:#94a3b8">` + brand.Name + ` · You turned on follow-up reminders in your tracker settings.</p>
+</body></html>`,
+				"text": "You planned to follow up on your application{{if .job_title}} for {{.job_title}}{{end}}{{if .employer}} at {{.employer}}{{end}}.\nReview a follow-up draft, mark a response, snooze or dismiss it: {{.application_url}}\n",
+			},
+		},
+		{
+			Name:         cfg.InterviewReminderTemplate(),
+			LanguageCode: "en",
+			Description:  "Candidate pre-interview reminder, timezone-localised (variables job_title, employer, scheduled_local, location, meeting_link, application_url, reminder_url, application_id, reminder_id, interview_id).",
+			Data: map[string]string{
+				"subject": "Interview reminder: {{if .job_title}}{{.job_title}}{{else}}your interview{{end}}",
+				"html": `<!DOCTYPE html>
+<html><body style="font-family:system-ui,sans-serif;line-height:1.5;color:#0f172a">
+  <p>Your interview{{if .job_title}} for <strong>{{.job_title}}</strong>{{end}}{{if .employer}} at {{.employer}}{{end}} is coming up{{if .scheduled_local}}: {{.scheduled_local}}{{end}}.</p>
+  {{if .location}}<p>Where: {{.location}}</p>{{end}}
+  {{if .meeting_link}}<p><a href="{{.meeting_link}}">Join the interview</a></p>{{end}}
+  <p><a href="{{.application_url}}" style="display:inline-block;padding:10px 16px;background:#219c3f;color:#fff;text-decoration:none;border-radius:8px">Open your tracker</a></p>
+  <p style="font-size:12px;color:#94a3b8">` + brand.Name + ` · You turned on interview reminders in your tracker settings.</p>
+</body></html>`,
+				"text": "Your interview{{if .job_title}} for {{.job_title}}{{end}}{{if .employer}} at {{.employer}}{{end}} is coming up{{if .scheduled_local}}: {{.scheduled_local}}{{end}}.\n{{if .location}}Where: {{.location}}\n{{end}}{{if .meeting_link}}Join: {{.meeting_link}}\n{{end}}Open your tracker: {{.application_url}}\n",
+			},
+		},
+		{
+			Name:         cfg.JobClosedTemplate(),
+			LanguageCode: "en",
+			Description:  "A tracked active job closed, expired or was withdrawn (variables job_title, employer, application_url, reason, application_id).",
+			Data: map[string]string{
+				"subject": "Job closed: {{if .job_title}}{{.job_title}}{{else}}an application you tracked{{end}}",
+				"html": `<!DOCTYPE html>
+<html><body style="font-family:system-ui,sans-serif;line-height:1.5;color:#0f172a">
+  <p>The job you applied for{{if .job_title}} (<strong>{{.job_title}}</strong>){{end}}{{if .employer}} at {{.employer}}{{end}} has closed.</p>
+  <p>Your application record stays in your tracker, and pending reminders were stopped. Open it to see your next steps.</p>
+  <p><a href="{{.application_url}}" style="display:inline-block;padding:10px 16px;background:#219c3f;color:#fff;text-decoration:none;border-radius:8px">Open your application</a></p>
+  <p style="font-size:12px;color:#94a3b8">` + brand.Name + `</p>
+</body></html>`,
+				"text": "The job you applied for{{if .job_title}} ({{.job_title}}){{end}}{{if .employer}} at {{.employer}}{{end}} has closed.\nYour application record stays in your tracker, and pending reminders were stopped: {{.application_url}}\n",
+			},
+		},
+		{
 			Name:         cfg.ATSWorkspaceInviteTemplate(),
 			LanguageCode: "en",
 			Description:  "ATS: invitation to a company workspace in Stawi CV Hire (variables workspace_name, role, invite_url, expires_at).",

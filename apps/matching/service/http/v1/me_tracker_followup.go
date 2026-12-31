@@ -26,6 +26,8 @@ type trackerDraftDTO struct {
 	Body          string    `json:"body"`
 	Facts         []string  `json:"facts"`
 	Missing       []string  `json:"missing"`
+	Provenance    string    `json:"provenance,omitempty"`
+	Model         string    `json:"model,omitempty"`
 	CreatedAt     time.Time `json:"created_at"`
 	UpdatedAt     time.Time `json:"updated_at"`
 }
@@ -40,6 +42,7 @@ func toTrackerDraftDTO(d *applications.Draft) trackerDraftDTO {
 	}
 	return trackerDraftDTO{DraftID: d.DraftID, ApplicationID: d.ApplicationID, Kind: d.Kind,
 		Subject: d.Subject, Body: d.Body, Facts: facts, Missing: missing,
+		Provenance: d.Provenance, Model: d.Model,
 		CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt}
 }
 
@@ -590,20 +593,28 @@ func TrackerDraftHandler(deps *TrackerDeps) http.HandlerFunc {
 				httpmw.ProblemJSON(w, http.StatusBadRequest, "invalid_context", "context is too long")
 				return
 			}
-			generated := applications.GenerateFollowupDraft(applications.FollowupInput{
+			fallback := applications.FollowupInput{
 				JobTitle: app.JobTitle, Employer: app.EmployerName, AppliedAt: app.AppliedAt(),
 				JobSource: app.JobSource, Stage: string(trackerStageOf(app)), Context: extra,
-			})
+			}
+			followupCtx := deps.followupContextFor(ctx, app, extra)
+			generated, genErr := applications.GenerateFollowupDraftWithLLM(ctx, deps.FollowupLLM, deps.FollowupModel, followupCtx, fallback)
+			if genErr != nil {
+				util.Log(ctx).WithError(genErr).WithField("application_id", app.ApplicationID).
+					WithField("candidate_id", app.CandidateID).
+					Warn("me/applications: follow-up llm draft unavailable; using deterministic grounded draft")
+			}
 			d, err := deps.DraftsStore.Create(ctx, applications.Draft{
 				DraftID: deps.newID(), ApplicationID: app.ApplicationID, Kind: "followup",
 				Subject: generated.Subject, Body: generated.Body, Facts: generated.Facts, Missing: generated.Missing,
+				Provenance: generated.Provenance, Model: generated.Model,
 			})
 			if err != nil {
 				trackerProblem(w, err)
 				return
 			}
 			deps.writeEvent(ctx, applications.EventKindDraftGenerated, app, applications.ActorUser, map[string]any{
-				"draft_id": d.DraftID, "kind": d.Kind,
+				"draft_id": d.DraftID, "kind": d.Kind, "provenance": d.Provenance, "model": d.Model,
 			})
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusCreated)

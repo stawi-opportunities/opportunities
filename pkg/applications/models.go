@@ -110,9 +110,13 @@ type DraftRecord struct {
 	Body          string          `gorm:"type:text;not null;default:''"`
 	Facts         json.RawMessage `gorm:"type:jsonb;not null;default:'[]'"`
 	Missing       json.RawMessage `gorm:"type:jsonb;not null;default:'[]'"`
-	CreatedAt     time.Time       `gorm:"not null;default:now();index:application_drafts_app_idx,priority:2,sort:desc,where:deleted_at IS NULL"`
-	UpdatedAt     time.Time       `gorm:"not null;default:now()"`
-	DeletedAt     *time.Time
+	// Provenance is deterministic or llm; Model names the model for an LLM
+	// draft (empty for deterministic). The candidate always edits and sends.
+	Provenance string    `gorm:"type:text;not null;default:''"`
+	Model      string    `gorm:"type:text;not null;default:''"`
+	CreatedAt  time.Time `gorm:"not null;default:now();index:application_drafts_app_idx,priority:2,sort:desc,where:deleted_at IS NULL"`
+	UpdatedAt  time.Time `gorm:"not null;default:now()"`
+	DeletedAt  *time.Time
 }
 
 func (DraftRecord) TableName() string { return "application_drafts" }
@@ -201,6 +205,37 @@ type EventRecord struct {
 
 func (EventRecord) TableName() string { return "application_events" }
 
+// NotificationOutboxRecord is one durable candidate reminder/closure
+// notification waiting for delivery through service-notification. DedupeKey
+// makes enqueue idempotent; claim_token/lease_until/attempts make concurrent
+// matching replicas claim and retry safely; next_attempt_at backs off failures
+// and holds future-due reminders until their due time.
+type NotificationOutboxRecord struct {
+	ID            string          `gorm:"primaryKey;type:text"`
+	CandidateID   string          `gorm:"type:text;not null;index:application_notification_outbox_candidate_idx,priority:1"`
+	ApplicationID string          `gorm:"type:text;not null;default:'';index:application_notification_outbox_app_idx,priority:1"`
+	ReminderID    string          `gorm:"type:text;not null;default:''"`
+	InterviewID   string          `gorm:"type:text;not null;default:''"`
+	Kind          string          `gorm:"type:text;not null"`
+	DedupeKey     string          `gorm:"type:text;not null;uniqueIndex:application_notification_outbox_dedupe_idx"`
+	Payload       json.RawMessage `gorm:"type:jsonb;not null;default:'{}'"`
+	Status        string          `gorm:"type:varchar(20);not null;default:'pending';index:application_notification_outbox_due_idx,priority:1"`
+	Outcome       string          `gorm:"type:text;not null;default:''"`
+	Attempts      int             `gorm:"not null;default:0"`
+	ClaimToken    string          `gorm:"type:varchar(40);not null;default:''"`
+	LeaseUntil    *time.Time
+	NextAttemptAt *time.Time `gorm:"index:application_notification_outbox_due_idx,priority:2"`
+	LastError     string     `gorm:"type:text;not null;default:''"`
+	CreatedAt     time.Time  `gorm:"not null;default:now()"`
+	ModifiedAt    time.Time  `gorm:"not null;default:now()"`
+	Version       int        `gorm:"not null;default:0"`
+	DeletedAt     *time.Time
+}
+
+func (NotificationOutboxRecord) TableName() string {
+	return "application_notification_outbox"
+}
+
 func Schema() []any {
 	return []any{
 		&ApplicationRecord{},
@@ -214,5 +249,6 @@ func Schema() []any {
 		&OfferRecord{},
 		&IdempotencyRecord{},
 		&EventRecord{},
+		&NotificationOutboxRecord{},
 	}
 }

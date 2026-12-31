@@ -261,6 +261,10 @@ Sourcing reads it to decide which boards to add next.
 | `MESSAGE_TEMPLATE_WEEKLY_JOBS_DIGEST` | `template.opportunities.weekly_jobs.digest` | Free jobs summary |
 | `MESSAGE_TEMPLATE_CV_STALE_NUDGE` | `template.opportunities.cv.stale_nudge` | CV freshness |
 | `MESSAGE_TEMPLATE_ATS_REPORT` | `template.opportunities.cv.ats_report` | Paid ATS report email |
+| `MESSAGE_TEMPLATE_REMINDER_DUE` | `template.opportunities.reminder.due` | Candidate follow-up reminder |
+| `MESSAGE_TEMPLATE_INTERVIEW_REMINDER` | `template.opportunities.interview.reminder` | Candidate interview reminder |
+| `MESSAGE_TEMPLATE_JOB_CLOSED` | `template.opportunities.job.closed` | Tracked-job closure notice |
+| `REMINDER_DELIVERY_*`, `REMINDER_QUIET_*`, `JOB_CLOSURE_SWEEP_*` | see `docs/ops/candidate-reminders.md` | Reminder outbox delivery and closure sweep knobs |
 
 **Template registration:** catalog in `pkg/notify/catalog.go`. Setup/migrate Job
 (`DO_SETUP=true` + `NOTIFICATION_SERVICE_URI`) runs

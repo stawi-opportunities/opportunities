@@ -113,6 +113,7 @@ var ownedTables = []struct {
 	{"candidate_match_feedback", "candidate_id", false},
 	{"candidate_saved_jobs", "candidate_id", false},
 	{"applications", "candidate_id", false},
+	{"application_notification_outbox", "candidate_id", false},
 	{"candidate_reminder_settings", "candidate_id", false},
 	{"idempotency_keys", "candidate_id", false},
 	{"candidate_applications", "candidate_id", true},
@@ -128,6 +129,7 @@ func (s *AccountSuite) SetupTest() {
 	}
 	for _, tb := range []string{"application_notes", "application_reminders", "application_attachments",
 		"application_drafts", "application_interviews", "interview_preps", "application_offers",
+		"application_notification_outbox",
 		"candidate_checkouts", "billing_lifecycle_receipts"} {
 		s.Require().NoError(s.gdb.Exec(`TRUNCATE ` + tb).Error)
 	}
@@ -207,10 +209,16 @@ func (s *AccountSuite) seed(f seekerFixture, mutate func(*domain.CandidateProfil
 		SubmissionConfirmedAt: &confirmedAt, Metadata: json.RawMessage(`{}`)})
 	must(&applications.NoteRecord{NoteID: "note_" + key, ApplicationID: "app_" + key, Body: "called back"})
 	must(&applications.ReminderRecord{ReminderID: "rem_" + key, ApplicationID: "app_" + key, DueAt: now, Status: "pending"})
+	must(&applications.NotificationOutboxRecord{
+		ID: "ob_" + key, CandidateID: key, ApplicationID: "app_" + key, ReminderID: "rem_" + key,
+		Kind: applications.OutboxKindReminderDue, DedupeKey: "ob:" + key,
+		Payload: json.RawMessage(`{"reminder_id":"rem_` + key + `"}`), Status: applications.OutboxStatusPending,
+		NextAttemptAt: &now,
+	})
 	must(&applications.AttachmentRecord{AttachmentID: "att_" + key, ApplicationID: "app_" + key, R2Key: "att/" + key, ContentType: "application/pdf", Bytes: 10})
 	must(&applications.ReminderSettingsRecord{CandidateID: key, FollowupOptIn: true, InterviewOptIn: true, FollowupDelayDays: 7})
 	must(&applications.DraftRecord{DraftID: "draft_" + key, ApplicationID: "app_" + key, Kind: "followup",
-		Subject: "Follow up on Cook", Body: "Hello Kitchen " + key, Facts: json.RawMessage(`["Role: Cook"]`), Missing: json.RawMessage(`[]`)})
+		Subject: "Follow up on Cook", Body: "Hello Kitchen " + key, Facts: json.RawMessage(`["Role: Cook"]`), Missing: json.RawMessage(`[]`), Provenance: "deterministic"})
 	must(&applications.InterviewRecord{InterviewID: "iv_" + key, ApplicationID: "app_" + key, StageType: "technical",
 		ScheduledAt: &now, Timezone: "Africa/Nairobi", Location: "Nairobi office", MeetingLink: "https://meet.example/" + key, Status: "scheduled"})
 	must(&applications.InterviewPrepRecord{PrepID: "prep_" + key, ApplicationID: "app_" + key, InterviewID: "iv_" + key,
@@ -410,7 +418,7 @@ func (s *AccountSuite) TestExport_ReturnsOnlyTheSeekersOwnData() {
 	for _, section := range []string{"exported_at", "profile", "preferences", "cv", "saved_jobs", "applications",
 		"matches", "match_feedback", "portfolio", "notifications", "subscription", "onsite_applications",
 		"reminder_settings", "application_drafts", "application_interviews", "interview_preps",
-		"application_offers", "application_events"} {
+		"application_offers", "application_events", "application_notification_outbox"} {
 		s.Contains(bundle, section)
 	}
 	for _, want := range []string{"I cook for prof_amina", "opp_amina", "summary of prof_amina", "my kitchen",
@@ -420,7 +428,7 @@ func (s *AccountSuite) TestExport_ReturnsOnlyTheSeekersOwnData() {
 		`"followup_opt_in": true`, `"draft_prof_amina"`, `"interview_id": "iv_prof_amina"`,
 		`"location": "Nairobi office"`, `"meeting_link": "https://meet.example/prof_amina"`,
 		`"role_summary": "Cook at Kitchen prof_amina"`, `"base_salary": "180000"`,
-		`"start_date": "1 March 2027"`, `"application_events"`} {
+		`"start_date": "1 March 2027"`, `"application_events"`, `"application_notification_outbox"`, `"ob_prof_amina"`, `"provenance": "deterministic"`} {
 		s.Contains(body, want)
 	}
 	s.NotContains(body, "baraka", "another seeker's data leaked into the export")

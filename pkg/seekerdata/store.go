@@ -159,6 +159,7 @@ func (s *Store) Erase(ctx context.Context, keys Keys) (Erased, error) {
 		model any
 	}{
 		{"applications", &applications.ApplicationRecord{}},
+		{"application_notification_outbox", &applications.NotificationOutboxRecord{}},
 		{"candidate_reminder_settings", &applications.ReminderSettingsRecord{}},
 		{"idempotency_keys", &applications.IdempotencyRecord{}},
 		{"candidate_applications", &domain.CandidateApplication{}},
@@ -222,20 +223,21 @@ var DefaultLimits = Limits{Rows: 2000}
 
 // Data is the seeker's own rows, as exported.
 type Data struct {
-	Preferences       *Preferences          `json:"preferences"`
-	ReminderSettings  *ReminderSettings     `json:"reminder_settings,omitempty"`
-	CV                *CV                   `json:"cv"`
-	SavedJobs         []SavedJob            `json:"saved_jobs"`
-	Applications      []Application         `json:"applications"`
-	ApplicationDrafts []Draft               `json:"application_drafts"`
-	Interviews        []Interview           `json:"application_interviews"`
-	InterviewPreps    []InterviewPrep       `json:"interview_preps"`
-	Offers            []Offer               `json:"application_offers"`
-	TimelineEvents    []TimelineEvent       `json:"application_events"`
-	Matches           []Match               `json:"matches"`
-	Feedback          []Feedback            `json:"match_feedback"`
-	Notifications     []NotificationSent    `json:"notifications_sent"`
-	EmailSignals      []emailinsight.Signal `json:"email_signals"`
+	Preferences        *Preferences          `json:"preferences"`
+	ReminderSettings   *ReminderSettings     `json:"reminder_settings,omitempty"`
+	CV                 *CV                   `json:"cv"`
+	SavedJobs          []SavedJob            `json:"saved_jobs"`
+	Applications       []Application         `json:"applications"`
+	ApplicationDrafts  []Draft               `json:"application_drafts"`
+	Interviews         []Interview           `json:"application_interviews"`
+	InterviewPreps     []InterviewPrep       `json:"interview_preps"`
+	Offers             []Offer               `json:"application_offers"`
+	TimelineEvents     []TimelineEvent       `json:"application_events"`
+	NotificationOutbox []NotificationOutbox  `json:"application_notification_outbox"`
+	Matches            []Match               `json:"matches"`
+	Feedback           []Feedback            `json:"match_feedback"`
+	Notifications      []NotificationSent    `json:"notifications_sent"`
+	EmailSignals       []emailinsight.Signal `json:"email_signals"`
 	// Truncated names the lists cut at Limits.Rows.
 	Truncated []string `json:"truncated,omitempty"`
 }
@@ -327,8 +329,27 @@ type Draft struct {
 	Body          string    `json:"body"`
 	Facts         []string  `json:"facts,omitempty"`
 	Missing       []string  `json:"missing,omitempty"`
+	Provenance    string    `json:"provenance,omitempty"`
+	Model         string    `json:"model,omitempty"`
 	CreatedAt     time.Time `json:"created_at"`
 	UpdatedAt     time.Time `json:"updated_at"`
+}
+
+// NotificationOutbox is one candidate reminder/closure notification record
+// kept for the seeker's export. Internal lease/claim fields are never exported.
+type NotificationOutbox struct {
+	ID            string     `json:"id"`
+	ApplicationID string     `json:"application_id"`
+	ReminderID    string     `json:"reminder_id,omitempty"`
+	InterviewID   string     `json:"interview_id,omitempty"`
+	Kind          string     `json:"kind"`
+	Status        string     `json:"status"`
+	Outcome       string     `json:"outcome,omitempty"`
+	Attempts      int        `json:"attempts"`
+	LastError     string     `json:"last_error,omitempty"`
+	NextAttemptAt *time.Time `json:"next_attempt_at,omitempty"`
+	CreatedAt     time.Time  `json:"created_at"`
+	ModifiedAt    time.Time  `json:"modified_at"`
 }
 
 // Interview is a candidate-recorded interview.
@@ -420,7 +441,7 @@ func (s *Store) Export(ctx context.Context, keys Keys, lim Limits) (*Data, error
 	all := keys.All()
 	out := &Data{SavedJobs: []SavedJob{}, Applications: []Application{}, ApplicationDrafts: []Draft{},
 		Interviews: []Interview{}, InterviewPreps: []InterviewPrep{}, Offers: []Offer{},
-		TimelineEvents: []TimelineEvent{}, Matches: []Match{},
+		TimelineEvents: []TimelineEvent{}, NotificationOutbox: []NotificationOutbox{}, Matches: []Match{},
 		Feedback: []Feedback{}, Notifications: []NotificationSent{}, EmailSignals: []emailinsight.Signal{}}
 	if len(all) == 0 {
 		return out, nil
@@ -638,7 +659,8 @@ func (s *Store) exportApplicationExtras(ctx context.Context, db *gorm.DB, all []
 			_ = json.Unmarshal(d.Missing, &missing)
 			out.ApplicationDrafts = append(out.ApplicationDrafts, Draft{DraftID: d.DraftID,
 				ApplicationID: d.ApplicationID, Kind: d.Kind, Subject: d.Subject, Body: d.Body,
-				Facts: facts, Missing: missing, CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt})
+				Facts: facts, Missing: missing, Provenance: d.Provenance, Model: d.Model,
+				CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt})
 		}
 		var interviews []applications.InterviewRecord
 		if err := db.Where("application_id IN ? AND deleted_at IS NULL", appIDs).Order("created_at DESC").Limit(lim.Rows + 1).Find(&interviews).Error; err != nil {
@@ -673,6 +695,19 @@ func (s *Store) exportApplicationExtras(ctx context.Context, db *gorm.DB, all []
 				Guidance: o.Guidance, GuidanceGeneratedAt: o.GuidanceGeneratedAt,
 				CreatedAt: o.CreatedAt, UpdatedAt: o.UpdatedAt})
 		}
+	}
+	var outbox []applications.NotificationOutboxRecord
+	if err := db.Where("candidate_id IN ?", all).Order("created_at DESC").Limit(lim.Rows + 1).Find(&outbox).Error; err != nil {
+		return fmt.Errorf("seekerdata: export notification outbox: %w", err)
+	}
+	cut("application_notification_outbox", len(outbox))
+	for _, o := range outbox[:min(len(outbox), lim.Rows)] {
+		out.NotificationOutbox = append(out.NotificationOutbox, NotificationOutbox{
+			ID: o.ID, ApplicationID: o.ApplicationID, ReminderID: o.ReminderID, InterviewID: o.InterviewID,
+			Kind: o.Kind, Status: o.Status, Outcome: o.Outcome, Attempts: o.Attempts,
+			LastError: o.LastError, NextAttemptAt: o.NextAttemptAt,
+			CreatedAt: o.CreatedAt, ModifiedAt: o.ModifiedAt,
+		})
 	}
 	var events []applications.EventRecord
 	if err := db.Where("candidate_id IN ?", all).Order("occurred_at DESC").Limit(lim.Rows + 1).Find(&events).Error; err != nil {

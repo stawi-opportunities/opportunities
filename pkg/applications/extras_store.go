@@ -21,8 +21,11 @@ type Draft struct {
 	Body          string
 	Facts         []string
 	Missing       []string
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
+	// Provenance is deterministic or llm; Model is set for LLM drafts.
+	Provenance string
+	Model      string
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
 }
 
 // DraftStore owns application_drafts.
@@ -34,7 +37,7 @@ func scanDraft(row rowScanner) (*Draft, error) {
 	var d Draft
 	var factsRaw, missingRaw []byte
 	if err := row.Scan(&d.DraftID, &d.ApplicationID, &d.Kind, &d.Subject, &d.Body,
-		&factsRaw, &missingRaw, &d.CreatedAt, &d.UpdatedAt); err != nil {
+		&factsRaw, &missingRaw, &d.Provenance, &d.Model, &d.CreatedAt, &d.UpdatedAt); err != nil {
 		return nil, err
 	}
 	_ = json.Unmarshal(factsRaw, &d.Facts)
@@ -48,7 +51,7 @@ func scanDraft(row rowScanner) (*Draft, error) {
 	return &d, nil
 }
 
-const draftColumns = `draft_id, application_id, kind, subject, body, facts, missing, created_at, updated_at`
+const draftColumns = `draft_id, application_id, kind, subject, body, facts, missing, provenance, model, created_at, updated_at`
 
 func (s *DraftStore) Create(ctx context.Context, d Draft) (*Draft, error) {
 	facts, err := json.Marshal(nonNilStrings(d.Facts))
@@ -62,10 +65,13 @@ func (s *DraftStore) Create(ctx context.Context, d Draft) (*Draft, error) {
 	if d.Kind == "" {
 		d.Kind = "followup"
 	}
+	if d.Provenance == "" {
+		d.Provenance = "deterministic"
+	}
 	_, err = s.db.ExecContext(ctx, `
-INSERT INTO application_drafts (draft_id, application_id, kind, subject, body, facts, missing)
-VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb)`,
-		d.DraftID, d.ApplicationID, d.Kind, d.Subject, d.Body, string(facts), string(missing))
+INSERT INTO application_drafts (draft_id, application_id, kind, subject, body, facts, missing, provenance, model)
+VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8, $9)`,
+		d.DraftID, d.ApplicationID, d.Kind, d.Subject, d.Body, string(facts), string(missing), d.Provenance, d.Model)
 	if err != nil {
 		return nil, fmt.Errorf("applications: create draft: %w", err)
 	}

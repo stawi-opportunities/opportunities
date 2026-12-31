@@ -35,8 +35,12 @@ type TrackerDeps struct {
 	PrepsStore       *applications.PrepStore
 	OffersStore      *applications.OfferStore
 	HireApplications HireApplicationLister
-	Now              func() time.Time
-	NewID            func() string
+	// FollowupLLM is the in-cluster LLM gateway used only when the candidate
+	// finally requests a follow-up draft; nil falls back to deterministic.
+	FollowupLLM   applications.TextCompleter
+	FollowupModel string
+	Now           func() time.Time
+	NewID         func() string
 }
 
 func (d *TrackerDeps) now() time.Time {
@@ -72,6 +76,66 @@ func (d *TrackerDeps) writeEvent(ctx context.Context, kind applications.EventKin
 	}
 }
 
+func (d *TrackerDeps) followupContextFor(ctx context.Context, app *applications.Application, extra string) applications.FollowupContext {
+	stage := string(trackerStageOf(app))
+	in := applications.FollowupContext{
+		Application: applications.FollowupApplication{
+			ApplicationID: app.ApplicationID, JobTitle: app.JobTitle, Employer: app.EmployerName,
+			Source: app.Source, Stage: stage, Status: string(app.Status), Channel: app.Channel,
+			AppliedAt: app.AppliedAt(),
+		},
+		CandidateNote: extra,
+	}
+	if d.EventLog != nil {
+		if events, err := d.EventLog.ListByApplication(ctx, app.ApplicationID, 80); err == nil {
+			in.Events = events
+		}
+	}
+	if d.RemindersStore != nil {
+		if reminders, err := d.RemindersStore.ListActiveByApplication(ctx, app.ApplicationID); err == nil {
+			in.Reminders = reminders
+		}
+	}
+	if d.InterviewsStore != nil {
+		if interviews, err := d.InterviewsStore.ListByApplication(ctx, app.ApplicationID); err == nil {
+			in.Interviews = interviews
+		}
+	}
+	if d.OffersStore != nil {
+		if offer, err := d.OffersStore.GetByApplication(ctx, app.ApplicationID); err == nil {
+			in.Offer = offer
+		}
+	}
+	if d.Store != nil {
+		if job, err := d.Store.JobContext(ctx, app.OpportunityID); err == nil && job != nil {
+			in.Job = job
+		} else if strings.HasPrefix(app.OpportunityID, "stawi_hire:") {
+			if job, fErr := d.Store.JobContext(ctx, strings.TrimPrefix(app.OpportunityID, "stawi_hire:")); fErr == nil {
+				in.Job = job
+			}
+		}
+		if in.Job == nil {
+			in.Job = &applications.JobContext{}
+		}
+		if in.Job.Title == "" {
+			in.Job.Title = app.JobTitle
+		}
+		if in.Job.Employer == "" {
+			in.Job.Employer = app.EmployerName
+		}
+		if in.Job.Source == "" {
+			in.Job.Source = app.JobSource
+		}
+		if cand, err := d.Store.CandidateContext(ctx, app.CandidateID); err == nil {
+			in.Candidate = cand
+		}
+		if signals, err := d.Store.FollowupEmailSignals(ctx, app.CandidateID, app.ApplicationID, 8); err == nil {
+			in.EmailSignals = signals
+		}
+	}
+	return in
+}
+
 type trackerApplicationDTO struct {
 	ApplicationID       string     `json:"application_id"`
 	OpportunityID       string     `json:"opportunity_id"`
@@ -94,6 +158,10 @@ type trackerApplicationDTO struct {
 	Provenance          string     `json:"provenance"`
 	StageProvenance     string     `json:"stage_provenance,omitempty"`
 	OutcomeVerification string     `json:"outcome_verification,omitempty"`
+	JobClosed           bool       `json:"job_closed,omitempty"`
+	JobClosedAt         string     `json:"job_closed_at,omitempty"`
+	JobClosedReason     string     `json:"job_closed_reason,omitempty"`
+	NextStep            string     `json:"next_step,omitempty"`
 }
 
 func toTrackerApplicationDTO(a *applications.Application) trackerApplicationDTO {
@@ -170,6 +238,20 @@ func toTrackerApplicationDTO(a *applications.Application) trackerApplicationDTO 
 	}
 	if dto.JobTitle == "" {
 		dto.JobTitle = "(untitled job)"
+	}
+	if a.Metadata != nil {
+		if v, ok := a.Metadata["job_closed"].(bool); ok {
+			dto.JobClosed = v
+		}
+		if v, ok := a.Metadata["job_closed_at"].(string); ok {
+			dto.JobClosedAt = v
+		}
+		if v, ok := a.Metadata["job_closed_reason"].(string); ok {
+			dto.JobClosedReason = v
+		}
+		if v, ok := a.Metadata["next_step"].(string); ok {
+			dto.NextStep = v
+		}
 	}
 	return dto
 }
@@ -271,7 +353,7 @@ func (d *TrackerDeps) syncHireApplications(ctx context.Context, candidateID stri
 		if updated.IsZero() {
 			updated = created
 		}
-		synced, err := d.Store.SyncHireApplication(ctx, candidateID, applications.HireApplicationSync{
+		synced, changed, err := d.Store.SyncHireApplication(ctx, candidateID, applications.HireApplicationSync{
 			ApplicationID: row.ID,
 			JobID:         row.JobID,
 			JobTitle:      row.JobTitle,
@@ -285,6 +367,12 @@ func (d *TrackerDeps) syncHireApplications(ctx context.Context, candidateID stri
 			util.Log(ctx).WithError(err).WithField("candidate_id", candidateID).WithField("hire_application_id", row.ID).
 				Warn("me/applications: sync Stawi Hire application failed")
 			continue
+		}
+		if changed && synced != nil {
+			d.writeEvent(ctx, applications.EventKindEmployerMilestone, synced, applications.ActorSystem, map[string]any{
+				"source": "stawi_hire_platform", "stage": applications.CanonicalTrackerStage(synced.SeekerStage, synced.Status),
+				"status": string(synced.Status), "employer_stage": row.Stage, "employer_status": row.Status,
+			})
 		}
 		// A platform milestone beyond submitted (screening, interview, offer,
 		// hired, rejected, withdrawn) is a response: stop pending follow-ups.

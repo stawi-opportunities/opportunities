@@ -24,6 +24,8 @@ col application_drafts.draft_id text not null
 col application_drafts.facts jsonb not null default '[]'::jsonb
 col application_drafts.kind text not null default 'followup'::text
 col application_drafts.missing jsonb not null default '[]'::jsonb
+col application_drafts.model text not null default ''::text
+col application_drafts.provenance text not null default ''::text
 col application_drafts.subject text not null default ''::text
 col application_drafts.updated_at timestamp with time zone not null default now()
 col application_events.actor text not null
@@ -53,6 +55,25 @@ col application_notes.created_at timestamp with time zone not null default now()
 col application_notes.deleted_at timestamp with time zone
 col application_notes.note_id text not null
 col application_notes.updated_at timestamp with time zone not null default now()
+col application_notification_outbox.application_id text not null default ''::text
+col application_notification_outbox.attempts bigint not null default 0
+col application_notification_outbox.candidate_id text not null
+col application_notification_outbox.claim_token character varying(40) not null default ''::character varying
+col application_notification_outbox.created_at timestamp with time zone not null default now()
+col application_notification_outbox.dedupe_key text not null
+col application_notification_outbox.deleted_at timestamp with time zone
+col application_notification_outbox.id text not null
+col application_notification_outbox.interview_id text not null default ''::text
+col application_notification_outbox.kind text not null
+col application_notification_outbox.last_error text not null default ''::text
+col application_notification_outbox.lease_until timestamp with time zone
+col application_notification_outbox.modified_at timestamp with time zone not null default now()
+col application_notification_outbox.next_attempt_at timestamp with time zone
+col application_notification_outbox.outcome text not null default ''::text
+col application_notification_outbox.payload jsonb not null default '{}'::jsonb
+col application_notification_outbox.reminder_id text not null default ''::text
+col application_notification_outbox.status character varying(20) not null default 'pending'::character varying
+col application_notification_outbox.version bigint not null default 0
 col application_offers.application_id text not null
 col application_offers.base_salary text not null default ''::text
 col application_offers.benefits text not null default ''::text
@@ -673,6 +694,7 @@ con application_drafts application_drafts_pkey PRIMARY KEY (draft_id)
 con application_events application_events_pkey PRIMARY KEY (event_id, occurred_at)
 con application_interviews application_interviews_pkey PRIMARY KEY (interview_id)
 con application_notes application_notes_pkey PRIMARY KEY (note_id)
+con application_notification_outbox application_notification_outbox_pkey PRIMARY KEY (id)
 con application_offers application_offers_pkey PRIMARY KEY (offer_id)
 con application_reminders application_reminders_pkey PRIMARY KEY (reminder_id)
 con applications applications_pkey PRIMARY KEY (application_id)
@@ -743,6 +765,11 @@ idx application_interviews_app_idx CREATE INDEX application_interviews_app_idx O
 idx application_interviews_pkey CREATE UNIQUE INDEX application_interviews_pkey ON public.application_interviews USING btree (interview_id)
 idx application_notes_app_idx CREATE INDEX application_notes_app_idx ON public.application_notes USING btree (application_id, created_at DESC, deleted_at) WHERE (deleted_at IS NULL)
 idx application_notes_pkey CREATE UNIQUE INDEX application_notes_pkey ON public.application_notes USING btree (note_id)
+idx application_notification_outbox_app_idx CREATE INDEX application_notification_outbox_app_idx ON public.application_notification_outbox USING btree (application_id)
+idx application_notification_outbox_candidate_idx CREATE INDEX application_notification_outbox_candidate_idx ON public.application_notification_outbox USING btree (candidate_id)
+idx application_notification_outbox_dedupe_idx CREATE UNIQUE INDEX application_notification_outbox_dedupe_idx ON public.application_notification_outbox USING btree (dedupe_key)
+idx application_notification_outbox_due_idx CREATE INDEX application_notification_outbox_due_idx ON public.application_notification_outbox USING btree (status, next_attempt_at)
+idx application_notification_outbox_pkey CREATE UNIQUE INDEX application_notification_outbox_pkey ON public.application_notification_outbox USING btree (id)
 idx application_offers_pkey CREATE UNIQUE INDEX application_offers_pkey ON public.application_offers USING btree (offer_id)
 idx application_reminders_app_idx CREATE INDEX application_reminders_app_idx ON public.application_reminders USING btree (application_id, due_at) WHERE (deleted_at IS NULL)
 idx application_reminders_due_idx CREATE INDEX application_reminders_due_idx ON public.application_reminders USING btree (due_at) WHERE ((status = 'pending'::text) AND (deleted_at IS NULL))
