@@ -117,7 +117,48 @@ func SeekerProfileFromFields(pf *ProfileFields) *matching.SeekerProfile {
 	p.OnsiteOnly = !p.RemoteOnly && (rp == "onsite" || rp == "on-site" || rp == "office")
 	p.Languages = LanguageCodes(pf.Languages)
 	p.LanguagesUnstated = len(nonEmptyStrings(pf.Languages)) == 0
+	p.EvidenceText = profileEvidenceText(pf)
 	return p
+}
+
+// profileEvidenceText joins the real fields stored on the candidate profile
+// so explanations can cite them without inventing evidence. It is not used
+// for ranking.
+func profileEvidenceText(pf *ProfileFields) string {
+	if pf == nil {
+		return ""
+	}
+	var parts []string
+	add := func(s string) {
+		if s = strings.TrimSpace(s); s != "" {
+			parts = append(parts, s)
+		}
+	}
+	add(pf.CurrentTitle)
+	add(pf.TargetJobTitle)
+	add(pf.Bio)
+	add(pf.Education)
+	for _, xs := range [][]string{
+		pf.PreferredRoles, pf.Industries, pf.StrongSkills, pf.Skills,
+		pf.WorkingSkills, pf.ToolsFrameworks, pf.Certifications, pf.Languages,
+	} {
+		add(strings.Join(nonEmptyStrings(xs), ", "))
+	}
+	for _, wh := range pf.WorkHistory {
+		for _, k := range []string{"title", "company", "employer", "summary", "description"} {
+			if v, ok := wh[k].(string); ok {
+				add(v)
+			}
+		}
+	}
+	for _, ed := range pf.EducationHistory {
+		for _, k := range []string{"degree", "field", "field_of_study", "school", "institution", "notes"} {
+			if v, ok := ed[k].(string); ok {
+				add(v)
+			}
+		}
+	}
+	return strings.Join(parts, "\n")
 }
 
 var reYears = regexp.MustCompile(`\d+`)

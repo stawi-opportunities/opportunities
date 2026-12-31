@@ -181,7 +181,7 @@ func FanOut(ctx context.Context, in FanOutInput, deps FanOutDeps) (FanOutResult,
 		score Result
 	}
 	scoredHits := make([]scored, 0, len(hits))
-	seekerFits := seekerFitsForFanOut(ctx, in, hits, deps)
+	seekerFits, seekerProfiles := seekerFitsForFanOut(ctx, in, hits, deps)
 	for _, h := range hits {
 		if f, ok := seekerFits[h.CandidateID]; ok {
 			if f.Blocked || f.Score < max(h.MinScore, fanOutShowFloor(deps)) {
@@ -292,7 +292,7 @@ func FanOut(ctx context.Context, in FanOutInput, deps FanOutDeps) (FanOutResult,
 			// a score for this specific candidate (`rerankPtr != nil`).
 			RerankerUsed: used && rerankPtr != nil,
 			LastEventID:  runID,
-			Metadata:     fanOutMetadata(in, seekerFits, s.hit.CandidateID),
+			Metadata:     fanOutMetadata(in, seekerFits, seekerProfiles, s.hit.CandidateID),
 		})
 	}
 
@@ -386,9 +386,9 @@ func newHexID() string {
 // can still clear the show floor, the location/language/seniority rules run
 // before any embedding, and only the survivors' distinct titles are embedded,
 // with the listing title once. Lookup failures soft-fail to the semantic score.
-func seekerFitsForFanOut(ctx context.Context, in FanOutInput, hits []CandidateHit, deps FanOutDeps) map[string]FitResult {
+func seekerFitsForFanOut(ctx context.Context, in FanOutInput, hits []CandidateHit, deps FanOutDeps) (map[string]FitResult, map[string]*SeekerProfile) {
 	if in.Job == nil || deps.Seekers == nil || len(hits) == 0 {
-		return nil
+		return nil, nil
 	}
 	cal := DefaultFitCalibration()
 	if deps.Fit != nil {
@@ -405,12 +405,12 @@ func seekerFitsForFanOut(ctx context.Context, in FanOutInput, hits []CandidateHi
 		for _, h := range hits {
 			out[h.CandidateID] = FitResult{Blocked: true, Reason: "semantic"}
 		}
-		return out
+		return out, nil
 	}
 	seekers, err := deps.Seekers.SeekerProfiles(ctx, ids)
 	if err != nil {
 		util.Log(ctx).WithError(err).Warn("matching: fanout seeker profiles unavailable; semantic score only")
-		return nil
+		return nil, nil
 	}
 	pass := make([]CandidateHit, 0, len(ids))
 	for _, h := range hits {
@@ -441,7 +441,7 @@ func seekerFitsForFanOut(ctx context.Context, in FanOutInput, hits []CandidateHi
 		}
 		out[h.CandidateID] = Fit(seekers[h.CandidateID], fi, cal)
 	}
-	return out
+	return out, seekers
 }
 
 // fanOutTitleSims scores the listing title against each candidate's titles
@@ -499,10 +499,14 @@ func fanOutShowFloor(deps FanOutDeps) float64 {
 	return DefaultFitCalibration().ShowFloor
 }
 
-func fanOutMetadata(in FanOutInput, fits map[string]FitResult, candidateID string) map[string]any {
+func fanOutMetadata(in FanOutInput, fits map[string]FitResult, profiles map[string]*SeekerProfile, candidateID string) map[string]any {
 	m := map[string]any{"path": "fanout", "canonical_id": in.CanonicalID, "kind": in.Kind}
 	if f, ok := fits[candidateID]; ok && !f.Blocked {
-		m["fit"] = matchMetadata(&f)["fit"]
+		var job *JobFacts
+		if in.Job != nil {
+			job = in.Job
+		}
+		m["fit"] = matchMetadataFor(&f, profiles[candidateID], job)["fit"]
 	}
 	return m
 }

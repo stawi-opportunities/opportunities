@@ -1,4 +1,5 @@
 import { authRuntime } from '@/auth/runtime';
+import type { FitExplanation } from '@/types/fitExplanation';
 
 export interface JobFitResult {
   score: number;
@@ -14,6 +15,8 @@ export interface JobFitResult {
   matched_keywords?: string[];
   /** Significant job terms not found in the CV text: gaps to check before applying. */
   missing_keywords?: string[];
+  /** Structured qualification explanation with grounded evidence, gaps and why-now. */
+  fit_explanation?: FitExplanation;
 }
 
 /** Paid ATS report vs matched jobs — emailed after checkout. */

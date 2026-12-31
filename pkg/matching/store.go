@@ -630,8 +630,14 @@ type OpportunityFeedItem struct {
 	// Reason is the match's one-line "why this matches"
 	// (candidate_matches.metadata.fit.why); empty without a seeker fit.
 	Reason string
+	// FitExplanation is the structured qualification explanation persisted
+	// with the match (candidate_matches.metadata.fit.explanation) and
+	// resolved with the feed's why-now reason.
+	FitExplanation *FitExplanation
 	// Ended: the listing has closed. Only a saved or applied row can be.
 	Ended bool
+	// activeRecommendation marks the candidate's pending recommendation.
+	activeRecommendation bool
 }
 
 // ListOpportunitiesParams configures the unified opportunities feed query.
@@ -803,7 +809,13 @@ SELECT b.match_id, b.opportunity_id, b.score, b.created_at,
        o.posted_at, o.deadline, o.amount_min, o.amount_max, COALESCE(o.currency, ''),
        (COALESCE(o.how_to_apply, '') <> '') AS has_how_to_apply,
        COALESCE(cm.metadata->'fit'->>'why', '') AS reason,
-       NOT ` + OpenListingSQL("o") + ` AS ended
+       NOT ` + OpenListingSQL("o") + ` AS ended,
+       EXISTS (
+         SELECT 1 FROM candidate_recommendations r
+          WHERE r.candidate_id = $1 AND r.status = 'pending'
+            AND (r.match_id = b.match_id OR r.opportunity_id = b.opportunity_id)
+       ) AS active_recommendation,
+       COALESCE(cm.metadata->'fit'->'explanation', '{}'::jsonb) AS fit_explanation
 FROM base b
 JOIN opportunities o ON o.canonical_id = b.opportunity_id
 LEFT JOIN candidate_saved_jobs s
@@ -827,18 +839,20 @@ LIMIT $` + fmt.Sprint(len(args))
 
 		for rows.Next() {
 			var (
-				item       OpportunityFeedItem
-				matchID    sql.NullString
-				appStatus  sql.NullString
-				appAt      sql.NullTime
-				appUpdated sql.NullTime
-				appMethod  sql.NullString
-				appStage   string
-				appChannel string
-				postedAt   sql.NullTime
-				deadline   sql.NullTime
-				amtMin     sql.NullFloat64
-				amtMax     sql.NullFloat64
+				item        OpportunityFeedItem
+				matchID     sql.NullString
+				appStatus   sql.NullString
+				appAt       sql.NullTime
+				appUpdated  sql.NullTime
+				appMethod   sql.NullString
+				appStage    string
+				appChannel  string
+				postedAt    sql.NullTime
+				deadline    sql.NullTime
+				amtMin      sql.NullFloat64
+				amtMax      sql.NullFloat64
+				activeRec   bool
+				explanation []byte
 			)
 			if err := rows.Scan(
 				&matchID, &item.OpportunityID, &item.Score, &item.CreatedAt, &item.ApplyURL,
@@ -846,8 +860,17 @@ LIMIT $` + fmt.Sprint(len(args))
 				&item.Slug, &item.Title, &item.Kind, &item.IssuingEntity,
 				&item.Country, &item.Region, &item.City, &item.Remote,
 				&postedAt, &deadline, &amtMin, &amtMax, &item.Currency, &item.HasHowToApply, &item.Reason, &item.Ended,
+				&activeRec, &explanation,
 			); err != nil {
 				return fmt.Errorf("matching: scan opportunity feed: %w", err)
+			}
+			item.activeRecommendation = activeRec
+			if len(explanation) > 0 && string(explanation) != "{}" && string(explanation) != "null" {
+				var exp FitExplanation
+				if err := json.Unmarshal(explanation, &exp); err == nil {
+					exp.WhyNow = FitWhyNowFor(p.Filter, activeRec)
+					item.FitExplanation = &exp
+				}
 			}
 			// Display form: a subdivision name, never a bucket or a bare code.
 			item.Region = geocode.RegionName(item.Country, item.City, item.Region)

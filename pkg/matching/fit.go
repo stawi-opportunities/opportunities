@@ -78,6 +78,10 @@ type SeekerProfile struct {
 	// any they state as home or acceptable. An on-site listing only in them
 	// is blocked even for a relocator; remote listings are unaffected.
 	AvoidCountries []string
+	// EvidenceText is the candidate's real profile/CV text (bio, skills,
+	// work and education history, certifications) used only to ground fit
+	// explanations and job-text requirement matching. Never used for ranking.
+	EvidenceText string
 }
 
 // Known reports whether the profile carries enough to apply fit rules.
@@ -99,6 +103,10 @@ type JobFacts struct {
 	// Employer is the issuing entity ("Nairobi Transit Hotel"); with the
 	// description it confirms a title's field when the title is ambiguous.
 	Employer string
+	// SkillsRequired / SkillsNiceToHave are structured listing skill tags
+	// when the source provides them. Used in explanations only.
+	SkillsRequired   []string
+	SkillsNiceToHave []string
 }
 
 // Location outcomes.

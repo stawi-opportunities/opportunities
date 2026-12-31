@@ -58,6 +58,65 @@ describe('OpportunityCard', () => {
     );
   });
 
+  it('renders structured fit evidence, hard vs soft gaps, guidance, summary and why-now', () => {
+    const item: FeedItem = {
+      ...baseItem,
+      reason: 'Matches your 4 years as Backend Engineer',
+      fit_explanation: {
+        summary:
+          '2 requirements matched from your CV/profile; 1 must-have gap and 1 soft gap to check.',
+        why_now: {
+          reason: 'active_recommendation',
+          explanation:
+            'This is your current job recommendation, chosen from your CV and job preferences.',
+        },
+        requirements_met: [
+          { requirement: 'Go', evidence: 'Your skills list includes "Go"', source: 'skills' },
+          {
+            requirement: 'PostgreSQL',
+            evidence: 'Your CV/profile mentions "PostgreSQL"',
+            source: 'candidate_profile_or_cv',
+          },
+        ],
+        gaps: [
+          {
+            requirement: 'CPA certification',
+            kind: 'hard',
+            evidence: '"CPA certification" was not found in your CV, profile or skills.',
+            action: 'Check whether you can show it in your CV before applying.',
+          },
+          {
+            requirement: 'Kubernetes',
+            kind: 'soft',
+            evidence: '"Kubernetes" was not found in your CV or profile text.',
+            action: 'If you have real experience with "Kubernetes", add it to your CV and skills.',
+          },
+        ],
+      },
+    };
+    render(
+      <OpportunityCard
+        item={item}
+        snapshot={null}
+        onStar={vi.fn()}
+        onUnstar={vi.fn()}
+        onApply={vi.fn()}
+      />
+    );
+    expect(screen.getByTestId('fit-explanation')).toBeInTheDocument();
+    expect(screen.getByTestId('fit-why-now')).toHaveTextContent(/current job recommendation/);
+    expect(screen.getByTestId('fit-summary')).toHaveTextContent(/must-have gap/);
+    expect(screen.getByTestId('fit-requirements-met')).toHaveTextContent(/Go/);
+    expect(screen.getByTestId('fit-requirements-met')).toHaveTextContent(/skills list includes/);
+    expect(screen.getByTestId('fit-hard-blockers')).toHaveTextContent(/Must-have blockers/);
+    expect(screen.getByTestId('fit-hard-blockers')).toHaveTextContent(/CPA certification/);
+    expect(screen.getByTestId('fit-soft-gaps')).toHaveTextContent(/Soft gaps to check/);
+    expect(screen.getByTestId('fit-soft-gaps')).toHaveTextContent(/Kubernetes/);
+    expect(screen.getByTestId('fit-soft-gaps')).toHaveTextContent(/If you have real experience/);
+    // Structured explanation replaces the one-line fallback (no duplicate).
+    expect(screen.queryByText(/Matches your 4 years as Backend Engineer/)).toBeNull();
+  });
+
   it('falls back to the score band line without a reason', () => {
     render(
       <OpportunityCard

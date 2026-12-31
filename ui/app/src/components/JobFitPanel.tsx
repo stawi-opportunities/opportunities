@@ -4,6 +4,7 @@ import { useAuth } from '@/providers/AuthProvider';
 import { Button } from '@/components/ui/Button';
 import { useToast } from '@/hooks/useToast';
 import { MatchFeedbackControls } from '@/components/feedback/MatchFeedbackControls';
+import { FitExplanationView } from '@/components/FitExplanationView';
 import { useMatchFeedbackStore } from '@/stores/matchFeedbackStore';
 
 /**
@@ -140,6 +141,7 @@ export function JobFitPanel({
               )}
             </div>
           )}
+          <FitExplanationView explanation={fit.fit_explanation} />
           {((fit.matched_keywords?.length ?? 0) > 0 || (fit.missing_keywords?.length ?? 0) > 0) && (
             <div className="grid gap-3 sm:grid-cols-2">
               {fit.matched_keywords && fit.matched_keywords.length > 0 && (

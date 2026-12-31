@@ -78,6 +78,26 @@ func TestJobFitHandler_KeywordsOnlyWithoutEmbedder(t *testing.T) {
 	require.Equal(t, "weak", out.Label)
 }
 
+func TestJobFitHandler_IncludesStructuredExplanationEvenWithoutProfile(t *testing.T) {
+	t.Parallel()
+	h := httpmw.NewCandidateAuth(nil)(JobFitHandler(ToolsDeps{}))
+	body := `{"job_text":"We are hiring a backend engineer with golang, kubernetes and postgres experience for our platform team building APIs","title":"Backend Engineer"}`
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/me/tools/job-fit", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Candidate-ID", "cand_tools")
+	h.ServeHTTP(rec, req)
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	var out JobFitResult
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &out))
+	require.NotNil(t, out.FitExplanation)
+	require.Contains(t, out.FitExplanation.Summary, "No CV or profile evidence")
+	require.Empty(t, out.FitExplanation.RequirementsMet, "no evidence must not invent matches")
+	require.Empty(t, out.FitExplanation.Gaps)
+	require.Equal(t, "browse", out.FitExplanation.WhyNow.Reason)
+}
+
 func TestJobFitHandler_RejectsShortJobText(t *testing.T) {
 	t.Parallel()
 	h := httpmw.NewCandidateAuth(nil)(JobFitHandler(ToolsDeps{}))

@@ -307,6 +307,13 @@ func GapFill(ctx context.Context, in GapFillInput, deps GapFillDeps) (GapFillRes
 		if v, ok := rerankByID[s.hit.OpportunityID]; ok {
 			rp = &v
 		}
+		var md map[string]any
+		if s.fit != nil {
+			job := s.hit.Facts()
+			md = matchMetadataFor(s.fit, in.Seeker, &job)
+		} else {
+			md = matchMetadata(nil)
+		}
 		matches = append(matches, Match{
 			MatchID:       idgen(),
 			CandidateID:   in.CandidateID,
@@ -316,7 +323,7 @@ func GapFill(ctx context.Context, in GapFillInput, deps GapFillDeps) (GapFillRes
 			RerankScore:   rp,
 			RerankerUsed:  used && rp != nil,
 			LastEventID:   runID,
-			Metadata:      matchMetadata(s.fit),
+			Metadata:      md,
 		})
 	}
 
@@ -389,14 +396,24 @@ func GapFill(ctx context.Context, in GapFillInput, deps GapFillDeps) (GapFillRes
 // matchMetadata records why a match scored as it did (candidate_matches
 // metadata): the similarity signals and rule outcomes of the seeker fit.
 func matchMetadata(f *FitResult) map[string]any {
+	return matchMetadataFor(f, nil, nil)
+}
+
+// matchMetadataFor also persists the structured fit explanation on the
+// match row when the listing facts and candidate evidence are available.
+func matchMetadataFor(f *FitResult, seeker *SeekerProfile, job *JobFacts) map[string]any {
 	m := map[string]any{"path": "gap"}
 	if f == nil {
 		return m
 	}
-	m["fit"] = map[string]any{
+	fit := map[string]any{
 		"semantic": round3(f.Semantic), "title": round3(f.Title), "has_title": f.HasTitle,
 		"location": f.Location, "seniority_gap": f.Gap, "why": f.Why,
 	}
+	if job != nil {
+		fit["explanation"] = BuildFitExplanation(seeker, *job, f, FitWhyNowFor(FilterMatches, false))
+	}
+	m["fit"] = fit
 	return m
 }
 

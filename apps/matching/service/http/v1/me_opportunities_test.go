@@ -75,6 +75,71 @@ func TestOpportunitiesHandler_DefaultFilter(t *testing.T) {
 	require.Equal(t, matching.FilterAll, store.lastArgs.Filter)
 }
 
+func TestOpportunitiesHandler_ExposesStructuredFitExplanation(t *testing.T) {
+	t.Parallel()
+	store := &fakeFeedStore{page: matching.ListOpportunitiesPage{
+		Items: []matching.OpportunityFeedItem{{
+			MatchID: "m_1", OpportunityID: "opp_1", Score: 0.86,
+			Reason: "Matches your 4 years as Backend Engineer",
+			FitExplanation: &matching.FitExplanation{
+				Summary: "1 requirement matched from your CV/profile; 1 soft gap to check.",
+				RequirementsMet: []matching.FitRequirement{{
+					Requirement: "go", Evidence: "Your skills list includes \"go\"", Source: "skills",
+				}},
+				Gaps: []matching.FitGap{{
+					Requirement: "kubernetes", Kind: matching.FitGapSoft,
+					Evidence: "\"kubernetes\" was not found in your CV or profile text.",
+					Action:   "If you have real experience with \"kubernetes\", add it to your CV.",
+				}},
+				WhyNow: matching.FitWhyNow{
+					Reason:      matching.WhyNowActiveRecommendation,
+					Explanation: "This is your current job recommendation, chosen from your CV and job preferences.",
+				},
+			},
+			CreatedAt: time.Unix(1, 0),
+		}},
+	}}
+	h := httpmw.NewCandidateAuth(nil)(v1.OpportunitiesHandler(v1.OpportunitiesDeps{Store: store, FreeTier: freetier.AllPaid()}))
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/me/opportunities?filter=matches", nil)
+	req.Header.Set("X-Candidate-ID", "cand_y")
+	h.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	var body struct {
+		Items []struct {
+			Reason         string `json:"reason"`
+			FitExplanation *struct {
+				Summary         string `json:"summary"`
+				RequirementsMet []struct {
+					Requirement string `json:"requirement"`
+					Evidence    string `json:"evidence"`
+				} `json:"requirements_met"`
+				Gaps []struct {
+					Requirement string `json:"requirement"`
+					Kind        string `json:"kind"`
+					Action      string `json:"action"`
+				} `json:"gaps"`
+				WhyNow struct {
+					Reason string `json:"reason"`
+				} `json:"why_now"`
+			} `json:"fit_explanation"`
+		} `json:"items"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	require.Len(t, body.Items, 1)
+	require.Equal(t, "Matches your 4 years as Backend Engineer", body.Items[0].Reason, "legacy reason kept")
+	exp := body.Items[0].FitExplanation
+	require.NotNil(t, exp)
+	require.NotEmpty(t, exp.Summary)
+	require.Len(t, exp.RequirementsMet, 1)
+	require.Equal(t, "go", exp.RequirementsMet[0].Requirement)
+	require.Contains(t, exp.RequirementsMet[0].Evidence, "skills")
+	require.Len(t, exp.Gaps, 1)
+	require.Equal(t, matching.FitGapSoft, exp.Gaps[0].Kind)
+	require.Equal(t, matching.WhyNowActiveRecommendation, exp.WhyNow.Reason)
+}
+
 func TestOpportunitiesHandler_FilterPropagates(t *testing.T) {
 	t.Parallel()
 	store := &fakeFeedStore{}

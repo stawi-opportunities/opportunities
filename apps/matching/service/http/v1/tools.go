@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/lib/pq"
 	"github.com/pitabwire/util"
 
 	"github.com/stawi-opportunities/opportunities/apps/matching/service/business/cvupload"
@@ -60,15 +61,22 @@ func JobFitHandler(deps ToolsDeps) http.HandlerFunc {
 		}
 		jobText := strings.TrimSpace(in.JobText)
 		oppID := strings.TrimSpace(in.OpportunityID)
-		if jobText == "" && oppID != "" && deps.DB != nil {
-			var title, desc sql.NullString
-			err := deps.DB.QueryRowContext(ctx, `
-SELECT COALESCE(title,''), COALESCE(description,'') FROM opportunities
-WHERE canonical_id = $1 OR slug = $1 LIMIT 1`, oppID).Scan(&title, &desc)
-			if err == nil {
-				jobText = strings.TrimSpace(title.String + "\n\n" + stripHTMLLite(desc.String))
+		var (
+			jobFacts    matching.JobFacts
+			canonicalID string
+			factsFound  bool
+		)
+		if oppID != "" && deps.DB != nil {
+			facts, cid, ok, err := loadJobFactsForFit(ctx, deps.DB, oppID)
+			if err != nil {
+				log.WithError(err).WithField("opportunity_id", oppID).Warn("tools/job-fit: listing facts unavailable")
+			} else if ok {
+				jobFacts, canonicalID, factsFound = facts, cid, true
 				if in.Title == "" {
-					in.Title = title.String
+					in.Title = facts.Title
+				}
+				if jobText == "" {
+					jobText = strings.TrimSpace(facts.Title + "\n\n" + stripHTMLLite(facts.Description))
 				}
 			}
 		}
@@ -77,10 +85,32 @@ WHERE canonical_id = $1 OR slug = $1 LIMIT 1`, oppID).Scan(&title, &desc)
 				"paste a job description (or pass opportunity_id) of at least ~40 characters")
 			return
 		}
+		if !factsFound {
+			jobFacts = matching.JobFacts{Title: in.Title, Description: jobText}
+		}
+		if jobFacts.Title == "" {
+			jobFacts.Title = in.Title
+		}
+		if jobFacts.Description == "" {
+			jobFacts.Description = jobText
+		}
 
 		profileText := loadProfileText(ctx, deps.DB, candidateID)
 		fit := heuristicJobFit(profileText, jobText, in.Title)
 		kwScore := fit.Score
+
+		// Structured explanation: grounded only in the candidate's stored
+		// profile/CV evidence and the listing text/rules.
+		seeker := loadSeekerForFit(ctx, deps.DB, candidateID, profileText)
+		var fitResult *matching.FitResult
+		if seeker != nil && seeker.Known() && jobFactsHasLocation(jobFacts) {
+			r := matching.Fit(seeker, matching.FitInput{Job: jobFacts}, matching.DefaultFitCalibration())
+			fitResult = &r
+		}
+		activeRec, existingMatch := jobFitContextFlags(ctx, deps.DB, candidateID, canonicalID, oppID)
+		why := matching.FitWhyNowForJobPage(activeRec, existingMatch, seeker, jobFacts.Title)
+		exp := matching.BuildFitExplanation(seeker, jobFacts, fitResult, why)
+		fit.FitExplanation = &exp
 
 		// Vector path: candidate index embedding × job embedding (stored or live).
 		if vec, method, ok := vectorJobFit(ctx, deps, candidateID, oppID, jobText); ok {
@@ -131,6 +161,11 @@ type JobFitResult struct {
 	// applying (only claim skills that are genuinely held).
 	MatchedKeywords []string `json:"matched_keywords,omitempty"`
 	MissingKeywords []string `json:"missing_keywords,omitempty"`
+	// FitExplanation is the structured qualification explanation: matched
+	// requirements with candidate evidence, hard blockers vs soft gaps,
+	// why-now reason and a compact summary. Backwards-compatible with the
+	// score/keyword fields above.
+	FitExplanation *matching.FitExplanation `json:"fit_explanation,omitempty"`
 }
 
 func fitLabel(score int) string {
@@ -239,9 +274,7 @@ func cosineSim(a, b []float32) float64 {
 }
 
 func heuristicJobFit(profile, job, title string) JobFitResult {
-	p := strings.ToLower(profile)
-	j := strings.ToLower(job)
-	if p == "" {
+	if strings.TrimSpace(profile) == "" {
 		return JobFitResult{
 			Score: 0, Label: "weak", Method: "keywords",
 			Signals:     []string{"No profile text — upload a CV for a better score"},
@@ -249,46 +282,16 @@ func heuristicJobFit(profile, job, title string) JobFitResult {
 			Title:       title,
 		}
 	}
-	pTokens := significantTokens(p)
-	jobTokens := significantTokenList(j)
-	if len(jobTokens) == 0 {
-		return JobFitResult{Score: 0, Label: "weak", Method: "keywords", Title: title}
-	}
-	hits := 0
-	matched := make([]string, 0, 8)
-	missing := make([]string, 0, 8)
-	for _, t := range jobTokens {
-		if pTokens[t] {
-			hits++
-			if len(matched) < 8 {
-				matched = append(matched, t)
-			}
-			continue
-		}
-		if len(missing) < 8 {
-			missing = append(missing, t)
-		}
-	}
-	ratio := float64(hits) / float64(len(jobTokens))
-	score := int(ratio * 100)
-	if score > 100 {
-		score = 100
-	}
-	titleHits := 0
-	for _, w := range strings.Fields(strings.ToLower(title)) {
-		if len(w) >= 4 && pTokens[w] {
-			titleHits++
-		}
-	}
-	if titleHits > 0 {
-		score = minInt(100, score+10*titleHits)
-	}
+	overlap := matching.KeywordEvidence(profile, job, title)
+	score := overlap.Score
+	matched := overlap.Matched
+	missing := overlap.Missing
 
 	var signals []string
 	if len(matched) > 0 {
 		signals = append(signals, "Shared keywords: "+strings.Join(matched, ", "))
 	}
-	if titleHits > 0 {
+	if overlap.TitleHits > 0 {
 		signals = append(signals, "Target title words appear in your profile")
 	}
 	if score < 40 {
@@ -314,54 +317,114 @@ func heuristicJobFit(profile, job, title string) JobFitResult {
 	}
 }
 
-// significantTokens returns the unique significant terms in s.
-func significantTokens(s string) map[string]bool {
-	list := significantTokenList(s)
-	out := make(map[string]bool, len(list))
-	for _, t := range list {
-		out[t] = true
+// loadJobFactsForFit reads the listing fields the explanation and fit rules
+// need. It returns the canonical id (when the listing exists) so the caller
+// can resolve why-now context.
+func loadJobFactsForFit(ctx context.Context, db *sql.DB, idOrSlug string) (matching.JobFacts, string, bool, error) {
+	var (
+		f                  matching.JobFacts
+		canonicalID        string
+		skills, skillsNice string
+	)
+	err := db.QueryRowContext(ctx, `
+SELECT canonical_id, COALESCE(title,''),
+       COALESCE(NULLIF(description,''), attributes->>'description', ''),
+       COALESCE(country,''), remote,
+       COALESCE(attributes->>'remote_type',''),
+       concat_ws(', ', NULLIF(attributes->>'location_text',''), NULLIF(city,''), NULLIF(region,'')),
+       COALESCE(attributes->>'language',''),
+       COALESCE(issuing_entity,''),
+       COALESCE(attributes->'skills','[]')::text,
+       COALESCE(attributes->'skills_nice_to_have','[]')::text
+FROM opportunities
+WHERE canonical_id = $1 OR slug = $1
+LIMIT 1`, idOrSlug).Scan(
+		&canonicalID, &f.Title, &f.Description, &f.Country, &f.Remote,
+		&f.RemoteType, &f.LocationText, &f.Language, &f.Employer,
+		&skills, &skillsNice,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return matching.JobFacts{}, "", false, nil
 	}
-	return out
+	if err != nil {
+		return matching.JobFacts{}, "", false, err
+	}
+	f.SkillsRequired = parseStringListJSON(skills)
+	f.SkillsNiceToHave = parseStringListJSON(skillsNice)
+	return f, canonicalID, true, nil
 }
 
-// significantTokenList returns the unique significant terms in s in first
-// appearance order. It is deterministic so match/gap keyword lists do not
-// change between identical requests.
-func significantTokenList(s string) []string {
-	seen := map[string]bool{}
-	out := make([]string, 0, 12)
-	for _, w := range strings.Fields(strings.ToLower(s)) {
-		w = strings.Trim(w, ".,;:()[]{}\"'`“”‘’")
-		if len([]rune(w)) < 4 || jobFitFiller[w] || seen[w] {
-			continue
+func jobFactsHasLocation(j matching.JobFacts) bool {
+	return strings.TrimSpace(j.Country) != "" ||
+		strings.TrimSpace(j.LocationText) != "" ||
+		j.Remote || strings.TrimSpace(j.RemoteType) != ""
+}
+
+func loadSeekerForFit(ctx context.Context, db *sql.DB, candidateID, profileText string) *matching.SeekerProfile {
+	profileText = strings.TrimSpace(profileText)
+	if db == nil || candidateID == "" {
+		if profileText == "" {
+			return nil
 		}
-		seen[w] = true
-		out = append(out, w)
+		return &matching.SeekerProfile{Band: matching.BandUnknown, EvidenceText: profileText}
 	}
-	return out
+	var seeker *matching.SeekerProfile
+	if pf, _, err := candidatestore.GetProfileFields(ctx, db, candidateID); err == nil {
+		seeker = candidatestore.SeekerProfileFromFields(pf)
+	} else if !errors.Is(err, candidatestore.ErrProfileNotFound) {
+		util.Log(ctx).WithError(err).WithField("candidate_id", candidateID).Warn("tools/job-fit: profile fields unread")
+	}
+	if profileText != "" {
+		if seeker == nil {
+			seeker = &matching.SeekerProfile{Band: matching.BandUnknown}
+		}
+		if !strings.Contains(seeker.EvidenceText, profileText) {
+			seeker.EvidenceText = strings.TrimSpace(profileText + "\n" + seeker.EvidenceText)
+		}
+	}
+	return seeker
 }
 
-// jobFitFiller are words that carry no qualification signal in a job advert
-// or a CV summary. Kept as a map so token order stays deterministic.
-var jobFitFiller = map[string]bool{
-	"with": true, "from": true, "that": true, "this": true, "have": true, "will": true,
-	"your": true, "their": true, "about": true, "into": true, "over": true, "under": true,
-	"than": true, "then": true, "them": true, "were": true, "been": true, "being": true,
-	"also": true, "such": true, "more": true, "most": true, "other": true, "some": true,
-	"role": true, "team": true, "work": true, "working": true, "experience": true,
-	"years": true, "using": true,
-	// Common advert boilerplate; not evidence of a qualification.
-	"looking": true, "hiring": true, "need": true, "needs": true, "needed": true,
-	"skilled": true, "skills": true, "requirements": true, "responsibilities": true,
-	"benefits": true, "apply": true, "applicants": true, "candidate": true,
-	"candidates": true, "company": true, "position": true, "opportunity": true,
-	"required": true, "preferred": true, "join": true, "must": true, "ability": true,
-	"knows": true, "knowledge": true, "strong": true, "excellent": true, "good": true,
-	"great": true, "least": true, "plus": true, "bonus": true, "qualification": true,
-	"qualifications": true, "duties": true, "responsible": true, "including": true,
-	"across": true, "within": true, "where": true, "while": true, "which": true,
-	"what": true, "when": true, "would": true, "should": true, "could": true,
-	"able": true, "include": true, "includes": true, "included": true,
+func jobFitContextFlags(ctx context.Context, db *sql.DB, candidateID, canonicalID, idOrSlug string) (activeRec, existingMatch bool) {
+	if db == nil || candidateID == "" {
+		return false, false
+	}
+	keys := []string{strings.TrimSpace(canonicalID)}
+	if strings.TrimSpace(idOrSlug) != "" && idOrSlug != canonicalID {
+		keys = append(keys, strings.TrimSpace(idOrSlug))
+	}
+	_ = db.QueryRowContext(ctx, `
+SELECT EXISTS (
+  SELECT 1 FROM candidate_recommendations r
+   WHERE r.candidate_id = $1 AND r.status = 'pending'
+     AND r.opportunity_id = ANY($2::text[])
+)`, candidateID, pq.Array(keys)).Scan(&activeRec)
+	_ = db.QueryRowContext(ctx, `
+SELECT EXISTS (
+  SELECT 1 FROM candidate_matches m
+   WHERE m.candidate_id = $1 AND m.opportunity_id = ANY($2::text[])
+)`, candidateID, pq.Array(keys)).Scan(&existingMatch)
+	return activeRec, existingMatch
+}
+
+func parseStringListJSON(raw string) []string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || raw == "null" {
+		return nil
+	}
+	var vals []any
+	if err := json.Unmarshal([]byte(raw), &vals); err != nil {
+		return nil
+	}
+	out := make([]string, 0, len(vals))
+	for _, v := range vals {
+		if s, ok := v.(string); ok {
+			if s = strings.TrimSpace(s); s != "" {
+				out = append(out, s)
+			}
+		}
+	}
+	return out
 }
 
 func loadCVForScore(ctx context.Context, db *sql.DB, candidateID string) (string, *extraction.CVFields) {
@@ -431,11 +494,4 @@ func stripHTMLLite(s string) string {
 		}
 	}
 	return b.String()
-}
-
-func minInt(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
 }

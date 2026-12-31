@@ -149,7 +149,7 @@ func (r *Retirer) RetireListing(ctx context.Context, opportunityID string, opts 
 		cal = *r.Fit
 	}
 	deps := FanOutDeps{Seekers: staticSeekers(profiles), Titles: r.Titles, Fit: &cal}
-	fits := seekerFitsForFanOut(ctx, FanOutInput{OpportunityID: opportunityID, Job: &job}, hits, deps)
+	fits, _ := seekerFitsForFanOut(ctx, FanOutInput{OpportunityID: opportunityID, Job: &job}, hits, deps)
 	if fits == nil {
 		res.Skipped = "no_seekers"
 		return res, nil
