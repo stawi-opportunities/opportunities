@@ -369,6 +369,14 @@ func dismissMatch(d *Deps) http.HandlerFunc {
 			ProblemFromError(w, err)
 			return
 		}
+		rel := d.Matches
+		if rel == nil {
+			rel = matching.NewStore(d.DB)
+		}
+		if err := rel.ReleasePendingForOpportunity(r.Context(), cand, m.OpportunityID, matching.RecommendationReleased, "dismissed"); err != nil {
+			util.Log(r.Context()).WithError(err).WithField("candidate_id", cand).
+				Warn("me/matches: release pending recommendation failed")
+		}
 		evtID := d.newID()
 		_ = d.MatchEvents.WriteMatchEvent(r.Context(), matching.MatchEvent{
 			EventID:       evtID,

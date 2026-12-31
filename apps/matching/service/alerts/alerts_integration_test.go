@@ -152,6 +152,16 @@ func dueNow(t *testing.T, ctx context.Context, db *sql.DB) {
 	require.NoError(t, err)
 }
 
+// releasePending simulates the candidate progressing, releasing or finishing
+// the offered job: the single pending recommendation slot is cleared.
+func releasePending(t *testing.T, ctx context.Context, db *sql.DB, cand string) {
+	t.Helper()
+	_, err := db.ExecContext(ctx, `UPDATE candidate_recommendations
+		SET status = 'released', release_reason = 'test', responded_at = now(), updated_at = now()
+		WHERE candidate_id = $1 AND status = 'pending'`, cand)
+	require.NoError(t, err)
+}
+
 // A paid alert names one job at or above the alert floor, best first, with
 // the fit score and the apply link. A match already alerted is never named
 // again, and an alert with nothing qualifying is not sent.
@@ -190,7 +200,9 @@ func TestDispatcher_PaidAlertNamesOneStrongMatch(t *testing.T) {
 	require.Contains(t, parts["html"], "https://x.test/paid-1-o01")
 	require.NotContains(t, parts["html"], "Weak")
 
-	// The same alert again names the next unalerted strong match, once.
+	// The candidate decides (progress/release) before the next offer; the
+	// same alert again names the next unalerted strong match, once.
+	releasePending(t, ctx, db, "paid-1")
 	again := shuffled
 	again.BatchID = "b2"
 	require.NoError(t, d.Send(ctx, again))
@@ -200,6 +212,7 @@ func TestDispatcher_PaidAlertNamesOneStrongMatch(t *testing.T) {
 	require.Len(t, ms, 1)
 	require.Equal(t, "paid-1-o02", ms[0]["canonical_id"])
 
+	releasePending(t, ctx, db, "paid-1")
 	// Only a weak match left to name: nothing is sent.
 	require.NoError(t, d.Send(ctx, alerts.Alert{CandidateID: "paid-1", BatchID: "b3", Matches: []alerts.Match{weakMatch}}))
 	require.Empty(t, capture.take(), "a weak alert is worse than none")
@@ -209,6 +222,7 @@ func TestDispatcher_PaidAlertNamesOneStrongMatch(t *testing.T) {
 	got = capture.take()
 	require.Len(t, got, 1)
 	require.Len(t, matchesOf(t, got[0]), 1)
+	releasePending(t, ctx, db, "paid-1")
 	require.NoError(t, d.Send(ctx, alerts.Alert{CandidateID: "paid-1", BatchID: "b5", Matches: paid.Matches}))
 	require.Empty(t, capture.take(), "every strong match was alerted")
 
@@ -289,7 +303,9 @@ func TestDispatcher_FreeTeaser(t *testing.T) {
 	require.Contains(t, parts["whatsapp"], "Title free-1-o01")
 	require.Contains(t, parts["whatsapp"], "US$11 (KES 1,433 today)")
 
-	// The next window's teaser names the next best; a match is never named twice.
+	// The candidate decides before the next window; the next teaser names the
+	// next best and a match is never named twice.
+	releasePending(t, ctx, db, "free-1")
 	_, err = db.ExecContext(ctx, `UPDATE match_alert_outbox SET created_at = now() - interval '3 days' WHERE candidate_id = 'free-1'`)
 	require.NoError(t, err)
 	d.Now = func() time.Time { return time.Now().Add(3 * 24 * time.Hour) }
@@ -402,6 +418,7 @@ func TestDispatcher_LeavesOutNotForMe(t *testing.T) {
 	require.Len(t, ms, 1, "one job per notification, and never the hidden one")
 	require.NotEqual(t, "paid-nfm-o01", ms[0]["canonical_id"])
 
+	releasePending(t, ctx, db, "paid-nfm")
 	only := alerts.Alert{CandidateID: "paid-nfm", BatchID: "b2", Matches: a.Matches[:1]}
 	require.NoError(t, d.Send(ctx, only))
 	require.Empty(t, capture.take(), "an alert holding only hidden listings is not sent")
@@ -453,4 +470,128 @@ func TestDispatcher_NotForMeFailsClosedAndKeepsTheFirstMatchPromise(t *testing.T
 	plain := alerts.Alert{CandidateID: "fm-1", BatchID: "b", Matches: a.Matches}
 	require.NoError(t, d.Send(ctx, plain))
 	require.Equal(t, []string{"fm-1"}, restored, "only a first-match alert restores the promise")
+}
+
+// Discovery policy: one pending recommendation at a time; active jobs at the
+// candidate's limit block new offers; raising the limit unblocks; lowering it
+// never removes active jobs and pauses offers until a slot frees.
+func TestDispatcher_PendingAndActiveJobLimitGateDiscovery(t *testing.T) {
+	ctx := context.Background()
+	db := testhelpers.PostgresContainer(t, ctx)
+	capture, d := newDispatcher(t, db, freetier.Default())
+	limits := freetier.Default()
+	limits.AlertDelayHours = 0
+	d.FreeTier.Limits = limits
+
+	a := seed(t, ctx, db, "gate-1", "paid", true, 3) // o01 0.98, o02 0.97, o03 0.96
+
+	// First offer goes out and occupies the single pending recommendation slot.
+	require.NoError(t, d.Send(ctx, alerts.Alert{CandidateID: "gate-1", BatchID: "b1", Matches: a.Matches[:1]}))
+	require.Len(t, capture.take(), 1)
+	var pendingOpp string
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT opportunity_id FROM candidate_recommendations
+		WHERE candidate_id='gate-1' AND status='pending'`).Scan(&pendingOpp))
+	require.Equal(t, "gate-1-o01", pendingOpp)
+
+	// While pending, a second qualifying match does not alert or queue anything.
+	require.NoError(t, d.Send(ctx, alerts.Alert{CandidateID: "gate-1", BatchID: "b2", Matches: a.Matches[1:2]}))
+	require.Empty(t, capture.take(), "no second alert while a recommendation is pending")
+	var outbox int
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM match_alert_outbox WHERE candidate_id='gate-1'`).Scan(&outbox))
+	require.Zero(t, outbox, "no second alert queued while a recommendation is pending")
+	var pendingN int
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM candidate_recommendations WHERE candidate_id='gate-1' AND status='pending'`).Scan(&pendingN))
+	require.Equal(t, 1, pendingN)
+
+	// Candidate saves the offered job: progress clears pending and fills the
+	// default 1 active-job slot.
+	_, err := db.ExecContext(ctx, `INSERT INTO candidate_saved_jobs (candidate_id, opportunity_id) VALUES ('gate-1', 'gate-1-o01')`)
+	require.NoError(t, err)
+	require.NoError(t, d.Claims.(*matching.Store).ReleasePendingForOpportunity(ctx, "gate-1", "gate-1-o01", matching.RecommendationProgressed, "saved"))
+
+	require.NoError(t, d.Send(ctx, alerts.Alert{CandidateID: "gate-1", BatchID: "b3", Matches: a.Matches[1:2]}))
+	require.Empty(t, capture.take(), "no offer when active jobs fill the limit")
+
+	// Raising the limit takes effect immediately and unblocks the next offer.
+	require.NoError(t, d.Claims.(*matching.Store).SetActiveJobLimit(ctx, "gate-1", 2))
+	require.NoError(t, d.Send(ctx, alerts.Alert{CandidateID: "gate-1", BatchID: "b4", Matches: a.Matches[1:2]}))
+	got := capture.take()
+	require.Len(t, got, 1)
+	require.Equal(t, "gate-1-o02", matchesOf(t, got[0])[0]["canonical_id"])
+
+	// Save the second job too (2 active), then lower the limit to 1: existing
+	// active jobs stay and new offers pause.
+	_, err = db.ExecContext(ctx, `INSERT INTO candidate_saved_jobs (candidate_id, opportunity_id) VALUES ('gate-1', 'gate-1-o02')`)
+	require.NoError(t, err)
+	require.NoError(t, d.Claims.(*matching.Store).ReleasePendingForOpportunity(ctx, "gate-1", "gate-1-o02", matching.RecommendationProgressed, "saved"))
+	require.NoError(t, d.Claims.(*matching.Store).SetActiveJobLimit(ctx, "gate-1", 1))
+	var savedN int
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM candidate_saved_jobs WHERE candidate_id='gate-1'`).Scan(&savedN))
+	require.Equal(t, 2, savedN, "lowering the limit never deletes active jobs")
+	active, err := d.Claims.(*matching.Store).ActiveJobsCount(ctx, "gate-1")
+	require.NoError(t, err)
+	require.Equal(t, 2, active)
+	require.NoError(t, d.Send(ctx, alerts.Alert{CandidateID: "gate-1", BatchID: "b5", Matches: a.Matches[2:3]}))
+	require.Empty(t, capture.take(), "lowering the limit pauses offers")
+
+	// Freeing both slots (archiving saved jobs) allows the next offer.
+	_, err = db.ExecContext(ctx, `DELETE FROM candidate_saved_jobs WHERE candidate_id='gate-1'`)
+	require.NoError(t, err)
+	require.NoError(t, d.Send(ctx, alerts.Alert{CandidateID: "gate-1", BatchID: "b6", Matches: a.Matches[2:3]}))
+	got = capture.take()
+	require.Len(t, got, 1)
+	require.Equal(t, "gate-1-o03", matchesOf(t, got[0])[0]["canonical_id"])
+}
+
+// A free candidate's delayed teaser also reserves the pending slot at queue
+// time: no second alert is queued or delivered while one is pending or while
+// active jobs fill the limit; raising the limit lets the next teaser queue.
+func TestDispatcher_FreeTeaserPendingAndLimitGating(t *testing.T) {
+	ctx := context.Background()
+	db := testhelpers.PostgresContainer(t, ctx)
+	limits := freetier.Default()
+	require.Positive(t, limits.AlertDelayHours)
+	capture, d := newDispatcher(t, db, limits)
+
+	free := seed(t, ctx, db, "gate-free", "free", false, 3)
+	require.NoError(t, d.Send(ctx, alerts.Alert{CandidateID: "gate-free", BatchID: "b1", Matches: free.Matches[:2]}))
+	var outbox int
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM match_alert_outbox WHERE candidate_id='gate-free' AND status='pending'`).Scan(&outbox))
+	require.Equal(t, 1, outbox)
+	// A second alert while the teaser is queued does not add another row.
+	require.NoError(t, d.Send(ctx, alerts.Alert{CandidateID: "gate-free", BatchID: "b2", Matches: free.Matches[1:2]}))
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM match_alert_outbox WHERE candidate_id='gate-free'`).Scan(&outbox))
+	require.Equal(t, 1, outbox, "one queued alert while a recommendation is pending")
+
+	dueNow(t, ctx, db)
+	n, err := d.DeliverDue(ctx, 10)
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+	require.Len(t, capture.take(), 1)
+	var pendingOpp string
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT opportunity_id FROM candidate_recommendations
+		WHERE candidate_id='gate-free' AND status='pending'`).Scan(&pendingOpp))
+	require.Equal(t, "gate-free-o01", pendingOpp)
+
+	// Ignored pending: nothing else queues.
+	_, err = db.ExecContext(ctx, `UPDATE match_alert_outbox SET created_at = now() - interval '3 days' WHERE candidate_id='gate-free'`)
+	require.NoError(t, err)
+	d.Now = func() time.Time { return time.Now().Add(3 * 24 * time.Hour) }
+	require.NoError(t, d.Send(ctx, alerts.Alert{CandidateID: "gate-free", BatchID: "b3", Matches: free.Matches[1:2]}))
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM match_alert_outbox WHERE candidate_id='gate-free'`).Scan(&outbox))
+	require.Equal(t, 1, outbox, "ignored pending offer never queues another")
+
+	// Release pending but fill an active slot at the default limit: still blocked.
+	releasePending(t, ctx, db, "gate-free")
+	_, err = db.ExecContext(ctx, `INSERT INTO candidate_saved_jobs (candidate_id, opportunity_id) VALUES ('gate-free', 'gate-free-o02')`)
+	require.NoError(t, err)
+	require.NoError(t, d.Send(ctx, alerts.Alert{CandidateID: "gate-free", BatchID: "b4", Matches: free.Matches[1:2]}))
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM match_alert_outbox WHERE candidate_id='gate-free'`).Scan(&outbox))
+	require.Equal(t, 1, outbox, "active limit blocks queuing")
+
+	// Raising the limit lets the next teaser queue.
+	require.NoError(t, d.Claims.(*matching.Store).SetActiveJobLimit(ctx, "gate-free", 2))
+	require.NoError(t, d.Send(ctx, alerts.Alert{CandidateID: "gate-free", BatchID: "b5", Matches: free.Matches[1:2]}))
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM match_alert_outbox WHERE candidate_id='gate-free'`).Scan(&outbox))
+	require.Equal(t, 2, outbox)
 }

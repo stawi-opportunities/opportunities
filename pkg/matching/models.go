@@ -184,6 +184,27 @@ type MatchAlertOutboxRecord struct {
 
 func (MatchAlertOutboxRecord) TableName() string { return "match_alert_outbox" }
 
+// CandidateRecommendationRecord is the discovery offer for one candidate and
+// job. At most one row per candidate is pending (a partial unique index
+// enforces it): while it exists no other automated job recommendation may be
+// queued or sent. Progress (save/prepare/apply), release (not for me /
+// dismiss / skip), terminal outcomes and job closure move it out of pending.
+type CandidateRecommendationRecord struct {
+	ID            string    `gorm:"type:varchar(20);primaryKey"`
+	CandidateID   string    `gorm:"type:text;not null;index:candidate_recommendations_candidate_idx;uniqueIndex:candidate_recommendations_one_pending,where:status = 'pending'"`
+	OpportunityID string    `gorm:"type:text;not null;default:'';index:candidate_recommendations_opportunity_idx"`
+	MatchID       string    `gorm:"type:text;not null;default:''"`
+	BatchID       string    `gorm:"type:text;not null;default:''"`
+	Status        string    `gorm:"type:text;not null;default:'pending';index:candidate_recommendations_status_idx"`
+	OfferedAt     time.Time `gorm:"type:timestamptz;not null;default:now()"`
+	RespondedAt   *time.Time
+	ReleaseReason string    `gorm:"type:text;not null;default:''"`
+	CreatedAt     time.Time `gorm:"not null;default:now()"`
+	UpdatedAt     time.Time `gorm:"not null;default:now()"`
+}
+
+func (CandidateRecommendationRecord) TableName() string { return "candidate_recommendations" }
+
 // PlacementReembedOutboxRecord queues a rebuild of a candidate's placement
 // persona and match vector (for example after a data fixture rewrote the
 // persona text). Delivery uses pkg/leasedoutbox.
@@ -248,6 +269,7 @@ func Schema() []any {
 		&CandidatePlacementProfileRecord{},
 		&MatchNotificationReceiptRecord{},
 		&MatchAlertOutboxRecord{},
+		&CandidateRecommendationRecord{},
 		&PlacementReembedOutboxRecord{},
 		&MatchFeedbackRecord{},
 	}

@@ -107,6 +107,7 @@ var ownedTables = []struct {
 	{"candidate_placement_profiles", "candidate_id", false},
 	{"match_notification_receipts", "candidate_id", false},
 	{"match_alert_outbox", "candidate_id", false},
+	{"candidate_recommendations", "candidate_id", false},
 	{"placement_reembed_outbox", "candidate_id", false},
 	{"candidate_match_feedback", "candidate_id", false},
 	{"candidate_saved_jobs", "candidate_id", false},
@@ -174,6 +175,7 @@ func (s *AccountSuite) seed(f seekerFixture, mutate func(*domain.CandidateProfil
 		CVStorageURI: "media_" + f.profileID, CVUrl: "https://files.example/" + f.profileID,
 		EmailDigest: "weekly", Subscription: domain.SubscriptionFree,
 		OnboardingDraft: `{"step":2}`,
+		ActiveJobLimit:  2,
 	}
 	if mutate != nil {
 		mutate(cand)
@@ -190,6 +192,7 @@ func (s *AccountSuite) seed(f seekerFixture, mutate func(*domain.CandidateProfil
 	must(&matching.CandidatePlacementProfileRecord{CandidateID: key, SummaryText: "summary of " + key, QualificationsText: "cooking"})
 	must(&matching.MatchNotificationReceiptRecord{CandidateID: key, MatchID: "m_" + key, Channel: "email", OpportunityID: f.oppID})
 	must(&matching.MatchAlertOutboxRecord{ID: "ao_" + f.candidateID, CandidateID: key, DedupeKey: "d_" + key, Payload: json.RawMessage(`{}`)})
+	must(&matching.CandidateRecommendationRecord{ID: "rec_" + f.candidateID, CandidateID: key, OpportunityID: f.oppID, MatchID: "m_" + key, Status: matching.RecommendationReleased, ReleaseReason: "saved"})
 	must(&matching.PlacementReembedOutboxRecord{ID: "ro_" + f.candidateID, CandidateID: key, DedupeKey: "r_" + key})
 	must(&matching.MatchFeedbackRecord{CandidateID: key, OpportunityID: f.oppID, Vote: "good"})
 	must(&savedjobs.Record{CandidateID: key, OpportunityID: f.oppID})
@@ -390,7 +393,7 @@ func (s *AccountSuite) TestExport_ReturnsOnlyTheSeekersOwnData() {
 		s.Contains(bundle, section)
 	}
 	for _, want := range []string{"I cook for prof_amina", "opp_amina", "summary of prof_amina", "my kitchen",
-		"Hotel prof_amina", "called back", "chk_cand_amina0001", "https://cv.example/",
+		"Hotel prof_amina", "called back", "chk_cand_amina0001", "https://cv.example/", `"active_job_limit": 2`,
 		`"my_stage": "interview"`, `"how_applied": "in_person"`, "Head cook", "Serena", "I cook for 40"} {
 		s.Contains(body, want)
 	}

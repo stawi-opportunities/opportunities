@@ -36,6 +36,9 @@ type MatchFeedbackDeps struct {
 	// listings it kept out come back (and ones it now keeps out go). It must
 	// not block: production runs it on the worker pool. Nil skips it.
 	Rematch func(ctx context.Context, candidateID string)
+	// Recommendations clears a pending recommendation when the candidate
+	// rejects that job as not for me (optional).
+	Recommendations PendingRecommendationReleaser
 }
 
 // effectiveAvoid is the feedback-derived avoid list as matching applies it
@@ -177,6 +180,9 @@ func matchFeedbackPut(deps MatchFeedbackDeps, w http.ResponseWriter, r *http.Req
 		return
 	}
 	telemetry.RecordMatchFeedback(in.Vote, in.Reason, in.Source)
+	if in.Vote == matching.VoteNotForMe {
+		releasePendingRecommendation(ctx, deps.Recommendations, candidateID, oppID, matching.RecommendationReleased, "not_for_me")
+	}
 	avoid, changed := effectiveAvoid(ctx, deps, candidateID, res)
 	if changed {
 		util.Log(ctx).WithField("candidate_id", candidateID).WithField("avoid_countries", avoid).

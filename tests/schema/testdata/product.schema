@@ -212,6 +212,7 @@ col candidate_portfolio_items.width bigint not null default 0
 col candidate_preferences.candidate_id text not null
 col candidate_preferences.opt_ins jsonb not null default '{}'::jsonb
 col candidate_preferences.updated_at timestamp with time zone not null default now()
+col candidate_profiles.active_job_limit bigint not null default 1
 col candidate_profiles.auto_apply boolean not null default false
 col candidate_profiles.billing_carry_seconds bigint not null default 0
 col candidate_profiles.billing_not_found_since timestamp with time zone
@@ -295,6 +296,17 @@ col candidate_profiles.work_details jsonb not null default '{}'::jsonb
 col candidate_profiles.work_history jsonb default '[]'::jsonb
 col candidate_profiles.working_skills text[]
 col candidate_profiles.years_experience bigint
+col candidate_recommendations.batch_id text not null default ''::text
+col candidate_recommendations.candidate_id text not null
+col candidate_recommendations.created_at timestamp with time zone not null default now()
+col candidate_recommendations.id character varying(20) not null
+col candidate_recommendations.match_id text not null default ''::text
+col candidate_recommendations.offered_at timestamp with time zone not null default now()
+col candidate_recommendations.opportunity_id text not null default ''::text
+col candidate_recommendations.release_reason text not null default ''::text
+col candidate_recommendations.responded_at timestamp with time zone
+col candidate_recommendations.status text not null default 'pending'::text
+col candidate_recommendations.updated_at timestamp with time zone not null default now()
 col candidate_saved_jobs.candidate_id text not null
 col candidate_saved_jobs.created_at timestamp with time zone not null default now()
 col candidate_saved_jobs.opportunity_id text not null
@@ -613,6 +625,7 @@ con candidate_placement_profiles candidate_placement_profiles_pkey PRIMARY KEY (
 con candidate_portfolio_items candidate_portfolio_items_pkey PRIMARY KEY (id)
 con candidate_preferences candidate_preferences_pkey PRIMARY KEY (candidate_id)
 con candidate_profiles candidate_profiles_pkey PRIMARY KEY (id)
+con candidate_recommendations candidate_recommendations_pkey PRIMARY KEY (id)
 con candidate_saved_jobs candidate_saved_jobs_pkey PRIMARY KEY (candidate_id, opportunity_id)
 con catalog_repairs catalog_repairs_pkey PRIMARY KEY (id)
 con cv_structure_jobs cv_structure_jobs_pkey PRIMARY KEY (id)
@@ -689,6 +702,11 @@ idx candidate_profiles_avoid_dirty_idx CREATE INDEX candidate_profiles_avoid_dir
 idx candidate_profiles_billing_sub_idx CREATE INDEX candidate_profiles_billing_sub_idx ON public.candidate_profiles USING btree (billing_subscription_id) WHERE ((billing_subscription_id)::text <> ''::text)
 idx candidate_profiles_discoverable_idx CREATE INDEX candidate_profiles_discoverable_idx ON public.candidate_profiles USING btree (employer_discoverable) WHERE employer_discoverable
 idx candidate_profiles_pkey CREATE UNIQUE INDEX candidate_profiles_pkey ON public.candidate_profiles USING btree (id)
+idx candidate_recommendations_candidate_idx CREATE INDEX candidate_recommendations_candidate_idx ON public.candidate_recommendations USING btree (candidate_id)
+idx candidate_recommendations_one_pending CREATE UNIQUE INDEX candidate_recommendations_one_pending ON public.candidate_recommendations USING btree (candidate_id) WHERE (status = 'pending'::text)
+idx candidate_recommendations_opportunity_idx CREATE INDEX candidate_recommendations_opportunity_idx ON public.candidate_recommendations USING btree (opportunity_id)
+idx candidate_recommendations_pkey CREATE UNIQUE INDEX candidate_recommendations_pkey ON public.candidate_recommendations USING btree (id)
+idx candidate_recommendations_status_idx CREATE INDEX candidate_recommendations_status_idx ON public.candidate_recommendations USING btree (status)
 idx candidate_saved_jobs_pkey CREATE UNIQUE INDEX candidate_saved_jobs_pkey ON public.candidate_saved_jobs USING btree (candidate_id, opportunity_id)
 idx catalog_repairs_fixture_row_idx CREATE UNIQUE INDEX catalog_repairs_fixture_row_idx ON public.catalog_repairs USING btree (fixture, canonical_id)
 idx catalog_repairs_pkey CREATE UNIQUE INDEX catalog_repairs_pkey ON public.catalog_repairs USING btree (id)

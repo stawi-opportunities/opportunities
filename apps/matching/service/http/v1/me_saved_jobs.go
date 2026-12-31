@@ -12,6 +12,7 @@ import (
 
 	"github.com/stawi-opportunities/opportunities/pkg/freetier"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
+	"github.com/stawi-opportunities/opportunities/pkg/matching"
 )
 
 // StarUnstarStore is the write surface SavedJobsHandler depends on.
@@ -31,6 +32,9 @@ type SavedJobsDeps struct {
 	// FreeTier caps an unpaid candidate's saved jobs (nil fails closed:
 	// everyone is capped).
 	FreeTier *freetier.Gate
+	// Recommendations clears a pending recommendation when this save or
+	// removal is progress/release on that job (optional).
+	Recommendations PendingRecommendationReleaser
 }
 
 // SavedJobsHandler dispatches POST (star) and DELETE (unstar) on the
@@ -103,6 +107,7 @@ func savedJobsStar(deps SavedJobsDeps, w http.ResponseWriter, r *http.Request) {
 			fmt.Sprintf("the free plan saves up to %d jobs; remove one or upgrade to save more", deps.FreeTier.Lim().SavedJobsLimit))
 		return
 	}
+	progressedRecommendation(ctx, deps.Recommendations, candidateID, oppID, "saved")
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -122,5 +127,6 @@ func savedJobsUnstar(deps SavedJobsDeps, w http.ResponseWriter, r *http.Request)
 		httpmw.ProblemJSON(w, http.StatusBadGateway, "unstar_failed", "could not remove opportunity")
 		return
 	}
+	releasePendingRecommendation(ctx, deps.Recommendations, candidateID, oppID, matching.RecommendationReleased, "archived")
 	w.WriteHeader(http.StatusNoContent)
 }

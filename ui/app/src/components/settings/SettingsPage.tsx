@@ -4,12 +4,20 @@ import { SettingsNotifications } from './SettingsNotifications';
 import { SettingsAccount } from './SettingsAccount';
 import { SettingsPreferences } from './SettingsPreferences';
 import { SettingsEmail } from './SettingsEmail';
+import { SettingsJobSearch } from './SettingsJobSearch';
 
-export type SettingsTab = 'notifications' | 'email' | 'payments' | 'account' | 'subscription';
+export type SettingsTab =
+  | 'notifications'
+  | 'email'
+  | 'jobSearch'
+  | 'payments'
+  | 'account'
+  | 'subscription';
 
 const TABS: { id: SettingsTab; key: StringKey }[] = [
   { id: 'notifications', key: 'settings.sectionNotifications' },
   { id: 'email', key: 'settings.sectionEmail' },
+  { id: 'jobSearch', key: 'settings.sectionJobSearch' },
   { id: 'payments', key: 'settings.sectionPayments' },
   { id: 'account', key: 'settings.sectionAccount' },
   { id: 'subscription', key: 'settings.sectionSubscription' },
@@ -37,6 +45,8 @@ export function SettingsPage({
         return <SettingsNotifications t={t} />;
       case 'email':
         return <SettingsEmail />;
+      case 'jobSearch':
+        return <SettingsJobSearch t={t} />;
       case 'payments':
         return <SettingsPreferences />;
       case 'account':
@@ -61,7 +71,7 @@ export function SettingsPage({
       <div>
         <h2 className="text-2xl font-bold">Settings</h2>
         <p className="mt-1 text-secondary">
-          Notifications, connected email, payments, language, account and plan.
+          Notifications, connected email, job search, payments, language, account and plan.
         </p>
       </div>
       <div

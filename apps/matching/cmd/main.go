@@ -1097,8 +1097,9 @@ func main() {
 		}
 	}
 	savedJobsHandler := authMW(httpv1.SavedJobsHandler(httpv1.SavedJobsDeps{
-		Store:    savedJobsStore,
-		FreeTier: freeGate,
+		Store:           savedJobsStore,
+		FreeTier:        freeGate,
+		Recommendations: matching.NewStore(sqlDB),
 	}))
 	mux.Handle("POST /me/saved-jobs", savedJobsHandler)
 	mux.Handle("DELETE /me/saved-jobs/{opportunity_id}", savedJobsHandler)
@@ -1129,6 +1130,7 @@ func main() {
 					Warn("me/match-feedback: worker pool refused the re-match; the next refresh applies the nudge")
 			}
 		},
+		Recommendations: matching.NewStore(sqlDB),
 	}))
 	mux.Handle("GET /me/match-feedback", matchFeedbackHandler)
 	mux.Handle("PUT /me/match-feedback/{opportunity_id}", matchFeedbackHandler)
@@ -1173,12 +1175,12 @@ func main() {
 		}
 	}
 	mux.Handle("POST /me/applications", authMW(
-		httpv1.ApplicationsHandler(httpv1.ApplicationsDeps{Starter: appStarter}),
+		httpv1.ApplicationsHandler(httpv1.ApplicationsDeps{Starter: appStarter, Recommendations: matching.NewStore(sqlDB)}),
 	))
 	// The seeker's own stage (and how they applied) for an application,
 	// so it follows them to every device.
 	mux.Handle("PUT /me/applications/{opportunity_id}/stage", authMW(
-		httpv1.ApplicationStageHandler(httpv1.ApplicationStageDeps{Stages: appStages}),
+		httpv1.ApplicationStageHandler(httpv1.ApplicationStageDeps{Stages: appStages, Recommendations: matching.NewStore(sqlDB)}),
 	))
 
 	// --- Billing / payments + subscription ---------------------------------
@@ -1335,10 +1337,15 @@ func main() {
 	if prefStore != nil {
 		prefHandlerStore = prefStore
 	}
-	mux.Handle("GET /me/preferences", authMW(httpv1.MePreferencesHandler(prefHandlerStore)))
-	mux.Handle("PUT /me/preferences", authMW(httpv1.MePreferencesHandler(prefHandlerStore)))
-	mux.Handle("GET /api/me/preferences", authMW(httpv1.MePreferencesHandler(prefHandlerStore)))
-	mux.Handle("PUT /api/me/preferences", authMW(httpv1.MePreferencesHandler(prefHandlerStore)))
+	prefHandler := httpv1.MePreferencesHandlerWithDeps(httpv1.MePreferencesDeps{
+		Store:             prefHandlerStore,
+		ActiveJobs:        matching.NewStore(sqlDB),
+		MaxActiveJobLimit: matching.NormalizeActiveJobLimitMax(cfg.ActiveJobLimitMax),
+	})
+	mux.Handle("GET /me/preferences", authMW(prefHandler))
+	mux.Handle("PUT /me/preferences", authMW(prefHandler))
+	mux.Handle("GET /api/me/preferences", authMW(prefHandler))
+	mux.Handle("PUT /api/me/preferences", authMW(prefHandler))
 
 	// Public: the catalog answers anyone; a signed-in caller's preferred
 	// currency is the default where their country is offered it.

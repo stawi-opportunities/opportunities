@@ -64,6 +64,10 @@ type Alert struct {
 	// email you when one fits"): it goes to candidates who have not turned on
 	// every-match alerts, so delivery re-checks WantsFirstMatch instead.
 	FirstMatch bool `json:"first_match,omitempty"`
+	// RecommendationID is the pending recommendation reservation held for a
+	// queued alert (internal outbox bookkeeping; never sent to the notification
+	// service).
+	RecommendationID string `json:"recommendation_id,omitempty"`
 }
 
 const (
@@ -88,6 +92,18 @@ type Claimer interface {
 	CountStrongMatches(ctx context.Context, candidateID string, minScore float64, exclude []string) (int, error)
 }
 
+// RecommendationGate enforces the discovery policy: one pending
+// recommendation at a time and active jobs below the candidate's
+// active_job_limit. *matching.Store implements it.
+type RecommendationGate interface {
+	EligibleForDiscovery(ctx context.Context, candidateID string) (bool, error)
+	ReserveRecommendation(ctx context.Context, candidateID, opportunityID, matchID, batchID string) (string, bool, error)
+	EnsureRecommendation(ctx context.Context, existingID, candidateID, batchID string) (string, bool, error)
+	ConfirmRecommendation(ctx context.Context, id, candidateID, opportunityID, matchID string) (bool, error)
+	ReleaseRecommendation(ctx context.Context, id, status, reason string) error
+	ExpireClosedRecommendations(ctx context.Context, limit int) (int64, error)
+}
+
 // Dispatcher delivers match alerts.
 type Dispatcher struct {
 	Notify    notificationv1connect.NotificationServiceClient
@@ -105,6 +121,10 @@ type Dispatcher struct {
 	// Claims records alerted matches. Required: without it no alert is
 	// sent, since nothing could stop a match being named twice.
 	Claims Claimer
+	// Recommendations enforces the pending-recommendation/active-job policy.
+	// When nil and Claims implements RecommendationGate (as *matching.Store
+	// does), Claims is used.
+	Recommendations RecommendationGate
 	// Country is the candidate's country (ISO alpha-2, "" unknown), which
 	// prices the teaser's Starter offer (nil or "": the USD price).
 	Country func(ctx context.Context, candidateID string) string
@@ -142,6 +162,36 @@ func (d *Dispatcher) now() time.Time {
 		return d.Now()
 	}
 	return time.Now()
+}
+
+func (d *Dispatcher) gate() RecommendationGate {
+	if d == nil {
+		return nil
+	}
+	if d.Recommendations != nil {
+		return d.Recommendations
+	}
+	if g, ok := d.Claims.(RecommendationGate); ok {
+		return g
+	}
+	return nil
+}
+
+// CanOffer reports whether the candidate may be offered a new job right now
+// (no pending recommendation, active jobs below the limit, no active
+// interview/offer). It fails closed on a policy lookup error.
+func (d *Dispatcher) CanOffer(ctx context.Context, candidateID string) bool {
+	gate := d.gate()
+	if gate == nil {
+		return true
+	}
+	ok, err := gate.EligibleForDiscovery(ctx, candidateID)
+	if err != nil {
+		util.Log(ctx).WithError(err).WithField("candidate_id", candidateID).
+			Warn("alerts: discovery eligibility lookup failed; no alert sent")
+		return false
+	}
+	return ok
 }
 
 // Qualifies reports whether a match scoring score may be named in an alert.
@@ -216,6 +266,15 @@ func (d *Dispatcher) Send(ctx context.Context, a Alert) error {
 	if len(a.Matches) == 0 {
 		return d.restore(ctx, a)
 	}
+	if gate := d.gate(); gate != nil {
+		ok, err := gate.EligibleForDiscovery(ctx, a.CandidateID)
+		if err != nil {
+			return fmt.Errorf("alerts: discovery eligibility: %w", err)
+		}
+		if !ok {
+			return d.restore(ctx, a)
+		}
+	}
 	delay := d.FreeTier.Lim().AlertDelay()
 	if delay <= 0 {
 		_, err := d.deliver(ctx, a, "", d.now())
@@ -240,31 +299,66 @@ func (d *Dispatcher) Send(ctx context.Context, a Alert) error {
 // window. The key (candidate|teaser|window number) lets one of any racing
 // inserts win, and a teaser queued or sent within the last delay holds back
 // one in the next window too, so two never land closer than the delay
-// (except two racing across a window boundary).
+// (except two racing across a window boundary). A candidate with a pending
+// recommendation or any queued alert is not queued again: the pending
+// recommendation slot is reserved before the row is written.
 func (d *Dispatcher) enqueue(ctx context.Context, a Alert, delay time.Duration) error {
 	if d.DB == nil {
 		return errors.New("alerts: no outbox database")
 	}
+	gate := d.gate()
+	if gate != nil {
+		recID, ok, err := gate.ReserveRecommendation(ctx, a.CandidateID, "", "", a.BatchID)
+		if err != nil {
+			return fmt.Errorf("alerts: reserve recommendation: %w", err)
+		}
+		if !ok {
+			return nil
+		}
+		a.RecommendationID = recID
+	}
 	payload, err := json.Marshal(a)
 	if err != nil {
+		d.releaseRecommendation(ctx, gate, a.RecommendationID, "released", "encode_failed")
 		return fmt.Errorf("alerts: encode: %w", err)
 	}
-	err = d.DB(ctx, false).WithContext(ctx).Exec(`
+	res := d.DB(ctx, false).WithContext(ctx).Exec(`
 INSERT INTO match_alert_outbox (id, candidate_id, dedupe_key, payload, status, next_attempt_at)
 SELECT ?, ?, ?, ?::jsonb, ?, now() + make_interval(secs => ?)
 WHERE NOT EXISTS (
   SELECT 1 FROM match_alert_outbox
    WHERE candidate_id = ? AND dedupe_key LIKE ? AND created_at > now() - make_interval(secs => ?)
 )
+AND NOT EXISTS (
+  SELECT 1 FROM match_alert_outbox
+   WHERE candidate_id = ? AND status = ?
+)
 ON CONFLICT (dedupe_key) DO NOTHING`,
 		xid.New().String(), a.CandidateID,
 		a.CandidateID+teaserKey+strconv.FormatInt(d.now().Unix()/max(int64(delay.Seconds()), 1), 10), string(payload),
 		leasedoutbox.Pending, delay.Seconds(),
-		a.CandidateID, likeEscape(a.CandidateID)+likeEscape(teaserKey)+"%", delay.Seconds()).Error
-	if err != nil {
-		return fmt.Errorf("alerts: enqueue: %w", err)
+		a.CandidateID, likeEscape(a.CandidateID)+likeEscape(teaserKey)+"%", delay.Seconds(),
+		a.CandidateID, leasedoutbox.Pending)
+	if res.Error != nil {
+		d.releaseRecommendation(ctx, gate, a.RecommendationID, "released", "enqueue_failed")
+		return fmt.Errorf("alerts: enqueue: %w", res.Error)
+	}
+	if res.RowsAffected == 0 {
+		d.releaseRecommendation(ctx, gate, a.RecommendationID, "released", "already_queued")
 	}
 	return nil
+}
+
+// releaseRecommendation clears a reservation when a send/queue does not
+// happen; errors are logged (the alert path already decided not to send).
+func (d *Dispatcher) releaseRecommendation(ctx context.Context, gate RecommendationGate, id, status, reason string) {
+	if gate == nil || id == "" {
+		return
+	}
+	if err := gate.ReleaseRecommendation(ctx, id, status, reason); err != nil {
+		util.Log(ctx).WithError(err).WithField("recommendation_id", id).
+			Warn("alerts: release recommendation failed")
+	}
 }
 
 func likeEscape(s string) string {
@@ -318,20 +412,48 @@ func (d *Dispatcher) deliverPaid(ctx context.Context, a Alert, id string) (bool,
 	if len(ids) == 0 {
 		return false, d.restore(ctx, a)
 	}
+	gate := d.gate()
+	var recID string
+	if gate != nil {
+		var ok bool
+		recID, ok, err = gate.EnsureRecommendation(ctx, a.RecommendationID, a.CandidateID, a.BatchID)
+		if err != nil {
+			return false, fmt.Errorf("alerts: ensure recommendation: %w", err)
+		}
+		if !ok {
+			if a.RecommendationID != "" {
+				d.releaseRecommendation(ctx, gate, a.RecommendationID, "released", "not_eligible")
+			}
+			return false, nil
+		}
+	}
 	// The claim reads the matches as stored: the listing as it is now and
 	// the score the floor was checked against.
 	claimed, err := d.Claims.ClaimAlertMatches(ctx, a.CandidateID, ids, d.MinScore, matching.PaidAlertMaxMatches)
 	if err != nil {
+		d.releaseRecommendation(ctx, gate, recID, "released", "claim_failed")
 		return false, fmt.Errorf("alerts: claim: %w", err)
 	}
 	if len(claimed) == 0 {
+		d.releaseRecommendation(ctx, gate, recID, "released", "no_match")
 		return false, nil // every strong match in it was alerted already
 	}
+	if gate != nil {
+		ok, cErr := gate.ConfirmRecommendation(ctx, recID, a.CandidateID, claimed[0].OpportunityID, claimed[0].MatchID)
+		if cErr != nil {
+			d.releaseClaimed(ctx, a.CandidateID, claimed)
+			d.releaseRecommendation(ctx, gate, recID, "released", "confirm_failed")
+			return false, fmt.Errorf("alerts: confirm recommendation: %w", cErr)
+		}
+		if !ok {
+			d.releaseClaimed(ctx, a.CandidateID, claimed)
+			d.releaseRecommendation(ctx, gate, recID, "released", "not_eligible")
+			return false, nil
+		}
+	}
 	site := strings.TrimRight(d.SiteURL, "/")
-	claimedIDs := make([]string, 0, len(claimed))
 	matches := make([]any, 0, len(claimed))
 	for _, m := range claimed {
-		claimedIDs = append(claimedIDs, m.OpportunityID)
 		matches = append(matches, map[string]any{
 			"canonical_id": m.OpportunityID, "title": m.Title, "company": m.Company, "slug": m.Slug,
 			"job_url": jobURL(site, m.Slug), "apply_url": m.ApplyURL,
@@ -347,13 +469,25 @@ func (d *Dispatcher) deliverPaid(ctx context.Context, a Alert, id string) (bool,
 		"several":        len(matches) > 1,
 	}
 	if err := d.send(ctx, id, d.Templates.Ready(), a.CandidateID, vars); err != nil {
-		if rErr := d.Claims.ReleaseAlertMatches(ctx, a.CandidateID, claimedIDs); rErr != nil {
-			util.Log(ctx).WithError(rErr).WithField("candidate_id", a.CandidateID).
-				Error("alerts: release failed after a failed send; those matches will not be alerted")
-		}
+		d.releaseClaimed(ctx, a.CandidateID, claimed)
+		d.releaseRecommendation(ctx, gate, recID, "released", "send_failed")
 		return false, err
 	}
 	return true, nil
+}
+
+func (d *Dispatcher) releaseClaimed(ctx context.Context, candidateID string, claimed []matching.DigestMatch) {
+	if len(claimed) == 0 {
+		return
+	}
+	ids := make([]string, 0, len(claimed))
+	for _, m := range claimed {
+		ids = append(ids, m.OpportunityID)
+	}
+	if rErr := d.Claims.ReleaseAlertMatches(ctx, candidateID, ids); rErr != nil {
+		util.Log(ctx).WithError(rErr).WithField("candidate_id", candidateID).
+			Error("alerts: release failed after a failed send; those matches will not be alerted")
+	}
 }
 
 func (d *Dispatcher) deliverTeaser(ctx context.Context, a Alert, id string, foundBefore time.Time) (bool, error) {
@@ -368,18 +502,46 @@ func (d *Dispatcher) deliverTeaser(ctx context.Context, a Alert, id string, foun
 	for h := range hidden {
 		skip = append(skip, h)
 	}
+	gate := d.gate()
+	var recID string
+	if gate != nil {
+		var ok bool
+		recID, ok, err = gate.EnsureRecommendation(ctx, a.RecommendationID, a.CandidateID, a.BatchID)
+		if err != nil {
+			return false, fmt.Errorf("alerts: ensure recommendation: %w", err)
+		}
+		if !ok {
+			if a.RecommendationID != "" {
+				d.releaseRecommendation(ctx, gate, a.RecommendationID, "released", "not_eligible")
+			}
+			return false, nil
+		}
+	}
 	m, ok, err := d.Claims.ClaimTeaserMatch(ctx, a.CandidateID, d.MinScore, foundBefore, skip)
 	if err != nil {
+		d.releaseRecommendation(ctx, gate, recID, "released", "claim_failed")
 		return false, fmt.Errorf("alerts: claim teaser: %w", err)
 	}
 	if !ok {
+		d.releaseRecommendation(ctx, gate, recID, "released", "no_match")
 		return false, d.restore(ctx, a)
 	}
-	release := func() {
-		if rErr := d.Claims.ReleaseAlertMatches(ctx, a.CandidateID, []string{m.OpportunityID}); rErr != nil {
-			util.Log(ctx).WithError(rErr).WithField("candidate_id", a.CandidateID).
-				Error("alerts: teaser release failed after a failed send; that match will not be named again")
+	if gate != nil {
+		confirmed, cErr := gate.ConfirmRecommendation(ctx, recID, a.CandidateID, m.OpportunityID, m.MatchID)
+		if cErr != nil {
+			d.releaseClaimed(ctx, a.CandidateID, []matching.DigestMatch{m})
+			d.releaseRecommendation(ctx, gate, recID, "released", "confirm_failed")
+			return false, fmt.Errorf("alerts: confirm recommendation: %w", cErr)
 		}
+		if !confirmed {
+			d.releaseClaimed(ctx, a.CandidateID, []matching.DigestMatch{m})
+			d.releaseRecommendation(ctx, gate, recID, "released", "not_eligible")
+			return false, nil
+		}
+	}
+	release := func() {
+		d.releaseClaimed(ctx, a.CandidateID, []matching.DigestMatch{m})
+		d.releaseRecommendation(ctx, gate, recID, "released", "send_failed")
 	}
 	more, err := d.Claims.CountStrongMatches(ctx, a.CandidateID, d.MinScore, []string{m.OpportunityID})
 	if err != nil {
@@ -509,6 +671,8 @@ func (d *Dispatcher) DeliverDue(ctx context.Context, limit int) (int, error) {
 		}
 		if ok {
 			sent++
+		} else {
+			d.releaseRecommendation(ctx, d.gate(), a.RecommendationID, "released", "not_sent")
 		}
 	}
 	return sent, nil
@@ -521,6 +685,13 @@ func (d *Dispatcher) Loop(interval time.Duration) background.Loop {
 		t := time.NewTicker(interval)
 		defer t.Stop()
 		for {
+			if gate := d.gate(); gate != nil {
+				if n, err := gate.ExpireClosedRecommendations(ctx, 100); err != nil && ctx.Err() == nil {
+					util.Log(ctx).WithError(err).Warn("alerts: expire closed recommendations failed")
+				} else if n > 0 {
+					util.Log(ctx).WithField("expired", n).Info("alerts: closed pending recommendations expired")
+				}
+			}
 			for {
 				n, err := d.DeliverDue(ctx, 100)
 				if err != nil {
