@@ -897,6 +897,11 @@ func TrackerInterviewHandler(deps *TrackerDeps) http.HandlerFunc {
 				"interview_id": saved.InterviewID, "status": saved.Status, "stage_type": saved.StageType,
 				"scheduled_at": saved.ScheduledAt, "timezone": saved.Timezone,
 			})
+			if saved.Status == "scheduled" {
+				deps.recordOutcome(ctx, app, applications.OutcomeEventInterview, applications.OutcomeInterview,
+					applications.VerificationCandidateReported, applications.ActorUser, deps.now(),
+					"interview:"+saved.InterviewID, map[string]any{"interview_id": saved.InterviewID, "stage_type": saved.StageType})
+			}
 			// Reminder stop rules: cancelled/completed interview stops pending reminders.
 			if saved.Status == "cancelled" || saved.Status == "completed" {
 				if deps.RemindersStore != nil {
@@ -1274,6 +1279,9 @@ func TrackerOfferHandler(deps *TrackerDeps) http.HandlerFunc {
 		deps.writeEvent(ctx, applications.EventKindOfferRecorded, app, applications.ActorUser, map[string]any{
 			"offer_id": o.OfferID, "has_base_salary": o.BaseSalary != "",
 		})
+		deps.recordOutcome(ctx, app, applications.OutcomeEventOffer, applications.OutcomeOffer,
+			applications.VerificationCandidateReported, applications.ActorUser, deps.now(),
+			"offer:"+o.OfferID, map[string]any{"offer_id": o.OfferID})
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(toTrackerOfferDTO(o))
 	}

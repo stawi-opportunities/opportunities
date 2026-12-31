@@ -286,6 +286,11 @@ type Bundle struct {
 	InterviewPreps     []seekerdata.InterviewPrep      `json:"interview_preps"`
 	Offers             []seekerdata.Offer              `json:"application_offers"`
 	ApplicationEvents  []seekerdata.TimelineEvent      `json:"application_events"`
+	OutcomeEvents      []seekerdata.OutcomeEvent       `json:"application_outcome_events"`
+	OutcomeStates      []seekerdata.OutcomeState       `json:"application_outcome_states"`
+	SubmitPreferences  *seekerdata.SubmitPreferences   `json:"application_submit_preferences,omitempty"`
+	SubmissionAttempts []seekerdata.SubmissionAttempt  `json:"application_submission_attempts"`
+	SubmissionEvents   []seekerdata.SubmissionEvent    `json:"application_submission_events"`
 	NotificationOutbox []seekerdata.NotificationOutbox `json:"application_notification_outbox"`
 	EmailSignals       []emailinsight.Signal           `json:"email_signals"`
 	// Mailbox is the seeker's connected-mailbox metadata (no tokens or bodies).
@@ -372,7 +377,8 @@ const exportAbout = "Everything Stawi CV holds about you for job matching, as of
 	"Your sign-in account (name, phone, email) is kept by the sign-in service and is not in this file. " +
 	"Lists longer than 2000 items hold the newest 2000 and are named in truncated. " +
 	"Application notes, reminders, queued reminder/closure notification records, generated follow-up/offer drafts, " +
-	"interview details, interview prep briefs, offer details, negotiation guidance and the application timeline are included. " +
+	"interview details, interview prep briefs, offer details, negotiation guidance, the application timeline and " +
+	"the outcome metrics ledger/projection, and auto-apply preferences/attempts/status history are included. " +
 	"Connected mailbox metadata (connections and grants) and derived email application signals are included; " +
 	"provider tokens, passwords, full email bodies and full mailbox contents are never exported."
 
@@ -395,6 +401,11 @@ func (s *Service) Export(ctx context.Context, profileID string) (*Bundle, error)
 		ReminderSettings: data.ReminderSettings, ApplicationDrafts: data.ApplicationDrafts,
 		Interviews: data.Interviews, InterviewPreps: data.InterviewPreps, Offers: data.Offers,
 		ApplicationEvents:  data.TimelineEvents,
+		OutcomeEvents:      data.OutcomeEvents,
+		OutcomeStates:      data.OutcomeStates,
+		SubmitPreferences:  data.SubmitPreferences,
+		SubmissionAttempts: data.SubmissionAttempts,
+		SubmissionEvents:   data.SubmissionEvents,
 		NotificationOutbox: data.NotificationOutbox,
 		Feedback:           data.Feedback, NotificationsSent: data.Notifications, EmailSignals: data.EmailSignals,
 		Truncated: data.Truncated,

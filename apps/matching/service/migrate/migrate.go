@@ -12,6 +12,7 @@ import (
 
 	"github.com/stawi-opportunities/opportunities/pkg/adminaudit"
 	"github.com/stawi-opportunities/opportunities/pkg/applications"
+	"github.com/stawi-opportunities/opportunities/pkg/applyengine"
 	"github.com/stawi-opportunities/opportunities/pkg/billing"
 	"github.com/stawi-opportunities/opportunities/pkg/candidatestore"
 	"github.com/stawi-opportunities/opportunities/pkg/catalogfix"
@@ -63,6 +64,7 @@ func Models() []any {
 	}
 	models = append(models, matching.Schema()...)
 	models = append(models, applications.Schema()...)
+	models = append(models, applyengine.Schema()...)
 	models = append(models, savedjobs.Schema()...)
 	models = append(models, billing.Schema()...)
 	models = append(models, fx.Schema()...)

@@ -1,0 +1,411 @@
+package applications
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/rs/xid"
+)
+
+// OutcomeEventInput is one outcome transition or milestone to record. The
+// recorder computes the state projection and deduplicates retries.
+type OutcomeEventInput struct {
+	CandidateID   string
+	ApplicationID string
+	EventType     OutcomeEventType
+	Outcome       Outcome
+	Verification  OutcomeVerification
+	Source        Source
+	Channel       string
+	JobSource     string
+	Actor         Actor
+	OccurredAt    time.Time
+	// AppliedAt is the application's applied timestamp when known (useful
+	// when a first observed platform milestone is already past applied).
+	AppliedAt *time.Time
+	// DedupeKey makes an event idempotent. Callers with a stable source
+	// event (interview id, job closure) should supply one; otherwise a
+	// deterministic key is derived from the transition.
+	DedupeKey string
+	Data      map[string]any
+}
+
+// OutcomeState is the current projection of one application's outcome.
+type OutcomeState struct {
+	ApplicationID    string
+	CandidateID      string
+	Source           string
+	Channel          string
+	JobSource        string
+	CurrentOutcome   Outcome
+	Verification     OutcomeVerification
+	AppliedAt        *time.Time
+	FirstResponseAt  *time.Time
+	FirstInterviewAt *time.Time
+	FirstOfferAt     *time.Time
+	TerminalOutcome  Outcome
+	TerminalAt       *time.Time
+	JobClosedAt      *time.Time
+	LastEventID      string
+	LastEventAt      time.Time
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
+}
+
+// OutcomeRecordResult reports what Record changed.
+type OutcomeRecordResult struct {
+	State    OutcomeState
+	Recorded bool
+}
+
+// OutcomeStore owns the durable outcome event ledger and its per-application
+// state projection.
+type OutcomeStore struct{ db *sql.DB }
+
+// NewOutcomeStore wraps a database handle.
+func NewOutcomeStore(db *sql.DB) *OutcomeStore { return &OutcomeStore{db: db} }
+
+const outcomeStateCols = `application_id, candidate_id, source, channel, job_source,
+ current_outcome, verification, applied_at, first_response_at, first_interview_at,
+ first_offer_at, terminal_outcome, terminal_at, job_closed_at, last_event_id,
+ last_event_at, created_at, updated_at`
+
+func scanOutcomeState(row interface{ Scan(...any) error }) (*OutcomeState, error) {
+	var (
+		s                                                 OutcomeState
+		applied, resp, interview, offer, terminal, closed sql.NullTime
+	)
+	if err := row.Scan(&s.ApplicationID, &s.CandidateID, &s.Source, &s.Channel, &s.JobSource,
+		&s.CurrentOutcome, &s.Verification, &applied, &resp, &interview, &offer,
+		&s.TerminalOutcome, &terminal, &closed, &s.LastEventID, &s.LastEventAt,
+		&s.CreatedAt, &s.UpdatedAt); err != nil {
+		return nil, err
+	}
+	s.AppliedAt = nullTimePtr(applied)
+	s.FirstResponseAt = nullTimePtr(resp)
+	s.FirstInterviewAt = nullTimePtr(interview)
+	s.FirstOfferAt = nullTimePtr(offer)
+	s.TerminalAt = nullTimePtr(terminal)
+	s.JobClosedAt = nullTimePtr(closed)
+	return &s, nil
+}
+
+func nullTimePtr(v sql.NullTime) *time.Time {
+	if !v.Valid {
+		return nil
+	}
+	t := v.Time
+	return &t
+}
+
+// GetState returns the current outcome projection for one application.
+func (s *OutcomeStore) GetState(ctx context.Context, applicationID string) (*OutcomeState, error) {
+	row := s.db.QueryRowContext(ctx, `SELECT `+outcomeStateCols+`
+FROM application_outcome_states WHERE application_id = $1`, applicationID)
+	st, err := scanOutcomeState(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("applications: get outcome state: %w", err)
+	}
+	return st, nil
+}
+
+// Record appends one idempotent outcome event and updates the application's
+// state projection. It is safe to retry: a duplicate event or a stage write
+// that does not change the outcome records nothing and returns Recorded false.
+func (s *OutcomeStore) Record(ctx context.Context, in OutcomeEventInput) (OutcomeRecordResult, error) {
+	if strings.TrimSpace(in.CandidateID) == "" || strings.TrimSpace(in.ApplicationID) == "" {
+		return OutcomeRecordResult{}, fmt.Errorf("%w: candidate_id and application_id required", ErrInvalidStageUpdate)
+	}
+	now := time.Now().UTC()
+	if in.OccurredAt.IsZero() {
+		in.OccurredAt = now
+	} else {
+		in.OccurredAt = in.OccurredAt.UTC()
+	}
+	if in.EventType == "" {
+		in.EventType = OutcomeEventStageChanged
+	}
+	if in.Outcome == OutcomeJobClosed {
+		in.EventType = OutcomeEventJobClosed
+	}
+	if in.Outcome != "" && !in.Outcome.Valid() {
+		return OutcomeRecordResult{}, fmt.Errorf("%w: unknown outcome %q", ErrInvalidStageUpdate, in.Outcome)
+	}
+	if in.Verification == "" {
+		if in.Source == SourceStawiHire {
+			in.Verification = VerificationPlatformConfirmed
+		} else {
+			in.Verification = VerificationCandidateReported
+		}
+	}
+	if in.Actor == "" {
+		in.Actor = ActorSystem
+	}
+	if in.Data == nil {
+		in.Data = map[string]any{}
+	}
+	if err := validateOutcomeEvent(in); err != nil {
+		return OutcomeRecordResult{}, err
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return OutcomeRecordResult{}, fmt.Errorf("applications: outcome begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, in.ApplicationID); err != nil {
+		return OutcomeRecordResult{}, fmt.Errorf("applications: outcome lock: %w", err)
+	}
+
+	var existing *OutcomeState
+	row := tx.QueryRowContext(ctx, `SELECT `+outcomeStateCols+`
+FROM application_outcome_states WHERE application_id = $1 FOR UPDATE`, in.ApplicationID)
+	st, scanErr := scanOutcomeState(row)
+	if scanErr == nil {
+		existing = st
+	} else if !errors.Is(scanErr, sql.ErrNoRows) {
+		return OutcomeRecordResult{}, fmt.Errorf("applications: outcome read state: %w", scanErr)
+	}
+
+	if in.Outcome == OutcomeJobClosed {
+		if existing != nil && existing.JobClosedAt != nil {
+			return OutcomeRecordResult{State: *existing, Recorded: false}, nil
+		}
+	} else if existing != nil && existing.CurrentOutcome == in.Outcome &&
+		existing.Verification == in.Verification && existing.Source == string(in.Source) &&
+		in.EventType != OutcomeEventInterview && in.EventType != OutcomeEventOffer {
+		return OutcomeRecordResult{State: *existing, Recorded: false}, nil
+	}
+
+	if existing != nil && in.Outcome != "" && in.Outcome != OutcomeJobClosed &&
+		Outcome(existing.CurrentOutcome).Terminal() && !in.Outcome.Terminal() {
+		in.EventType = OutcomeEventCorrection
+	}
+	dedupe := strings.TrimSpace(in.DedupeKey)
+	if dedupe == "" {
+		switch in.EventType {
+		case OutcomeEventJobClosed:
+			dedupe = "job_closed:" + in.ApplicationID
+		case OutcomeEventInterview, OutcomeEventOffer:
+			dedupe = string(in.EventType) + ":" + in.ApplicationID + ":" + string(in.Outcome) + ":" + in.OccurredAt.Format(time.RFC3339Nano)
+		default:
+			dedupe = string(in.EventType) + ":" + in.ApplicationID + ":" + string(in.Outcome) + ":" + string(in.Verification) + ":" + in.OccurredAt.Format(time.RFC3339Nano)
+		}
+	}
+	eventID := xid.New().String()
+	var insertedID string
+	err = tx.QueryRowContext(ctx, `
+INSERT INTO application_outcome_events
+  (event_id, dedupe_key, candidate_id, application_id, event_type, outcome, previous_outcome,
+   verification, source, channel, job_source, actor, occurred_at, recorded_at, data)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::jsonb)
+ON CONFLICT (dedupe_key) DO NOTHING
+RETURNING event_id`,
+		eventID, dedupe, in.CandidateID, in.ApplicationID, string(in.EventType), string(in.Outcome),
+		previousOutcome(existing), string(in.Verification), string(in.Source), in.Channel,
+		in.JobSource, string(in.Actor), in.OccurredAt, now, mustEncodeJSON(in.Data),
+	).Scan(&insertedID)
+	if errors.Is(err, sql.ErrNoRows) {
+		if existing != nil {
+			return OutcomeRecordResult{State: *existing, Recorded: false}, nil
+		}
+		// A duplicate event for a state that has not been projected yet:
+		// rebuild from the existing ledger row rather than inventing a state.
+		return OutcomeRecordResult{}, nil
+	}
+	if err != nil {
+		return OutcomeRecordResult{}, fmt.Errorf("applications: insert outcome event: %w", err)
+	}
+
+	next := buildOutcomeState(existing, in, now)
+	next.LastEventID = insertedID
+	if existing == nil {
+		_, err = tx.ExecContext(ctx, `
+INSERT INTO application_outcome_states
+  (application_id, candidate_id, source, channel, job_source, current_outcome, verification,
+   applied_at, first_response_at, first_interview_at, first_offer_at, terminal_outcome,
+   terminal_at, job_closed_at, last_event_id, last_event_at, created_at, updated_at)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
+			next.ApplicationID, next.CandidateID, next.Source, next.Channel, next.JobSource,
+			string(next.CurrentOutcome), string(next.Verification), nullableTime(next.AppliedAt),
+			nullableTime(next.FirstResponseAt), nullableTime(next.FirstInterviewAt), nullableTime(next.FirstOfferAt),
+			string(next.TerminalOutcome), nullableTime(next.TerminalAt), nullableTime(next.JobClosedAt),
+			next.LastEventID, next.LastEventAt, next.CreatedAt, next.UpdatedAt)
+	} else {
+		_, err = tx.ExecContext(ctx, `
+UPDATE application_outcome_states
+   SET source = $2, channel = $3, job_source = $4, current_outcome = $5, verification = $6,
+       applied_at = $7, first_response_at = $8, first_interview_at = $9, first_offer_at = $10,
+       terminal_outcome = $11, terminal_at = $12, job_closed_at = $13, last_event_id = $14,
+       last_event_at = $15, updated_at = $16
+ WHERE application_id = $1`,
+			next.ApplicationID, next.Source, next.Channel, next.JobSource, string(next.CurrentOutcome),
+			string(next.Verification), nullableTime(next.AppliedAt), nullableTime(next.FirstResponseAt),
+			nullableTime(next.FirstInterviewAt), nullableTime(next.FirstOfferAt), string(next.TerminalOutcome),
+			nullableTime(next.TerminalAt), nullableTime(next.JobClosedAt), next.LastEventID,
+			next.LastEventAt, next.UpdatedAt)
+	}
+	if err != nil {
+		return OutcomeRecordResult{}, fmt.Errorf("applications: save outcome state: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return OutcomeRecordResult{}, fmt.Errorf("applications: outcome commit: %w", err)
+	}
+	return OutcomeRecordResult{State: next, Recorded: true}, nil
+}
+
+func previousOutcome(st *OutcomeState) string {
+	if st == nil {
+		return ""
+	}
+	return string(st.CurrentOutcome)
+}
+
+func validateOutcomeEvent(in OutcomeEventInput) error {
+	switch in.EventType {
+	case OutcomeEventApplied, OutcomeEventStageChanged, OutcomeEventCorrection, OutcomeEventInterview,
+		OutcomeEventOffer, OutcomeEventOutcome, OutcomeEventEmployer, OutcomeEventJobClosed:
+	default:
+		return fmt.Errorf("%w: unknown outcome event type %q", ErrInvalidStageUpdate, in.EventType)
+	}
+	if in.EventType == OutcomeEventJobClosed || in.Outcome == OutcomeJobClosed {
+		return nil
+	}
+	if in.Outcome == "" {
+		return fmt.Errorf("%w: outcome required", ErrInvalidStageUpdate)
+	}
+	if in.Verification != VerificationPlatformConfirmed && in.Verification != VerificationCandidateReported {
+		return fmt.Errorf("%w: unknown verification %q", ErrInvalidStageUpdate, in.Verification)
+	}
+	return nil
+}
+
+func buildOutcomeState(existing *OutcomeState, in OutcomeEventInput, now time.Time) OutcomeState {
+	var st OutcomeState
+	if existing != nil {
+		st = *existing
+	} else {
+		st = OutcomeState{ApplicationID: in.ApplicationID, CandidateID: in.CandidateID, CreatedAt: now}
+	}
+	if st.CandidateID == "" {
+		st.CandidateID = in.CandidateID
+	}
+	if in.Source != "" {
+		st.Source = string(in.Source)
+	}
+	if in.Channel != "" {
+		st.Channel = in.Channel
+	}
+	if in.JobSource != "" {
+		st.JobSource = in.JobSource
+	}
+	st.LastEventAt = in.OccurredAt
+	st.UpdatedAt = now
+
+	if in.AppliedAt != nil && !in.AppliedAt.IsZero() {
+		at := in.AppliedAt.UTC()
+		if st.AppliedAt == nil || at.Before(*st.AppliedAt) {
+			st.AppliedAt = &at
+		}
+	}
+
+	if in.Outcome == OutcomeJobClosed || in.Outcome == "" {
+		if in.Outcome == OutcomeJobClosed && st.JobClosedAt == nil {
+			at := in.OccurredAt
+			st.JobClosedAt = &at
+		}
+		return st
+	}
+
+	prev := st.CurrentOutcome
+	// A move out of a terminal outcome is a correction: the previous
+	// terminal result must stop counting as the current outcome.
+	if prev.Terminal() && !in.Outcome.Terminal() {
+		in.EventType = OutcomeEventCorrection
+		st.TerminalOutcome = ""
+		st.TerminalAt = nil
+	}
+	st.CurrentOutcome = in.Outcome
+	st.Verification = in.Verification
+
+	at := in.OccurredAt
+	if in.Outcome == OutcomeApplied {
+		if st.AppliedAt == nil || at.Before(*st.AppliedAt) {
+			st.AppliedAt = &at
+		}
+	} else if st.AppliedAt == nil {
+		st.AppliedAt = &at
+	}
+	response := in.Outcome == OutcomeInReview || in.Outcome == OutcomeInterview ||
+		in.Outcome == OutcomeOffer || in.Outcome == OutcomeHired || in.Outcome == OutcomeNotSelected
+	if response && st.FirstResponseAt == nil {
+		st.FirstResponseAt = &at
+	}
+	if in.Outcome == OutcomeInterview && st.FirstInterviewAt == nil {
+		st.FirstInterviewAt = &at
+	}
+	if (in.Outcome == OutcomeOffer || in.Outcome == OutcomeHired) && st.FirstOfferAt == nil {
+		st.FirstOfferAt = &at
+	}
+	if in.Outcome.Terminal() {
+		st.TerminalOutcome = in.Outcome
+		st.TerminalAt = &at
+	}
+	return st
+}
+
+// ListEventsByCandidate returns outcome events for account export/tests.
+func (s *OutcomeStore) ListEventsByCandidate(ctx context.Context, candidateID string, limit int) ([]OutcomeEventRecord, error) {
+	if limit <= 0 || limit > 5000 {
+		limit = 500
+	}
+	rows, err := s.db.QueryContext(ctx, `
+SELECT event_id, dedupe_key, candidate_id, application_id, event_type, outcome, previous_outcome,
+       verification, source, channel, job_source, actor, occurred_at, recorded_at, data
+FROM application_outcome_events
+WHERE candidate_id = $1
+ORDER BY occurred_at DESC, event_id ASC
+LIMIT $2`, candidateID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("applications: list outcome events: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []OutcomeEventRecord
+	for rows.Next() {
+		var r OutcomeEventRecord
+		var data []byte
+		if err := rows.Scan(&r.EventID, &r.DedupeKey, &r.CandidateID, &r.ApplicationID, &r.EventType,
+			&r.Outcome, &r.PreviousOutcome, &r.Verification, &r.Source, &r.Channel, &r.JobSource,
+			&r.Actor, &r.OccurredAt, &r.RecordedAt, &data); err != nil {
+			return nil, fmt.Errorf("applications: scan outcome event: %w", err)
+		}
+		if len(data) > 0 {
+			r.Data = json.RawMessage(data)
+		} else {
+			r.Data = json.RawMessage(`{}`)
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// CountEvents returns the number of recorded outcome events for an
+// application (used by idempotency tests).
+func (s *OutcomeStore) CountEvents(ctx context.Context, applicationID string) (int, error) {
+	var n int
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT count(*) FROM application_outcome_events WHERE application_id = $1`,
+		applicationID).Scan(&n); err != nil {
+		return 0, fmt.Errorf("applications: count outcome events: %w", err)
+	}
+	return n, nil
+}

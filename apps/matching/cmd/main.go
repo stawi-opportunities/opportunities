@@ -54,6 +54,7 @@ import (
 	matchingv1 "github.com/stawi-opportunities/opportunities/apps/matching/service/matching/v1"
 	"github.com/stawi-opportunities/opportunities/apps/matching/service/migrate"
 	"github.com/stawi-opportunities/opportunities/pkg/applications"
+	"github.com/stawi-opportunities/opportunities/pkg/applyengine"
 	"github.com/stawi-opportunities/opportunities/pkg/archive"
 	"github.com/stawi-opportunities/opportunities/pkg/background"
 	"github.com/stawi-opportunities/opportunities/pkg/billing"
@@ -1170,11 +1171,14 @@ func main() {
 	// what's already shipped").
 	var appStarter httpv1.ApplicationStarter
 	var appStages httpv1.StageSetter
+	var outcomeStore *applications.OutcomeStore
+	var autoApplyDeps httpv1.AutoApplyDeps
 	trackerDeps := &httpv1.TrackerDeps{}
 	if gdb := dbFn(ctx, false); gdb != nil {
 		if sqlDB, dbErr := gdb.DB(); dbErr == nil {
 			appStarter = &directApplicationStarter{db: sqlDB}
 			appStages = applications.NewStore(sqlDB)
+			outcomeStore = applications.NewOutcomeStore(sqlDB)
 			trackerDeps.Store = applications.NewStore(sqlDB)
 			trackerDeps.EventLog = applications.NewEventLog(sqlDB)
 			trackerDeps.NotesStore = applications.NewNotesStore(sqlDB)
@@ -1183,24 +1187,38 @@ func main() {
 			trackerDeps.InterviewsStore = applications.NewInterviewStore(sqlDB)
 			trackerDeps.PrepsStore = applications.NewPrepStore(sqlDB)
 			trackerDeps.OffersStore = applications.NewOfferStore(sqlDB)
+			trackerDeps.Outcomes = outcomeStore
 			if extractor != nil {
 				trackerDeps.FollowupLLM = extractor
 				trackerDeps.FollowupModel = infModel
 			}
+			var internalSubmitter applyengine.InternalSubmitter
 			if atsTracker := account.NewATSApplications(ctx, strings.TrimSpace(cfg.ATSServiceURI)); atsTracker != nil {
 				trackerDeps.HireApplications = atsTracker
+				internalSubmitter = &httpv1.AutoApplyInternalSubmitter{
+					ATS: atsTracker, Store: trackerDeps.Store, Events: trackerDeps.EventLog,
+					Outcomes: outcomeStore,
+				}
+			}
+			autoApplyDeps = httpv1.AutoApplyDeps{
+				Service: &applyengine.Service{
+					Registry: buildAutoApplyRegistry(internalSubmitter),
+					Store:    applyengine.NewStore(sqlDB),
+				},
+				Store:         trackerDeps.Store,
+				Opportunities: &httpv1.SQLAutoApplyOpportunityLoader{DB: sqlDB},
 			}
 		} else {
 			log.WithError(dbErr).Warn("me/applications: sql.DB unwrap failed; apply will 502")
 		}
 	}
 	mux.Handle("POST /me/applications", authMW(
-		httpv1.ApplicationsHandler(httpv1.ApplicationsDeps{Starter: appStarter, Recommendations: matching.NewStore(sqlDB)}),
+		httpv1.ApplicationsHandler(httpv1.ApplicationsDeps{Starter: appStarter, Store: trackerDeps.Store, Outcomes: outcomeStore, Recommendations: matching.NewStore(sqlDB)}),
 	))
 	// The seeker's own stage (and how they applied) for an application,
 	// so it follows them to every device.
 	mux.Handle("PUT /me/applications/{opportunity_id}/stage", authMW(
-		httpv1.ApplicationStageHandler(httpv1.ApplicationStageDeps{Stages: appStages, Recommendations: matching.NewStore(sqlDB)}),
+		httpv1.ApplicationStageHandler(httpv1.ApplicationStageDeps{Stages: appStages, Store: trackerDeps.Store, Outcomes: outcomeStore, Recommendations: matching.NewStore(sqlDB)}),
 	))
 	// Unified Stawi CV candidate tracker: Stawi Hire + External applications
 	// in one list, with candidate confirmation and stage corrections.
@@ -1229,6 +1247,15 @@ func main() {
 	mux.Handle("PUT /me/applications/{id}/offer", authMW(httpv1.TrackerOfferHandler(trackerDeps)))
 	mux.Handle("POST /me/applications/{id}/offer-guidance", authMW(httpv1.TrackerOfferGuidanceHandler(trackerDeps)))
 	mux.Handle("POST /me/applications/{id}/offer-drafts", authMW(httpv1.TrackerOfferDraftHandler(trackerDeps)))
+
+	// Consent-first auto-apply foundations: preferences/consent, plan preview,
+	// idempotent explicit submission, and status/history.
+	mux.Handle("GET /me/applications/auto-apply/preferences", authMW(httpv1.AutoApplyPreferencesHandler(autoApplyDeps)))
+	mux.Handle("PATCH /me/applications/auto-apply/preferences", authMW(httpv1.AutoApplyPreferencesHandler(autoApplyDeps)))
+	mux.Handle("POST /me/applications/auto-apply/plan", authMW(httpv1.AutoApplyPlanHandler(autoApplyDeps)))
+	mux.Handle("POST /me/applications/auto-apply/submit", authMW(httpv1.AutoApplySubmitHandler(autoApplyDeps)))
+	mux.Handle("GET /me/applications/auto-apply/submissions", authMW(httpv1.AutoApplySubmissionsHandler(autoApplyDeps)))
+	mux.Handle("GET /me/applications/auto-apply/submissions/{attempt_id}", authMW(httpv1.AutoApplySubmissionsHandler(autoApplyDeps)))
 
 	// --- Billing / payments + subscription ---------------------------------
 	// The gateway strips /matching, so the UI's /billing/* calls land here.
@@ -1583,6 +1610,8 @@ func main() {
 	}
 	mux.Handle("GET /_admin/matches/feedback/metrics",
 		httpmw.RequireAdmin(adminAuth, adminv1.MatchFeedbackMetricsHandler(feedbackAdmin)))
+	mux.Handle("GET /_admin/applications/outcomes/metrics",
+		httpmw.RequireAdmin(adminAuth, adminv1.OutcomeMetricsHandler(adminv1.OutcomeMetricsDeps{Store: outcomeStore})))
 	mux.Handle("GET /_admin/matches/feedback/export",
 		httpmw.RequireAdmin(adminAuth, adminv1.MatchFeedbackExportHandler(feedbackAdmin)))
 	mux.Handle("POST /_admin/matches/feedback/sweep",
@@ -1924,7 +1953,7 @@ func main() {
 		outbox := applications.NewOutboxStore(sqlDB)
 		if cfg.JobClosureSweepEnabled {
 			sweep := &reminders.ClosureSweep{
-				DB: sqlDB, Outbox: outbox, Release: matching.NewStore(sqlDB),
+				DB: sqlDB, Outbox: outbox, Outcomes: outcomeStore, Release: matching.NewStore(sqlDB),
 				Batch: cfg.JobClosureSweepBatch, Interval: cfg.JobClosureSweepInterval,
 			}
 			loops = append(loops, sweep.Loop())
@@ -2219,6 +2248,25 @@ func decodeStringList(s string) []string {
 		}
 	}
 	return out
+}
+
+// buildAutoApplyRegistry wires the adapter registry. Core endpoints never
+// branch on provider names; detected ATS adapters are registered here.
+func buildAutoApplyRegistry(internal applyengine.InternalSubmitter) *applyengine.Registry {
+	reg := applyengine.NewRegistry()
+	if err := reg.Register(&applyengine.InternalAdapter{Submitter: internal}); err != nil {
+		util.Log(context.Background()).WithError(err).Warn("auto-apply: internal adapter not registered")
+	}
+	for _, platform := range []string{"greenhouse", "lever", "workable", "ashby", "smartrecruiters", "workday"} {
+		if err := reg.Register(applyengine.ATSAdapter{Platform: platform}); err != nil {
+			util.Log(context.Background()).WithError(err).WithField("platform", platform).
+				Warn("auto-apply: ATS adapter not registered")
+		}
+	}
+	if err := reg.RegisterFallback(applyengine.ExternalAdapter{}); err != nil {
+		util.Log(context.Background()).WithError(err).Warn("auto-apply: external adapter not registered")
+	}
+	return reg
 }
 
 // directApplicationStarter is the pragmatic ApplicationStarter while

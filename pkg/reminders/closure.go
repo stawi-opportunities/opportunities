@@ -30,6 +30,7 @@ type PendingRecommendationReleaser interface {
 type ClosureSweep struct {
 	DB       *sql.DB
 	Outbox   *applications.OutboxStore
+	Outcomes *applications.OutcomeStore
 	Release  PendingRecommendationReleaser
 	Batch    int
 	Interval time.Duration
@@ -174,6 +175,7 @@ LIMIT $1`
 	if err := rows.Err(); err != nil {
 		return sum, err
 	}
+	var closed []closureCandidate
 	outbox := s.Outbox
 	if outbox == nil {
 		outbox = applications.NewOutboxStore(s.DB)
@@ -195,6 +197,7 @@ UPDATE applications
 			continue
 		}
 		sum.Closed++
+		closed = append(closed, c)
 
 		remRes, rErr := tx.ExecContext(ctx, `
 UPDATE application_reminders
@@ -256,6 +259,21 @@ ON CONFLICT (event_id, occurred_at) DO NOTHING`,
 	}
 	if err := tx.Commit(); err != nil {
 		return sum, fmt.Errorf("job-closure-sweep: commit: %w", err)
+	}
+	if s.Outcomes != nil {
+		for i := range closed {
+			c := closed[i]
+			if _, oErr := s.Outcomes.Record(ctx, applications.OutcomeEventInput{
+				CandidateID: c.CandidateID, ApplicationID: c.ApplicationID,
+				EventType: applications.OutcomeEventJobClosed, Outcome: applications.OutcomeJobClosed,
+				Source: applications.Source(c.Source), Actor: applications.ActorSystem,
+				OccurredAt: now, DedupeKey: "job_closed:" + c.ApplicationID,
+				Data: map[string]any{"reason": c.Reason, "opportunity_id": c.OpportunityID},
+			}); oErr != nil {
+				util.Log(ctx).WithError(oErr).WithField("application_id", c.ApplicationID).
+					Warn("job-closure-sweep: record outcome failed")
+			}
+		}
 	}
 	if s.Release != nil {
 		for i := range candidates {
