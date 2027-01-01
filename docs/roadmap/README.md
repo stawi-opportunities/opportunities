@@ -19,8 +19,9 @@ Related living docs that this audit does not replace:
 3. Read [roadmap-to-5.md](roadmap-to-5.md) for phases, exit criteria, the score table, and risks.
 4. Read [outcome-evidence.md](outcome-evidence.md) before any outcome, ATS, or mailbox work.
 5. Read [trust-signals.md](trust-signals.md) and [pricing.md](pricing.md) before trust, refund, or pricing work.
-6. Pick the next open item in [backlog.md](backlog.md). One item is one pull request unless the item says otherwise.
-7. Follow [AGENTS.md](../../AGENTS.md) before touching Go.
+6. Read [execution-plan.md](execution-plan.md) for the streamlined train order, first PRs, owner gates, and the reconciliation with the earlier `AU-01`…`AU-15` audit backlog.
+7. Pick the next open item in [backlog.md](backlog.md). One item is one pull request unless the item says otherwise.
+8. Follow [AGENTS.md](../../AGENTS.md) before touching Go.
 
 Status legend for backlog items:
 
@@ -103,6 +104,7 @@ The plan runs in four phases over about 12 months (**estimate**, assuming a smal
 | [trust-signals.md](trust-signals.md) | Trust signals by phase |
 | [pricing.md](pricing.md) | Current prices, outcome-pricing progression, legal notes, Interview Pass |
 | [backlog.md](backlog.md) | Agent-ready work items, ordered for one PR at a time |
+| [execution-plan.md](execution-plan.md) | Streamlined work trains, first PRs, owner gates, and reconciliation with the AU audit backlog |
 | [path-verification.md](path-verification.md) | Code-path check against current `main` at `649df741` |
 
 Agent instructions, including Go hard rules, are in [AGENTS.md](../../AGENTS.md).
