@@ -1,8 +1,10 @@
 # Agent-ready backlog
 
-Source of work for coding agents. Read [README.md](README.md) and [AGENTS.md](../../AGENTS.md) first.
+Source of work for coding agents, and the **only** place item status is tracked. Read [README.md](README.md), [execution-plan.md](execution-plan.md), and [AGENTS.md](../../AGENTS.md) first.
 
-Pick the first `[ ] Open` item whose dependencies are `[x] Done`. One item is one pull request unless the item says otherwise. When you ship an item, set its status to `[x] Done` and add the PR link.
+[execution-plan.md](execution-plan.md) is the single aligned view across this 45-item backlog and the earlier `AU-01`…`AU-15` [applicant audit](../superpowers/specs/2027-01-01-applicant-usefulness-audit.md): every AU item is mapped to roadmap coverage or explicitly marked as a non-overlapping extension there. Do not run the AU audit as a second work queue.
+
+Pick the next train in [execution-plan.md](execution-plan.md), then the first eligible item whose dependencies are done. One item is one pull request unless the item says otherwise. When you ship an item, set its status to `[x] Done` and add the PR link here; use `[~] In progress` with the PR link while code is open but not yet live-verified.
 
 Status: `[ ] Open` · `[~] In progress` · `[!] Blocked` · `[x] Done`
 
@@ -67,7 +69,7 @@ Hard rules for every item that touches Go: no ad-hoc goroutines or tickers; peri
 
 ### P0-05 — Evidence levels and normalised ATS-event shape
 
-- **Status:** `[ ] Open`
+- **Status:** `[~] In progress` — PR [#526](https://github.com/stawi-opportunities/opportunities/pull/526)
 - **Phase:** 0
 - **Goal:** Define the five evidence levels and the normalised ATS-event shape so later adapters do not change the ledger.
 - **Acceptance criteria:**
@@ -162,7 +164,7 @@ Hard rules for every item that touches Go: no ad-hoc goroutines or tickers; peri
 
 ### P0-12 — Align the "best 2 matches" promise with what is sent
 
-- **Status:** `[ ] Open`
+- **Status:** `[~] In progress` — PR [#523](https://github.com/stawi-opportunities/opportunities/pull/523)
 - **Phase:** 0
 - **Goal:** Plan copy and delivery agree.
 - **Acceptance criteria:**
@@ -363,7 +365,7 @@ Hard rules for every item that touches Go: no ad-hoc goroutines or tickers; peri
 
 ### P1-12 — Replace outcome-store and matching locks
 
-- **Status:** `[ ] Open`
+- **Status:** `[~] In progress` — first slices PR [#524](https://github.com/stawi-opportunities/opportunities/pull/524) (outcome store) and PR [#525](https://github.com/stawi-opportunities/opportunities/pull/525) (closure sweep); matching `feedback.go` / `location_nudge.go` sites remain.
 - **Phase:** 1
 - **Goal:** Remove advisory and row locks from outcome recording and matching writes.
 - **Acceptance criteria:**
