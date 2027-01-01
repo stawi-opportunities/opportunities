@@ -1,5 +1,4 @@
 import { useEffect, useState, useCallback } from 'react';
-import { PostJobLink } from '@/components/dashboard/PostJobLink';
 import { ReviewPostsLink } from '@/components/dashboard/ReviewPostsLink';
 import { hasAdminPanelRole, isAdminPanelHash, useTokenRoles } from '@/auth/tokenRoles';
 import { useLocationHash } from '@/admin/events';
@@ -323,7 +322,6 @@ export default function Dashboard() {
             className="min-w-0 lg:sticky lg:top-28 lg:self-start"
           >
             {nav}
-            <PostJobLink />
             <ReviewPostsLink />
           </nav>
           <section

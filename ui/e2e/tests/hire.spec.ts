@@ -50,7 +50,9 @@ test.describe('Hire signed out', () => {
     await mockBackends(page);
     await page.goto('/ats/');
     await expect(page.getByRole('heading', { level: 1 })).toContainText('already looking');
-    await expect(page.getByRole('link', { name: 'I am looking for a job' })).toHaveAttribute('href', '/');
+    await expect(page.getByRole('link', { name: 'I am looking for a job' })).toHaveCount(0);
+    // Employer navigation never sends them into the applicant product.
+    await expect(page.getByRole('link', { name: /Stawi CV|job search|My shortlist|Saved/ })).toHaveCount(0);
     // No developer copy reaches employers.
     await expect(page.locator('body')).not.toContainText(/OIDC|VITE_|Auth mode/);
 
@@ -65,6 +67,8 @@ test.describe('Hire signed out', () => {
 test.describe('Hire signed in', () => {
   test('post a job: it appears in the list, then open its pipeline', async ({ page }) => {
     const backend = await signIn(page);
+    await expect(page.getByRole('link', { name: /Stawi CV|job search|My shortlist|Saved/ })).toHaveCount(0);
+    await expect(page.getByRole('link', { name: 'Settings' })).toHaveAttribute('href', '/ats/settings/');
     await page.goto('/ats/jobs/');
     await page.getByRole('button', { name: 'Post a job' }).click();
     const dialog = page.getByRole('dialog', { name: 'Post a job' });

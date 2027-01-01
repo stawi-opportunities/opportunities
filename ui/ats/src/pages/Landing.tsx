@@ -73,9 +73,6 @@ export function Landing({
                     Sign-in is not available right now. Please try again later.
                   </p>
                 )}
-                <a href="/" className="btn-outline-light btn-lg">
-                  I am looking for a job
-                </a>
               </div>
               {error && (
                 <p role="alert" className="mt-4 rounded-lg bg-white px-4 py-3 font-semibold text-danger-ink">

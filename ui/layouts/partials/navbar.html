@@ -11,7 +11,6 @@
   (dict "href" "/jobs/" "label" "Jobs" "out" true)
   (dict "href" "/categories/" "label" "Categories" "out" true)
   (dict "href" "/pricing/" "label" "Pricing" "out" true)
-  (dict "href" "/ats/" "label" "For employers")
 -}}
 {{- $private := slice
   (dict "href" "/dashboard/" "label" "My shortlist")
@@ -31,7 +30,6 @@
         {{- range $private }}
         <li data-auth="in"><a href="{{ .href }}"{{ if and (eq $path .href) (not (in .href "#")) }} aria-current="page"{{ end }} class="nav-link">{{ .label }}</a></li>
         {{- end }}
-        <li data-post-job-link><a href="/post-job/"{{ if hasPrefix $path "/post-job/" }} aria-current="page"{{ end }} class="nav-link">Post a job</a></li>
       </ul>
     </nav>
     <div class="flex min-w-0 items-center gap-1 sm:gap-1.5">
@@ -53,7 +51,6 @@
         {{- range $private }}
         <li data-auth="in"><a href="{{ .href }}" class="mobile-nav-link">{{ .label }}</a></li>
         {{- end }}
-        <li data-post-job-link><a href="/post-job/" class="mobile-nav-link">Post a job</a></li>
         {{- range $public }}
         <li{{ if .out }} data-auth="out"{{ end }}><a href="{{ .href }}"{{ if hasPrefix $path .href }} aria-current="page"{{ end }} class="mobile-nav-link">{{ .label }}</a></li>
         {{- end }}

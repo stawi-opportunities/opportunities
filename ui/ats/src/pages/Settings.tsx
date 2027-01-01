@@ -105,9 +105,6 @@ export function Settings({ onSignedOut }: { onSignedOut: () => void }) {
           >
             Sign out
           </button>
-          <a href="/" className="btn-ghost">
-            Back to {BRAND.name}
-          </a>
         </div>
       </section>
     </>
