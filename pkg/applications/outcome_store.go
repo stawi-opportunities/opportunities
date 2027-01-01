@@ -117,9 +117,17 @@ FROM application_outcome_states WHERE application_id = $1`, applicationID)
 	return st, nil
 }
 
+const outcomeRecordMaxAttempts = 16
+
 // Record appends one idempotent outcome event and updates the application's
 // state projection. It is safe to retry: a duplicate event or a stage write
 // that does not change the outcome records nothing and returns Recorded false.
+//
+// Concurrency uses optimistic compare-and-set on the state row's last_event_id
+// instead of advisory or row locks. The event ledger's unique dedupe_key keeps
+// replays idempotent; if another writer changes the state between our read and
+// write, the conditional write matches no row, the transaction rolls back, and
+// the event is re-evaluated against the newer state.
 func (s *OutcomeStore) Record(ctx context.Context, in OutcomeEventInput) (OutcomeRecordResult, error) {
 	if strings.TrimSpace(in.CandidateID) == "" || strings.TrimSpace(in.ApplicationID) == "" {
 		return OutcomeRecordResult{}, fmt.Errorf("%w: candidate_id and application_id required", ErrInvalidStageUpdate)
@@ -156,49 +164,80 @@ func (s *OutcomeStore) Record(ctx context.Context, in OutcomeEventInput) (Outcom
 		return OutcomeRecordResult{}, err
 	}
 
+	for attempt := 0; attempt < outcomeRecordMaxAttempts; attempt++ {
+		res, retry, err := s.recordOutcomeAttempt(ctx, in, now)
+		if err != nil {
+			return OutcomeRecordResult{}, err
+		}
+		if !retry {
+			return res, nil
+		}
+	}
+	return OutcomeRecordResult{}, fmt.Errorf("applications: outcome record contention after %d attempts", outcomeRecordMaxAttempts)
+}
+
+func (s *OutcomeStore) recordOutcomeAttempt(ctx context.Context, in OutcomeEventInput, now time.Time) (OutcomeRecordResult, bool, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return OutcomeRecordResult{}, fmt.Errorf("applications: outcome begin: %w", err)
+		return OutcomeRecordResult{}, false, fmt.Errorf("applications: outcome begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, in.ApplicationID); err != nil {
-		return OutcomeRecordResult{}, fmt.Errorf("applications: outcome lock: %w", err)
-	}
-
 	var existing *OutcomeState
 	row := tx.QueryRowContext(ctx, `SELECT `+outcomeStateCols+`
-FROM application_outcome_states WHERE application_id = $1 FOR UPDATE`, in.ApplicationID)
+FROM application_outcome_states WHERE application_id = $1`, in.ApplicationID)
 	st, scanErr := scanOutcomeState(row)
 	if scanErr == nil {
 		existing = st
 	} else if !errors.Is(scanErr, sql.ErrNoRows) {
-		return OutcomeRecordResult{}, fmt.Errorf("applications: outcome read state: %w", scanErr)
+		return OutcomeRecordResult{}, false, fmt.Errorf("applications: outcome read state: %w", scanErr)
 	}
 
+	noop := false
 	if in.Outcome == OutcomeJobClosed {
-		if existing != nil && existing.JobClosedAt != nil {
-			return OutcomeRecordResult{State: *existing, Recorded: false}, nil
+		noop = existing != nil && existing.JobClosedAt != nil
+	} else {
+		noop = existing != nil && existing.CurrentOutcome == in.Outcome &&
+			existing.Verification == in.Verification && existing.Source == string(in.Source) &&
+			in.EventType != OutcomeEventInterview && in.EventType != OutcomeEventOffer
+	}
+	if noop {
+		// No new event is needed, but the condition must still hold at commit.
+		// This conditional write acts as the optimistic check: if another
+		// writer changed the state since our read, it matches no row and we
+		// retry against the fresh projection.
+		var token string
+		err := tx.QueryRowContext(ctx, `
+UPDATE application_outcome_states
+   SET updated_at = updated_at
+ WHERE application_id = $1 AND last_event_id = $2
+RETURNING last_event_id`, existing.ApplicationID, existing.LastEventID).Scan(&token)
+		if errors.Is(err, sql.ErrNoRows) {
+			return OutcomeRecordResult{}, true, nil
 		}
-	} else if existing != nil && existing.CurrentOutcome == in.Outcome &&
-		existing.Verification == in.Verification && existing.Source == string(in.Source) &&
-		in.EventType != OutcomeEventInterview && in.EventType != OutcomeEventOffer {
-		return OutcomeRecordResult{State: *existing, Recorded: false}, nil
+		if err != nil {
+			return OutcomeRecordResult{}, false, fmt.Errorf("applications: outcome noop check: %w", err)
+		}
+		if err := tx.Commit(); err != nil {
+			return OutcomeRecordResult{}, false, fmt.Errorf("applications: outcome commit: %w", err)
+		}
+		return OutcomeRecordResult{State: *existing, Recorded: false}, false, nil
 	}
 
-	if existing != nil && in.Outcome != "" && in.Outcome != OutcomeJobClosed &&
-		Outcome(existing.CurrentOutcome).Terminal() && !in.Outcome.Terminal() {
-		in.EventType = OutcomeEventCorrection
+	ev := in
+	if existing != nil && ev.Outcome != "" && ev.Outcome != OutcomeJobClosed &&
+		Outcome(existing.CurrentOutcome).Terminal() && !ev.Outcome.Terminal() {
+		ev.EventType = OutcomeEventCorrection
 	}
-	dedupe := strings.TrimSpace(in.DedupeKey)
+	dedupe := strings.TrimSpace(ev.DedupeKey)
 	if dedupe == "" {
-		switch in.EventType {
+		switch ev.EventType {
 		case OutcomeEventJobClosed:
-			dedupe = "job_closed:" + in.ApplicationID
+			dedupe = "job_closed:" + ev.ApplicationID
 		case OutcomeEventInterview, OutcomeEventOffer:
-			dedupe = string(in.EventType) + ":" + in.ApplicationID + ":" + string(in.Outcome) + ":" + in.OccurredAt.Format(time.RFC3339Nano)
+			dedupe = string(ev.EventType) + ":" + ev.ApplicationID + ":" + string(ev.Outcome) + ":" + ev.OccurredAt.Format(time.RFC3339Nano)
 		default:
-			dedupe = string(in.EventType) + ":" + in.ApplicationID + ":" + string(in.Outcome) + ":" + string(in.Verification) + ":" + in.OccurredAt.Format(time.RFC3339Nano)
+			dedupe = string(ev.EventType) + ":" + ev.ApplicationID + ":" + string(ev.Outcome) + ":" + string(ev.Verification) + ":" + ev.OccurredAt.Format(time.RFC3339Nano)
 		}
 	}
 	eventID := xid.New().String()
@@ -210,57 +249,87 @@ INSERT INTO application_outcome_events
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::jsonb)
 ON CONFLICT (dedupe_key) DO NOTHING
 RETURNING event_id`,
-		eventID, dedupe, in.CandidateID, in.ApplicationID, string(in.EventType), string(in.Outcome),
-		previousOutcome(existing), string(in.Verification), string(in.Source), in.Channel,
-		in.JobSource, string(in.Actor), in.OccurredAt, now, mustEncodeJSON(in.Data),
+		eventID, dedupe, ev.CandidateID, ev.ApplicationID, string(ev.EventType), string(ev.Outcome),
+		previousOutcome(existing), string(ev.Verification), string(ev.Source), ev.Channel,
+		ev.JobSource, string(ev.Actor), ev.OccurredAt, now, mustEncodeJSON(ev.Data),
 	).Scan(&insertedID)
 	if errors.Is(err, sql.ErrNoRows) {
-		if existing != nil {
-			return OutcomeRecordResult{State: *existing, Recorded: false}, nil
+		if err := tx.Commit(); err != nil {
+			return OutcomeRecordResult{}, false, fmt.Errorf("applications: outcome commit: %w", err)
 		}
-		// A duplicate event for a state that has not been projected yet:
-		// rebuild from the existing ledger row rather than inventing a state.
-		return OutcomeRecordResult{}, nil
+		// A duplicate event was already recorded by an earlier or concurrent
+		// writer. Read the committed projection afresh; it may not have existed
+		// in our initial read.
+		current, getErr := s.GetState(ctx, ev.ApplicationID)
+		if errors.Is(getErr, ErrNotFound) {
+			return OutcomeRecordResult{}, false, nil
+		}
+		if getErr != nil {
+			return OutcomeRecordResult{}, false, getErr
+		}
+		return OutcomeRecordResult{State: *current, Recorded: false}, false, nil
 	}
 	if err != nil {
-		return OutcomeRecordResult{}, fmt.Errorf("applications: insert outcome event: %w", err)
+		return OutcomeRecordResult{}, false, fmt.Errorf("applications: insert outcome event: %w", err)
 	}
 
-	next := buildOutcomeState(existing, in, now)
+	next := buildOutcomeState(existing, ev, now)
 	next.LastEventID = insertedID
 	if existing == nil {
-		_, err = tx.ExecContext(ctx, `
+		res, err := tx.ExecContext(ctx, `
 INSERT INTO application_outcome_states
   (application_id, candidate_id, source, channel, job_source, current_outcome, verification,
    applied_at, first_response_at, first_interview_at, first_offer_at, terminal_outcome,
    terminal_at, job_closed_at, last_event_id, last_event_at, created_at, updated_at)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
+ON CONFLICT (application_id) DO NOTHING`,
 			next.ApplicationID, next.CandidateID, next.Source, next.Channel, next.JobSource,
 			string(next.CurrentOutcome), string(next.Verification), nullableTime(next.AppliedAt),
 			nullableTime(next.FirstResponseAt), nullableTime(next.FirstInterviewAt), nullableTime(next.FirstOfferAt),
 			string(next.TerminalOutcome), nullableTime(next.TerminalAt), nullableTime(next.JobClosedAt),
 			next.LastEventID, next.LastEventAt, next.CreatedAt, next.UpdatedAt)
+		if err != nil {
+			return OutcomeRecordResult{}, false, fmt.Errorf("applications: save outcome state: %w", err)
+		}
+		affected, err := res.RowsAffected()
+		if err != nil {
+			return OutcomeRecordResult{}, false, fmt.Errorf("applications: save outcome state: %w", err)
+		}
+		if affected == 0 {
+			// Another writer created the state after our read; roll back the
+			// ledger insert and re-evaluate against its state.
+			return OutcomeRecordResult{}, true, nil
+		}
 	} else {
-		_, err = tx.ExecContext(ctx, `
+		res, err := tx.ExecContext(ctx, `
 UPDATE application_outcome_states
    SET source = $2, channel = $3, job_source = $4, current_outcome = $5, verification = $6,
        applied_at = $7, first_response_at = $8, first_interview_at = $9, first_offer_at = $10,
        terminal_outcome = $11, terminal_at = $12, job_closed_at = $13, last_event_id = $14,
        last_event_at = $15, updated_at = $16
- WHERE application_id = $1`,
+ WHERE application_id = $1 AND last_event_id = $17`,
 			next.ApplicationID, next.Source, next.Channel, next.JobSource, string(next.CurrentOutcome),
 			string(next.Verification), nullableTime(next.AppliedAt), nullableTime(next.FirstResponseAt),
 			nullableTime(next.FirstInterviewAt), nullableTime(next.FirstOfferAt), string(next.TerminalOutcome),
 			nullableTime(next.TerminalAt), nullableTime(next.JobClosedAt), next.LastEventID,
-			next.LastEventAt, next.UpdatedAt)
-	}
-	if err != nil {
-		return OutcomeRecordResult{}, fmt.Errorf("applications: save outcome state: %w", err)
+			next.LastEventAt, next.UpdatedAt, existing.LastEventID)
+		if err != nil {
+			return OutcomeRecordResult{}, false, fmt.Errorf("applications: save outcome state: %w", err)
+		}
+		affected, err := res.RowsAffected()
+		if err != nil {
+			return OutcomeRecordResult{}, false, fmt.Errorf("applications: save outcome state: %w", err)
+		}
+		if affected == 0 {
+			// Another writer changed the state after our read; roll back the
+			// ledger insert and re-evaluate against its state.
+			return OutcomeRecordResult{}, true, nil
+		}
 	}
 	if err := tx.Commit(); err != nil {
-		return OutcomeRecordResult{}, fmt.Errorf("applications: outcome commit: %w", err)
+		return OutcomeRecordResult{}, false, fmt.Errorf("applications: outcome commit: %w", err)
 	}
-	return OutcomeRecordResult{State: next, Recorded: true}, nil
+	return OutcomeRecordResult{State: next, Recorded: true}, false, nil
 }
 
 func previousOutcome(st *OutcomeState) string {
