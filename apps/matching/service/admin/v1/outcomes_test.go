@@ -31,7 +31,7 @@ func TestOutcomeMetricsHandler(t *testing.T) {
 		Funnel:          applications.OutcomeFunnel{Applications: 4, Applied: 4, Interview: 2, Hired: 1},
 		CurrentOutcomes: map[string]int64{"hired": 1},
 		BySource:        []applications.OutcomeSourceSummary{{Source: "stawi_hire", Applications: 2}},
-		Breakdowns:      []applications.OutcomeBreakdown{{Source: "stawi_hire", Outcome: "hired", Verification: "platform_confirmed", Count: 1}},
+		Breakdowns:      []applications.OutcomeBreakdown{{Source: "stawi_hire", Outcome: "hired", Verification: "ats_reported", Count: 1}},
 	}}
 	h := OutcomeMetricsHandler(OutcomeMetricsDeps{Store: f, Now: func() time.Time { return now }})
 

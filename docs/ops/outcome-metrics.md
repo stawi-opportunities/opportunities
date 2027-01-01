@@ -17,8 +17,11 @@ two tables.
     `employer_milestone`, `job_closed`.
   - outcomes: `applied`, `in_review`, `interview`, `offer`, `hired`,
     `not_selected`, `withdrawn`, plus the job-closure marker `job_closed`.
-  - verification: `platform_confirmed` (Stawi Hire employer milestone) or
-    `candidate_reported` (external confirmation or candidate correction).
+  - verification: the five evidence levels `candidate_reported`,
+    `email_detected`, `email_confirmed`, `ats_reported` (authenticated Stawi
+    Hire or connected ATS milestone) and `corroborated` (independent ATS and
+    email agreement). Legacy `platform_confirmed` values are normalized and
+    migrated to `ats_reported`.
 - **`application_outcome_states`**
   - one row per `application_id`, updated in place by the recorder;
   - stores source, channel, job source, current outcome, verification,
@@ -33,8 +36,9 @@ are part of either table or of the metrics response.
 
 ## Recording
 
-`applications.OutcomeStore.Record` runs in a transaction with an advisory lock
-per application. It deduplicates by `dedupe_key` and no-ops when the outcome,
+`applications.OutcomeStore.Record` runs in a transaction and uses optimistic
+compare-and-set on the state row's `last_event_id` instead of advisory or row
+locks. It deduplicates by `dedupe_key` and no-ops when the outcome,
 verification and source are unchanged, so retries and idempotent replays do not
 create duplicate metric events. Interview/offer recordings use stable keys
 (`interview:<id>`, `offer:<id>`), job closure uses `job_closed:<application_id>`
@@ -44,12 +48,12 @@ Hook points:
 - external application created/confirmed and candidate stage corrections
   (`pkg/applications`, `me_tracker.go`, legacy `me_applications.go`);
 - Stawi Hire candidate-visible milestones synced during tracker list
-  (`syncHireApplications`, `platform_confirmed`);
+  (`syncHireApplications`, `ats_reported`);
 - candidate-recorded interviews and offers (`me_tracker_followup.go`);
 - job closure sweep (`pkg/reminders/closure.go`) records `job_closed` and sets
   `job_closed_at` without changing the current outcome;
 - auto-apply internal submission (`AutoApplyInternalSubmitter`) records
-  `applied` as `platform_confirmed` via the Stawi Hire apply contract.
+  `applied` as `ats_reported` via the Stawi Hire apply contract.
 
 ## Metrics query and admin endpoint
 

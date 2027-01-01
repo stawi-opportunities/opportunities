@@ -2,6 +2,7 @@ package applications
 
 import (
 	"encoding/json"
+	"strings"
 	"time"
 )
 
@@ -52,15 +53,74 @@ const (
 	OutcomeEventJobClosed    OutcomeEventType = "job_closed"
 )
 
-// OutcomeVerification says how an outcome was established. Platform-confirmed
-// outcomes come from a Stawi Hire employer milestone; candidate-reported
-// outcomes are self-reported external updates or candidate corrections.
+// OutcomeVerification says how an outcome was established. The five levels
+// are the evidence ladder in docs/roadmap/outcome-evidence.md: a seeker's own
+// report, a detected or confirmed email signal, an authenticated ATS event, or
+// agreement between ATS and email. Proposed confidence defaults live in that
+// document and are not live money rules.
 type OutcomeVerification string
 
 const (
-	VerificationPlatformConfirmed OutcomeVerification = "platform_confirmed"
+	// VerificationCandidateReported is the seeker's own report with no
+	// supporting ATS or email evidence.
 	VerificationCandidateReported OutcomeVerification = "candidate_reported"
+	// VerificationEmailDetected is a classified mailbox signal linked to the
+	// application that the seeker has not confirmed.
+	VerificationEmailDetected OutcomeVerification = "email_detected"
+	// VerificationEmailConfirmed is a seeker-confirmed or strongly linked
+	// authenticated mailbox signal.
+	VerificationEmailConfirmed OutcomeVerification = "email_confirmed"
+	// VerificationATSReported is an authenticated Stawi Hire or connected
+	// external ATS event.
+	VerificationATSReported OutcomeVerification = "ats_reported"
+	// VerificationCorroborated is independent ATS and email agreement on the
+	// same application and milestone.
+	VerificationCorroborated OutcomeVerification = "corroborated"
+	// VerificationPlatformConfirmed is the legacy name for an authenticated
+	// Stawi Hire employer milestone. Existing records using this value map to
+	// VerificationATSReported.
+	VerificationPlatformConfirmed = VerificationATSReported
+	// LegacyVerificationPlatformConfirmed is the pre-2027 stored value found
+	// in existing rows until the backfill migration runs.
+	LegacyVerificationPlatformConfirmed OutcomeVerification = "platform_confirmed"
 )
+
+// NormalizeOutcomeVerification maps the legacy platform_confirmed value to
+// ats_reported and returns the trimmed input otherwise.
+func NormalizeOutcomeVerification(v OutcomeVerification) OutcomeVerification {
+	s := OutcomeVerification(strings.TrimSpace(string(v)))
+	if s == LegacyVerificationPlatformConfirmed {
+		return VerificationATSReported
+	}
+	return s
+}
+
+// Valid reports whether v is one of the five evidence levels after legacy
+// normalization.
+func (v OutcomeVerification) Valid() bool {
+	switch NormalizeOutcomeVerification(v) {
+	case VerificationCandidateReported, VerificationEmailDetected, VerificationEmailConfirmed,
+		VerificationATSReported, VerificationCorroborated:
+		return true
+	}
+	return false
+}
+
+// NormalizedATSEvent is the provider-neutral event shape external ATS
+// adapters translate into before the matching consumer calls OutcomeStore.
+// Provider-specific payloads, signatures and credentials stay in the adapter.
+type NormalizedATSEvent struct {
+	Provider            string    `json:"provider"`
+	ConnectionID        string    `json:"connection_id"`
+	ExternalEventID     string    `json:"external_event_id"`
+	ExternalCandidateID string    `json:"external_candidate_id"`
+	ExternalJobID       string    `json:"external_job_id"`
+	ApplicationID       string    `json:"application_id,omitempty"`
+	CandidateID         string    `json:"candidate_id,omitempty"`
+	Stage               Outcome   `json:"stage"`
+	OccurredAt          time.Time `json:"occurred_at"`
+	LinkConfidence      float64   `json:"link_confidence"`
+}
 
 // OutcomeEventRecord is the append-only, idempotent outcome event ledger.
 // DedupeKey is unique across the ledger so retries and replays never insert

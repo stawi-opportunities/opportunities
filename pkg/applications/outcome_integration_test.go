@@ -300,6 +300,48 @@ func TestOutcomeStoreConcurrentDistinctMilestonesLoseNoUpdates(t *testing.T) {
 	}, applications.Outcome(state.CurrentOutcome))
 }
 
+func TestOutcomeStoreEvidenceLevelsAndLegacyMapping(t *testing.T) {
+	ctx := context.Background()
+	db := testhelpers.PostgresContainer(t, ctx)
+	store := applications.NewOutcomeStore(db)
+	t0 := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+
+	// The legacy input value maps to ats_reported and records only the new
+	// level (for both the event and the projection).
+	legacy := record(t, store, applications.OutcomeEventInput{
+		CandidateID: "cand_levels", ApplicationID: "app_legacy",
+		Source: applications.SourceStawiHire, EventType: applications.OutcomeEventEmployer,
+		Outcome: applications.OutcomeInterview, Verification: "platform_confirmed",
+		OccurredAt: t0,
+	})
+	require.True(t, legacy.Recorded)
+	require.Equal(t, applications.VerificationATSReported, legacy.State.Verification)
+	state, err := store.GetState(ctx, "app_legacy")
+	require.NoError(t, err)
+	require.Equal(t, applications.VerificationATSReported, state.Verification)
+	events, err := store.ListEventsByCandidate(ctx, "cand_levels", 10)
+	require.NoError(t, err)
+	require.Len(t, events, 1)
+	require.Equal(t, string(applications.VerificationATSReported), events[0].Verification)
+
+	// Every evidence level is accepted and stored as given.
+	for i, level := range []applications.OutcomeVerification{
+		applications.VerificationCandidateReported,
+		applications.VerificationEmailDetected,
+		applications.VerificationEmailConfirmed,
+		applications.VerificationATSReported,
+		applications.VerificationCorroborated,
+	} {
+		res := record(t, store, applications.OutcomeEventInput{
+			CandidateID: "cand_levels", ApplicationID: "app_level_" + string(rune('a'+i)),
+			Source: applications.SourceExternal, EventType: applications.OutcomeEventStageChanged,
+			Outcome: applications.OutcomeInterview, Verification: level, OccurredAt: t0,
+		})
+		require.True(t, res.Recorded)
+		require.Equal(t, level, res.State.Verification)
+	}
+}
+
 func TestOutcomeMetricsBreakdownVerificationAndTime(t *testing.T) {
 	ctx := context.Background()
 	db := testhelpers.PostgresContainer(t, ctx)
@@ -378,7 +420,7 @@ func TestOutcomeMetricsBreakdownVerificationAndTime(t *testing.T) {
 	require.InDelta(t, 2.0/3.0, m.ConversionRates.HireRate, 1e-4)
 	require.InDelta(t, 1.0/3.0, m.ConversionRates.VerifiedHireRate, 1e-4)
 	require.InDelta(t, 1.0/3.0, m.ConversionRates.ReportedHireRate, 1e-4)
-	require.Equal(t, int64(1), m.VerifiedVsReported["platform_confirmed"])
+	require.Equal(t, int64(1), m.VerifiedVsReported["ats_reported"])
 	require.Equal(t, int64(2), m.VerifiedVsReported["candidate_reported"])
 	require.Equal(t, int64(2), m.CurrentOutcomes["hired"])
 	require.Equal(t, int64(1), m.CurrentOutcomes["not_selected"])
@@ -405,7 +447,7 @@ func TestOutcomeMetricsBreakdownVerificationAndTime(t *testing.T) {
 	// Breakdown never exposes candidate ids.
 	found := false
 	for _, b := range m.Breakdowns {
-		if b.Source == "stawi_hire" && b.Outcome == "hired" && b.Verification == "platform_confirmed" {
+		if b.Source == "stawi_hire" && b.Outcome == "hired" && b.Verification == "ats_reported" {
 			found = true
 			require.Equal(t, int64(1), b.Count)
 		}
