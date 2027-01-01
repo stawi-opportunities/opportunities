@@ -39,7 +39,7 @@
 |------|--------------------|---------------------|
 | Browse + search all jobs | Everything free | Everything Starter |
 | Login to apply + track | Higher daily **invoke** ceiling (default **30**/day) | Highest invoke ceiling (default **100**/day) |
-| Proof: **1 Find matches / day** (not match-row caps) | Email digests: **≤3 unseen** per fire | Priority match alerts |
+| Proof: **1 Find matches / day** (not match-row caps) | Email digests: **at most one unseen match** per fire | Priority match alerts |
 | Quality floor **70%** — feed unlimited above floor | Cadence: `off` \| `twice_daily` \| `daily` \| `weekly` | Same quality floor + uncapped feed above floor |
 | CV ATS + job-fit tools | Dashboard match feed (all ≥ 70%) | Higher abuse ceiling, not “more weak rows” |
 | Dismiss, save, score | | Same feed UX |
@@ -59,7 +59,7 @@
 | Pricing honest | Starter $11 / Managed $97 from `usd_cents` (not broken cents) |
 | Empty match honesty | `rate_limited` / `no_inventory` / `below_threshold` / `no_embedding` |
 | Quality over volume | `MATCHING_MIN_SCORE` default **0.70**; no plan match-row caps |
-| Digests not spam | Top-**3 unseen** + notification receipts |
+| Digests not spam | At most **one unseen** match + notification receipts |
 | Free limits are invokes | Free **1 invoke/day**, not “3 match rows/week” |
 
 ---
@@ -78,7 +78,7 @@ MatchInvoke (user refresh | digest) — score ≥ 0.70
         ↓
 candidate_matches (score, status, match_id) — no plan row caps
         ↓
-Dashboard feed (all ≥ floor) + digests (≤3 unseen + receipts)
+Dashboard feed (all ≥ floor) + digests (at most one unseen match + receipts)
         ↓
 Apply → employer URL + applications row
 ```

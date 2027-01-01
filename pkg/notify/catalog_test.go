@@ -115,18 +115,23 @@ func TestCatalog_PaidAlertsRender(t *testing.T) {
 	}
 	defs := catalogByName(notify.Templates{})
 	for _, name := range []string{notify.DefaultTemplateMatchesReady, notify.DefaultTemplateMatchesDigest} {
-		two := map[string]any{"candidate_id": "c", "match_batch_id": "b", "dashboard_url": "https://site.test/dashboard/#matches",
-			"count": float64(2), "several": true,
-			"matches": []any{row("Nurse", 93, "https://apply.test/1"), row("Midwife", 88, "")}}
-		html := renderPart(t, defs[name], "html", two)
+		one := map[string]any{"candidate_id": "c", "match_batch_id": "b", "dashboard_url": "https://site.test/dashboard/#matches",
+			"count": float64(1), "several": false,
+			"matches": []any{row("Nurse", 93, "https://apply.test/1")}}
+		html := renderPart(t, defs[name], "html", one)
 		require.Contains(t, html, "93% fit", name)
 		require.Contains(t, html, `href="https://apply.test/1"`, name)
-		require.Contains(t, html, "88% fit", name)
-		text := renderPart(t, defs[name], "text", two)
+		require.NotContains(t, html, "2 best", name)
+		text := renderPart(t, defs[name], "text", one)
 		require.Contains(t, text, "Apply: https://apply.test/1", name)
-		require.Contains(t, text, "See the job: https://site.test/jobs/s/", name, "no apply link: the listing page")
-		require.Contains(t, renderPart(t, defs[name], "subject", two), "2 best", name)
-		renderPart(t, defs[name], "whatsapp", two)
+		subject := renderPart(t, defs[name], "subject", one)
+		require.NotContains(t, subject, "2 best", name)
+		renderPart(t, defs[name], "whatsapp", one)
+
+		noApply := map[string]any{"dashboard_url": "https://site.test/dashboard/#matches",
+			"count": float64(1), "several": false,
+			"matches": []any{row("Midwife", 88, "")}}
+		require.Contains(t, renderPart(t, defs[name], "text", noApply), "See the job: https://site.test/jobs/s/", name, "no apply link: the listing page")
 	}
 }
 
@@ -150,9 +155,9 @@ func TestCatalog_SubjectLines(t *testing.T) {
 		want string
 	}{
 		{"alert, one match", notify.DefaultTemplateMatchesReady, map[string]any{"matches": []any{map[string]any{"title": "Data Analyst"}}}, "A strong new match: Data Analyst"},
-		{"alert, two matches", notify.DefaultTemplateMatchesReady, map[string]any{"several": true, "matches": []any{map[string]any{"title": "Data Analyst"}}}, "Your 2 best new matches: Data Analyst"},
-		{"digest, two", notify.DefaultTemplateMatchesDigest, map[string]any{"several": true}, "Your 2 best new matches"},
-		{"digest, one", notify.DefaultTemplateMatchesDigest, map[string]any{}, "A strong new match for you"},
+		{"alert, several flag ignored", notify.DefaultTemplateMatchesReady, map[string]any{"several": true, "matches": []any{map[string]any{"title": "Data Analyst"}}}, "A strong new match: Data Analyst"},
+		{"digest", notify.DefaultTemplateMatchesDigest, map[string]any{"several": true}, "A strong new match for you"},
+		{"digest, no matches", notify.DefaultTemplateMatchesDigest, map[string]any{}, "A strong new match for you"},
 		{"teaser", notify.DefaultTemplateMatchesFree, map[string]any{"title": "Data Analyst"}, "A strong match for you: Data Analyst"},
 		{"weekly jobs in a country", notify.DefaultTemplateWeeklyJobsDigest, map[string]any{"country": "Kenya"}, "New jobs this week in Kenya. See which fit your CV"},
 		{"weekly jobs", notify.DefaultTemplateWeeklyJobsDigest, map[string]any{}, "New jobs this week. See which fit your CV"},

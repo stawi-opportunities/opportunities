@@ -44,7 +44,7 @@ test("a subscriber sees instant match alerts on, and the page says they are on f
   const sw = await alertsSwitch(page, seeker(true));
   await expect(sw).toHaveAttribute("aria-checked", "true");
   await expect(
-    page.getByText(/On for subscribers: your best 2 new matches/),
+    page.getByText(/On for subscribers: your best new match/),
   ).toBeVisible();
 });
 

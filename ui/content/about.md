@@ -27,8 +27,8 @@ CV you send is filtered out by software before anyone reads it.
   your CV and what to fix first.
 
 Browsing, searching and applying are free, and a free account gets one very
-strong match every 2 days. Starter sends your best 2 matches the moment they
-appear and shows every match above 70% fit on your dashboard, each with its
+strong match every 2 days. Starter sends your best match the moment it
+appears and shows every match above 70% fit on your dashboard, each with its
 fit score and how-to-apply details; see [pricing](/pricing/).
 
 ## What we don't do

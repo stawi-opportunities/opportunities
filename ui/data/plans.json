@@ -14,9 +14,9 @@
       "price": 11,
       "usdCents": 1100,
       "interval": "month",
-      "summary": "Your best 2 matches, the moment they appear.",
+      "summary": "Your best match, the moment it appears.",
       "features": [
-        "Your best 2 matches the moment they appear, each a very strong fit",
+        "Your best match the moment it appears, a very strong fit",
         "No weak alerts: when nothing fits well, we send nothing",
         "Every match above 70% fit on your dashboard, each with its fit score",
         "How to apply: the email steps, contacts and portal notes",

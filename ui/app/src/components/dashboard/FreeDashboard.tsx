@@ -169,8 +169,8 @@ export function FreeDashboard({
             : s.strong > 0 || s.matches > 0
               ? `${act} to see them. `
               : 'Nothing strong yet; we keep checking new jobs every day. '}
-          Subscribers see every match with the fit % and how to apply, and get their best 2 the
-          moment they appear.
+          Subscribers see every match with the fit % and how to apply, and get their best match the
+          moment it appears.
         </p>
         {preview > 0 && (
           <div className="mt-4 rounded-lg border border-muted px-4">

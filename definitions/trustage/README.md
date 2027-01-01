@@ -11,7 +11,7 @@ stubs). Candidate workflows cover CV freshness and **configurable** match/job di
 
 **Matching is invoke-only** — match generation runs via explicit `MatchInvoke`
 (user refresh and digest paths), not continuous fan-out. Paid digests send at
-most **top-3 unseen** matches per fire (notification receipts suppress repeats).
+most **one** unseen match per fire (notification receipts suppress repeats).
 
 ### Digest schedules (summaries to users)
 

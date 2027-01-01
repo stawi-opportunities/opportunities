@@ -1239,14 +1239,14 @@ const en: Strings = {
   'settings.notifications': 'Notifications',
   'settings.emailDigest': 'Email digest frequency',
   'settings.emailDigestHint':
-    'How often we email your top new fits (up to 3 per digest). Twice daily and daily run on schedule; weekly users get the summary on the configured day (default Monday).',
+    'How often we email your top new fit. Twice daily and daily run on schedule; weekly users get the summary on the configured day (default Monday).',
   'settings.twiceDaily': 'Twice daily',
   'settings.daily': 'Daily',
   'settings.weekly': 'Weekly',
   'settings.off': 'Off',
   'settings.matchAlerts': 'Instant match alerts',
   'settings.matchAlertsHint':
-    'On for subscribers: your best 2 new matches the moment they appear, only very strong fits. Turn off to get just your digest. Free accounts get one strong match later instead.',
+    'On for subscribers: your best new match the moment it appears, only a very strong fit. Turn off to get just your digest. Free accounts get one strong match later instead.',
   'settings.weeklySummary': 'Job / match summaries',
   'settings.weeklySummaryHint':
     'Receive scheduled email summaries of matches (subscribers) or new jobs (free accounts). Turn off to stop all digests.',
