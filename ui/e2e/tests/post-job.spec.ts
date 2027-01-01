@@ -99,9 +99,9 @@ test.describe('posting not available yet', () => {
     const household = page.locator('p[data-post-job-link]');
     await expect(household).toBeVisible();
     await expect(household).toContainText('Need a house help, a cook or a watchman?');
-    await expect(page.locator('footer [data-post-job-link] a')).toBeVisible();
+    await expect(page.locator('footer [data-post-job-link]')).toHaveCount(0);
     const menu = await openMenu(page);
-    await expect(menu.getByRole('link', { name: 'Post a job', exact: true })).toBeVisible();
+    await expect(menu.getByRole('link', { name: 'Post a job', exact: true })).toHaveCount(0);
     await page.goto('/post-job/');
     const gate = page.getByTestId('post-signin');
     await expect(gate.getByRole('heading')).toHaveText('Post a job');
@@ -113,9 +113,9 @@ test.describe('posting not available yet', () => {
 test.describe('posting a job', () => {
   test('signed in: entry points show, post (no contact fields) → in review → live; see applicants, close', async ({ page }) => {
     const backend = await signedIn(page, {}, '/dashboard/');
-    await expect(page.getByTestId('dashboard-post-job')).toBeVisible();
-    const menu = await openMenu(page);
-    await menu.getByRole('link', { name: 'Post a job', exact: true }).click();
+    await expect(page.getByTestId('dashboard-post-job')).toHaveCount(0);
+    await expect(page.locator('[data-post-job-link]')).toHaveCount(0);
+    await page.goto('/post-job/');
     await expect(page).toHaveURL(/\/post-job\/$/);
 
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Post a job for free');
@@ -479,6 +479,8 @@ test.describe('applying on a Stawi CV Hire job', () => {
     await expect(page.getByTestId('apply-in-site').filter({ visible: true })).toHaveText('Apply');
     const panel = page.getByTestId('apply-panel');
     await expect(panel).not.toContainText(/Posted by|Never pay/);
+    await expect(page.locator('html')).toHaveAttribute('data-application-flow', '');
+    await expect(page.locator('[data-post-job-link]')).toHaveCount(0);
     await panel.getByRole('checkbox').check();
     await panel.getByRole('button', { name: 'Send application' }).click();
     await expect(panel.getByTestId('apply-done')).toBeVisible();

@@ -151,6 +151,11 @@
   html[data-post-job] [data-post-job-link] {
     display: revert !important;
   }
+  /* An applicant already in the job application flow is never distracted by
+     employer posting options (even if another entry point is added later). */
+  html[data-application-flow] [data-post-job-link] {
+    display: none !important;
+  }
 
   /* Chat composers draw their own focus ring on the wrapper. */
   .preference-chat-input:focus,

@@ -55,6 +55,13 @@ afterEach(() => {
 const submit = () => fireEvent.click(screen.getByRole('button', { name: 'Send application' }));
 
 describe('ApplyPanel', () => {
+  it('marks the page as application flow while mounted and clears it on unmount', () => {
+    const { unmount } = render(<ApplyPanel snap={post} expired={false} />);
+    expect(document.documentElement).toHaveAttribute('data-application-flow');
+    unmount();
+    expect(document.documentElement).not.toHaveAttribute('data-application-flow');
+  });
+
   it('signed out: asks to sign in and comes back to #apply', () => {
     Object.assign(auth, { hasSession: false, state: 'unauthenticated' });
     startLogin.mockResolvedValue({ ok: true });

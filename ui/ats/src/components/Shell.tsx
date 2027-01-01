@@ -27,12 +27,7 @@ export function HireHeader({ children }: { children?: ReactNode }) {
         <a href={hrefFor("today")} className="flex shrink-0 items-center gap-2 rounded-full" aria-label={`${BRAND.hireName} home`}>
           <Lockup product={BRAND.hireName.replace(BRAND.parentName, "").trim()} />
         </a>
-        <div className="flex items-center gap-1.5">
-          <a href="/" className="btn-ghost btn-sm hidden sm:inline-flex">
-            {BRAND.name} job search
-          </a>
-          {children}
-        </div>
+        <div className="flex items-center gap-1.5">{children}</div>
       </div>
     </header>
   );

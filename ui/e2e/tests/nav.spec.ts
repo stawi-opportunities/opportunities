@@ -5,7 +5,6 @@ const LINKS = [
   ["Jobs", "/jobs/"],
   ["Categories", "/categories/"],
   ["Pricing", "/pricing/"],
-  ["For employers", "/ats/"],
 ] as const;
 
 test.describe("site header", () => {
@@ -35,6 +34,11 @@ test.describe("site header", () => {
     await expect(page.getByRole("button", { name: "Menu" })).toBeHidden();
     // Signed-out visitors do not see account links.
     await expect(nav.getByRole("link", { name: "My shortlist" })).toBeHidden();
+    // Employer product options live only in Stawi Hire, never in the applicant nav.
+    await expect(nav.getByRole("link", { name: "For employers", exact: true })).toHaveCount(0);
+    await expect(nav.getByRole("link", { name: "Post a job", exact: true })).toHaveCount(0);
+    await expect(page.locator("footer").getByRole("link", { name: "Post a job", exact: true })).toHaveCount(0);
+    await expect(page.locator("footer").getByRole("link", { name: /Stawi Hire for employers/ })).toHaveCount(0);
   });
 
   test("the header works without JavaScript", async ({ browser }) => {
@@ -90,7 +94,10 @@ test.describe("site header", () => {
     }
     await expect(
       nav.getByRole("link", { name: "For employers", exact: true }),
-    ).toBeVisible();
+    ).toHaveCount(0);
+    await expect(
+      nav.getByRole("link", { name: "Post a job", exact: true }),
+    ).toHaveCount(0);
   });
 
   test("phone: menu opens over the page, traps focus, Escape closes and returns focus", async ({

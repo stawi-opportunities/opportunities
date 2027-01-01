@@ -12,6 +12,15 @@ import { AutoApplyAssist } from './AutoApplyAssist';
 import { applyCopy as c } from './copy';
 import { COVER_NOTE_MAX, applyToJob, newApplyKey, type ApplyOutcome } from './api';
 
+// One job page can mount more than one panel (mobile/desktop slots); keep a
+// small ref count so the flag survives until the last one unmounts.
+let activeApplyPanels = 0;
+function setApplicationFlow(active: boolean): void {
+  if (typeof document === 'undefined') return;
+  activeApplyPanels = Math.max(0, activeApplyPanels + (active ? 1 : -1));
+  document.documentElement.toggleAttribute('data-application-flow', activeApplyPanels > 0);
+}
+
 /** Where sign-in and onboarding bring the seeker back to. */
 export function applyReturnPath(slug: string): string {
   return `/jobs/${encodeURIComponent(slug)}/#apply`;
@@ -49,6 +58,11 @@ export function ApplyPanel({ snap, expired }: { snap: OpportunitySnapshot; expir
   const post = isPostListing(snap);
   const back = applyReturnPath(snap.slug);
   const [sent, setSent] = useState<Sent>({ kind: 'idle' });
+
+  useEffect(() => {
+    setApplicationFlow(true);
+    return () => setApplicationFlow(false);
+  }, []);
 
   // Back from sign-in or onboarding (…/#apply): bring the panel into view.
   useEffect(() => {

@@ -7,6 +7,7 @@
 <script>
   (function () {
     try {
+      {{ if .application }}document.documentElement.setAttribute('data-application-flow', '');{{ end }}
       // Server-rendered page (functions/_lib/detail.ts): the listing is
       // already embedded, so there is nothing to fetch early.
       if (document.getElementById('opportunity-snapshot')) return;
