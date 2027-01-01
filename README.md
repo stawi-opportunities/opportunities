@@ -67,3 +67,4 @@ make run-api
 | [docs/ops/first-deploy-runbook.md](docs/ops/first-deploy-runbook.md) | First deploy order |
 | [docs/ops/capacity-planning.md](docs/ops/capacity-planning.md) | Queue / worker sizing |
 | [docs/billing/provisioning.md](docs/billing/provisioning.md) | Payment catalog setup |
+| [docs/roadmap/README.md](docs/roadmap/README.md) | Platform audit and roadmap to 5/5; agent work starts at [docs/roadmap/backlog.md](docs/roadmap/backlog.md) |
