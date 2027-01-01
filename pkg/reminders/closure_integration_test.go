@@ -210,6 +210,49 @@ func TestClosureSweep_ClosesActiveAppsOnceAndSuppressesTerminal(t *testing.T) {
 	require.Empty(t, f.notify.take())
 }
 
+func TestClosureSweep_ConcurrentSweepsCloseOnce(t *testing.T) {
+	f := setup(t)
+	defer f.db.Close()
+	seedOpportunity(t, f.ctx, f.db, "opp_conc_closed", "closed", false, "", nil)
+	const apps = 12
+	for i := 0; i < apps; i++ {
+		id := "app_concurrent_" + string(rune('a'+i))
+		f.seedTracked(t, id, "cand_"+id, "opp_conc_closed", "external", applications.SeekerApplied, true)
+	}
+
+	start := make(chan struct{})
+	type result struct {
+		sum reminders.ClosureSummary
+		err error
+	}
+	results := make(chan result, 2)
+	outcomes := applications.NewOutcomeStore(f.db)
+	for i := 0; i < 2; i++ {
+		go func() {
+			<-start
+			sweep := &reminders.ClosureSweep{DB: f.db, Outbox: f.outbox, Outcomes: outcomes, Batch: 50}
+			sum, err := sweep.RunOnce(f.ctx)
+			results <- result{sum: sum, err: err}
+		}()
+	}
+	close(start)
+
+	totalClosed := 0
+	for i := 0; i < 2; i++ {
+		r := <-results
+		require.NoError(t, r.err)
+		totalClosed += r.sum.Closed
+	}
+	require.Equal(t, apps, totalClosed, "each closed application is claimed by one sweep")
+	var events, notifications, outcomeEvents int
+	require.NoError(t, f.db.QueryRowContext(f.ctx, `SELECT count(*) FROM application_events WHERE kind='job_closed'`).Scan(&events))
+	require.NoError(t, f.db.QueryRowContext(f.ctx, `SELECT count(*) FROM application_notification_outbox WHERE kind='job_closed'`).Scan(&notifications))
+	require.NoError(t, f.db.QueryRowContext(f.ctx, `SELECT count(*) FROM application_outcome_events WHERE event_type='job_closed'`).Scan(&outcomeEvents))
+	require.Equal(t, apps, events)
+	require.Equal(t, apps, notifications)
+	require.Equal(t, apps, outcomeEvents)
+}
+
 func TestClosureSweep_ReleasesPendingRecommendationThroughMatchingStore(t *testing.T) {
 	f := setup(t)
 	defer f.db.Close()
