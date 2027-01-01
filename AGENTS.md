@@ -8,15 +8,16 @@ The agent-ready backlog is [`docs/roadmap/backlog.md`](docs/roadmap/backlog.md).
 
 Read [`docs/roadmap/README.md`](docs/roadmap/README.md) first, then the backlog item you are taking. Supporting context:
 
+- [`docs/roadmap/execution-plan.md`](docs/roadmap/execution-plan.md) — train order, first PRs, owner gates, and mapping to the `AU-01`…`AU-15` applicant audit
 - [`docs/roadmap/audit.md`](docs/roadmap/audit.md)
 - [`docs/roadmap/roadmap-to-5.md`](docs/roadmap/roadmap-to-5.md)
 - [`docs/roadmap/outcome-evidence.md`](docs/roadmap/outcome-evidence.md)
 - [`docs/roadmap/trust-signals.md`](docs/roadmap/trust-signals.md)
 - [`docs/roadmap/pricing.md`](docs/roadmap/pricing.md)
 
-Pick one open item unless the item names a dependency that must land first. One item is one pull request unless the item says otherwise.
+Pick one open item unless the item names a dependency that must land first. One item is one pull request unless the item says otherwise. Use `execution-plan.md` for sequencing, the pre-allowlist hardening slices, and owner-confirmation gates; do not start an AU-only extension as core roadmap work.
 
-When you ship an item, update that item's status in `docs/roadmap/backlog.md` (`[ ] Open`, `[~] In progress`, `[!] Blocked`, `[x] Done`) and add the PR link.
+When you ship an item, update that item's status in `docs/roadmap/backlog.md` (`[ ] Open`, `[~] In progress`, `[!] Blocked`, `[x] Done`) and add the PR link. Update the corresponding AU item in `docs/superpowers/specs/2027-01-01-applicant-usefulness-audit.md` when it shares the same acceptance criteria.
 
 Do not invent product behaviour. Keep proposed work marked as proposed. Keep estimates marked as estimates.
 
