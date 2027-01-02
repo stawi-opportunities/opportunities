@@ -202,7 +202,7 @@ Hard rules for every item that touches Go: no ad-hoc goroutines or tickers; peri
 
 ### P0-15 — Show email-detected interviews in the tracker
 
-- **Status:** `[ ] Open`
+- **Status:** `[~] In progress` — PR [#540](https://github.com/stawi-opportunities/opportunities/pull/540)
 - **Phase:** 0
 - **Goal:** A seeker sees detected interview invitations marked as detected from email.
 - **Acceptance criteria:**
