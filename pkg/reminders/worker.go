@@ -126,6 +126,15 @@ func (w *Worker) enabled() bool {
 	return w != nil && w.Outbox != nil && w.Applications != nil && w.Notify != nil
 }
 
+// Cleanup deletes settled outbox rows older than the retention window.
+func (w *Worker) Cleanup(ctx context.Context) error {
+	if w == nil || w.Outbox == nil {
+		return nil
+	}
+	_, err := w.Outbox.Cleanup(ctx, w.retention())
+	return err
+}
+
 // Loop runs the delivery pass until ctx is cancelled. Register through
 // background.Option alongside the other matching loops.
 func (w *Worker) Loop() background.Loop {

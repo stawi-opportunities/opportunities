@@ -37,10 +37,13 @@ tracked application.
 - **Self-healing:** each pass also enqueues due pending reminders missing their
   current outbox occurrence.
 - **Cleanup:** settled rows (`sent`, `failed`, `suppressed`) older than
-  `REMINDER_DELIVERY_RETENTION` are deleted by the worker loop.
+  `REMINDER_DELIVERY_RETENTION` are deleted after each endpoint pass.
 - **Disabled Notification Service:** when `NOTIFICATION_SERVICE_URI` is empty
-  the matching service still boots and reminder APIs still work; the worker is
-  not started, rows stay `pending`, and nothing loops or errors.
+  the matching service still boots and reminder APIs still work; the delivery
+  endpoint is not registered, rows stay `pending`, and nothing loops or errors.
+- **Scheduling:** Trustage `definitions/trustage/candidates-reminder-delivery.json`
+  POSTs `/_admin/applications/reminders/deliver` every minute, so matching no
+  longer runs an in-process reminder-delivery loop.
 
 The worker sends through the existing platform client
 (`notificationv1connect.NotificationServiceClient`, `Send` RPC) using the
@@ -52,8 +55,8 @@ carry `application`, `reminder` and `interview` ids as query parameters under
 
 | Env | Default | Purpose |
 |---|---|---|
-| `REMINDER_DELIVERY_ENABLED` | `true` | Enables the outbox delivery loop when notification is configured. |
-| `REMINDER_DELIVERY_INTERVAL` | `1m` | Pass interval. |
+| `REMINDER_DELIVERY_ENABLED` | `true` | Enables the Trustage delivery endpoint when notification is configured. |
+| `REMINDER_DELIVERY_INTERVAL` | `1m` | Legacy in-process loop interval; Trustage schedule controls endpoint cadence. |
 | `REMINDER_DELIVERY_LEASE` | `2m` | Row claim lease. |
 | `REMINDER_DELIVERY_BATCH` | `50` | Max rows claimed per pass. |
 | `REMINDER_DELIVERY_MAX_ATTEMPTS` | `8` | Attempts before a row is terminal failed. |
@@ -73,16 +76,18 @@ setup/migrate Job when `NOTIFICATION_SERVICE_URI` is set, like the other
 
 ## Job-closure sweep
 
-`pkg/reminders.ClosureSweep` runs periodically inside `apps/matching`. A bounded
-batch (`JOB_CLOSURE_SWEEP_BATCH`) selects active confirmed tracked applications
+`pkg/reminders.ClosureSweep` runs as the Trustage-scheduled
+`POST /_admin/applications/job-closure-sweep` endpoint in `apps/matching`
+(`definitions/trustage/candidates-job-closure-sweep.json`, every five minutes).
+A bounded batch (`JOB_CLOSURE_SWEEP_BATCH`) selects active confirmed tracked applications
 whose linked opportunity is closed/expired/withdrawn, past its deadline (domain
 `DeadlineOpenSQL` rule) or hidden with an ended-listing reason. Opportunities
 that are missing are ignored for both external and Stawi Hire rows; Stawi Hire
 tracker ids `stawi_hire:<job id>` resolve to the catalog listing `<job id>` when
 present.
 
-In one transaction per batch (`FOR UPDATE OF a SKIP LOCKED` plus metadata
-condition so replicas and reruns are idempotent) each affected application:
+In one bounded transaction per batch (the per-application metadata condition
+makes replicas and reruns idempotent) each affected application:
 
 1. gets `job_closed`, `job_closed_at`, `job_closed_reason` and
    `next_step: job_closed` in `applications.metadata` (never deleted);
@@ -99,8 +104,8 @@ counting closed listings through the shared open-listing SQL.
 
 | Env | Default | Purpose |
 |---|---|---|
-| `JOB_CLOSURE_SWEEP_ENABLED` | `true` | Enables the closure sweep loop. |
-| `JOB_CLOSURE_SWEEP_INTERVAL` | `5m` | Pass interval. |
+| `JOB_CLOSURE_SWEEP_ENABLED` | `true` | Enables the Trustage closure-sweep endpoint. |
+| `JOB_CLOSURE_SWEEP_INTERVAL` | `5m` | Legacy in-process loop interval; Trustage schedule controls endpoint cadence. |
 | `JOB_CLOSURE_SWEEP_BATCH` | `100` | Max applications processed per pass. |
 
 ## LLM-grounded follow-up drafts
