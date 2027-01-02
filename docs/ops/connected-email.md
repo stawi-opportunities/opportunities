@@ -50,9 +50,16 @@ Trustage definition):
 4. The classifier gets only that single message (bounded body) and the candidate's own application cards. It returns
    strict JSON with signal kind, confidence, linked `application_id`, stage suggestion and a short excerpt; email
    content is treated as untrusted data.
-5. Signals are stored in `email_application_signals` with provenance and confidence, never the full body. High
-   confidence (default ≥0.90), linked updates with an empty seeker stage are applied once automatically;
-   other signals stay `suggested` for candidate confirmation. `message.deleted` supersedes still-suggested signals.
+   The classifier's `application_id` is then validated/overridden by deterministic linking against the candidate's
+   real applications: thread continuity, derived sender-domain match (never raw sender in evidence), role-title
+   similarity, employer name and timing after the application. Ambiguous or insufficient evidence leaves the signal
+   unlinked (fail closed). `link_method`, `link_confidence` and derived `link_evidence` (booleans/scores/counts and
+   unlinked reason; no raw sender, body or excerpt) are stored on the signal.
+5. Signals are stored in `email_application_signals` with provenance and confidence, never the full body. Per-kind
+   confidence thresholds (proposed fixture-tuned defaults layered over `EMAIL_INSIGHT_MIN_CONFIDENCE`) decide whether
+   a signal is stored. High confidence (default ≥0.90), linked updates with an empty seeker stage are applied once
+   automatically; other signals stay `suggested` for candidate confirmation. `message.deleted` supersedes
+   still-suggested signals.
    A linked `interview_invite` or `interview_change` signal on an active application also queues one
    `interview_invite` notice through `application_notification_outbox` (deduped per application and interview
    event revision/thread/signal). The existing reminder delivery worker renders
@@ -82,7 +89,7 @@ grant revoke the local watch stops; `GET /me/email` reconciles local watches wit
 | `EMAIL_INSIGHT_BATCH` | `10` | Watches processed per pass. |
 | `EMAIL_INSIGHT_EVENT_LIMIT` | `100` | Events requested per ListEvents page. |
 | `EMAIL_INSIGHT_MAX_PAGES` | `5` | Pages drained per watch per pass; if still more, next poll is 10s later. |
-| `EMAIL_INSIGHT_MIN_CONFIDENCE` | `0.45` | Signals below this confidence are dropped. |
+| `EMAIL_INSIGHT_MIN_CONFIDENCE` | `0.45` | Global floor; signals below this confidence are dropped. Per-kind thresholds in `pkg/emailinsight/thresholds.go` apply above it; see [email-insight-eval.md](email-insight-eval.md). |
 | `EMAIL_INSIGHT_AUTO_APPLY_THRESHOLD` | `0.90` | Minimum confidence for automatic application of a linked stage when the seeker has not set one. |
 | `EMAIL_INSIGHT_BACKFILL_DAYS` | `90` | Mailbox backfill window requested on connect. |
 | `MESSAGE_TEMPLATE_INTERVIEW_INVITE` | `template.opportunities.interview.invite` | Connected-email interview invitation notice template (synced by setup). |
@@ -103,8 +110,8 @@ grant revoke the local watch stops; `GET /me/email` reconciles local watches wit
 ## Privacy, export and deletion
 
 - Stawi CV stores only derived `email_application_signals` (kind, confidence, short excerpt, structured fields,
-  provenance) and `email_mailbox_watches` (connection ids/cursors). Full messages stay in the Mailbox Service's
-  short-lived encrypted cache.
+  provenance, link method/confidence and derived link evidence with no raw sender/body) and `email_mailbox_watches`
+  (connection ids/cursors). Full messages stay in the Mailbox Service's short-lived encrypted cache.
 - Settings → **Privacy & data** (`ui/app/src/components/settings/SettingsPrivacy.tsx`) lists connected mailboxes
   and grants with safe metadata only, and hosts the one-click account export and delete confirmation flow.
 - Account export includes `email_signals` and a safe `mailbox` block with connection/grant metadata (no tokens,

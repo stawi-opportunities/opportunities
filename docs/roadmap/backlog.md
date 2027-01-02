@@ -219,7 +219,7 @@ Hard rules for every item that touches Go: no ad-hoc goroutines or tickers; peri
 
 ### P1-01 — Mailbox linking quality and labelled sample
 
-- **Status:** `[ ] Open`
+- **Status:** `[~] In progress` — PR [#559](https://github.com/stawi-opportunities/opportunities/pull/559). Deterministic linking (thread continuity, derived sender domain, role-title similarity, employer, timing after application), stored `link_method`/`link_confidence`/privacy-safe `link_evidence`, per-kind thresholds, evaluation harness and a 320-email synthetic fixture are in review. **Remaining blocker:** the real ≥300-email human-labelled sample has not been collected; run the documented harness and record measured per-kind precision/recall and ≥90% interview precision (proposed Phase 1 exit) before marking done. See `docs/ops/email-insight-eval.md`.
 - **Phase:** 1
 - **Goal:** Measure and raise mailbox interview-detection precision.
 - **Acceptance criteria:**

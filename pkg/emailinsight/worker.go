@@ -36,6 +36,10 @@ type Worker struct {
 	MaxPages           int
 	AutoApplyThreshold float64
 	MinConfidence      float64
+	// KindThresholds optionally overrides the proposed per-kind confidence
+	// thresholds (see DefaultKindThresholds). The effective threshold is never
+	// below MinConfidence.
+	KindThresholds map[string]float64
 	// Prompts / PromptsEnabled are the gated outbound prompt channel. They
 	// stay zero/nil by default: WhatsApp prompts remain off until P1-09.
 	Prompts        PromptSender
@@ -363,16 +367,39 @@ func (w *Worker) processMessage(ctx context.Context, watch *MailboxWatch, messag
 	if classification == nil || !classification.Relevant || classification.SignalKind == "" || classification.SignalKind == KindUnrelated {
 		return 0, 0, nil
 	}
-	if classification.Confidence < w.minConfidence() {
+	if classification.Confidence < w.minConfidenceForKind(classification.SignalKind) {
 		return 0, 0, nil
 	}
-	linkedApp := ""
-	opportunityID := ""
-	for i := range apps {
-		if apps[i].ApplicationID == classification.ApplicationID {
-			linkedApp = apps[i].ApplicationID
-			opportunityID = apps[i].OpportunityID
-			break
+	threadLinks, err := w.Store.ThreadLinkedApplications(ctx, watch.CandidateID, watch.ConnectionID, msg.GetThreadId(), messageID)
+	if err != nil {
+		return 0, 0, err
+	}
+	link := ResolveApplicationLink(LinkInput{
+		Applications:             apps,
+		SenderDomain:             SenderDomain(msg.GetFromAddress()),
+		ThreadID:                 msg.GetThreadId(),
+		ThreadLinkedApplications: threadLinks,
+		LLMApplicationID:         classification.ApplicationID,
+		EmailRole:                classification.Role,
+		EmailEmployer:            classification.Employer,
+		Subject:                  msg.GetSubject(),
+		ReceivedAt:               receivedAt,
+	})
+	linkedApp := link.ApplicationID
+	opportunityID := link.OpportunityID
+	if linkedApp != "" {
+		found := false
+		for i := range apps {
+			if apps[i].ApplicationID == linkedApp {
+				opportunityID = apps[i].OpportunityID
+				found = true
+				break
+			}
+		}
+		if !found {
+			linkedApp, opportunityID = "", ""
+			link.Method, link.Confidence = LinkMethodNone, 0
+			link.EvidenceJSON = DataJSONFor(map[string]any{"unlinked_reason": "application_not_in_tracker"})
 		}
 	}
 	stage := classification.Stage
@@ -399,6 +426,9 @@ func (w *Worker) processMessage(ctx context.Context, watch *MailboxWatch, messag
 		Sender:           msg.GetFromAddress(),
 		SenderDomain:     SenderDomain(msg.GetFromAddress()),
 		SenderVerified:   VerifiedSender(msg.GetFromAddress(), classification.Employer),
+		LinkMethod:       link.Method,
+		LinkConfidence:   link.Confidence,
+		LinkEvidenceJSON: link.EvidenceJSON,
 		Excerpt:          classification.Excerpt,
 		DataJSON:         DataJSONFor(map[string]any{"classifier": "email-signal-v1"}),
 		Status:           SignalStatusSuggested,
