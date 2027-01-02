@@ -1,12 +1,6 @@
 {
   "locks": {},
-  "goroutines": {
-    "cmd/embed-backfill/main.go": 3,
-    "cmd/how-to-apply-backfill/main.go": 2,
-    "pkg/sourcediscovery/ats.go": 1,
-    "pkg/sourcediscovery/employer.go": 1,
-    "pkg/sourceverify/dispatcher.go": 1
-  },
+  "goroutines": {},
   "tickers": {
     "apps/calendar/service/business/sync.go": 1,
     "apps/crawler/service/internal_overdue.go": 1,

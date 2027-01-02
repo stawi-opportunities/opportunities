@@ -56,6 +56,8 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/sync/errgroup"
+
 	// pgx in simple-query mode is compatible with pgbouncer transaction
 	// pooling (the pooler-rw service), which rejects the extended-protocol
 	// prepared statements lib/pq emits ("unnamed prepared statement does
@@ -141,20 +143,24 @@ func main() {
 	start := time.Now()
 
 	// Periodic heartbeat so a stalled or failing run is visible immediately
-	// instead of waiting for the every-200-successes progress line.
-	go func() {
+	// instead of waiting for the every-200-successes progress line. It runs
+	// under an errgroup and is stopped before the final summary.
+	var heartbeat errgroup.Group
+	heartbeatCtx, stopHeartbeat := context.WithCancel(ctx)
+	defer stopHeartbeat()
+	heartbeat.Go(func() error {
 		tick := time.NewTicker(10 * time.Second)
 		defer tick.Stop()
 		for {
 			select {
-			case <-ctx.Done():
-				return
+			case <-heartbeatCtx.Done():
+				return nil
 			case <-tick.C:
 				d, f := atomic.LoadInt64(&done), atomic.LoadInt64(&failed)
 				fmt.Printf("  [hb] embedded=%d failed=%d (%.1f/s)\n", d, f, float64(d)/time.Since(start).Seconds())
 			}
 		}
-	}()
+	})
 
 	// Cursor for force mode: ORDER BY first_seen_at DESC, advance by last ID.
 	var afterSeen time.Time
@@ -177,37 +183,37 @@ func main() {
 			break // no rows left
 		}
 
-		sem := make(chan struct{}, *concurrency)
-		var wg sync.WaitGroup
+		g := errgroup.Group{}
+		g.SetLimit(*concurrency)
 		for _, r := range rows {
 			if ctx.Err() != nil {
 				break
 			}
-			wg.Add(1)
-			sem <- struct{}{}
-			go func(r oppRow) {
-				defer wg.Done()
-				defer func() { <-sem }()
+			g.Go(func() error {
 				if err := embedOne(ctx, db, ex, r, *force, *stale); err != nil {
 					atomic.AddInt64(&failed, 1)
 					if atomic.AddInt64(&sampled, 1) <= 5 {
 						fmt.Printf("  [err] %s: %v\n", r.canonicalID, err)
 					}
-					return
+					return nil
 				}
 				n := atomic.AddInt64(&done, 1)
 				if n%200 == 0 {
 					rate := float64(n) / time.Since(start).Seconds()
 					fmt.Printf("  embedded=%d failed=%d (%.1f/s)\n", n, atomic.LoadInt64(&failed), rate)
 				}
-			}(r)
+				return nil
+			})
 		}
-		wg.Wait()
+		_ = g.Wait()
 		// Advance cursor for force mode (stable page by first_seen_at, id).
 		last := rows[len(rows)-1]
 		afterSeen = last.firstSeenAt
 		afterID = last.canonicalID
 	}
+
+	stopHeartbeat()
+	_ = heartbeat.Wait()
 
 	fmt.Printf("embed-backfill: done. embedded=%d failed=%d elapsed=%s\n",
 		atomic.LoadInt64(&done), atomic.LoadInt64(&failed), time.Since(start).Round(time.Second))
@@ -237,8 +243,8 @@ func runStdio(ctx context.Context, ex *extraction.Extractor, concurrency int) er
 	r.LazyQuotes = true
 	w := csv.NewWriter(bufio.NewWriterSize(os.Stdout, 1<<20))
 
-	sem := make(chan struct{}, concurrency)
-	var wg sync.WaitGroup
+	var g errgroup.Group
+	g.SetLimit(concurrency)
 	var mu sync.Mutex // serialises csv.Writer (not goroutine-safe)
 	var done, failed int64
 
@@ -248,21 +254,18 @@ func runStdio(ctx context.Context, ex *extraction.Extractor, concurrency int) er
 			break
 		}
 		if err != nil {
+			_ = g.Wait()
 			return fmt.Errorf("read csv: %w", err)
 		}
 		if ctx.Err() != nil {
 			break
 		}
 		id, text := rec[0], rec[1]
-		wg.Add(1)
-		sem <- struct{}{}
-		go func(id, text string) {
-			defer wg.Done()
-			defer func() { <-sem }()
+		g.Go(func() error {
 			vec, err := ex.Embed(ctx, text)
 			if err != nil || len(vec) == 0 {
 				atomic.AddInt64(&failed, 1)
-				return
+				return nil
 			}
 			lit := vectorLiteral(vec)
 			mu.Lock()
@@ -271,9 +274,10 @@ func runStdio(ctx context.Context, ex *extraction.Extractor, concurrency int) er
 			if n := atomic.AddInt64(&done, 1); n%500 == 0 {
 				fmt.Fprintf(os.Stderr, "  stdio embedded=%d failed=%d\n", n, atomic.LoadInt64(&failed))
 			}
-		}(id, text)
+			return nil
+		})
 	}
-	wg.Wait()
+	_ = g.Wait()
 	w.Flush()
 	fmt.Fprintf(os.Stderr, "stdio: done embedded=%d failed=%d\n",
 		atomic.LoadInt64(&done), atomic.LoadInt64(&failed))

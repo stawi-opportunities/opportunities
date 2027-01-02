@@ -15,6 +15,8 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/sync/errgroup"
+
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/httpx"
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/spec/schemaorgjsonld"
 	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
@@ -203,19 +205,15 @@ func DiscoverSites(ctx context.Context, cfg SiteConfig, seeds []SiteSeed) ([]Can
 	var (
 		mu  sync.Mutex
 		out []Candidate
-		wg  sync.WaitGroup
-		sem = make(chan struct{}, cfg.Concurrency)
 	)
+	g := errgroup.Group{}
+	g.SetLimit(cfg.Concurrency)
 	for _, s := range todo {
 		if ctx.Err() != nil {
 			break
 		}
-		sem <- struct{}{}
-		wg.Add(1)
-		go func(seed SiteSeed) {
-			defer wg.Done()
-			defer func() { <-sem }()
-			c, outcome := checkSite(ctx, cfg, seed)
+		g.Go(func() error {
+			c, outcome := checkSite(ctx, cfg, s)
 			recordSampled(MethodSitemap, outcome)
 			mu.Lock()
 			defer mu.Unlock()
@@ -233,9 +231,10 @@ func DiscoverSites(ctx context.Context, cfg SiteConfig, seeds []SiteSeed) ([]Can
 			case outcomeElsewhere:
 				rep.Elsewhere++
 			}
-		}(s)
+			return nil
+		})
 	}
-	wg.Wait()
+	_ = g.Wait()
 	eastAfricaFirst(out)
 	return out, rep, ctx.Err()
 }

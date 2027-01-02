@@ -6,9 +6,12 @@ import (
 
 	"github.com/pitabwire/frame/v3/workerpool"
 	"github.com/pitabwire/util"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 )
+
+const asyncVerifyTimeout = 2 * time.Minute
 
 // SourceStore is the slice of *repository.SourceRepository the dispatcher
 // needs. Kept as an interface so the verifier can be unit-tested without
@@ -21,7 +24,7 @@ type SourceStore interface {
 
 // asyncRunner abstracts how VerifyAsync schedules background work.
 // The production wiring uses Frame's workerpool (NewDispatcher); the
-// test/CLI fallback uses a goroutine (NewDispatcherWithGoroutine).
+// test/CLI fallback uses an errgroup task tracked by the Dispatcher.
 type asyncRunner func(parent context.Context, run func(ctx context.Context))
 
 // Dispatcher couples a Verifier with a SourceStore: load source, run
@@ -30,6 +33,7 @@ type Dispatcher struct {
 	verifier *Verifier
 	store    SourceStore
 	runAsync asyncRunner
+	pending  *errgroup.Group
 }
 
 // NewDispatcher wires a verifier with the source store using Frame's
@@ -39,26 +43,38 @@ type Dispatcher struct {
 // concurrency budget that governs other async tasks.
 //
 // Pass workerpool.Manager from svc.WorkManager() at construction.
-// A nil workMan falls back to a goroutine-based runner so a partially
-// initialised host (e.g. in tests / CLI tools that don't boot a full
-// Frame service) keeps working — but production callers should always
-// supply a real manager.
+// A nil workMan falls back to a local errgroup task tracked by the
+// Dispatcher so a partially initialised host (e.g. in tests / CLI tools
+// that don't boot a full Frame service) keeps working — but production
+// callers should always supply a real manager.
 func NewDispatcher(v *Verifier, store SourceStore, workMan workerpool.Manager) *Dispatcher {
-	d := &Dispatcher{verifier: v, store: store}
+	d := &Dispatcher{verifier: v, store: store, pending: &errgroup.Group{}}
+	fallback := d.localRunner()
 	if workMan != nil {
-		d.runAsync = workerpoolRunner(workMan)
+		d.runAsync = workerpoolRunner(workMan, fallback)
 	} else {
-		d.runAsync = goroutineRunner()
+		d.runAsync = fallback
 	}
 	return d
 }
 
 // NewDispatcherWithGoroutine constructs a Dispatcher whose async path
-// runs work on a fresh detached goroutine. Intended for tests + CLI
-// tools that don't have a Frame workerpool. Prefer NewDispatcher in
+// runs work as a detached local task tracked by the Dispatcher.
+// Intended for tests + CLI tools that don't have a Frame workerpool;
+// call Wait to join its pending tasks. Prefer NewDispatcher in
 // production code.
 func NewDispatcherWithGoroutine(v *Verifier, store SourceStore) *Dispatcher {
-	return &Dispatcher{verifier: v, store: store, runAsync: goroutineRunner()}
+	return NewDispatcher(v, store, nil)
+}
+
+// Wait blocks until local fallback verification tasks have finished.
+// Tasks submitted to Frame's workerpool are owned by the service and are
+// not awaited here.
+func (d *Dispatcher) Wait() error {
+	if d.pending == nil {
+		return nil
+	}
+	return d.pending.Wait()
 }
 
 // VerifyAndPersist runs the synchronous flow used by the admin
@@ -132,7 +148,7 @@ func (d *Dispatcher) Persist(ctx context.Context, src *domain.Source, report *do
 }
 
 // VerifyAsync schedules VerifyAndPersist on Frame's workerpool (or a
-// fallback goroutine when constructed via NewDispatcherWithGoroutine).
+// local errgroup task when constructed via NewDispatcherWithGoroutine).
 // Used by source-discovery so the operator's first review of a
 // discovered source already shows a verification report. Errors are
 // logged and dropped — the caller does not block on the outcome.
@@ -157,31 +173,33 @@ func (d *Dispatcher) VerifyAsync(parent context.Context, sourceID string) {
 // workerpool. Each VerifyAsync invocation creates a single Job whose
 // body runs the supplied function with a detached + timeout-bounded
 // context.
-func workerpoolRunner(m workerpool.Manager) asyncRunner {
+func workerpoolRunner(m workerpool.Manager, fallback asyncRunner) asyncRunner {
 	return func(parent context.Context, run func(ctx context.Context)) {
 		job := workerpool.NewJob(func(_ context.Context, _ workerpool.JobResultPipe[struct{}]) error {
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			ctx, cancel := context.WithTimeout(context.Background(), asyncVerifyTimeout)
 			defer cancel()
 			run(ctx)
 			return nil
 		})
 		if err := workerpool.SubmitJob(parent, m, job); err != nil {
 			util.Log(parent).WithError(err).
-				Warn("sourceverify: failed to submit async job to workerpool; falling back to inline goroutine")
-			goroutineRunner()(parent, run)
+				Warn("sourceverify: failed to submit async job to workerpool; falling back to local task")
+			fallback(parent, run)
 		}
 	}
 }
 
-// goroutineRunner is the fallback async runner for tests + CLI use.
-// It detaches the context so a parent cancellation (e.g. an HTTP
-// handler returning) doesn't kill the verifier.
-func goroutineRunner() asyncRunner {
+// localRunner is the fallback async runner for tests + CLI use. It
+// detaches the context so a parent cancellation (e.g. an HTTP handler
+// returning) doesn't kill the verifier, and tracks each task on the
+// Dispatcher's errgroup so callers can join it with Wait.
+func (d *Dispatcher) localRunner() asyncRunner {
 	return func(_ context.Context, run func(ctx context.Context)) {
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		d.pending.Go(func() error {
+			ctx, cancel := context.WithTimeout(context.Background(), asyncVerifyTimeout)
 			defer cancel()
 			run(ctx)
-		}()
+			return nil
+		})
 	}
 }

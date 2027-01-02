@@ -23,10 +23,11 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
-	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	"golang.org/x/sync/errgroup"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 
@@ -89,13 +90,16 @@ func main() {
 
 	var done, peeled, skipped, failed int64
 	start := time.Now()
-	go func() {
+	var heartbeat errgroup.Group
+	heartbeatCtx, stopHeartbeat := context.WithCancel(ctx)
+	defer stopHeartbeat()
+	heartbeat.Go(func() error {
 		tick := time.NewTicker(15 * time.Second)
 		defer tick.Stop()
 		for {
 			select {
-			case <-ctx.Done():
-				return
+			case <-heartbeatCtx.Done():
+				return nil
 			case <-tick.C:
 				fmt.Printf("  [hb] done=%d peeled=%d skipped=%d failed=%d (%.1f/s)\n",
 					atomic.LoadInt64(&done), atomic.LoadInt64(&peeled),
@@ -103,7 +107,7 @@ func main() {
 					float64(atomic.LoadInt64(&done))/time.Since(start).Seconds())
 			}
 		}
-	}()
+	})
 
 	for ctx.Err() == nil {
 		rows, err := howtoapply.FetchBatch(ctx, db, *batch, *force, *minRunes)
@@ -118,17 +122,13 @@ func main() {
 		if len(rows) == 0 {
 			break
 		}
-		sem := make(chan struct{}, *concurrency)
-		var wg sync.WaitGroup
+		g := errgroup.Group{}
+		g.SetLimit(*concurrency)
 		for _, r := range rows {
 			if ctx.Err() != nil {
 				break
 			}
-			wg.Add(1)
-			sem <- struct{}{}
-			go func(r howtoapply.Row) {
-				defer wg.Done()
-				defer func() { <-sem }()
+			g.Go(func() error {
 				did, err := howtoapply.ProcessOne(ctx, db, ex, r, *force, *dryRun, *minRunes)
 				atomic.AddInt64(&done, 1)
 				if err != nil {
@@ -136,17 +136,21 @@ func main() {
 					if atomic.LoadInt64(&failed) <= 8 {
 						fmt.Printf("  [err] %s: %v\n", r.CanonicalID, err)
 					}
-					return
+					return nil
 				}
 				if did {
 					atomic.AddInt64(&peeled, 1)
 				} else {
 					atomic.AddInt64(&skipped, 1)
 				}
-			}(r)
+				return nil
+			})
 		}
-		wg.Wait()
+		_ = g.Wait()
 	}
+
+	stopHeartbeat()
+	_ = heartbeat.Wait()
 
 	fmt.Printf("how-to-apply-backfill: done done=%d peeled=%d skipped=%d failed=%d elapsed=%s\n",
 		atomic.LoadInt64(&done), atomic.LoadInt64(&peeled), atomic.LoadInt64(&skipped),
