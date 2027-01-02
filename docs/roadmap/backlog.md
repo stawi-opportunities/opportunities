@@ -18,7 +18,7 @@ Hard rules for every item that touches Go: no ad-hoc goroutines or tickers; peri
 
 ### P0-01 — Record baselines
 
-- **Status:** `[ ] Open`
+- **Status:** `[!] Blocked` — engineering inventory (0 database locks, 0 bare goroutines, 16 documented frame-managed/CLI ticker sites) and the zero outcome baseline at v8.3.54 are recorded in [engineering-inventory.md](engineering-inventory.md); the fresh matching-eval rerun remains blocked on a fresh catalogue snapshot and `EVAL_AI_BASE_URL`.
 - **Phase:** 0
 - **Goal:** Publish internal baselines for matching, engineering counts, and outcome coverage.
 - **Acceptance criteria:**
@@ -31,7 +31,7 @@ Hard rules for every item that touches Go: no ad-hoc goroutines or tickers; peri
 
 ### P0-02 — CI guards for new locks, goroutines, and tickers
 
-- **Status:** `[ ] Open`
+- **Status:** `[x] Done` — PR [#533](https://github.com/stawi-opportunities/opportunities/pull/533); CI guard enforces per-file/per-category counts, `locks` and `goroutines` allowlists are `{}` after P1-13/P1-14, and the remaining tickers are the documented inventory.
 - **Phase:** 0
 - **Goal:** Fail CI when new database locks, bare goroutines, or in-process periodic tickers are added.
 - **Acceptance criteria:**
@@ -44,7 +44,7 @@ Hard rules for every item that touches Go: no ad-hoc goroutines or tickers; peri
 
 ### P0-03 — Frame-manage crawler boot reconcile
 
-- **Status:** `[~] In progress` — PR [#529](https://github.com/stawi-opportunities/opportunities/pull/529)
+- **Status:** `[x] Done` — PR [#529](https://github.com/stawi-opportunities/opportunities/pull/529); released in v8.3.57, crawler boot reconcile is frame-managed and the crawler pod/setup health is verified live.
 - **Phase:** 0
 - **Goal:** Remove the detached boot reconcile goroutine in the crawler.
 - **Acceptance criteria:**
@@ -57,7 +57,7 @@ Hard rules for every item that touches Go: no ad-hoc goroutines or tickers; peri
 
 ### P0-04 — Frame-manage definition, memconfig, and analytics refresh
 
-- **Status:** `[~] In progress` — PR [#530](https://github.com/stawi-opportunities/opportunities/pull/530)
+- **Status:** `[x] Done` — PR [#530](https://github.com/stawi-opportunities/opportunities/pull/530); released in v8.3.57, definition/memconfig/analytics refreshes run as frame-managed loops and the affected services are healthy live.
 - **Phase:** 0
 - **Goal:** Move background refresh goroutines and their tickers into frame-managed work.
 - **Acceptance criteria:**
@@ -69,7 +69,7 @@ Hard rules for every item that touches Go: no ad-hoc goroutines or tickers; peri
 
 ### P0-05 — Evidence levels and normalised ATS-event shape
 
-- **Status:** `[~] In progress` — PR [#526](https://github.com/stawi-opportunities/opportunities/pull/526)
+- **Status:** `[x] Done` — PR [#526](https://github.com/stawi-opportunities/opportunities/pull/526); released in v8.3.57, the five evidence levels and normalised ATS event shape are live and the backfill migrations applied in production.
 - **Phase:** 0
 - **Goal:** Define the five evidence levels and the normalised ATS-event shape so later adapters do not change the ledger.
 - **Acceptance criteria:**
@@ -83,7 +83,7 @@ Hard rules for every item that touches Go: no ad-hoc goroutines or tickers; peri
 
 ### P0-06 — Outbox Hire stage changes
 
-- **Status:** `[ ] Open`
+- **Status:** `[x] Done` — PR [#532](https://github.com/stawi-opportunities/opportunities/pull/532); released in v8.3.57, ATS `ats_application_stage_outbox` and `ats_applications.stage_revision` exist and the ATS migration verification Job passed live.
 - **Phase:** 0
 - **Goal:** Write a candidate-visible outcome event in the same `Transition` as the Hire stage change.
 - **Acceptance criteria:**
@@ -97,7 +97,7 @@ Hard rules for every item that touches Go: no ad-hoc goroutines or tickers; peri
 
 ### P0-07 — Publish and consume Hire stage changes
 
-- **Status:** `[ ] Open`
+- **Status:** `[x] Done` — PR [#544](https://github.com/stawi-opportunities/opportunities/pull/544); released in v8.3.57, NATS stream `svc_opp_app_stage` (1 consumer) and matching stage consumer are live, with the ATS publisher and dead-letter wiring configured.
 - **Phase:** 0
 - **Goal:** Stream Hire stage changes into the seeker outcome ledger within 5 minutes, without a tracker read.
 - **Acceptance criteria:**
@@ -112,7 +112,7 @@ Hard rules for every item that touches Go: no ad-hoc goroutines or tickers; peri
 
 ### P0-08 — Keep tracker pull as idempotent fallback
 
-- **Status:** `[x] Done` — PR [#549](https://github.com/stawi-opportunities/opportunities/pull/549)
+- **Status:** `[x] Done` — PR [#549](https://github.com/stawi-opportunities/opportunities/pull/549); released in v8.3.57, tracker fallback remains idempotent with the shared stage dedupe key.
 - **Phase:** 0
 - **Goal:** Keep `syncHireApplications` only as a fallback while the stream is introduced.
 - **Acceptance criteria:**
@@ -124,7 +124,7 @@ Hard rules for every item that touches Go: no ad-hoc goroutines or tickers; peri
 
 ### P0-09 — Write email signals to the outcome ledger
 
-- **Status:** `[~] In progress` — PR [#534](https://github.com/stawi-opportunities/opportunities/pull/534)
+- **Status:** `[x] Done` — PR [#534](https://github.com/stawi-opportunities/opportunities/pull/534); released in v8.3.57, tracked email signals write ledger evidence and the live outcome metrics endpoint answers 200.
 - **Phase:** 0
 - **Goal:** Detected and confirmed email interviews, offers, and rejections become ledger evidence.
 - **Acceptance criteria:**
@@ -138,7 +138,7 @@ Hard rules for every item that touches Go: no ad-hoc goroutines or tickers; peri
 
 ### P0-10 — Confirm mailbox integration in production
 
-- **Status:** `[ ] Open`
+- **Status:** `[x] Done` — production state recorded in [connected-email.md](../ops/connected-email.md): `MAILBOX_SERVICE_URI` is configured, `MAILBOX_OAUTH_PROVIDERS` is empty (IMAP/SMTP only), and forwarding stays off until the inbound bridge exists.
 - **Phase:** 0
 - **Goal:** Know whether mailbox intake is on in production, and enable forwarding aliases once the inbound bridge exists.
 - **Acceptance criteria:**
@@ -150,7 +150,7 @@ Hard rules for every item that touches Go: no ad-hoc goroutines or tickers; peri
 
 ### P0-11 — Show free seekers their top matches with reasons
 
-- **Status:** `[~] In progress` — PR [#541](https://github.com/stawi-opportunities/opportunities/pull/541)
+- **Status:** `[x] Done` — PR [#541](https://github.com/stawi-opportunities/opportunities/pull/541); released in v8.3.57, free shortlist visibility (1-3) with fit reasons is live and server-enforced.
 - **Phase:** 0
 - **Goal:** Free seekers can see their top 1 to 3 matches and the fit reason.
 - **Acceptance criteria:**
@@ -164,7 +164,7 @@ Hard rules for every item that touches Go: no ad-hoc goroutines or tickers; peri
 
 ### P0-12 — Align the "best 2 matches" promise with what is sent
 
-- **Status:** `[~] In progress` — PR [#523](https://github.com/stawi-opportunities/opportunities/pull/523)
+- **Status:** `[x] Done` — PR [#523](https://github.com/stawi-opportunities/opportunities/pull/523); released in v8.3.57, plan/site copy matches the shipped one-match alert behavior.
 - **Phase:** 0
 - **Goal:** Plan copy and delivery agree.
 - **Acceptance criteria:**
@@ -177,7 +177,7 @@ Hard rules for every item that touches Go: no ad-hoc goroutines or tickers; peri
 
 ### P0-13 — Re-check public healthz for header echo
 
-- **Status:** `[ ] Open`
+- **Status:** `[x] Done` — live re-check on 2 Jan 2027: `GET https://api.stawi.org/opportunities/healthz` returns HTTP 200 JSON probe (`opportunities-api` health, database healthy) with no client-IP/header echo; the routing fix is live.
 - **Phase:** 0
 - **Goal:** Confirm the public `/opportunities/healthz` response, and stop any request-header echo.
 - **Acceptance criteria:**
@@ -190,7 +190,7 @@ Hard rules for every item that touches Go: no ad-hoc goroutines or tickers; peri
 
 ### P0-14 — Employer-verified label on Stawi Hire milestones
 
-- **Status:** `[ ] Open`
+- **Status:** `[x] Done` — PR [#551](https://github.com/stawi-opportunities/opportunities/pull/551); released in v8.3.57, Stawi Hire milestones render as employer-verified with ATS source/date.
 - **Phase:** 0
 - **Goal:** The seeker's tracker shows Hire milestones as reported by the employer's ATS, with the ATS name and date.
 - **Acceptance criteria:**
@@ -202,7 +202,7 @@ Hard rules for every item that touches Go: no ad-hoc goroutines or tickers; peri
 
 ### P0-15 — Show email-detected interviews in the tracker
 
-- **Status:** `[~] In progress` — PR [#540](https://github.com/stawi-opportunities/opportunities/pull/540)
+- **Status:** `[x] Done` — PR [#540](https://github.com/stawi-opportunities/opportunities/pull/540); released in v8.3.57, email-detected interviews are visible in the tracker with their evidence level.
 - **Phase:** 0
 - **Goal:** A seeker sees detected interview invitations marked as detected from email.
 - **Acceptance criteria:**
@@ -219,7 +219,7 @@ Hard rules for every item that touches Go: no ad-hoc goroutines or tickers; peri
 
 ### P1-01 — Mailbox linking quality and labelled sample
 
-- **Status:** `[~] In progress` — PR [#559](https://github.com/stawi-opportunities/opportunities/pull/559). Deterministic linking (thread continuity, derived sender domain, role-title similarity, employer, timing after application), stored `link_method`/`link_confidence`/privacy-safe `link_evidence`, per-kind thresholds, evaluation harness and a 320-email synthetic fixture are in review. **Remaining blocker:** the real ≥300-email human-labelled sample has not been collected; run the documented harness and record measured per-kind precision/recall and ≥90% interview precision (proposed Phase 1 exit) before marking done. See `docs/ops/email-insight-eval.md`.
+- **Status:** `[!] Blocked` — PR [#559](https://github.com/stawi-opportunities/opportunities/pull/559) released in v8.3.57: deterministic linking, persisted link method/confidence/evidence, per-kind thresholds and the synthetic 320-email harness are live. The real ≥300-email human-labelled sample is not available, so ≥90% production precision is not claimed; see [email-insight-eval.md](../ops/email-insight-eval.md).
 - **Phase:** 1
 - **Goal:** Measure and raise mailbox interview-detection precision.
 - **Acceptance criteria:**
@@ -233,7 +233,7 @@ Hard rules for every item that touches Go: no ad-hoc goroutines or tickers; peri
 
 ### P1-02 — Fuse ATS and email evidence
 
-- **Status:** `[~] In progress` — PR [#552](https://github.com/stawi-opportunities/opportunities/pull/552)
+- **Status:** `[x] Done` — PR [#552](https://github.com/stawi-opportunities/opportunities/pull/552); released in v8.3.57, per-milestone evidence fusion, conflict/dispute handling and unique/CAS keys are live; migration verification passed and outcome metrics answers 200.
 - **Phase:** 1
 - **Goal:** One fused evidence level per application and milestone, with conflict handling.
 - **Acceptance criteria:**
@@ -247,7 +247,7 @@ Hard rules for every item that touches Go: no ad-hoc goroutines or tickers; peri
 
 ### P1-03 — External ATS adapter pilot
 
-- **Status:** `[ ] Open`
+- **Status:** `[!] Blocked` — two consenting external ATS employers and provider credentials are required before the pilot can start.
 - **Phase:** 1
 - **Goal:** Pilot a generic normalised ATS-event adapter with consenting employers.
 - **Acceptance criteria:**
@@ -262,7 +262,7 @@ Hard rules for every item that touches Go: no ad-hoc goroutines or tickers; peri
 
 ### P1-04 — Seeker confirm and correct prompts
 
-- **Status:** `[~] In progress` — PR [#543](https://github.com/stawi-opportunities/opportunities/pull/543)
+- **Status:** `[x] Done` — PR [#543](https://github.com/stawi-opportunities/opportunities/pull/543); released in v8.3.57, one-tap confirm/correct prompts and ledger corrections are live; WhatsApp prompts remain gated by P1-09.
 - **Phase:** 1
 - **Goal:** Seekers can confirm or correct detected outcomes in the app and on WhatsApp.
 - **Acceptance criteria:**
@@ -275,7 +275,7 @@ Hard rules for every item that touches Go: no ad-hoc goroutines or tickers; peri
 
 ### P1-05 — Interview invitation notices
 
-- **Status:** `[~] In progress` — PR [#550](https://github.com/stawi-opportunities/opportunities/pull/550)
+- **Status:** `[x] Done` — PR [#550](https://github.com/stawi-opportunities/opportunities/pull/550); released in v8.3.57, interview-invitation notices use stored time/location/link and all new templates were ensured live after restart.
 - **Phase:** 1
 - **Goal:** Tell the seeker promptly about detected interview invitations, with time, place, and link.
 - **Acceptance criteria:**
@@ -287,7 +287,7 @@ Hard rules for every item that touches Go: no ad-hoc goroutines or tickers; peri
 
 ### P1-06 — Assisted apply for external jobs
 
-- **Status:** `[~] In progress` — PR [#548](https://github.com/stawi-opportunities/opportunities/pull/548)
+- **Status:** `[x] Done` — PR [#548](https://github.com/stawi-opportunities/opportunities/pull/548); released in v8.3.57, assisted apply pack, deadline reminders and conditional hear-back prompt are live with no background auto-apply.
 - **Phase:** 1
 - **Goal:** External applications get a prepared pack, deadline reminders, and a "did you hear back?" prompt when neither an ATS event nor an email signal arrives.
 - **Acceptance criteria:**
@@ -299,7 +299,7 @@ Hard rules for every item that touches Go: no ad-hoc goroutines or tickers; peri
 
 ### P1-07 — Managed-plan workbench
 
-- **Status:** `[~] In progress` — [#539](https://github.com/stawi-opportunities/opportunities/pull/539)
+- **Status:** `[x] Done` — PR [#539](https://github.com/stawi-opportunities/opportunities/pull/539); released in v8.3.57, Managed workbench and `managed_app_records` are live; the proposed 1-business-day measurement begins with live fulfilment volume.
 - **Phase:** 1
 - **Goal:** Record Managed-plan fulfilment in the system.
 - **Acceptance criteria:**
@@ -313,7 +313,7 @@ Hard rules for every item that touches Go: no ad-hoc goroutines or tickers; peri
 
 ### P1-08 — East Africa and empty-occupation supply
 
-- **Status:** `[~] In progress` — Work.co.ug, Work.tz, WorkRwanda and the Uganda HCM portal added with tested recipes in PR [#547](https://github.com/stawi-opportunities/opportunities/pull/547); `TestSupplementCatalogue` coverage measurement remains before done.
+- **Status:** `[~] In progress` — Work.co.ug, Work.tz, WorkRwanda and the Uganda HCM portal were added with tested recipes in PR [#547](https://github.com/stawi-opportunities/opportunities/pull/547) and released in v8.3.57; the `TestSupplementCatalogue` coverage measurement still needs the eval catalogue/gateway environment before the ≤45% target can be claimed.
 - **Phase:** 1
 - **Goal:** Raise coverage by adding sources, not by weakening fit rules.
 - **Acceptance criteria:**
@@ -327,7 +327,7 @@ Hard rules for every item that touches Go: no ad-hoc goroutines or tickers; peri
 
 ### P1-09 — WhatsApp, Swahili assistant, and Swahili UI start
 
-- **Status:** `[~] In progress` — Swahili UI strings/language switch and code-readiness notes shipped in PR [#554](https://github.com/stawi-opportunities/opportunities/pull/554); WhatsApp/Meta enablement remains operator-blocked on Meta verification, template approval, credentials and production flags.
+- **Status:** `[!] Blocked` — PR [#554](https://github.com/stawi-opportunities/opportunities/pull/554) released in v8.3.57: Swahili UI strings and language switch are live. WhatsApp/Meta enablement remains operator-blocked on Meta verification, template approval, credentials and production flags.
 - **Phase:** 1
 - **Goal:** Turn on built WhatsApp and Swahili assistant paths, and start Swahili UI strings.
 - **Acceptance criteria:**
@@ -340,7 +340,7 @@ Hard rules for every item that touches Go: no ad-hoc goroutines or tickers; peri
 
 ### P1-10 — Hold discriminatory ads before publishing
 
-- **Status:** `[~] In progress` — PR https://github.com/stawi-opportunities/opportunities/pull/531
+- **Status:** `[x] Done` — PR [#531](https://github.com/stawi-opportunities/opportunities/pull/531); released in v8.3.57, discriminatory-hold reasons reuse the hidden-for-review path and are live.
 - **Phase:** 1
 - **Goal:** Moderators see ads that restrict by gender, age, tribe, or religion before publishing.
 - **Acceptance criteria:**
@@ -352,7 +352,7 @@ Hard rules for every item that touches Go: no ad-hoc goroutines or tickers; peri
 
 ### P1-11 — Data controls page
 
-- **Status:** `[x] Done` ([PR #537](https://github.com/stawi-opportunities/opportunities/pull/537))
+- **Status:** `[x] Done` — PR [#537](https://github.com/stawi-opportunities/opportunities/pull/537); released in v8.3.57 and live-verified with mailbox/grant listing, export and revoke/delete behavior.
 - **Phase:** 1
 - **Goal:** Seekers can see connected mailboxes, grants, export, and delete.
 - **Acceptance criteria:**
@@ -365,7 +365,7 @@ Hard rules for every item that touches Go: no ad-hoc goroutines or tickers; peri
 
 ### P1-12 — Replace outcome-store and matching locks
 
-- **Status:** `[~] In progress` — PR [#524](https://github.com/stawi-opportunities/opportunities/pull/524) (outcome store), PR [#525](https://github.com/stawi-opportunities/opportunities/pull/525) (closure sweep), PR [#542](https://github.com/stawi-opportunities/opportunities/pull/542) (matching feedback, location nudge, discovery and re-embed locks).
+- **Status:** `[x] Done` — PRs [#524](https://github.com/stawi-opportunities/opportunities/pull/524), [#525](https://github.com/stawi-opportunities/opportunities/pull/525), [#542](https://github.com/stawi-opportunities/opportunities/pull/542) and [#558](https://github.com/stawi-opportunities/opportunities/pull/558); released in v8.3.57, outcome-store and matching writes are lock-free with concurrency tests and zero remaining locks.
 - **Phase:** 1
 - **Goal:** Remove advisory and row locks from outcome recording and matching writes.
 - **Acceptance criteria:**
@@ -377,7 +377,7 @@ Hard rules for every item that touches Go: no ad-hoc goroutines or tickers; peri
 
 ### P1-13 — Replace remaining locks
 
-- **Status:** `[x] Done` ([PR #558](https://github.com/stawi-opportunities/opportunities/pull/558))
+- **Status:** `[x] Done` — PR [#558](https://github.com/stawi-opportunities/opportunities/pull/558); released in v8.3.57, the engineering guard reports `locks: {}` with live migrations applied.
 - **Phase:** 1
 - **Goal:** Bring advisory and row locks to zero.
 - **Acceptance criteria:**
@@ -390,7 +390,7 @@ Hard rules for every item that touches Go: no ad-hoc goroutines or tickers; peri
 
 ### P1-14 — Move periodic sweeps to Trustage
 
-- **Status:** `[~] In progress` — PR [#553](https://github.com/stawi-opportunities/opportunities/pull/553) (matching sweeps slice: alert outbox, placement reembed, candidate reembed, CV structure reaper; ATS/other sweeps remain).
+- **Status:** `[x] Done` — PRs [#544](https://github.com/stawi-opportunities/opportunities/pull/544), [#553](https://github.com/stawi-opportunities/opportunities/pull/553) and [#555](https://github.com/stawi-opportunities/opportunities/pull/555); released in v8.3.57, Trustage verifies all 31 workflows ACTIVE and executing with service auth, bare goroutines are zero, and the 16 remaining ticker sites are documented frame-managed background loops or CLI heartbeats.
 - **Phase:** 1
 - **Goal:** Periodic work runs on Trustage, not in-process tickers.
 - **Acceptance criteria:**
@@ -403,7 +403,7 @@ Hard rules for every item that touches Go: no ad-hoc goroutines or tickers; peri
 
 ### P1-15 — Why-you-matched on every visible match
 
-- **Status:** `[~] In progress` — PR [#541](https://github.com/stawi-opportunities/opportunities/pull/541)
+- **Status:** `[x] Done` — PR [#541](https://github.com/stawi-opportunities/opportunities/pull/541); released in v8.3.57, visible matches (including the free shortlist) include a grounded fit reason.
 - **Phase:** 1
 - **Goal:** Every visible match, including free ones, shows why the seeker matched.
 - **Acceptance criteria:**
@@ -419,7 +419,7 @@ Hard rules for every item that touches Go: no ad-hoc goroutines or tickers; peri
 
 ### P2-01 — Interview Pass pilot
 
-- **Status:** `[ ] Open`
+- **Status:** `[!] Blocked` — legal review of seeker pricing in Kenya/Uganda and the P1-03 outcome foundation remain pending; not launched early.
 - **Phase:** 2
 - **Goal:** Pilot a local-currency Interview Pass in Kenya and Uganda with automatic refunds.
 - **Acceptance criteria:**
@@ -436,7 +436,7 @@ Hard rules for every item that touches Go: no ad-hoc goroutines or tickers; peri
 
 ### P2-02 — Public transparency page
 
-- **Status:** `[~] In progress` — PR [#564](https://github.com/stawi-opportunities/opportunities/pull/564)
+- **Status:** `[x] Done` — PR [#564](https://github.com/stawi-opportunities/opportunities/pull/564); released in v8.3.57, the daily suppressed snapshot, public `/transparency` API, `/transparency/` page and Trustage `opportunities.transparency.snapshot` workflow are live; a snapshot was generated and served with real zero figures and withheld median.
 - **Phase:** 2
 - **Goal:** Publish ATS-confirmed and two-source verified outcomes, with small-group suppression.
 - **Acceptance criteria:**
@@ -451,7 +451,7 @@ Hard rules for every item that touches Go: no ad-hoc goroutines or tickers; peri
 
 ### P2-03 — Fairness audit and report
 
-- **Status:** `[~] In progress` — PR [#565](https://github.com/stawi-opportunities/opportunities/pull/565): aggregate metrics by graduation year band/occupation, exposure across comparable listings, k>=5 suppression, >5pp mitigation candidates and deterministic CI fixture landed; first report is truthfully **insufficient data / no gaps measurable yet** for live production (school tier is not stored and no live production measurement was run), so live gaps are not yet claimed.
+- **Status:** `[~] In progress` — PR [#565](https://github.com/stawi-opportunities/opportunities/pull/565); released as matching v8.3.58 and live-verified (`GET /public/fairness-report` and `/_admin/fairness/report` return 200; `/fairness/` is live). Aggregate metrics, exposure, k>=5 suppression, >5pp human-review candidates and the CI fixture are live; the live report truthfully shows `insufficient_data` because school tier is unavailable and no exposure cell meets the suppression threshold, so live gaps are not claimed yet.
 - **Phase:** 2
 - **Goal:** Measure match and interview rates by proxy groups, and exposure across comparable listings.
 - **Acceptance criteria:**
@@ -466,7 +466,7 @@ Hard rules for every item that touches Go: no ad-hoc goroutines or tickers; peri
 
 ### P2-04 — Scam classifier
 
-- **Status:** `[~] In progress` — PR [#545](https://github.com/stawi-opportunities/opportunities/pull/545)
+- **Status:** `[~] In progress` — PR [#545](https://github.com/stawi-opportunities/opportunities/pull/545); released in v8.3.57 with deterministic fixture thresholds, but the live 95% fee-ask recall and 24-hour removal SLA remain unmeasured claims.
 - **Phase:** 2
 - **Goal:** Combine regex holds, user flags, and source reputation into a scam classifier.
 - **Acceptance criteria:**
@@ -479,7 +479,7 @@ Hard rules for every item that touches Go: no ad-hoc goroutines or tickers; peri
 
 ### P2-05 — Verified-employer badges
 
-- **Status:** `[~] In progress` — PR [#556](https://github.com/stawi-opportunities/opportunities/pull/556)
+- **Status:** `[x] Done` — PR [#556](https://github.com/stawi-opportunities/opportunities/pull/556); released in v8.3.57, verified-employer badges and revocation are live, and the ATS->matching employer-standing internal endpoint answered 200 with the service-ats token.
 - **Phase:** 2
 - **Goal:** Badge employers that pass verification checks.
 - **Acceptance criteria:**
@@ -491,7 +491,7 @@ Hard rules for every item that touches Go: no ad-hoc goroutines or tickers; peri
 
 ### P2-06 — Scam-job guarantee
 
-- **Status:** `[~] In progress` — PR [#562](https://github.com/stawi-opportunities/opportunities/pull/562)
+- **Status:** `[~] In progress` — PR [#562](https://github.com/stawi-opportunities/opportunities/pull/562); released in v8.3.57, the sweep/endpoints and tables are live and the `invoice_refund` grant was verified live (billing answers domain 404, not permission denied). No live confirmed-scam refund case has occurred yet, and SLA publication waits on P3-06.
 - **Phase:** 2
 - **Goal:** Refund the seeker's plan payment for the month if they applied through Stawi CV to a listing later confirmed as a scam.
 - **Acceptance criteria:**
@@ -503,7 +503,7 @@ Hard rules for every item that touches Go: no ad-hoc goroutines or tickers; peri
 
 ### P2-07 — Matching coverage without losing precision
 
-- **Status:** `[~] In progress` — PR [#563](https://github.com/stawi-opportunities/opportunities/pull/563): automatic widen recovery, feedback-derived eval metrics and deterministic fixture gate at <=30% empty shortlist pass; real production eval on the committed 2026-11-29 snapshot is still 29/41 empty (needs P1-08 supply and a refreshed catalogue snapshot), so the production target is not yet claimed.
+- **Status:** `[~] In progress` — PR [#563](https://github.com/stawi-opportunities/opportunities/pull/563); released in v8.3.57 with automatic widen recovery and a deterministic <=30% fixture gate, while the real production eval on the 2026-11-29 snapshot is still 29/41 empty pending P1-08 supply and a refreshed catalogue snapshot.
 - **Phase:** 2
 - **Goal:** Improve coverage while keeping precision thresholds.
 - **Acceptance criteria:**
@@ -516,7 +516,7 @@ Hard rules for every item that touches Go: no ad-hoc goroutines or tickers; peri
 
 ### P2-08 — Hire stories with consent
 
-- **Status:** `[~] In progress` — PR [#560](https://github.com/stawi-opportunities/opportunities/pull/560)
+- **Status:** `[x] Done` — PR [#560](https://github.com/stawi-opportunities/opportunities/pull/560); released in v8.3.57, consent-first hire stories with withdrawal/revocation are live; `/public/hire-stories` answered 200 (`stories: []`) and `/stories/` is live, with no story possible without an active consent record.
 - **Phase:** 2
 - **Goal:** Publish hire stories only with written seeker consent.
 - **Acceptance criteria:**
