@@ -111,6 +111,15 @@ GET /_admin/applications/outcomes/metrics?days=30
 `days` must be `1..365`, default `30`. Response contains aggregates only: no
 candidate identifiers, application ids, employer notes or per-person rows.
 
+## Public transparency snapshot
+
+The public transparency page (`/transparency/`, `GET /transparency` on
+matching) publishes a daily, suppressed aggregate of verified interviews and
+hires (ATS-confirmed and two-source verified, with email-only separately
+labelled), median time to interview, recorded refund rate and removed scam
+listings. See [transparency.md](transparency.md) for the exact source tables,
+metric definitions, k=5 suppression rules and the Trustage definition.
+
 ## Privacy, ownership and account lifecycle
 
 - Candidate tracker reads/writes keep their existing ownership checks

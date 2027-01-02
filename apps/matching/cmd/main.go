@@ -94,6 +94,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/services"
 	"github.com/stawi-opportunities/opportunities/pkg/setupmode"
 	"github.com/stawi-opportunities/opportunities/pkg/telemetry"
+	"github.com/stawi-opportunities/opportunities/pkg/transparency"
 )
 
 // runCatalogFixture repairs catalog rows older ingest code left uncleaned
@@ -869,6 +870,18 @@ func main() {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string][]string{"enabled_kinds": kinds})
 	})
+	// Public transparency snapshot: serves only the latest suppressed daily
+	// snapshot (or {"published":false}); never reads raw ledger rows.
+	var transparencyReader httpv1.TransparencyReader
+	var transparencyRefresher adminv1.TransparencyRefresher
+	if sqlDB != nil {
+		transparencySvc := transparency.NewService(sqlDB)
+		transparencyReader = transparencySvc
+		transparencyRefresher = transparencySvc
+	} else {
+		log.Warn("transparency: DB unavailable; public snapshot and daily refresh unavailable")
+	}
+	mux.Handle("GET /transparency", httpv1.TransparencyHandler(httpv1.TransparencyDeps{Reader: transparencyReader}))
 	// Files and profile contacts use the platform clients built above.
 	var cvFiles placement.FileStore = &placement.ArchiveFileStore{Archive: arch}
 	// platformFiles is the files-service store when configured (portfolio
@@ -1766,6 +1779,11 @@ func main() {
 		httpmw.RequireAdmin(adminAuth, adminv1.ScamGuaranteeCasesHandler(adminv1.ScamGuaranteeCasesDeps{Lister: guaranteeSvc})))
 	mux.Handle("GET /_admin/moderation/scam/metrics",
 		httpmw.RequireAdmin(adminAuth, adminv1.ScamMetricsHandler(adminv1.ScamMetricsDeps{Runner: scamSvc})))
+	// Daily public transparency snapshot (Trustage, definitions/trustage/
+	// transparency-snapshot.json). One synchronous aggregate, suppress and
+	// upsert pass per fire; overlap is idempotent on snapshot_date.
+	mux.Handle("POST /_admin/transparency/snapshot",
+		httpmw.RequireAdmin(adminAuth, adminv1.TransparencySnapshotHandler(adminv1.TransparencySnapshotDeps{Refresher: transparencyRefresher})))
 	mux.Handle("GET /_admin/matches/supply-gaps",
 		httpmw.RequireAdmin(adminAuth, adminv1.SupplyGapsHandler(adminv1.SupplyGapsDeps{
 			Gaps: func(ctx context.Context, opt matching.SupplyGapOptions) ([]matching.SupplyGap, error) {

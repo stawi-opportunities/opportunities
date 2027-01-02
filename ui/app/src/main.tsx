@@ -13,6 +13,7 @@ type Island = {
 
 const islands: Island[] = [
   { id: 'mount-account', component: () => import('@/components/AccountIsland') },
+  { id: 'mount-transparency', component: () => import('@/pages/Transparency') },
   { id: 'mount-home-redirect', component: () => import('@/components/HomeRedirect') },
   { id: 'mount-home-live-jobs', component: () => import('@/components/HomeLiveJobs') },
   { id: 'mount-pricing-login', component: () => import('@/components/PricingLoginCta') },

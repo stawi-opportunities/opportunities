@@ -38,4 +38,7 @@ export const QUERY_KEYS = {
 
   // Payment currency + message language (GET /me/preferences)
   ME_PREFERENCES: ['me-preferences'] as const,
+
+  // Public transparency snapshot (GET /matching/transparency)
+  TRANSPARENCY: ['transparency'] as const,
 } as const;

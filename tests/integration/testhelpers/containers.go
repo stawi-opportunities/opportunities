@@ -50,6 +50,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/repository"
 	"github.com/stawi-opportunities/opportunities/pkg/savedjobs"
 	"github.com/stawi-opportunities/opportunities/pkg/scamguarantee"
+	"github.com/stawi-opportunities/opportunities/pkg/transparency"
 	"github.com/stawi-opportunities/opportunities/pkg/whatsappbot"
 )
 
@@ -305,6 +306,7 @@ func applyGreenfield(ctx context.Context, g *gorm.DB, db *sql.DB) error {
 	models = append(models, catalogfix.Schema()...)
 	models = append(models, moderation.Schema()...)
 	models = append(models, scamguarantee.Schema()...)
+	models = append(models, transparency.Schema()...)
 	if err := g.AutoMigrate(models...); err != nil {
 		return err
 	}

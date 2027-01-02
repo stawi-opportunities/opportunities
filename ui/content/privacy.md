@@ -4,7 +4,7 @@ seoTitle: "Privacy policy · {brand}"
 description: "What {brand} collects, why, how long we keep it and how to delete your account and data."
 ---
 
-_Last updated: 10 December 2026._
+_Last updated: 2 January 2027._
 
 This policy explains what data {{< brand >}}, a service of Stawi Labs
 Limited ("we", "us"), collects when you
@@ -44,6 +44,11 @@ and what we do with it.
 - To send you optional weekly digest emails (you can opt out at any
   time).
 - To improve our matching engine and product.
+- To publish aggregate transparency figures on our
+  [transparency page](/transparency/): verified outcome counts, median time to
+  interview, refund rate and removed scam listings. These figures contain no
+  individual applications, candidates, employers or mailbox contents, and
+  groups with fewer than five records are withheld.
 - To operate, secure, and debug the service.
 
 ## Sharing

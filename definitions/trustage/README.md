@@ -80,6 +80,12 @@ failures answer 502 for Trustage retry.
 | `moderation-scam-sweep.json` | `*/5 * * * *` | One bounded pass of the deterministic scam classifier over live listings with unresolved scam flags (matching `POST /_admin/moderation/scam-sweep`): removes confirmed scams and records reasons, scores and handling time from the first report |
 | `moderation-scam-guarantee.json` | `*/5 * * * *` | One bounded pass of the scam-job guarantee (matching `POST /_admin/moderation/scam-guarantee/sweep`): processes due cases, refunds eligible seekers' current monthly plan payment via billing, retries queued/transient cases, revokes retracted decisions and records handling time |
 
+### Transparency
+
+| Definition | Default cron (UTC) | Target |
+|------------|--------------------|--------|
+| `transparency-snapshot.json` | `0 3 * * *` daily | Compute, suppress and upsert the daily public transparency snapshot from the outcome ledger, checkout ledger and moderation state (`POST /_admin/transparency/snapshot`). One synchronous pass per fire; idempotent on the UTC snapshot date. See `docs/ops/transparency.md` |
+
 ### Billing
 
 Plans by card are monthly subscriptions in service-billing. Plans by mobile
