@@ -436,7 +436,7 @@ Hard rules for every item that touches Go: no ad-hoc goroutines or tickers; peri
 
 ### P2-02 — Public transparency page
 
-- **Status:** `[ ] Open`
+- **Status:** `[~] In progress` — PR [#564](https://github.com/stawi-opportunities/opportunities/pull/564)
 - **Phase:** 2
 - **Goal:** Publish ATS-confirmed and two-source verified outcomes, with small-group suppression.
 - **Acceptance criteria:**
