@@ -143,6 +143,7 @@ func Accept(in Input) Result {
 	// with ||, so a connector (or LLM extraction) supplying the key would
 	// overwrite the hold, or forge one: it is reserved.
 	delete(attrs, ReservedDestinationAttr)
+	delete(attrs, ModerationAttr)
 	attrs["language"] = variant.Language
 	attrs["remote_type"] = variant.RemoteType
 	attrs["employment_type"] = variant.EmploymentType
@@ -215,6 +216,11 @@ func Accept(in Input) Result {
 		attrs["seniority"] = variant.Seniority
 	}
 
+	assessment, holdReason := assessForPublish(kind, in.Source, variant.Company, opp.Title, variant.Description)
+	if holdReason != "" || assessment.Score > 0 || assessment.Verdict != ScamVerdictClean {
+		attrs[ModerationAttr] = ScamAssessmentAttribute(assessment, now)
+	}
+
 	payload := &eventsv1.VariantIngestedV1{
 		VariantID:     xid.New().String(),
 		SourceID:      in.Source.ID,
@@ -236,7 +242,7 @@ func Accept(in Input) Result {
 		AmountMax:     variant.SalaryMax,
 		Attributes:    attrs,
 		ScrapedAt:     now,
-		HoldReason:    holdReasonFor(kind, in.Source, variant.Company, opp.Title, variant.Description),
+		HoldReason:    holdReason,
 	}
 	return Result{Accepted: payload}
 }

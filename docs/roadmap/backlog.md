@@ -466,7 +466,7 @@ Hard rules for every item that touches Go: no ad-hoc goroutines or tickers; peri
 
 ### P2-04 — Scam classifier
 
-- **Status:** `[ ] Open`
+- **Status:** `[~] In progress` — PR [#545](https://github.com/stawi-opportunities/opportunities/pull/545)
 - **Phase:** 2
 - **Goal:** Combine regex holds, user flags, and source reputation into a scam classifier.
 - **Acceptance criteria:**

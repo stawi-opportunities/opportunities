@@ -1,0 +1,44 @@
+{
+  "version": "1.0",
+  "name": "opportunities.moderation.scam-sweep",
+  "description": "Every 5 minutes: evaluate live listings with unresolved scam flags using the deterministic scam classifier (regex holds, user flags, source reputation) and remove confirmed scams, recording reasons, scores and handling time from the first report. Bounded and idempotent; safe to fire.",
+  "input": {},
+  "config": {},
+  "timeout": "2m",
+  "on_error": {
+    "action": "abort"
+  },
+  "steps": [
+    {
+      "id": "scam_sweep",
+      "type": "call",
+      "name": "Run scam classifier moderation sweep",
+      "timeout": "90s",
+      "retry": {
+        "max_attempts": 2,
+        "backoff_strategy": "exponential",
+        "initial_backoff": "30s"
+      },
+      "call": {
+        "action": "http.request",
+        "input": {
+          "url": "http://opportunities-matching.${NAMESPACE}.svc/_admin/moderation/scam-sweep",
+          "method": "POST",
+          "auth": {"mode": "service"},
+          "headers": {
+            "Content-Type": "application/json"
+          },
+          "body": {"limit": 100}
+        },
+        "output_var": "scam_sweep_result"
+      }
+    }
+  ],
+  "schedules": [
+    {
+      "name": "opportunities.moderation.scam-sweep.every-5m",
+      "cron_expr": "*/5 * * * *",
+      "timezone": "UTC"
+    }
+  ]
+}

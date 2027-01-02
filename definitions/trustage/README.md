@@ -59,6 +59,7 @@ Weekly summary toggle and email channel also gate delivery. Optional body
 | Definition | Default cron (UTC) | Target |
 |------------|--------------------|--------|
 | `posts-review-notices.json` | `*/2 * * * *` | Moderators (matching `POST_REVIEW_MODERATOR_CONTACT_IDS`) told of each free post held for review, through service-notification (matching `POST /_admin/posts/review-notices/drain`; 503 when notification is unconfigured) |
+| `moderation-scam-sweep.json` | `*/5 * * * *` | One bounded pass of the deterministic scam classifier over live listings with unresolved scam flags (matching `POST /_admin/moderation/scam-sweep`): removes confirmed scams and records reasons, scores and handling time from the first report |
 
 ### Billing
 
