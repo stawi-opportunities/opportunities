@@ -12,16 +12,27 @@ import (
 )
 
 type trackerEvidenceItem struct {
-	EvidenceID   string   `json:"evidence_id"`
-	EventType    string   `json:"event_type"`
-	Outcome      string   `json:"outcome"`
-	Verification string   `json:"verification"`
-	Source       string   `json:"source"`
-	OccurredAt   string   `json:"occurred_at"`
-	RecordedAt   string   `json:"recorded_at"`
-	SignalID     string   `json:"signal_id"`
-	SignalKind   string   `json:"signal_kind"`
-	Confidence   *float64 `json:"confidence"`
+	EvidenceID        string   `json:"evidence_id"`
+	EventType         string   `json:"event_type"`
+	Outcome           string   `json:"outcome"`
+	Verification      string   `json:"verification"`
+	FusedVerification string   `json:"fused_verification"`
+	Disputed          bool     `json:"disputed"`
+	Source            string   `json:"source"`
+	OccurredAt        string   `json:"occurred_at"`
+	RecordedAt        string   `json:"recorded_at"`
+	SignalID          string   `json:"signal_id"`
+	SignalKind        string   `json:"signal_kind"`
+	Confidence        *float64 `json:"confidence"`
+}
+
+type trackerMilestoneItem struct {
+	Outcome           string `json:"outcome"`
+	FusedVerification string `json:"fused_verification"`
+	Status            string `json:"status"`
+	Counted           bool   `json:"counted"`
+	Disputed          bool   `json:"disputed"`
+	DisputeReason     string `json:"dispute_reason"`
 }
 
 func (s *TrackerSuite) TestTrackerShowsEmailDetectedInterviewEvidenceSafely() {
@@ -205,8 +216,9 @@ func (s *TrackerSuite) TestTrackerPreservesATSReportedAndNormalizesLegacyVerific
 	s.Equal("interview", hire.Outcome)
 	s.Equal(string(applications.VerificationATSReported), hire.OutcomeVerification)
 
-	// A later weaker email detection for the same interview milestone must
-	// not relabel the application as email_detected.
+	// A later email detection for the same interview milestone is independent
+	// evidence and fuses the milestone to corroborated; it must not relabel
+	// the application as email_detected.
 	_, err := s.deps.Outcomes.Record(s.ctx, applications.OutcomeEventInput{
 		CandidateID:   "cand_ver",
 		ApplicationID: hire.ApplicationID,
@@ -224,8 +236,8 @@ func (s *TrackerSuite) TestTrackerPreservesATSReportedAndNormalizesLegacyVerific
 	items = s.list("cand_ver")
 	for _, item := range items {
 		if item.ApplicationID == hire.ApplicationID {
-			s.Equal(string(applications.VerificationATSReported), item.OutcomeVerification,
-				"existing stronger ats_reported evidence must not be mislabeled as email_detected")
+			s.Equal(string(applications.VerificationCorroborated), item.OutcomeVerification,
+				"independent ATS and email evidence fuse to corroborated")
 		}
 	}
 
@@ -236,12 +248,13 @@ func (s *TrackerSuite) TestTrackerPreservesATSReportedAndNormalizesLegacyVerific
 		Evidence    []trackerEvidenceItem `json:"evidence"`
 	}
 	s.Require().NoError(json.Unmarshal(w.Body.Bytes(), &detail))
-	s.Equal(string(applications.VerificationATSReported), detail.Application.OutcomeVerification)
+	s.Equal(string(applications.VerificationCorroborated), detail.Application.OutcomeVerification)
 	var sawEmailRow bool
 	for _, ev := range detail.Evidence {
 		if ev.Verification == string(applications.VerificationEmailDetected) {
 			sawEmailRow = true
 			s.Equal("interview_invite", ev.SignalKind)
+			s.Equal(string(applications.VerificationCorroborated), ev.FusedVerification)
 		}
 	}
 	s.True(sawEmailRow, "the email ledger row remains visible as history")
@@ -267,4 +280,83 @@ func (s *TrackerSuite) TestTrackerPreservesATSReportedAndNormalizesLegacyVerific
 	for _, ev := range detail.Evidence {
 		s.NotEqual("platform_confirmed", ev.Verification)
 	}
+}
+
+func (s *TrackerSuite) TestTrackerShowsFusedMilestonesAndConflictsSafely() {
+	app := s.addExternal("cand_conflict_ui", map[string]any{
+		"job_title": "Nurse", "employer": "Afya", "confirmed": true,
+		"applied_at": "2026-12-20T09:00:00Z",
+	})
+	t0 := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	_, err := s.deps.Outcomes.Record(s.ctx, applications.OutcomeEventInput{
+		CandidateID: "cand_conflict_ui", ApplicationID: app.ApplicationID,
+		Source: applications.SourceStawiHire, EventType: applications.OutcomeEventEmployer,
+		Outcome: applications.OutcomeInterview, Verification: applications.VerificationATSReported,
+		OccurredAt: t0, DedupeKey: "ats_stage:evt-tracker-conflict:1",
+		Provider: "stawi_hire", ConnectionID: "conn-tracker", ExternalEventID: "evt-tracker-conflict",
+	})
+	s.Require().NoError(err)
+	_, err = s.deps.Outcomes.Record(s.ctx, applications.OutcomeEventInput{
+		CandidateID: "cand_conflict_ui", ApplicationID: app.ApplicationID,
+		Source: applications.SourceExternal, EventType: applications.OutcomeEventOutcome,
+		Outcome: applications.OutcomeNotSelected, Verification: applications.VerificationEmailDetected,
+		OccurredAt: t0, DedupeKey: "email_signal:conn-tracker:msg-tracker:detected",
+		MailboxConnectionID: "conn-tracker", MailboxMessageID: "msg-tracker",
+		Data: map[string]any{
+			"kind": "rejection", "confidence": 0.7, "signal_id": "sig_tracker_conflict",
+			"sender": "secret@afya.test", "body": "SECRET_BODY_MARKER",
+		},
+	})
+	s.Require().NoError(err)
+
+	w := s.do("GET", "/me/applications/"+app.ApplicationID, "cand_conflict_ui", nil)
+	s.Require().Equal(http.StatusOK, w.Code, w.Body.String())
+	raw := w.Body.String()
+	s.NotContains(raw, "secret@afya.test")
+	s.NotContains(raw, "SECRET_BODY_MARKER")
+	var detail struct {
+		Application trackerItem            `json:"application"`
+		Evidence    []trackerEvidenceItem  `json:"evidence"`
+		Milestones  []trackerMilestoneItem `json:"milestones"`
+	}
+	s.Require().NoError(json.Unmarshal(w.Body.Bytes(), &detail))
+	s.Equal("interview", detail.Application.Outcome, "ATS provisional stage stays seeker-facing")
+	s.Equal(string(applications.VerificationATSReported), detail.Application.OutcomeVerification)
+	s.True(detail.Application.OutcomeDisputed)
+	s.True(detail.Application.OutcomeProvisional)
+	s.Equal(applications.ConflictReasonEmailATSDisagreement, detail.Application.OutcomeConflict)
+
+	byOutcome := map[string]trackerMilestoneItem{}
+	for _, m := range detail.Milestones {
+		byOutcome[m.Outcome] = m
+	}
+	s.Require().Contains(byOutcome, "interview")
+	s.Require().Contains(byOutcome, "not_selected")
+	s.Equal(string(applications.VerificationATSReported), byOutcome["interview"].FusedVerification)
+	s.Equal(string(applications.VerificationEmailDetected), byOutcome["not_selected"].FusedVerification)
+	s.True(byOutcome["interview"].Disputed)
+	s.True(byOutcome["not_selected"].Disputed)
+
+	// Both source rows remain visible with the milestone's fused level and
+	// disputed marker, without leaking extra ledger data.
+	var sawEmail bool
+	for _, ev := range detail.Evidence {
+		if ev.Outcome == "interview" && ev.Verification == string(applications.VerificationATSReported) {
+			s.Equal(string(applications.VerificationATSReported), ev.FusedVerification)
+			s.True(ev.Disputed)
+		}
+		if ev.Outcome == "not_selected" && ev.Verification == string(applications.VerificationEmailDetected) {
+			sawEmail = true
+			s.Equal("sig_tracker_conflict", ev.SignalID)
+			s.True(ev.Disputed)
+		}
+	}
+	s.True(sawEmail)
+
+	// Other candidates cannot read the conflict or its milestones.
+	w = s.do("GET", "/me/applications/"+app.ApplicationID, "cand_other_conflict", nil)
+	s.Equal(http.StatusNotFound, w.Code)
+	otherMilestones, err := s.deps.Outcomes.ListMilestonesByApplication(s.ctx, "cand_other_conflict", app.ApplicationID)
+	s.Require().NoError(err)
+	s.Empty(otherMilestones)
 }

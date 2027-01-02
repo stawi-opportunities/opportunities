@@ -117,6 +117,8 @@ var ownedTables = []struct {
 	{"managed_app_records", "candidate_id", false},
 	{"application_outcome_events", "candidate_id", false},
 	{"application_outcome_states", "candidate_id", false},
+	{"application_outcome_milestones", "candidate_id", false},
+	{"application_outcome_evidence", "candidate_id", false},
 	{"application_submit_preferences", "candidate_id", false},
 	{"application_submission_attempts", "candidate_id", false},
 	{"application_submission_events", "candidate_id", false},
@@ -243,6 +245,15 @@ func (s *AccountSuite) seed(f seekerFixture, mutate func(*domain.CandidateProfil
 	must(&applications.OutcomeStateRecord{ApplicationID: "app_" + key, CandidateID: key, Source: "external",
 		CurrentOutcome: "applied", Verification: "candidate_reported", AppliedAt: &now, LastEventID: "oe_" + key,
 		LastEventAt: now, CreatedAt: now, UpdatedAt: now})
+	must(&applications.OutcomeMilestoneRecord{MilestoneID: "om_" + key, CandidateID: key,
+		ApplicationID: "app_" + key, Outcome: "interview", FusedVerification: "corroborated",
+		Status: applications.MilestoneStatusActive, Counted: true, FirstOccurredAt: now,
+		LatestOccurredAt: now, CreatedAt: now, UpdatedAt: now})
+	must(&applications.OutcomeEvidenceRecord{EvidenceID: "oev_" + key, EvidenceKey: "evidence:" + key,
+		CandidateID: key, ApplicationID: "app_" + key, Outcome: "interview", Verification: "ats_reported",
+		SourceKind: applications.EvidenceKindATS, Source: "stawi_hire", Provider: "stawi_hire",
+		ConnectionID: "conn_" + key, ExternalEventID: "evt_" + key, Status: applications.EvidenceStatusActive,
+		OccurredAt: now, RecordedAt: now, UpdatedAt: now})
 	must(&applyengine.SubmitPreferenceRecord{CandidateID: key, Enabled: true, ConsentVersion: applyengine.ConsentVersion, ConsentAt: &now})
 	must(&applyengine.SubmissionAttemptRecord{AttemptID: "att_" + key, CandidateID: key,
 		IdempotencyKey: "idem_" + key, OpportunityID: f.oppID, JobTitle: "Cook", Employer: "Kitchen " + key,
@@ -442,7 +453,8 @@ func (s *AccountSuite) TestExport_ReturnsOnlyTheSeekersOwnData() {
 		"matches", "match_feedback", "portfolio", "notifications", "subscription", "onsite_applications",
 		"reminder_settings", "application_drafts", "application_interviews", "interview_preps",
 		"application_offers", "application_events", "application_outcome_events",
-		"application_outcome_states", "application_submit_preferences",
+		"application_outcome_states", "application_outcome_milestones",
+		"application_outcome_evidence", "application_submit_preferences",
 		"application_submission_attempts", "application_submission_events",
 		"application_notification_outbox"} {
 		s.Contains(bundle, section)
@@ -456,6 +468,7 @@ func (s *AccountSuite) TestExport_ReturnsOnlyTheSeekersOwnData() {
 		`"role_summary": "Cook at Kitchen prof_amina"`, `"base_salary": "180000"`,
 		`"start_date": "1 March 2027"`, `"application_events"`, `"application_notification_outbox"`, `"ob_prof_amina"`, `"provenance": "deterministic"`,
 		`"application_outcome_events"`, `"application_outcome_states"`, `"oe_prof_amina"`,
+		`"application_outcome_milestones"`, `"application_outcome_evidence"`, `"om_prof_amina"`, `"oev_prof_amina"`,
 		`"application_submit_preferences"`, `"application_submission_attempts"`, `"application_submission_events"`,
 		`"att_prof_amina"`, `"se_prof_amina"`} {
 		s.Contains(body, want)

@@ -20,7 +20,7 @@ func TestSignalOutcomeForMapsOnlyOutcomeKinds(t *testing.T) {
 	}{
 		{"interview invite", KindInterviewInvite, "", applications.OutcomeInterview, applications.OutcomeEventInterview, true},
 		{"interview change", KindInterviewChange, "", applications.OutcomeInterview, applications.OutcomeEventInterview, true},
-		{"interview cancel has no outcome", KindInterviewCancel, "", "", "", false},
+		{"interview cancel records cancellation", KindInterviewCancel, "", applications.OutcomeInterviewCancelled, applications.OutcomeEventInterviewCancelled, true},
 		{"offer", KindOffer, "", applications.OutcomeOffer, applications.OutcomeEventOffer, true},
 		{"rejection", KindRejection, "", applications.OutcomeNotSelected, applications.OutcomeEventOutcome, true},
 		{"screening is not a ledger outcome", KindScreening, "", "", "", false},

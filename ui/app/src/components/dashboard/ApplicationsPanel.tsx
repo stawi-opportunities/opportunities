@@ -420,6 +420,11 @@ export function ApplicationsPanel() {
                               {verificationLabel(app.outcome_verification)}
                             </Badge>
                           )}
+                          {app.outcome_disputed && (
+                            <Badge variant="warning" data-testid="outcome-disputed">
+                              Sources disagree
+                            </Badge>
+                          )}
                           {isEmailVerification(app.outcome_verification) && app.outcome && (
                             <span className="text-xs text-secondary" data-testid="outcome-detected">
                               {outcomeLabel(app.outcome)}{' '}
@@ -946,6 +951,29 @@ function ApplicationDetail({
             {current.outcome ? ` · ${outcomeLabel(current.outcome)}` : ''}
           </p>
         )}
+        {current.outcome_disputed && (
+          <p className="mt-2 text-xs text-secondary" data-testid="tracker-outcome-disputed">
+            Employer/platform and email sources disagree on this milestone. Showing the
+            employer/platform stage provisionally while you review both records.
+          </p>
+        )}
+        {detail?.milestones?.length ? (
+          <ul className="mt-2 space-y-1 text-xs text-secondary" data-testid="tracker-milestones">
+            {detail.milestones.map((m) => (
+              <li
+                key={m.outcome}
+                data-testid="tracker-milestone-row"
+                data-outcome={m.outcome}
+                data-fused-verification={normalizeVerification(m.fused_verification)}
+              >
+                {outcomeLabel(m.outcome)} · {verificationLabel(m.fused_verification)}
+                {m.disputed ? ' · Disputed' : ''}
+                {m.status === 'cancelled' ? ' · Cancelled' : ''}
+                {m.status === 'retracted' ? ' · Retracted' : ''}
+              </li>
+            ))}
+          </ul>
+        ) : null}
         {loading ? (
           <p className="mt-2 text-xs text-secondary">Loading evidence…</p>
         ) : detail?.evidence?.length ? (
@@ -960,12 +988,20 @@ function ApplicationDetail({
                   key={ev.evidence_id}
                   data-testid="tracker-evidence-row"
                   data-verification={normalizeVerification(ev.verification)}
+                  data-fused-verification={normalizeVerification(ev.fused_verification)}
+                  data-disputed={ev.disputed ? 'true' : undefined}
                 >
                   <span>
                     {formatDate(ev.occurred_at)} · {evidenceHeadline(ev)}
                     {verificationLabel(ev.verification)
                       ? ` · ${verificationLabel(ev.verification)}`
                       : ''}
+                    {ev.fused_verification &&
+                    normalizeVerification(ev.fused_verification) !==
+                      normalizeVerification(ev.verification)
+                      ? ` · Fused: ${verificationLabel(ev.fused_verification)}`
+                      : ''}
+                    {ev.disputed ? ' · Disputed' : ''}
                     {ev.source ? ` · ${evidenceSourceLabel(ev.source)}` : ''}
                     {typeof ev.confidence === 'number'
                       ? ` · ${Math.round(ev.confidence * 100)}% confidence`

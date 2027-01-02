@@ -24,12 +24,27 @@ two tables.
     migrated to `ats_reported`.
 - **`application_outcome_states`**
   - one row per `application_id`, updated in place by the recorder;
-  - stores source, channel, job source, current outcome, verification,
+  - stores source, channel, job source, current outcome, fused verification,
     `applied_at`, first response/interview/offer timestamps, terminal outcome,
-    `job_closed_at`, and last event id/time.
+    `job_closed_at`, last event id/time/revision, and the `disputed`,
+    `conflict_reason` and `provisional` flags for conflict handling;
   - stage corrections replace the current outcome without double counting;
     reached milestones keep their first timestamps. A move out of a terminal
     outcome is recorded as `correction`.
+- **`application_outcome_milestones`**
+  - one row per `(application_id, outcome)` milestone (unique index), with the
+    fused `fused_verification`, status (`active`, `cancelled`, `retracted`),
+    `disputed`/`dispute_reason`, `counted`, `cancelled_at`, occurrence bounds
+    and a `version` column for optimistic compare-and-set updates.
+- **`application_outcome_evidence`**
+  - one row per independent source item, unique by `evidence_key`: provider +
+    connection + external event id for ATS, or mailbox connection + message id
+    for email; candidate reports and corrections use their stable ledger
+    dedupe key;
+  - stores the source evidence level (`candidate_reported`, `email_detected`,
+    `email_confirmed`, `ats_reported`, or explicit `corroborated`), source
+    identifiers, `active`/`retracted` status and a `version` column. Confirming
+    a detected email upgrades the same row; weaker replays never lower it.
 
 No employer-private fields (notes, scores, team comments, other applicants)
 are part of either table or of the metrics response.
@@ -37,11 +52,25 @@ are part of either table or of the metrics response.
 ## Recording
 
 `applications.OutcomeStore.Record` runs in a transaction and uses optimistic
-compare-and-set on the state row's `last_event_id` instead of advisory or row
-locks. It deduplicates by `dedupe_key` and no-ops when the outcome,
-verification and source are unchanged, so retries and idempotent replays do not
-create duplicate metric events. Interview/offer recordings use stable keys
-(`interview:<id>`, `offer:<id>`), job closure uses `job_closed:<application_id>`
+compare-and-set on the state row's `last_event_id` (and on the milestone and
+evidence `version` columns) instead of advisory or row locks. It deduplicates
+by `dedupe_key` and no-ops when the outcome, verification and source are
+unchanged, so retries and idempotent replays do not create duplicate metric
+events. Interview/offer recordings use stable keys (`interview:<id>`,
+`offer:<id>`), job closure uses `job_closed:<application_id>`.
+
+Fusion recomputes each milestone's level from its active evidence: independent
+ATS and email agreement becomes `corroborated`, two events from one family (or
+two emails) never corroborate, and a weaker item never lowers a stronger level.
+Different stages at different times are normal progression. ATS and email
+disagreeing on the same occurrence time marks both milestones `disputed`, pauses
+money/public counts, and keeps the ATS outcome as the provisional seeker stage.
+An interview cancellation is its own event and removes the interview from
+counted milestones unless a later interview reschedules it. A retraction is a
+correction event that marks the targeted evidence retracted and recomputes the
+milestone level; older events remain ledger history. Existing production
+ledger rows are backfilled idempotently by migration
+`20270102_0039_outcome_evidence_fusion.sql`.
 
 Hook points:
 
@@ -98,10 +127,15 @@ candidate identifiers, application ids, employer notes or per-person rows.
 - `pkg/applications/outcome_integration_test.go`: idempotent events, duplicate
   retries, stage transitions, terminal correction without double counting,
   job closure marker, source/verification breakdown, conversion rates and time
-  metrics, candidate isolation.
+  metrics, candidate isolation, ATS+email fusion to corroborated, duplicate
+  replay once, out-of-order history, weaker-after-stronger non-downgrade,
+  email-only vs ATS verified counts, conflict disputed/ATS provisional,
+  cancellation/reschedule and retraction recomputation.
 - `apps/matching/service/http/v1/me_outcome_integration_test.go`: tracker API
   transitions for external and Stawi Hire, corrections, platform vs reported
-  verification, sync replay dedupe.
+  verification, sync replay dedupe. `me_tracker_evidence_integration_test.go`
+  also covers fused milestone/evidence levels and candidate-safe conflict
+  visibility.
 - `apps/matching/service/admin/v1/outcomes_test.go`: admin handler auth-side
   query parsing, aggregate payload, error mapping.
 - `pkg/reminders/closure_integration_test.go`: closure sweep records one

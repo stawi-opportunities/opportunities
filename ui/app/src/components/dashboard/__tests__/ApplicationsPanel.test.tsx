@@ -752,6 +752,100 @@ describe('ApplicationsPanel unified tracker', () => {
     expect(document.body.textContent).not.toContain('SECRET_TOKEN');
   });
 
+  it('shows fused milestone levels and candidate-safe conflict visibility', async () => {
+    const conflictApp: api.TrackerApplication = {
+      ...base,
+      application_id: 'conflict_1',
+      opportunity_id: 'external:conflict',
+      job_title: 'Nurse',
+      employer: 'Afya',
+      stage: 'applied',
+      provenance: 'candidate',
+      outcome: 'interview',
+      outcome_verification: 'ats_reported',
+      outcome_source: 'stawi_hire',
+      outcome_disputed: true,
+      outcome_conflict: 'email_ats_disagreement',
+      outcome_provisional: true,
+    };
+    fetchApps.mockResolvedValue([conflictApp]);
+    (api.fetchTrackerDetail as ReturnType<typeof vi.fn>).mockResolvedValue({
+      application: conflictApp,
+      events: [],
+      evidence: [
+        {
+          evidence_id: 'ev_ats',
+          event_type: 'employer_milestone',
+          outcome: 'interview',
+          verification: 'ats_reported',
+          fused_verification: 'ats_reported',
+          disputed: true,
+          source: 'stawi_hire',
+          occurred_at: '2026-12-21T10:00:00Z',
+          recorded_at: '2026-12-21T10:01:00Z',
+        },
+        {
+          evidence_id: 'ev_email',
+          event_type: 'outcome_recorded',
+          outcome: 'not_selected',
+          verification: 'email_detected',
+          fused_verification: 'email_detected',
+          disputed: true,
+          source: 'external',
+          occurred_at: '2026-12-21T10:00:00Z',
+          recorded_at: '2026-12-21T10:02:00Z',
+          signal_id: 'sig_conflict',
+          signal_kind: 'rejection',
+          confidence: 0.7,
+        },
+      ],
+      milestones: [
+        {
+          outcome: 'interview',
+          fused_verification: 'ats_reported',
+          status: 'active',
+          counted: true,
+          disputed: true,
+          dispute_reason: 'email_ats_disagreement',
+          first_occurred_at: '2026-12-21T10:00:00Z',
+          latest_occurred_at: '2026-12-21T10:00:00Z',
+        },
+        {
+          outcome: 'not_selected',
+          fused_verification: 'email_detected',
+          status: 'active',
+          counted: true,
+          disputed: true,
+          dispute_reason: 'email_ats_disagreement',
+          first_occurred_at: '2026-12-21T10:00:00Z',
+          latest_occurred_at: '2026-12-21T10:00:00Z',
+        },
+      ],
+      notes: [],
+      reminders: [],
+      interviews: [],
+      drafts: [],
+    } as unknown as api.TrackerDetail);
+
+    render(<ApplicationsPanel />);
+    const item = (await screen.findByText('Nurse')).closest(
+      '[data-testid="application-item"]'
+    ) as HTMLElement;
+    expect(within(item).getByTestId('outcome-disputed')).toHaveTextContent('Sources disagree');
+
+    fireEvent.click(within(item).getByRole('button', { name: 'Details' }));
+    const evidence = await screen.findByTestId('tracker-evidence');
+    expect(await screen.findByTestId('tracker-outcome-disputed')).toHaveTextContent(
+      'Employer/platform and email sources disagree'
+    );
+    const milestones = await screen.findByTestId('tracker-milestones');
+    expect(milestones).toHaveTextContent('Interview · Employer/platform verified · Disputed');
+    expect(milestones).toHaveTextContent('Not selected · Detected from email · Disputed');
+    const rows = within(evidence).getAllByTestId('tracker-evidence-row');
+    expect(rows[0]).toHaveAttribute('data-disputed', 'true');
+    expect(rows[1]).toHaveTextContent('Disputed');
+  });
+
   it('confirms a detected email outcome in one tap from tracker evidence', async () => {
     const emailApp: api.TrackerApplication = {
       ...base,

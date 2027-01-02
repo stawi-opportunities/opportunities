@@ -10,10 +10,9 @@ import (
 )
 
 // signalOutcomeFor maps a linked email signal to a ledger outcome and event
-// type. Only interviews, offers and rejections are ledger milestones here:
-// acknowledgements, screening/recruiter replies and an interview cancellation
-// do not invent an outcome. An explicit candidate stage override on
-// confirmation is honoured.
+// type. Interviews, offers, rejections and interview cancellations are ledger
+// events; acknowledgements, screening and recruiter replies do not invent an
+// outcome. An explicit candidate stage override on confirmation is honoured.
 func signalOutcomeFor(sig *Signal, stageOverride string) (applications.Outcome, applications.OutcomeEventType, bool) {
 	if sig == nil {
 		return "", "", false
@@ -24,6 +23,8 @@ func signalOutcomeFor(sig *Signal, stageOverride string) (applications.Outcome, 
 	switch sig.SignalKind {
 	case KindInterviewInvite, KindInterviewChange:
 		return applications.OutcomeInterview, applications.OutcomeEventInterview, true
+	case KindInterviewCancel:
+		return applications.OutcomeInterviewCancelled, applications.OutcomeEventInterviewCancelled, true
 	case KindOffer:
 		return applications.OutcomeOffer, applications.OutcomeEventOffer, true
 	case KindRejection:
@@ -121,18 +122,20 @@ func recordSignalOutcome(ctx context.Context, outcomes *applications.OutcomeStor
 		actor = applications.ActorUser
 	}
 	_, err := outcomes.Record(ctx, applications.OutcomeEventInput{
-		CandidateID:   sig.CandidateID,
-		ApplicationID: sig.ApplicationID,
-		EventType:     eventType,
-		Outcome:       outcome,
-		Verification:  verification,
-		Source:        src,
-		Channel:       app.Channel,
-		JobSource:     app.JobSource,
-		Actor:         actor,
-		OccurredAt:    occurred,
-		AppliedAt:     appliedAt,
-		DedupeKey:     emailSignalDedupeKey(sig, verification),
+		CandidateID:         sig.CandidateID,
+		ApplicationID:       sig.ApplicationID,
+		EventType:           eventType,
+		Outcome:             outcome,
+		Verification:        verification,
+		Source:              src,
+		Channel:             app.Channel,
+		JobSource:           app.JobSource,
+		Actor:               actor,
+		OccurredAt:          occurred,
+		AppliedAt:           appliedAt,
+		DedupeKey:           emailSignalDedupeKey(sig, verification),
+		MailboxConnectionID: sig.ConnectionID,
+		MailboxMessageID:    sig.MailboxMessageID,
 		Data: map[string]any{
 			"kind":           sig.SignalKind,
 			"confidence":     sig.Confidence,
@@ -182,18 +185,20 @@ func recordSignalCorrection(ctx context.Context, outcomes *applications.OutcomeS
 		appliedAt = &at
 	}
 	_, err := outcomes.Record(ctx, applications.OutcomeEventInput{
-		CandidateID:   sig.CandidateID,
-		ApplicationID: sig.ApplicationID,
-		EventType:     applications.OutcomeEventCorrection,
-		Outcome:       outcome,
-		Verification:  applications.VerificationCandidateReported,
-		Source:        src,
-		Channel:       app.Channel,
-		JobSource:     app.JobSource,
-		Actor:         applications.ActorUser,
-		OccurredAt:    occurred,
-		AppliedAt:     appliedAt,
-		DedupeKey:     emailSignalCorrectionDedupeKey(sig, canonical),
+		CandidateID:         sig.CandidateID,
+		ApplicationID:       sig.ApplicationID,
+		EventType:           applications.OutcomeEventCorrection,
+		Outcome:             outcome,
+		Verification:        applications.VerificationCandidateReported,
+		Source:              src,
+		Channel:             app.Channel,
+		JobSource:           app.JobSource,
+		Actor:               applications.ActorUser,
+		OccurredAt:          occurred,
+		AppliedAt:           appliedAt,
+		DedupeKey:           emailSignalCorrectionDedupeKey(sig, canonical),
+		MailboxConnectionID: sig.ConnectionID,
+		MailboxMessageID:    sig.MailboxMessageID,
 		Data: map[string]any{
 			"kind":            sig.SignalKind,
 			"confidence":      sig.Confidence,

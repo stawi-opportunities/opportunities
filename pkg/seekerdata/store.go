@@ -162,6 +162,8 @@ func (s *Store) Erase(ctx context.Context, keys Keys) (Erased, error) {
 		{"applications", &applications.ApplicationRecord{}},
 		{"managed_app_records", &applications.ManagedApplicationRecord{}},
 		{"application_outcome_events", &applications.OutcomeEventRecord{}},
+		{"application_outcome_evidence", &applications.OutcomeEvidenceRecord{}},
+		{"application_outcome_milestones", &applications.OutcomeMilestoneRecord{}},
 		{"application_outcome_states", &applications.OutcomeStateRecord{}},
 		{"application_submit_preferences", &applyengine.SubmitPreferenceRecord{}},
 		{"application_submission_events", &applyengine.SubmissionEventRecord{}},
@@ -242,6 +244,8 @@ type Data struct {
 	TimelineEvents     []TimelineEvent       `json:"application_events"`
 	OutcomeEvents      []OutcomeEvent        `json:"application_outcome_events"`
 	OutcomeStates      []OutcomeState        `json:"application_outcome_states"`
+	OutcomeMilestones  []OutcomeMilestone    `json:"application_outcome_milestones"`
+	OutcomeEvidence    []OutcomeEvidence     `json:"application_outcome_evidence"`
 	SubmitPreferences  *SubmitPreferences    `json:"application_submit_preferences,omitempty"`
 	SubmissionAttempts []SubmissionAttempt   `json:"application_submission_attempts"`
 	SubmissionEvents   []SubmissionEvent     `json:"application_submission_events"`
@@ -382,7 +386,47 @@ type OutcomeState struct {
 	TerminalOutcome  string     `json:"terminal_outcome,omitempty"`
 	TerminalAt       *time.Time `json:"terminal_at,omitempty"`
 	JobClosedAt      *time.Time `json:"job_closed_at,omitempty"`
+	Disputed         bool       `json:"disputed,omitempty"`
+	ConflictReason   string     `json:"conflict_reason,omitempty"`
+	Provisional      bool       `json:"provisional,omitempty"`
 	UpdatedAt        time.Time  `json:"updated_at"`
+}
+
+// OutcomeMilestone is one fused per-application milestone row.
+type OutcomeMilestone struct {
+	MilestoneID       string     `json:"milestone_id"`
+	ApplicationID     string     `json:"application_id"`
+	Outcome           string     `json:"outcome"`
+	FusedVerification string     `json:"fused_verification,omitempty"`
+	Status            string     `json:"status,omitempty"`
+	Disputed          bool       `json:"disputed,omitempty"`
+	DisputeReason     string     `json:"dispute_reason,omitempty"`
+	Counted           bool       `json:"counted"`
+	CancelledAt       *time.Time `json:"cancelled_at,omitempty"`
+	FirstOccurredAt   time.Time  `json:"first_occurred_at"`
+	LatestOccurredAt  time.Time  `json:"latest_occurred_at"`
+	UpdatedAt         time.Time  `json:"updated_at"`
+}
+
+// OutcomeEvidence is one deduplicated source item behind a milestone. It
+// holds only structured source identifiers and levels, never mailbox content
+// or sender addresses.
+type OutcomeEvidence struct {
+	EvidenceID          string    `json:"evidence_id"`
+	EvidenceKey         string    `json:"evidence_key"`
+	ApplicationID       string    `json:"application_id"`
+	Outcome             string    `json:"outcome"`
+	Verification        string    `json:"verification,omitempty"`
+	SourceKind          string    `json:"source_kind,omitempty"`
+	Source              string    `json:"source,omitempty"`
+	Provider            string    `json:"provider,omitempty"`
+	ConnectionID        string    `json:"connection_id,omitempty"`
+	ExternalEventID     string    `json:"external_event_id,omitempty"`
+	MailboxConnectionID string    `json:"mailbox_connection_id,omitempty"`
+	MailboxMessageID    string    `json:"mailbox_message_id,omitempty"`
+	Status              string    `json:"status,omitempty"`
+	OccurredAt          time.Time `json:"occurred_at"`
+	RecordedAt          time.Time `json:"recorded_at"`
 }
 
 // SubmitPreferences is the candidate's auto-apply opt-in/consent state.
@@ -832,7 +876,37 @@ func (s *Store) exportApplicationExtras(ctx context.Context, db *gorm.DB, all []
 			AppliedAt: st.AppliedAt, FirstResponseAt: st.FirstResponseAt,
 			FirstInterviewAt: st.FirstInterviewAt, FirstOfferAt: st.FirstOfferAt,
 			TerminalOutcome: st.TerminalOutcome, TerminalAt: st.TerminalAt,
-			JobClosedAt: st.JobClosedAt, UpdatedAt: st.UpdatedAt,
+			JobClosedAt: st.JobClosedAt, Disputed: st.Disputed, ConflictReason: st.ConflictReason,
+			Provisional: st.Provisional, UpdatedAt: st.UpdatedAt,
+		})
+	}
+	var outcomeMilestones []applications.OutcomeMilestoneRecord
+	if err := db.Where("candidate_id IN ?", all).Order("updated_at DESC").Limit(lim.Rows + 1).Find(&outcomeMilestones).Error; err != nil {
+		return fmt.Errorf("seekerdata: export outcome milestones: %w", err)
+	}
+	cut("application_outcome_milestones", len(outcomeMilestones))
+	for _, m := range outcomeMilestones[:min(len(outcomeMilestones), lim.Rows)] {
+		out.OutcomeMilestones = append(out.OutcomeMilestones, OutcomeMilestone{
+			MilestoneID: m.MilestoneID, ApplicationID: m.ApplicationID, Outcome: m.Outcome,
+			FusedVerification: m.FusedVerification, Status: m.Status, Disputed: m.Disputed,
+			DisputeReason: m.DisputeReason, Counted: m.Counted, CancelledAt: m.CancelledAt,
+			FirstOccurredAt: m.FirstOccurredAt, LatestOccurredAt: m.LatestOccurredAt,
+			UpdatedAt: m.UpdatedAt,
+		})
+	}
+	var outcomeEvidence []applications.OutcomeEvidenceRecord
+	if err := db.Where("candidate_id IN ?", all).Order("updated_at DESC").Limit(lim.Rows + 1).Find(&outcomeEvidence).Error; err != nil {
+		return fmt.Errorf("seekerdata: export outcome evidence: %w", err)
+	}
+	cut("application_outcome_evidence", len(outcomeEvidence))
+	for _, e := range outcomeEvidence[:min(len(outcomeEvidence), lim.Rows)] {
+		out.OutcomeEvidence = append(out.OutcomeEvidence, OutcomeEvidence{
+			EvidenceID: e.EvidenceID, EvidenceKey: e.EvidenceKey, ApplicationID: e.ApplicationID,
+			Outcome: e.Outcome, Verification: e.Verification, SourceKind: e.SourceKind,
+			Source: e.Source, Provider: e.Provider, ConnectionID: e.ConnectionID,
+			ExternalEventID: e.ExternalEventID, MailboxConnectionID: e.MailboxConnectionID,
+			MailboxMessageID: e.MailboxMessageID, Status: e.Status,
+			OccurredAt: e.OccurredAt, RecordedAt: e.RecordedAt,
 		})
 	}
 	var pref []applyengine.SubmitPreferenceRecord
