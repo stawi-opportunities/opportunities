@@ -25,6 +25,7 @@ type Worker struct {
 	Mailbox            MailboxClient
 	Classifier         Classifier
 	Applications       *applications.Store
+	Outcomes           *applications.OutcomeStore
 	Interval           time.Duration
 	Lease              time.Duration
 	EventsLimit        int32
@@ -406,10 +407,6 @@ func (w *Worker) processMessage(ctx context.Context, watch *MailboxWatch, messag
 }
 
 func (w *Worker) maybeAutoApply(ctx context.Context, signal *Signal, apps []CandidateApplication, now time.Time) bool {
-	if w.Applications == nil || signal.ApplicationID == "" || signal.StageSuggestion == "" ||
-		signal.Confidence < w.autoApplyThreshold() {
-		return false
-	}
 	var app *CandidateApplication
 	for i := range apps {
 		if apps[i].ApplicationID == signal.ApplicationID {
@@ -417,33 +414,44 @@ func (w *Worker) maybeAutoApply(ctx context.Context, signal *Signal, apps []Cand
 			break
 		}
 	}
-	if app == nil || strings.TrimSpace(app.SeekerStage) != "" {
-		return false
-	}
-	stage := applications.SeekerStage(signal.StageSuggestion)
-	if !stage.Valid() {
-		return false
-	}
-	res, err := w.Applications.SetSeekerStage(ctx, signal.CandidateID, app.OpportunityID, applications.StageUpdate{
-		Stage:   &stage,
-		IfUnset: true,
-	})
-	if err != nil || !res.Updated {
-		if err != nil && !errors.Is(err, applications.ErrNotFound) {
-			util.Log(ctx).WithError(err).WithField("candidate_id", signal.CandidateID).Warn("email-insight: auto-apply stage failed")
+	applied := false
+	if w.Applications != nil && signal.ApplicationID != "" && app != nil && signal.StageSuggestion != "" &&
+		signal.Confidence >= w.autoApplyThreshold() && strings.TrimSpace(app.SeekerStage) == "" {
+		stage := applications.SeekerStage(signal.StageSuggestion)
+		if stage.Valid() {
+			res, err := w.Applications.SetSeekerStage(ctx, signal.CandidateID, app.OpportunityID, applications.StageUpdate{
+				Stage:   &stage,
+				IfUnset: true,
+			})
+			if err != nil {
+				if !errors.Is(err, applications.ErrNotFound) {
+					util.Log(ctx).WithError(err).WithField("candidate_id", signal.CandidateID).Warn("email-insight: auto-apply stage failed")
+				}
+			} else if res.Updated {
+				_, err = w.Store.SetSignalStatus(ctx, signal.CandidateID, signal.ID, SignalStatusConfirmed, ConfirmationAuto, now)
+				if err != nil {
+					util.Log(ctx).WithError(err).WithField("signal_id", signal.ID).Warn("email-insight: mark auto-applied signal failed")
+				} else {
+					signal.Status = SignalStatusConfirmed
+					signal.ConfirmationSource = ConfirmationAuto
+					confirmedAt := now
+					signal.ConfirmedAt = &confirmedAt
+					applied = true
+				}
+			}
 		}
-		return false
 	}
-	_, err = w.Store.SetSignalStatus(ctx, signal.CandidateID, signal.ID, SignalStatusConfirmed, ConfirmationAuto, now)
-	if err != nil {
-		util.Log(ctx).WithError(err).WithField("signal_id", signal.ID).Warn("email-insight: mark auto-applied signal failed")
-		return false
+	if w.Outcomes != nil && signal.ApplicationID != "" && app != nil {
+		verification := applications.VerificationEmailDetected
+		if applied {
+			verification = applications.VerificationEmailConfirmed
+		}
+		if err := recordSignalOutcome(ctx, w.Outcomes, signal, app, "", verification, now); err != nil {
+			util.Log(ctx).WithError(err).WithField("application_id", signal.ApplicationID).
+				WithField("signal_id", signal.ID).Warn("email-insight: record outcome evidence failed")
+		}
 	}
-	signal.Status = SignalStatusConfirmed
-	signal.ConfirmationSource = ConfirmationAuto
-	confirmedAt := now
-	signal.ConfirmedAt = &confirmedAt
-	return true
+	return applied
 }
 
 func connectCodeNotFound(err error) bool {

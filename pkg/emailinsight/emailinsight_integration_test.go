@@ -273,6 +273,7 @@ type testEnv struct {
 	store    *Store
 	mailbox  *fakeMailbox
 	apps     *applications.Store
+	outcomes *applications.OutcomeStore
 	svc      *Service
 	worker   *Worker
 	classify *fakeClassifier
@@ -286,19 +287,20 @@ func newTestEnv(t *testing.T) *testEnv {
 	store := NewStore(db)
 	mailbox := newFakeMailbox()
 	apps := applications.NewStore(db)
+	outcomes := applications.NewOutcomeStore(db)
 	now := time.Date(2026, 12, 31, 10, 0, 0, 0, time.UTC)
 	svc := &Service{
-		Store: store, Mailbox: mailbox, Applications: apps,
+		Store: store, Mailbox: mailbox, Applications: apps, Outcomes: outcomes,
 		OAuthProviders: []string{"gmail"}, PublicSiteURL: "https://opportunities.test",
 		DefaultBackfillDays: 90,
 	}
 	classify := &fakeClassifier{}
 	worker := &Worker{
-		Store: store, Mailbox: mailbox, Classifier: classify, Applications: apps,
+		Store: store, Mailbox: mailbox, Classifier: classify, Applications: apps, Outcomes: outcomes,
 		Interval: time.Minute, Lease: time.Minute, EventsLimit: 50, Batch: 10, MaxPages: 3,
 		AutoApplyThreshold: 0.90, MinConfidence: 0.45,
 	}
-	env := &testEnv{ctx: ctx, db: db, store: store, mailbox: mailbox, apps: apps, svc: svc, worker: worker, classify: classify, now: now}
+	env := &testEnv{ctx: ctx, db: db, store: store, mailbox: mailbox, apps: apps, outcomes: outcomes, svc: svc, worker: worker, classify: classify, now: now}
 	svc.Now = func() time.Time { return env.now }
 	worker.Now = func() time.Time { return env.now }
 	return env
@@ -455,6 +457,181 @@ func TestEmailInsightOAuthStartOnlyConfiguredProvidersReadOnly(t *testing.T) {
 	require.Equal(t, "https://opportunities.test/?email=connected#settings", e.mailbox.startReq.GetReturnUrl())
 	_, _, _, err = e.svc.StartOAuth(e.ctx, "profile-a", "microsoft")
 	require.ErrorIs(t, err, ErrInvalid)
+}
+
+func signalIDForMessage(t *testing.T, e *testEnv, profile, messageID string) string {
+	t.Helper()
+	signals, err := e.store.ListSignals(e.ctx, profile, "", 50)
+	require.NoError(t, err)
+	for _, sig := range signals {
+		if sig.MailboxMessageID == messageID {
+			return sig.ID
+		}
+	}
+	t.Fatalf("signal for message %q not found", messageID)
+	return ""
+}
+
+func TestEmailInsightEmailSignalsWriteOutcomeLedgerIdempotently(t *testing.T) {
+	e := newTestEnv(t)
+	profile := "profile-outcome-ledger"
+	e.insertApplication(t, profile, "app-interview", "opp-interview", "Backend Engineer", "Acme Ltd")
+	e.insertApplication(t, profile, "app-offer", "opp-offer", "Data Analyst", "Beta Corp")
+	e.insertApplication(t, profile, "app-reject", "opp-reject", "Ops Lead", "Gamma Co")
+	view, err := e.svc.ConnectImap(e.ctx, profile, ConnectImapInput{IMAPHost: "imap.fastmail.com", Username: "candidate@example.com", Password: "pw", EmailAddress: "candidate@example.com"})
+	require.NoError(t, err)
+	connID := view.ID
+
+	e.addMessage(t, profile, connID, "msg-interview", "Recruiter <jobs@acme.test>", "Interview invitation - Backend Engineer", "Let's schedule your interview", "SECRET_BODY_MARKER interview full body")
+	e.addMessage(t, profile, connID, "msg-offer", "talent@beta.test", "Offer for Data Analyst", "We are pleased to make an offer", "SECRET_BODY_MARKER offer body")
+	e.addMessage(t, profile, connID, "msg-reject", "no-reply@lever.co", "Update on your application", "We won't be moving forward", "SECRET_BODY_MARKER rejection body")
+	e.addMessage(t, profile, connID, "msg-screen", "talent@acme.test", "Your application update", "We reviewed your application", "screening body")
+	e.addMessage(t, profile, connID, "msg-unlinked", "jobs@myworkdayjobs.com", "Interview invitation", "Let's schedule an interview", "unlinked body")
+	e.addMessage(t, profile, connID, "msg-cancel", "talent@acme.test", "Interview cancelled", "Your interview was cancelled", "cancel body")
+	e.classify.outputs = []*Classification{
+		{Relevant: true, SignalKind: KindInterviewInvite, Confidence: 0.72, ApplicationID: "app-interview", Stage: "interview", Employer: "Acme Ltd", Role: "Backend Engineer", Excerpt: "SECRET_EXCERPT_MARKER invite"},
+		{Relevant: true, SignalKind: KindOffer, Confidence: 0.72, ApplicationID: "app-offer", Stage: "offer", Employer: "Beta Corp", Role: "Data Analyst", Excerpt: "offer excerpt"},
+		{Relevant: true, SignalKind: KindRejection, Confidence: 0.72, ApplicationID: "app-reject", Stage: "rejected", Employer: "Gamma Co", Role: "Ops Lead", Excerpt: "rejection excerpt"},
+		{Relevant: true, SignalKind: KindScreening, Confidence: 0.72, ApplicationID: "app-interview", Stage: "responded", Employer: "Acme Ltd", Role: "Backend Engineer", Excerpt: "screening excerpt"},
+		{Relevant: true, SignalKind: KindOffer, Confidence: 0.95, ApplicationID: "", Employer: "Unknown", Excerpt: "unlinked excerpt"},
+		{Relevant: true, SignalKind: KindInterviewCancel, Confidence: 0.72, ApplicationID: "app-interview", Employer: "Acme Ltd", Role: "Backend Engineer", Excerpt: "cancel excerpt"},
+	}
+
+	sum, err := e.worker.RunOnce(e.ctx)
+	require.NoError(t, err)
+	require.Equal(t, 0, sum.Errors)
+	require.Equal(t, 6, sum.Signals)
+	require.Equal(t, 0, sum.AutoApplied, "medium-confidence signals stay suggested")
+
+	// Unconfirmed linked signals record email_detected with derived data only.
+	for appID, wantOutcome := range map[string]applications.Outcome{
+		"app-interview": applications.OutcomeInterview,
+		"app-offer":     applications.OutcomeOffer,
+		"app-reject":    applications.OutcomeNotSelected,
+	} {
+		state, stateErr := e.outcomes.GetState(e.ctx, appID)
+		require.NoError(t, stateErr)
+		require.Equal(t, wantOutcome, state.CurrentOutcome, appID)
+		require.Equal(t, applications.VerificationEmailDetected, state.Verification, appID)
+		count, countErr := e.outcomes.CountEvents(e.ctx, appID)
+		require.NoError(t, countErr)
+		require.Equal(t, 1, count, "one detected event per linked actionable signal")
+	}
+	// Non-outcome kinds (screening, interview cancellation) and unlinked
+	// signals do not write outcome events.
+	count, err := e.outcomes.CountEvents(e.ctx, "app-interview")
+	require.NoError(t, err)
+	require.Equal(t, 1, count, "screening and interview_cancel must not add outcome events")
+	events, err := e.outcomes.ListEventsByCandidate(e.ctx, profile, 50)
+	require.NoError(t, err)
+	require.Len(t, events, 3, "unlinked offer and non-outcome signals write no ledger event")
+	for _, ev := range events {
+		require.NotEmpty(t, ev.ApplicationID)
+		raw := string(ev.Data)
+		require.Contains(t, raw, `"kind"`)
+		require.Contains(t, raw, `"confidence"`)
+		require.Contains(t, raw, `"signal_id"`)
+		require.Contains(t, raw, `"application_id"`)
+		require.NotContains(t, raw, "SECRET_BODY_MARKER", "raw mailbox body never reaches the ledger")
+		require.NotContains(t, raw, "SECRET_EXCERPT_MARKER", "signal excerpt never reaches the ledger")
+		require.NotContains(t, raw, "jobs@acme.test", "sender address never reaches the ledger")
+	}
+
+	// Tracker stays unchanged for suggested signals.
+	app, err := e.apps.GetByPair(e.ctx, profile, "opp-interview")
+	require.NoError(t, err)
+	require.Empty(t, app.SeekerStage, "medium-confidence signal does not overwrite tracker")
+
+	// Confirm -> email_confirmed, upgrading the same milestone once.
+	interviewID := signalIDForMessage(t, e, profile, "msg-interview")
+	confirmed, err := e.svc.ConfirmSignal(e.ctx, profile, interviewID, "")
+	require.NoError(t, err)
+	require.Equal(t, SignalStatusConfirmed, confirmed.Status)
+	state, err := e.outcomes.GetState(e.ctx, "app-interview")
+	require.NoError(t, err)
+	require.Equal(t, applications.OutcomeInterview, state.CurrentOutcome)
+	require.Equal(t, applications.VerificationEmailConfirmed, state.Verification)
+	require.NotNil(t, state.FirstInterviewAt)
+	count, err = e.outcomes.CountEvents(e.ctx, "app-interview")
+	require.NoError(t, err)
+	require.Equal(t, 2, count, "confirmation records one upgrade event after detection")
+
+	// Repeat confirmation is idempotent and does not add an event.
+	_, err = e.svc.ConfirmSignal(e.ctx, profile, interviewID, "")
+	require.NoError(t, err)
+	count, err = e.outcomes.CountEvents(e.ctx, "app-interview")
+	require.NoError(t, err)
+	require.Equal(t, 2, count)
+	app, _ = e.apps.GetByPair(e.ctx, profile, "opp-interview")
+	require.Equal(t, "interview", app.SeekerStage)
+
+	// Confirming a terminal rejection upgrades it once.
+	rejectID := signalIDForMessage(t, e, profile, "msg-reject")
+	_, err = e.svc.ConfirmSignal(e.ctx, profile, rejectID, "")
+	require.NoError(t, err)
+	state, err = e.outcomes.GetState(e.ctx, "app-reject")
+	require.NoError(t, err)
+	require.Equal(t, applications.OutcomeNotSelected, state.CurrentOutcome)
+	require.Equal(t, applications.VerificationEmailConfirmed, state.Verification)
+	count, _ = e.outcomes.CountEvents(e.ctx, "app-reject")
+	require.Equal(t, 2, count)
+
+	// Ignored signal does not record a confirmation.
+	offerID := signalIDForMessage(t, e, profile, "msg-offer")
+	ignored, err := e.svc.IgnoreSignal(e.ctx, profile, offerID)
+	require.NoError(t, err)
+	require.Equal(t, SignalStatusIgnored, ignored.Status)
+	state, err = e.outcomes.GetState(e.ctx, "app-offer")
+	require.NoError(t, err)
+	require.Equal(t, applications.VerificationEmailDetected, state.Verification)
+	count, _ = e.outcomes.CountEvents(e.ctx, "app-offer")
+	require.Equal(t, 1, count)
+	_, err = e.svc.ConfirmSignal(e.ctx, profile, offerID, "")
+	require.ErrorIs(t, err, ErrConflict)
+	count, _ = e.outcomes.CountEvents(e.ctx, "app-offer")
+	require.Equal(t, 1, count)
+
+	// Redelivering mailbox events does not create duplicate signals or events.
+	_, err = e.db.ExecContext(e.ctx, `UPDATE email_mailbox_watches SET event_cursor = 0, next_poll_at = $1, lease_until = NULL WHERE candidate_id = $2`, e.now.Add(-time.Minute), profile)
+	require.NoError(t, err)
+	callsBefore := e.classify.calls
+	sum, err = e.worker.RunOnce(e.ctx)
+	require.NoError(t, err)
+	require.Equal(t, 0, sum.Signals)
+	require.Equal(t, callsBefore, e.classify.calls)
+	for appID, wantCount := range map[string]int{"app-interview": 2, "app-offer": 1, "app-reject": 2} {
+		got, countErr := e.outcomes.CountEvents(e.ctx, appID)
+		require.NoError(t, countErr)
+		require.Equal(t, wantCount, got, appID)
+	}
+}
+
+func TestEmailInsightAutoApplyKeepsSeekerStageAndRecordsDetected(t *testing.T) {
+	e := newTestEnv(t)
+	profile := "profile-stage-kept"
+	e.insertApplication(t, profile, "app-1", "opp-1", "Backend Engineer", "Acme Ltd")
+	preset := applications.SeekerOffer
+	_, err := e.apps.SetSeekerStage(e.ctx, profile, "opp-1", applications.StageUpdate{Stage: &preset})
+	require.NoError(t, err)
+	view, err := e.svc.ConnectImap(e.ctx, profile, ConnectImapInput{IMAPHost: "imap.fastmail.com", Username: "candidate@example.com", Password: "pw", EmailAddress: "candidate@example.com"})
+	require.NoError(t, err)
+	e.addMessage(t, profile, view.ID, "msg-interview", "jobs@acme.test", "Interview invitation", "Let's schedule your interview", "Invite body")
+	e.classify.outputs = []*Classification{{Relevant: true, SignalKind: KindInterviewInvite, Confidence: 0.95, ApplicationID: "app-1", Stage: "interview", Employer: "Acme Ltd"}}
+
+	sum, err := e.worker.RunOnce(e.ctx)
+	require.NoError(t, err)
+	require.Equal(t, 1, sum.Signals)
+	require.Equal(t, 0, sum.AutoApplied, "auto-apply never overwrites a seeker-set stage")
+	app, err := e.apps.GetByPair(e.ctx, profile, "opp-1")
+	require.NoError(t, err)
+	require.Equal(t, string(applications.SeekerOffer), app.SeekerStage)
+	sig, err := e.store.SignalByMessage(e.ctx, profile, view.ID, "msg-interview")
+	require.NoError(t, err)
+	require.Equal(t, SignalStatusSuggested, sig.Status)
+	state, err := e.outcomes.GetState(e.ctx, "app-1")
+	require.NoError(t, err)
+	require.Equal(t, applications.OutcomeInterview, state.CurrentOutcome)
+	require.Equal(t, applications.VerificationEmailDetected, state.Verification)
 }
 
 func TestEmailInsightWorkerClassifiesAppliesAndConfirmsIdempotently(t *testing.T) {

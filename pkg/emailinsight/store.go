@@ -405,6 +405,9 @@ type CandidateApplication struct {
 	OpportunityID string
 	SeekerStage   string
 	Status        string
+	Channel       string
+	Source        string
+	JobSource     string
 	Title         string
 	Employer      string
 	AppliedAt     time.Time
@@ -418,6 +421,7 @@ func (s *Store) ApplicationsForCandidate(ctx context.Context, candidateID string
 	}
 	rows, err := s.db.QueryContext(ctx, `
 SELECT a.application_id, a.opportunity_id, COALESCE(a.seeker_stage, ''), a.status,
+       COALESCE(a.channel, ''), COALESCE(a.source, 'external'), COALESCE(a.job_source, ''),
        COALESCE(o.title, ''), COALESCE(o.issuing_entity, ''),
        COALESCE(a.submitted_at, a.created_at)
 FROM applications a
@@ -432,7 +436,8 @@ LIMIT 80`, candidateID)
 	out := make([]CandidateApplication, 0)
 	for rows.Next() {
 		var app CandidateApplication
-		if scanErr := rows.Scan(&app.ApplicationID, &app.OpportunityID, &app.SeekerStage, &app.Status, &app.Title, &app.Employer, &app.AppliedAt); scanErr != nil {
+		if scanErr := rows.Scan(&app.ApplicationID, &app.OpportunityID, &app.SeekerStage, &app.Status,
+			&app.Channel, &app.Source, &app.JobSource, &app.Title, &app.Employer, &app.AppliedAt); scanErr != nil {
 			return nil, fmt.Errorf("emailinsight: scan candidate application: %w", scanErr)
 		}
 		out = append(out, app)
@@ -450,13 +455,15 @@ func (s *Store) ApplicationForCandidate(ctx context.Context, candidateID, applic
 	}
 	row := s.db.QueryRowContext(ctx, `
 SELECT a.application_id, a.opportunity_id, COALESCE(a.seeker_stage, ''), a.status,
+       COALESCE(a.channel, ''), COALESCE(a.source, 'external'), COALESCE(a.job_source, ''),
        COALESCE(o.title, ''), COALESCE(o.issuing_entity, ''),
        COALESCE(a.submitted_at, a.created_at)
 FROM applications a
 LEFT JOIN opportunities o ON o.canonical_id = a.opportunity_id
 WHERE a.candidate_id = $1 AND a.application_id = $2`, candidateID, applicationID)
 	var app CandidateApplication
-	err := row.Scan(&app.ApplicationID, &app.OpportunityID, &app.SeekerStage, &app.Status, &app.Title, &app.Employer, &app.AppliedAt)
+	err := row.Scan(&app.ApplicationID, &app.OpportunityID, &app.SeekerStage, &app.Status,
+		&app.Channel, &app.Source, &app.JobSource, &app.Title, &app.Employer, &app.AppliedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
