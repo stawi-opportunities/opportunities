@@ -3,7 +3,10 @@
 package matching_test
 
 import (
+	"fmt"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -67,4 +70,59 @@ func TestIndexStore_GetRoundTripsEmbeddingVersion(t *testing.T) {
 	got, err := s.Get(ctx, "v-e5")
 	require.NoError(t, err)
 	require.Equal(t, matching.EmbedVersionPersonaQueued, got.EmbeddingVersion)
+}
+
+// Concurrent replicas claim disjoint stale candidate vectors through the
+// conditional lease update, and a lapsed lease frees the rows again.
+func TestIndexStore_ClaimStaleCandidateVectorsIsDisjoint(t *testing.T) {
+	db, ctx := setupStoreDB(t)
+	s := matching.NewIndexStore(db)
+	const total = 20
+	for i := 0; i < total; i++ {
+		id := fmt.Sprintf("claim-c%02d", i)
+		require.NoError(t, s.Upsert(ctx, matching.CandidateIndex{
+			CandidateID: id, Embedding: unitVec(1024, 0), MinScore: 0.45,
+			Kinds: []string{"job"}, Enabled: true,
+		}))
+	}
+	var (
+		mu   sync.Mutex
+		got  = map[string]int{}
+		errs = make(chan error, 4)
+		wg   sync.WaitGroup
+	)
+	for w := 0; w < 4; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			claimed, err := s.ClaimStaleCandidateVectors(ctx, 8, time.Minute)
+			if err != nil {
+				errs <- err
+				return
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			for _, c := range claimed {
+				got[c.CandidateID]++
+			}
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		require.NoError(t, err)
+	}
+	require.Len(t, got, total, "every stale vector claimed")
+	for id, n := range got {
+		require.Equal(t, 1, n, "%s claimed by more than one replica", id)
+	}
+	again, err := s.ClaimStaleCandidateVectors(ctx, 8, time.Minute)
+	require.NoError(t, err)
+	require.Empty(t, again, "leased rows are not claimed again")
+
+	_, err = db.ExecContext(ctx, `UPDATE candidate_match_indexes SET reembed_leased_until = now() - interval '1 second'`)
+	require.NoError(t, err)
+	again, err = s.ClaimStaleCandidateVectors(ctx, 100, time.Minute)
+	require.NoError(t, err)
+	require.Len(t, again, total, "a lapsed lease frees the row")
 }

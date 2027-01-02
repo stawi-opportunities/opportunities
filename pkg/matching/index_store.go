@@ -146,32 +146,72 @@ type StaleCandidateVector struct {
 
 // ClaimStaleCandidateVectors leases up to limit enabled candidates whose
 // vector predates CandidateEmbedVersion (rows marked unbuildable or queued
-// excluded) for lease. Concurrent replicas claim disjoint rows (SKIP LOCKED
-// plus the lease), so no two re-embed the same candidate; a lease that
-// lapses (a crashed replica, an aborted tick) frees the row again.
+// excluded) for lease. Each row is claimed with a conditional update on its
+// current lease and version, so concurrent replicas claim disjoint rows and
+// no row is claimed again until its lease lapses (a crashed replica, an
+// aborted tick frees the row).
 func (s *IndexStore) ClaimStaleCandidateVectors(ctx context.Context, limit int, lease time.Duration) ([]StaleCandidateVector, error) {
-	rows, err := s.db.QueryContext(ctx, `UPDATE candidate_match_indexes c
-		SET reembed_leased_until = now() + make_interval(secs => $3)
-		FROM (SELECT candidate_id FROM candidate_match_indexes
+	if limit <= 0 {
+		return nil, nil
+	}
+	out := make([]StaleCandidateVector, 0, limit)
+	after := ""
+	for len(out) < limit {
+		rows, err := s.db.QueryContext(ctx, `SELECT candidate_id
+			FROM candidate_match_indexes
 			WHERE enabled AND embedding_version >= 0 AND embedding_version < $1
 			  AND (reembed_leased_until IS NULL OR reembed_leased_until < now())
-			ORDER BY candidate_id LIMIT $2 FOR UPDATE SKIP LOCKED) s
-		WHERE c.candidate_id = s.candidate_id
-		RETURNING c.candidate_id, c.rerank_text <> ''`, CandidateEmbedVersion, limit, lease.Seconds())
-	if err != nil {
-		return nil, fmt.Errorf("matching: claim stale candidate vectors: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-	var out []StaleCandidateVector
-	for rows.Next() {
-		var v StaleCandidateVector
-		if err := rows.Scan(&v.CandidateID, &v.PersonaOwned); err != nil {
-			return nil, fmt.Errorf("matching: stale candidate vectors scan: %w", err)
+			  AND ($2 = '' OR candidate_id > $2)
+			ORDER BY candidate_id
+			LIMIT $3`, CandidateEmbedVersion, after, limit-len(out))
+		if err != nil {
+			return nil, fmt.Errorf("matching: claim stale candidate vectors: %w", err)
 		}
-		out = append(out, v)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("matching: stale candidate vectors: %w", err)
+		type candidateRow struct {
+			id string
+		}
+		var batch []candidateRow
+		for rows.Next() {
+			var c candidateRow
+			if err := rows.Scan(&c.id); err != nil {
+				_ = rows.Close()
+				return nil, fmt.Errorf("matching: stale candidate vectors scan: %w", err)
+			}
+			batch = append(batch, c)
+		}
+		if err := rows.Close(); err != nil {
+			return nil, fmt.Errorf("matching: claim stale candidate vectors: %w", err)
+		}
+		if err := rows.Err(); err != nil {
+			return nil, fmt.Errorf("matching: claim stale candidate vectors: %w", err)
+		}
+		if len(batch) == 0 {
+			break
+		}
+		remaining := limit - len(out)
+		for _, c := range batch {
+			after = c.id
+			if len(out) >= limit {
+				break
+			}
+			var claimed bool
+			err := s.db.QueryRowContext(ctx, `UPDATE candidate_match_indexes c
+				SET reembed_leased_until = now() + make_interval(secs => $2)
+				WHERE c.candidate_id = $1
+				  AND c.enabled AND c.embedding_version >= 0 AND c.embedding_version < $3
+				  AND (c.reembed_leased_until IS NULL OR c.reembed_leased_until < now())
+				RETURNING c.rerank_text <> ''`, c.id, lease.Seconds(), CandidateEmbedVersion).Scan(&claimed)
+			if errors.Is(err, sql.ErrNoRows) {
+				continue // another replica claimed it or it changed
+			}
+			if err != nil {
+				return nil, fmt.Errorf("matching: claim stale candidate vector %s: %w", c.id, err)
+			}
+			out = append(out, StaleCandidateVector{CandidateID: c.id, PersonaOwned: claimed})
+		}
+		if len(batch) < remaining {
+			break
+		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].CandidateID < out[j].CandidateID })
 	return out, nil

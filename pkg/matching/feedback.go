@@ -195,17 +195,6 @@ func bindFeedbackService(ctx context.Context, tx execer) error {
 	return nil
 }
 
-// lockFeedbackCandidate serialises one candidate's vote writes, so the
-// avoid list each computes from the votes sees the others' (two quick votes,
-// or an undo racing a vote, would otherwise each miss the other).
-func lockFeedbackCandidate(ctx context.Context, tx execer, candidateID string) error {
-	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('candidate_match_feedback:' || $1::text, 0))`,
-		candidateID); err != nil {
-		return fmt.Errorf("lock candidate feedback: %w", err)
-	}
-	return nil
-}
-
 // inCandidateTx runs fn in a transaction bound to candidateID.
 func inCandidateTx(ctx context.Context, db *sql.DB, candidateID string, readOnly bool, fn func(*sql.Tx) error) (err error) {
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: readOnly})
@@ -252,9 +241,6 @@ func (s *FeedbackStore) Put(ctx context.Context, in FeedbackInput) (FeedbackResu
 	}
 	var res FeedbackResult
 	err := inCandidateTx(ctx, s.db, in.CandidateID, false, func(tx *sql.Tx) error {
-		if err := lockFeedbackCandidate(ctx, tx, in.CandidateID); err != nil {
-			return err
-		}
 		var (
 			country, locationText, remoteType, title string
 			remote                                   bool
@@ -322,9 +308,6 @@ func (s *FeedbackStore) Delete(ctx context.Context, candidateID, opportunityID s
 	}
 	var res FeedbackResult
 	err := inCandidateTx(ctx, s.db, candidateID, false, func(tx *sql.Tx) error {
-		if err := lockFeedbackCandidate(ctx, tx, candidateID); err != nil {
-			return err
-		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM candidate_match_feedback WHERE candidate_id = $1 AND opportunity_id = $2`,
 			candidateID, opportunityID); err != nil {
 			return fmt.Errorf("delete: %w", err)
@@ -490,37 +473,59 @@ HAVING count(*) >= $3
 	return out, until, rows.Err()
 }
 
+// avoidWriteMaxAttempts bounds optimistic retries when concurrent feedback
+// or nudge changes bump MatchAvoidVersion between a read and its write.
+const avoidWriteMaxAttempts = 16
+
 // refreshAvoidCountries recomputes the avoid list and stores it, with when
 // it stops holding, on the candidate's profile row; it reports the new list,
 // the old one and whether the list changed. A candidate without a profile
-// row keeps no list. The caller holds lockFeedbackCandidate.
+// row keeps no list. Concurrent writers coordinate through the profile's
+// MatchAvoidVersion compare-and-set instead of a database lock: a writer
+// that lost a race retries against the votes and list the winner committed.
 func refreshAvoidCountries(ctx context.Context, tx *sql.Tx, candidateID string) (after, before []string, changed bool, err error) {
-	var have pq.StringArray
-	err = tx.QueryRowContext(ctx, `SELECT COALESCE(match_avoid_countries, '{}') FROM candidate_profiles WHERE `+
-		domain.CandidateKeyWhere+` `+domain.CandidateKeyPick+` FOR UPDATE`, candidateID).Scan(&have)
-	noProfile := errors.Is(err, sql.ErrNoRows)
-	if err != nil && !noProfile {
-		return nil, nil, false, fmt.Errorf("profile avoid countries: %w", err)
+	for attempt := 0; attempt < avoidWriteMaxAttempts; attempt++ {
+		var (
+			profileID string
+			have      pq.StringArray
+			version   int64
+		)
+		err = tx.QueryRowContext(ctx, `SELECT id, COALESCE(match_avoid_countries, '{}'), match_avoid_version
+ FROM candidate_profiles WHERE `+domain.CandidateKeyWhere+` `+domain.CandidateKeyPick, candidateID).
+			Scan(&profileID, &have, &version)
+		noProfile := errors.Is(err, sql.ErrNoRows)
+		if err != nil && !noProfile {
+			return nil, nil, false, fmt.Errorf("profile avoid countries: %w", err)
+		}
+		want, until, err := FeedbackAvoidCountries(ctx, tx, candidateID)
+		if err != nil {
+			return nil, nil, false, err
+		}
+		before = []string(have)
+		if before == nil {
+			before = []string{}
+		}
+		if noProfile {
+			return want, before, false, nil
+		}
+		changed = !sameStrings(have, want)
+		res, err := tx.ExecContext(ctx, `UPDATE candidate_profiles SET match_avoid_countries = $2, match_avoid_until = $3,
+       match_avoid_dirty_at = CASE WHEN $4 THEN now() ELSE match_avoid_dirty_at END,
+       match_avoid_version = match_avoid_version + 1, updated_at = now()
+ WHERE id = $1 AND match_avoid_version = $5 AND deleted_at IS NULL`,
+			profileID, pq.StringArray(want), until, changed, version)
+		if err != nil {
+			return nil, nil, false, fmt.Errorf("store avoid countries: %w", err)
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return nil, nil, false, fmt.Errorf("store avoid countries rows: %w", err)
+		}
+		if n > 0 {
+			return want, before, changed, nil
+		}
 	}
-	want, until, err := FeedbackAvoidCountries(ctx, tx, candidateID)
-	if err != nil {
-		return nil, nil, false, err
-	}
-	before = []string(have)
-	if before == nil {
-		before = []string{}
-	}
-	if noProfile {
-		return want, before, false, nil
-	}
-	changed = !sameStrings(have, want)
-	if _, err := tx.ExecContext(ctx, `UPDATE candidate_profiles SET match_avoid_countries = $2, match_avoid_until = $3,
-       match_avoid_dirty_at = CASE WHEN $4 THEN now() ELSE match_avoid_dirty_at END, updated_at = now()
- WHERE id = (SELECT id FROM candidate_profiles WHERE `+domain.CandidateKeyWhere+` `+domain.CandidateKeyPick+`)`,
-		candidateID, pq.StringArray(want), until, changed); err != nil {
-		return nil, nil, false, fmt.Errorf("store avoid countries: %w", err)
-	}
-	return want, before, changed, nil
+	return nil, nil, false, fmt.Errorf("store avoid countries: contention after %d attempts", avoidWriteMaxAttempts)
 }
 
 func sameStrings(a, b []string) bool {

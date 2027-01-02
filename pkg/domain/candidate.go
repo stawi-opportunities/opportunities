@@ -220,6 +220,10 @@ type CandidateProfile struct {
 	// the seeker's matches follow it (matching.Store.ApplyAvoidToMatches);
 	// the hourly feedback sweep re-applies any left set (a failed rematch).
 	MatchAvoidDirtyAt *time.Time `gorm:"index:candidate_profiles_avoid_dirty_idx,where:match_avoid_dirty_at IS NOT NULL" json:"-"`
+	// MatchAvoidVersion is the optimistic concurrency token for the avoid
+	// fields above: every write to them increments it, and a writer that
+	// read an older version retries against the current votes/list.
+	MatchAvoidVersion int64 `gorm:"not null;default:0" json:"-"`
 	// FirstMatchOwedAt is set when the seeker saw the empty shortlist and was
 	// promised an email for their first match; fan-out clears it when it
 	// sends that email. NULL (the default, and every pre-existing row) means

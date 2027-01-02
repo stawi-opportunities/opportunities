@@ -213,13 +213,6 @@ func hasActiveInterviewOrOfferTx(ctx context.Context, tx *sql.Tx, candidateID st
 	return active, nil
 }
 
-func lockDiscoveryTx(ctx context.Context, tx *sql.Tx, candidateID string) error {
-	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('candidate_discovery:' || $1::text, 0))`, candidateID); err != nil {
-		return fmt.Errorf("matching: lock discovery: %w", err)
-	}
-	return nil
-}
-
 func expireClosedPendingForCandidate(ctx context.Context, tx *sql.Tx, candidateID string) error {
 	if _, err := tx.ExecContext(ctx, expireClosedPendingSQL(), candidateID); err != nil {
 		return fmt.Errorf("matching: expire closed recommendations: %w", err)
@@ -284,9 +277,6 @@ func (s *Store) EligibleForDiscovery(ctx context.Context, candidateID string) (b
 		return false, fmt.Errorf("matching: discovery eligibility begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := lockDiscoveryTx(ctx, tx, candidateID); err != nil {
-		return false, err
-	}
 	if err := expireClosedPendingForCandidate(ctx, tx, candidateID); err != nil {
 		return false, err
 	}
@@ -316,9 +306,6 @@ func (s *Store) ReserveRecommendation(ctx context.Context, candidateID, opportun
 		return "", false, fmt.Errorf("matching: reserve recommendation begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := lockDiscoveryTx(ctx, tx, candidateID); err != nil {
-		return "", false, err
-	}
 	if err := expireClosedPendingForCandidate(ctx, tx, candidateID); err != nil {
 		return "", false, err
 	}
@@ -364,9 +351,6 @@ func (s *Store) EnsureRecommendation(ctx context.Context, existingID, candidateI
 		return "", false, fmt.Errorf("matching: ensure recommendation begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := lockDiscoveryTx(ctx, tx, candidateID); err != nil {
-		return "", false, err
-	}
 	if err := expireClosedPendingForCandidate(ctx, tx, candidateID); err != nil {
 		return "", false, err
 	}
@@ -499,15 +483,13 @@ func (s *Store) ConfirmRecommendation(ctx context.Context, id, candidateID, oppo
 		return false, fmt.Errorf("matching: confirm recommendation begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := lockDiscoveryTx(ctx, tx, candidateID); err != nil {
-		return false, err
-	}
 	if err := expireClosedPendingForCandidate(ctx, tx, candidateID); err != nil {
 		return false, err
 	}
-	var status string
-	if err := tx.QueryRowContext(ctx, `SELECT status FROM candidate_recommendations WHERE id = $1 AND candidate_id = $2`,
-		id, candidateID).Scan(&status); err != nil {
+	var status, curOpportunity, curMatch string
+	if err := tx.QueryRowContext(ctx, `SELECT status, opportunity_id, match_id
+ FROM candidate_recommendations WHERE id = $1 AND candidate_id = $2`,
+		id, candidateID).Scan(&status, &curOpportunity, &curMatch); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return false, nil
 		}
@@ -532,7 +514,10 @@ func (s *Store) ConfirmRecommendation(ctx context.Context, id, candidateID, oppo
 	}
 	res, err := tx.ExecContext(ctx, `UPDATE candidate_recommendations
 		SET opportunity_id = $3, match_id = $4, offered_at = now(), updated_at = now()
-		WHERE id = $1 AND candidate_id = $2 AND status = '`+RecommendationPending+`'`, id, candidateID, opportunityID, matchID)
+		WHERE id = $1 AND candidate_id = $2 AND status = '`+RecommendationPending+`'
+		  AND opportunity_id = $5 AND match_id = $6
+		  AND (opportunity_id = '' OR (opportunity_id = $3 AND match_id = $4))`,
+		id, candidateID, opportunityID, matchID, curOpportunity, curMatch)
 	if err != nil {
 		return false, fmt.Errorf("matching: confirm recommendation update: %w", err)
 	}
