@@ -117,6 +117,27 @@ describe('OpportunityCard', () => {
     expect(screen.queryByText(/Matches your 4 years as Backend Engineer/)).toBeNull();
   });
 
+  it('shows the reason on a free-tier card when the fit score is hidden', () => {
+    const item: FeedItem = {
+      ...baseItem,
+      score: undefined,
+      reason: 'Matches your 4 years as Backend Engineer · Nairobi, Kenya · Senior',
+    };
+    render(
+      <OpportunityCard
+        item={item}
+        snapshot={null}
+        onStar={vi.fn()}
+        onUnstar={vi.fn()}
+        showScore={false}
+      />
+    );
+    expect(screen.getByTestId('why-matched')).toHaveTextContent(
+      'Matches your 4 years as Backend Engineer · Nairobi, Kenya · Senior'
+    );
+    expect(screen.queryByTitle(/match score/i)).toBeNull();
+  });
+
   it('falls back to the score band line without a reason', () => {
     render(
       <OpportunityCard

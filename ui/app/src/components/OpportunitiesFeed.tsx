@@ -477,7 +477,7 @@ export function OpportunitiesFeed({
             <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-secondary">
               <span className="tabular-nums">
                 {limited
-                  ? `Your top ${shownItems.length} matches`
+                  ? `Your top ${shownItems.length} ${shownItems.length === 1 ? 'match' : 'matches'}`
                   : `${shownItems.length} shown${preferScoreSort ? ` · ${minFitPercent}%+ fit · highest first` : ''}`}
               </span>
               {nextCursor && !limited && (

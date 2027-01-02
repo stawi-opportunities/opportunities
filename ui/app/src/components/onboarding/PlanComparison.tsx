@@ -14,13 +14,13 @@ export function freeTierLines(tier = FREE_TIER): string[] {
   if (tier.visibleMatches > 0) {
     lines.push(
       tier.visibleMatches === 1
-        ? 'Your best match, without a fit score'
-        : `Your top ${tier.visibleMatches} matches, without fit scores`
+        ? 'Your best match, with the reason it fits (no fit score)'
+        : `Your top ${tier.visibleMatches} matches, each with the reason it fits (no fit scores)`
     );
-    lines.push(`Match alerts about ${days} ${days === 1 ? 'day' : 'days'} late`);
-  } else {
-    lines.push(`One sample match, about ${days} ${days === 1 ? 'day' : 'days'} after you join`);
   }
+  lines.push(
+    `A sample match at most every ${days} ${days === 1 ? 'day' : 'days'}, ${days} ${days === 1 ? 'day' : 'days'} after subscribers get it`
+  );
   lines.push(`Save up to ${tier.savedJobsLimit} jobs`);
   return lines;
 }

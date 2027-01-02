@@ -134,6 +134,7 @@ export function makeMatches(n: number): unknown[] {
       country: base.country,
       city: 'Nairobi',
       score: 0.95 - i * 0.01,
+      reason: `Matches your experience as ${base.title} · Nairobi, Kenya`,
       starred: false,
       created_at: iso(NOW - i * 3600_000),
       posted_at: iso(NOW - 2 * DAY),
@@ -227,6 +228,14 @@ async function candidateApi(route: Route, s: CandidateState) {
   if (method === 'OPTIONS') return route.fulfill({ status: 204, headers: cors() });
   if (method !== 'GET') (s.posts[path] ??= []).push(await body(route));
 
+  if (path === '/me/matches/empty-state') {
+    return json(200, {
+      empty: s.matches.length === 0,
+      alerts: { email: true, delay_hours: paid(s) ? 0 : FREE.alertDelayHours },
+      suggestions: [],
+      avoid_countries: s.nudge ?? [],
+    });
+  }
   if (path === '/me/matches/summary') {
     if (s.matchSummary === null) return route.fulfill({ status: 404, headers: cors(), body: '404 page not found' });
     const counts = s.matchSummary ?? {
@@ -271,12 +280,22 @@ async function candidateApi(route: Route, s: CandidateState) {
             ? s.applied
             : [...s.matches];
     if (!paid(s)) {
-      // As the matching API does for unpaid candidates (PR 242): only the
-      // unlocked matches, no score or apply URL, and a capped locked_count.
+      // As the matching API does for unpaid candidates: only the unlocked
+      // matches, no score or apply URL, the fit reason only on unlocked
+      // matches, and a capped locked_count.
       const unlocked = new Set(s.matches.slice(0, FREE.visibleMatches).map((m) => (m as { opportunity_id: string }).opportunity_id));
       const keep = rows
         .filter((r) => filter === 'starred' || unlocked.has((r as { opportunity_id: string }).opportunity_id))
-        .map((r) => ({ ...(r as object), score: undefined, apply_url: undefined }));
+        .map((r) => {
+          const id = (r as { opportunity_id: string }).opportunity_id;
+          const allowed = unlocked.has(id);
+          return {
+            ...(r as object),
+            score: undefined,
+            apply_url: undefined,
+            ...(allowed ? {} : { match_id: undefined, reason: undefined, fit_explanation: undefined }),
+          };
+        });
       const lockedCount = Math.min(Math.max(0, s.matches.length - FREE.visibleMatches), FREE.lockedPreview);
       return json(200, { items: keep, locked_count: filter === 'starred' ? undefined : lockedCount });
     }

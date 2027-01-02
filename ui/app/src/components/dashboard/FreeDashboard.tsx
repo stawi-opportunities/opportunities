@@ -39,11 +39,13 @@ function plural(n: number, one: string, many: string): string {
 }
 
 /**
- * The dashboard home for a seeker without a plan: search first (they look
- * for jobs themselves, free), then an honest picture of what subscribing
- * adds. The counts come from GET /me/matches/summary (what background
- * matching really found); with no answer no number is shown. No countdowns,
- * no invented numbers, no job details behind the lock.
+ * The search-first dashboard home for a seeker without a plan when
+ * free_tier.json visibleMatches is 0 (no free shortlist). With the shipped
+ * visibleMatches >= 1 the dashboard shows MatchesPanel instead: the free
+ * shortlist with each match's fit reason. Counts come from
+ * GET /me/matches/summary (what background matching really found); with no
+ * answer no number is shown. No countdowns, no invented numbers, no job
+ * details behind the lock.
  */
 export function FreeDashboard({
   tier,

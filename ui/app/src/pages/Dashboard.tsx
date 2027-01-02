@@ -262,8 +262,11 @@ export default function Dashboard() {
       active={section}
       onNavigate={navigate}
       orientation={wide ? 'vertical' : 'horizontal'}
-      // Free seekers have no shortlist: no count to show.
-      badges={{ matches: tier.paid ? sub?.queued_matches : undefined }}
+      // With a free shortlist configured, free seekers see the same count
+      // (capped by the server to visible + locked preview).
+      badges={{
+        matches: tier.paid || tier.limits.visibleMatches > 0 ? sub?.queued_matches : undefined,
+      }}
     />
   );
   // #billing resolves to Settings → Subscription (see resolveRoute), so the
@@ -342,7 +345,7 @@ export default function Dashboard() {
                   <ManagedNextSteps onOpenCV={() => navigate('cv')} />
                 )}
                 {plan === 'managed' && sub?.agent?.email && <AgentCard agent={sub.agent} />}
-                {!tier.paid ? (
+                {!tier.paid && tier.limits.visibleMatches <= 0 ? (
                   <FreeDashboard tier={tier} welcome={welcome} onComparePlans={goToPlans} />
                 ) : (
                   <MatchesPanel

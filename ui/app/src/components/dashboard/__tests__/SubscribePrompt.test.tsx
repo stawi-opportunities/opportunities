@@ -5,6 +5,7 @@ import * as checkout from '@/utils/checkout';
 import * as billing from '@/api/billing';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { tierAccess } from '@/utils/freeTier';
+import { FREE_TIER } from '@design/brand';
 import { resetBillingPlansCache } from '@/utils/localPrice';
 
 // Hosted checkout is an external payment provider: the boundary is stubbed.
@@ -59,8 +60,9 @@ const options = () =>
 describe('SubscribePrompt', () => {
   it('free seeker: exactly two plans, checkout for the tapped one', async () => {
     render(<SubscribePrompt tier={tierAccess('none')} welcome />);
-    // The shipped free tier has no shortlist (visibleMatches 0): the search-first heading.
-    expect(screen.getByText('Get your best matches sent to you')).toBeVisible();
+    // The shipped free tier has a shortlist (visibleMatches >= 1).
+    expect(screen.getByText('Keep getting matches like these')).toBeVisible();
+    expect(screen.getByText(/You are on the free plan: your top 1 match\./)).toBeVisible();
     expect(screen.getByText(/Renews every month until you cancel/)).toBeVisible();
     expect(options()).toEqual(['starter', 'managed']);
     expect(screen.getAllByTestId('plan-price').map((e) => e.textContent)).toEqual([
@@ -69,6 +71,14 @@ describe('SubscribePrompt', () => {
     ]);
     fireEvent.click(screen.getByRole('button', { name: 'Subscribe to Starter: US$11 a month' }));
     await waitFor(() => expect(startCheckout).toHaveBeenCalledWith({ plan_id: 'starter' }));
+  });
+
+  it('search-first copy is used only when the free shortlist is disabled', () => {
+    render(
+      <SubscribePrompt tier={tierAccess('none', { ...FREE_TIER, visibleMatches: 0 })} welcome />
+    );
+    expect(screen.getByText('Get your best matches sent to you')).toBeVisible();
+    expect(screen.getByText(/On the free plan you search for jobs yourself/)).toBeVisible();
   });
 
   it('Managed is one tap too, and says the team will apply for them', async () => {

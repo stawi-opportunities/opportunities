@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -240,5 +241,72 @@ func TestMatchHandler_FreeSeekerIsNotMatched(t *testing.T) {
 	}
 	if len(resp.Matches) != 0 || !resp.SubscriptionRequired || resp.LockedCount == nil || *resp.LockedCount != 4 {
 		t.Fatalf("resp=%+v body=%s", resp, rec.Body.String())
+	}
+}
+
+type shortlistWithRows struct {
+	rows   []matching.FreeShortlistRow
+	locked int
+}
+
+func (s shortlistWithRows) FreeShortlist(context.Context, string, int, int, float64) (matching.FreeShortlist, error) {
+	unlocked := make([]string, 0, len(s.rows))
+	for _, r := range s.rows {
+		unlocked = append(unlocked, r.OpportunityID)
+	}
+	return matching.FreeShortlist{Unlocked: unlocked, Rows: s.rows, LockedCount: s.locked}, nil
+}
+
+// A free seeker gets their stored free shortlist rows with reasons, never a
+// locked row or its reason; still no search runs on request.
+func TestMatchHandler_FreeSeekerSeesStoredShortlistWithReasons(t *testing.T) {
+	search := &countingSearch{}
+	rows := []matching.FreeShortlistRow{{
+		OpportunityID: "opp_visible", Slug: "job-visible", Title: "Visible Job", Company: "Co",
+		Score: 0.91, Reason: "Matches your 4 years as Nurse · Nairobi, Kenya · Senior",
+		FitExplanation: &matching.FitExplanation{
+			Summary: "1 requirement matched from your CV/profile.",
+			WhyNow: matching.FitWhyNow{
+				Reason: matching.WhyNowProfilePreferences, Explanation: "Shown because this role matches your CV and job preferences.",
+			},
+		},
+	}}
+	handler := MatchHandler(MatchDeps{
+		FreeTier: &freetier.Gate{
+			Limits:    freetier.Default(),
+			Tier:      freeTierResolver{},
+			Shortlist: shortlistWithRows{rows: rows, locked: 4},
+		},
+		Store:  &fakeCandidateStore{},
+		Search: search,
+		TopK:   5,
+	})
+	rec := httptest.NewRecorder()
+	handler(rec, httptest.NewRequest(http.MethodGet, "/candidates/match?candidate_id=cnd_free", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if search.calls != 0 {
+		t.Fatalf("search ran %d times for a free seeker", search.calls)
+	}
+	var resp matchResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if !resp.SubscriptionRequired || resp.LockedCount == nil || *resp.LockedCount != 4 {
+		t.Fatalf("resp=%+v", resp)
+	}
+	if len(resp.Matches) != 1 {
+		t.Fatalf("matches=%+v", resp.Matches)
+	}
+	row := resp.Matches[0]
+	if row.CanonicalID != "opp_visible" || row.Reason != rows[0].Reason || row.FitExplanation == nil {
+		t.Fatalf("visible row=%+v", row)
+	}
+	if row.Score != nil || row.ApplyURL != "" {
+		t.Fatalf("free tier leaked score/apply: %+v", row)
+	}
+	if got := rec.Body.String(); !strings.Contains(got, "opp_visible") || strings.Contains(got, "Locked") {
+		t.Fatalf("body=%s", got)
 	}
 }

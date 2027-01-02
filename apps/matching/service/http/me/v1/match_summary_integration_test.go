@@ -30,7 +30,8 @@ func TestMatchSummary(t *testing.T) {
 
 	seedProfile(t, db, ctx, "u_free", "free", "")
 	seedProfile(t, db, ctx, "u_paid", "paid", "starter")
-	for i, score := range []float64{0.95, 0.88, 0.75} {
+	scores := []float64{0.95, 0.88, 0.75, 0.74, 0.73, 0.72, 0.72, 0.72, 0.72, 0.72, 0.72}
+	for i, score := range scores {
 		id := "sum-" + string(rune('a'+i))
 		_, err := db.ExecContext(ctx, `INSERT INTO opportunities (canonical_id, slug, kind, title, apply_url, status)
 			VALUES ($1::text, $1::text, 'job', 'Cook', 'https://x.test', 'active')`, id)
@@ -54,14 +55,18 @@ func TestMatchSummary(t *testing.T) {
 		return w.Code, out
 	}
 
+	limits := freetier.Default()
+	most := limits.VisibleMatches + limits.LockedPreview
 	tests := []struct {
 		name string
 		cand string
 		code int
 		want map[string]any
 	}{
-		{"free: counts only", "u_free", http.StatusOK, map[string]any{"paid": false, "matches": 3.0, "strong": 2.0}},
-		{"paid", "u_paid", http.StatusOK, map[string]any{"paid": true, "matches": 3.0, "strong": 2.0}},
+		{"free: counts capped at visible plus locked preview", "u_free", http.StatusOK,
+			map[string]any{"paid": false, "matches": float64(most), "strong": 2.0}},
+		{"paid: exact counts", "u_paid", http.StatusOK,
+			map[string]any{"paid": true, "matches": float64(len(scores)), "strong": 2.0}},
 		{"no profile", "u_nobody", http.StatusNotFound, nil},
 		{"signed out", "", http.StatusUnauthorized, nil},
 	}

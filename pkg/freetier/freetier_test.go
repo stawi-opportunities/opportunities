@@ -24,6 +24,8 @@ func TestDefault_IsUIDataFreeTier(t *testing.T) {
 
 	l := freetier.Default()
 	require.EqualValues(t, want["visibleMatches"], l.VisibleMatches)
+	require.GreaterOrEqual(t, l.VisibleMatches, 1, "free shortlist shows at least one match")
+	require.LessOrEqual(t, l.VisibleMatches, 3, "free shortlist shows at most three matches")
 	require.EqualValues(t, want["lockedPreview"], l.LockedPreview)
 	require.EqualValues(t, want["alertDelayHours"], l.AlertDelayHours)
 	require.EqualValues(t, want["savedJobsLimit"], l.SavedJobsLimit)
@@ -40,6 +42,7 @@ func TestParse_RejectsInvalidLimits(t *testing.T) {
 		`{"visibleMatches":-1,"lockedPreview":6,"alertDelayHours":48,"savedJobsLimit":10}`,
 		`{"visibleMatches":3,"lockedPreview":6,"alertDelayHours":-2,"savedJobsLimit":10}`,
 		`{"visibleMatches":3,"lockedPreview":6,"alertDelayHours":48,"savedJobsLimit":-1}`,
+		`{"visibleMatches":4,"lockedPreview":6,"alertDelayHours":48,"savedJobsLimit":10}`,
 		`{"lockedPreview":6,"alertDelayHours":48,"savedJobsLimit":10}`,
 	} {
 		_, err := freetier.Parse([]byte(raw))
@@ -103,12 +106,15 @@ func TestGate_View(t *testing.T) {
 	require.False(t, unlimited)
 	require.Equal(t, 10, n)
 
-	// The shipped free tier has no free shortlist: nothing is unlocked.
+	// The shipped free tier shows its top match (visibleMatches 1) and the
+	// locked count; the rest of the shortlist stays locked.
 	shipped := &freetier.Gate{Limits: freetier.Default(), Tier: tierFake{}, Shortlist: sl}
 	v, err = shipped.View(ctx, "free-user", "cand-free")
 	require.NoError(t, err)
-	require.False(t, v.Allows("a"))
-	require.Empty(t, v.Unlocked())
+	require.True(t, v.Allows("a"))
+	require.False(t, v.Allows("b"))
+	require.Equal(t, []string{"a"}, v.Unlocked())
+	require.Equal(t, 6, v.LockedCount)
 
 	// The tier lookup failing is an error, never a silent upgrade.
 	g.Tier = tierFake{err: errors.New("db down")}

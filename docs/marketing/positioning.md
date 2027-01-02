@@ -54,8 +54,8 @@ What the research and the market say (sources at the end):
 | Every listing names who offers it and links to the real application | Yes (title, description, issuer and apply URL required) | `pkg/opportunity/verify.go`, `pkg/crawlaccept/accept.go` |
 | Scam handling | Partial: user flags; 3 open flags hide a listing; admin triage. **No automatic scam classifier.** | `apps/api/cmd/flags_admin.go`, `pkg/domain/flag.go` |
 | Matches jobs to the CV, 70% fit floor | Yes; on request (refresh, rematch) only for subscribers, new listings in the background for everyone | `pkg/matching/free_shortlist.go`, `invoke.go`, `apps/matching/service/http/me/v1/handlers.go` |
-| Free: search every job yourself; no free shortlist (visibleMatches 0), only a count of background matches **capped at 6** | Yes, server-enforced | `ui/data/free_tier.json`, `pkg/freetier` |
-| Free: no match alerts or digests; at most one strong match (fit >= 85%) per 48 h, 48 h after it was found, with the count of more strong matches; 10 saved jobs; no fit score, no apply URL | Yes, server-enforced | `apps/matching/service/alerts/alerts.go`, `me_saved_jobs.go`, `me_opportunities.go` |
+| Free: top matches on the dashboard (shipped `visibleMatches` 1, allowed 1 to 3), each with its fit reason and structured explanation when available; no fit score or direct apply URL; search every job yourself; further matches only as a count **capped at 6** | Yes, server-enforced; locked matches and their reasons never reach the client | `ui/data/free_tier.json`, `pkg/freetier`, `pkg/matching/free_shortlist.go`, `pkg/matching/fit_reason.go`, `apps/matching/service/http/v1/me_opportunities.go` |
+| Free: no match alerts or digests; at most one sample strong match (fit >= 85%) per 48 h, 48 h after it was found, with the count of more strong matches; 10 saved jobs; no fit score, no apply URL | Yes, server-enforced | `apps/matching/service/alerts/alerts.go`, `me_saved_jobs.go`, `me_opportunities.go` |
 | Paid: every match, fit score, how-to-apply text, alerts with the strongest new match (fit >= 85%, nothing sent when none qualify; on by default, can be turned off in Settings), digests twice daily/daily/weekly (same one-job cap), unlimited saves | Yes | `me_apply.go`, `alerts.go`, `pkg/matching/receipts.go`, `pkg/matching/digest_schedule.go` |
 | Plans on sale | Starter (US$11 a month) and Managed (US$97 a month: everything in Starter, and the team applies for the subscriber) | `ui/data/plans.json` `offers.subscriptions`, `pkg/billing/catalog.go` `OfferedPlans` |
 | Dedicated agent, priority alerts, auto-apply, interview prep | **No** | `Priority` is never read; `MeAgent` never filled; auto-apply off |
@@ -77,8 +77,8 @@ the limit.
 
 | Pain | Free shows it is solved (limited) | Paid gives the full relief |
 |---|---|---|
-| Not knowing which jobs fit | One very strong match every 2 days, and "N more matches are waiting" | Starter: every match above 70%, each with a fit score |
-| No time to search daily | One strong match at most every 2 days, 2 days after members | Your best match the moment it appears and a digest twice daily, daily or weekly |
+| Not knowing which jobs fit | Top match(es) on the dashboard with the reason each fits, one sample strong match every 2 days, and "N more matches are waiting" | Starter: every match above 70%, each with a fit score |
+| No time to search daily | One sample match at most every 2 days, 2 days after members | Your best match the moment it appears and a digest twice daily, daily or weekly |
 | Missing deadlines | Closing date and days left on every listing; closed adverts removed | Alerts the day a match appears, not 2 days later, while the advert is still open |
 | Unclear how to apply | Apply button to the employer's page | How to apply: the email steps, contacts and portal notes pulled out of the advert |
 | CV rejected by ATS | Free job-fit check for one advert; free guide | US$7 ATS report: why the CV is filtered out and what to fix first |
@@ -86,12 +86,22 @@ the limit.
 | Scams, expired, duplicates | Free, always: named employer, real apply link, duplicates merged, closed adverts removed, flagging | (not sold; trust) |
 | Too many saved jobs to track | 10 saved jobs | Unlimited saved jobs |
 
-**The free count.** The brief asked for "X matches found for you, 3
-unlocked". The server sends the locked count capped at `lockedPreview` (6), so
-the true message is "3 unlocked, N more waiting (N ≤ 6)". Copy must not
-imply a total. Owner decision: raise `lockedPreview` or send the real total
-(`pkg/freetier`) if "X matches found" is wanted; the strongest paywall is the
-real number.
+**The free shortlist and count.** Free seekers see their top matches on the
+dashboard, each with the fit reason (and structured fit explanation when one
+was persisted); the shipped `visibleMatches` is 1, within the allowed 1 to 3
+(`ui/data/free_tier.json`, `pkg/freetier`). This reverses the recorded
+2026-12-09 decision that set `visibleMatches` to 0, as directed by the owner
+through roadmap P0-11/P1-15. Free seekers still get no on-demand matching:
+`GET /candidates/match` runs no search and answers `subscription_required`
+(while returning the stored free shortlist rows with reasons), and
+`POST /api/me/matches/refresh` answers `subscription_required`.
+
+The server sends the locked count capped at `lockedPreview` (6), so the true
+message is "your top N matches, M more waiting (M ≤ 6)". Copy must not imply a
+total. Locked matches and their reasons never reach the client (only a count),
+and saved/applied rows that link to a locked match lose the link and reason.
+Owner decision: raise `lockedPreview` or send the real total (`pkg/freetier`)
+if "X matches found" is wanted; the strongest paywall is the real number.
 
 **Managed.** On sale beside Starter (owner decision 2026-12-19), US$97 a
 month: everything in Starter, and our team applies for the subscriber to at
@@ -130,11 +140,11 @@ the world", any wording that makes the product about one region (checked by
 
 | Objection | Answer (as on /pricing/ and /faq/) |
 |---|---|
-| Why pay when browsing is free? | Browsing shows everything, but you have to search. Starter does the searching: your best match the moment it appears instead of one match 2 days later, a fit score on every match, and the exact steps to apply. |
+| Why pay when browsing is free? | Browsing shows everything, but you have to search. Free shows your top match with the reason it fits; Starter does the searching: every match above 70% with a fit score, your best 2 alerts the moment they appear instead of one sample match 2 days later, and the exact steps to apply. |
 | Is it a scam itself? / Will I be charged again? | Card on a secure hosted checkout. A card plan renews every month until cancelled from the dashboard; mobile money pays one month at a time; CV reports and job posts are paid once. |
 | Are the jobs real? | From established job boards and employer sites, not forwarded chats; named employer and real apply link required; closed adverts removed; flag anything that asks for money. No check catches every fake (honest). |
 | Will anyone ask me to pay for a job? | Not through Stawi CV, and a real employer never will. |
-| Price | Starter is US$11 a month for every match; Managed is US$97 a month; US$7 for the ATS report, once, no plan. Prices in USD; the bank converts. |
+| Price | Starter is US$11 a month for every match above 70% and your best 2 alerts; Managed is US$97 a month; US$7 for the ATS report, once, no plan. Prices in USD; the bank converts. |
 | Do you apply for me? | On Managed, our team does. Otherwise you apply yourself: on Stawi CV for jobs employers post here, on the employer's site for the rest. |
 | Can employers post jobs? | Yes, self-serve at /post-job/: first post free for 7 days, paid posts where paid posting is open. Job posts never show contacts; applicants are never asked for money. |
 

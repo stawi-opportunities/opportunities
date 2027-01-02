@@ -22,8 +22,10 @@ type matchSummaryResp struct {
 
 // MatchSummaryHandler serves GET /me/matches/summary: how many matches and
 // strong matches background matching holds for the seeker. A free seeker's
-// dashboard shows these counts, never the jobs, to say honestly what a
-// subscription unlocks; the matches themselves stay behind the free-tier
+// dashboard shows these counts, never the jobs or their reasons, to say
+// honestly what a subscription unlocks; for a free seeker both counts are
+// capped at visibleMatches + lockedPreview so the endpoint never reveals a
+// total beyond the preview. The matches themselves stay behind the free-tier
 // gate of /me/opportunities.
 func MatchSummaryHandler(d *Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -53,6 +55,11 @@ func MatchSummaryHandler(d *Deps) http.HandlerFunc {
 			util.Log(ctx).WithError(err).Warn("matches/summary: count failed")
 			httpmw.ProblemJSON(w, http.StatusBadGateway, "summary_failed", "could not count your matches")
 			return
+		}
+		if !paid {
+			most := d.FreeTier.Lim().VisibleMatches + d.FreeTier.Lim().LockedPreview
+			sum.Matches = min(sum.Matches, most)
+			sum.Strong = min(sum.Strong, most)
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "private, no-store")

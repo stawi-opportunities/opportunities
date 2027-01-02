@@ -23,7 +23,7 @@ export function SubscribePrompt({
   searchFirst = false,
 }: {
   tier: TierAccess;
-  /** On the search-first free dashboard (no free shortlist shown). */
+  /** On the search-first free dashboard (shown when visibleMatches is 0). */
   searchFirst?: boolean;
   /** Just finished onboarding: these were their first matches. */
   welcome?: boolean;
@@ -68,7 +68,9 @@ export function SubscribePrompt({
       {!searchFirst && (
         <p className="mt-2 text-main">
           {!searchFirst && tier.limits.visibleMatches > 0
-            ? `You are on the free plan: your top ${tier.limits.visibleMatches} matches. Subscribe to see every match, get alerts the day jobs land, and save as many jobs as you like.`
+            ? `You are on the free plan: your top ${tier.limits.visibleMatches} ${
+                tier.limits.visibleMatches === 1 ? 'match' : 'matches'
+              }. Subscribe to see every match, get alerts the day jobs land, and save as many jobs as you like.`
             : 'On the free plan you search for jobs yourself. Subscribe and we find the jobs that fit you and tell you the moment they appear, with the fit % and how to apply.'}
         </p>
       )}

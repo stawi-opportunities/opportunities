@@ -1,8 +1,9 @@
 // Package freetier enforces, on the server, what a signed-in user who has not
-// paid gets: a short list of matches in full, an opaque count of locked ones,
-// no fit score or direct apply, a cap on saved jobs and match alerts that
-// arrive late. The limits come from ui/data/free_tier.json, the same file the
-// UI renders them from.
+// paid gets: their top 1 to 3 matches (ui/data/free_tier.json visibleMatches,
+// shipped as 1) with each fit reason, an opaque count of locked ones, no fit
+// score or direct apply, a cap on saved jobs and a delayed sample-match
+// teaser instead of match alerts. The limits come from ui/data/free_tier.json,
+// the same file the UI renders them from.
 package freetier
 
 import (
@@ -20,7 +21,8 @@ import (
 
 // Limits is ui/data/free_tier.json.
 type Limits struct {
-	// VisibleMatches are shown in full.
+	// VisibleMatches are shown in full (their top matches with reasons;
+	// ui/data/free_tier.json ships 1, within the 1 to 3 range).
 	VisibleMatches int `json:"visibleMatches"`
 	// LockedPreview caps the locked count shown after them.
 	LockedPreview int `json:"lockedPreview"`
@@ -60,6 +62,9 @@ func Parse(raw []byte) (Limits, error) {
 	}
 	if l.VisibleMatches < 0 || l.LockedPreview < 0 || l.AlertDelayHours < 0 || l.SavedJobsLimit < 0 {
 		return Limits{}, errors.New("free tier: limits must not be negative")
+	}
+	if l.VisibleMatches > 3 {
+		return Limits{}, errors.New("free tier: visibleMatches must be 0 to 3")
 	}
 	return l, nil
 }

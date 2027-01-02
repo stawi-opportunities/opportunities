@@ -33,6 +33,7 @@ const match = (n: number) => ({
   company: `Company ${n}`,
   kind: 'job',
   score: 0.95 - n * 0.01,
+  reason: `Matches your ${n} years as a nurse · Nairobi, Kenya · Senior`,
   starred: false,
   created_at: '2026-11-28T10:00:00Z',
 });
@@ -52,11 +53,18 @@ describe('free-tier shortlist (server-enforced)', () => {
     render(<OpportunitiesFeed tier={tierAccess('none')} />);
     expect(await screen.findByText('Match title 1')).toBeInTheDocument();
     expect(screen.getByText('Match title 3')).toBeInTheDocument();
+    // Every visible match shows its fit reason even when fit scores are hidden.
+    expect(screen.getAllByTestId('why-matched').map((e) => e.textContent)).toEqual([
+      'Matches your 1 years as a nurse · Nairobi, Kenya · Senior',
+      'Matches your 2 years as a nurse · Nairobi, Kenya · Senior',
+      'Matches your 3 years as a nurse · Nairobi, Kenya · Senior',
+    ]);
+    expect(screen.getByText('Your top 3 matches')).toBeInTheDocument();
     const locked = screen.getByTestId('locked-matches');
     expect(within(locked).getAllByTestId('locked-match')).toHaveLength(2);
     expect(within(locked).getByRole('heading')).toHaveTextContent('2 more jobs match your CV');
-    // Placeholders carry no listing content.
-    expect(locked).not.toHaveTextContent(/Match title|Company/);
+    // Placeholders carry no listing content or reasons.
+    expect(locked).not.toHaveTextContent(/Match title|Company|Matches your/);
   });
 
   it('no locked_count, no lock (e.g. every match fits in the free shortlist)', async () => {

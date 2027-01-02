@@ -21,15 +21,20 @@ func ShortlistFloor(minScore float64) float64 {
 	return DefaultFreeShortlistMinScore
 }
 
-// FreeShortlistRow is one unlocked match, as the free tier shows it.
+// FreeShortlistRow is one unlocked match, as the free tier shows it. Reason
+// is always non-empty for a shown row (persisted fit.why, explanation
+// summary, or the explicit safe fallback); FitExplanation is present when a
+// structured explanation was persisted.
 type FreeShortlistRow struct {
-	OpportunityID string
-	Slug          string
-	Title         string
-	Company       string
-	ApplyURL      string
-	Score         float64
-	Status        MatchStatus
+	OpportunityID  string
+	Slug           string
+	Title          string
+	Company        string
+	ApplyURL       string
+	Score          float64
+	Status         MatchStatus
+	Reason         string
+	FitExplanation *FitExplanation
 }
 
 // FreeShortlist is what an unpaid candidate may see of their matches.
@@ -90,10 +95,12 @@ func (s *Store) FreeShortlist(ctx context.Context, candidateID string, visible, 
 	floor := ShortlistFloor(minScore)
 	q := `
 WITH ranked AS (
-  SELECT m.opportunity_id, m.status,
+  SELECT m.opportunity_id, m.status, m.match_id, m.candidate_id,
          COALESCE(m.rerank_score, m.score) AS eff,
          COALESCE(o.slug, '') AS slug, COALESCE(o.title, '') AS title,
          COALESCE(o.issuing_entity, '') AS company, COALESCE(o.apply_url, '') AS apply_url,
+         COALESCE(m.metadata->'fit'->>'why', '') AS why,
+         COALESCE(m.metadata->'fit'->'explanation', '{}'::jsonb) AS fit_explanation,
          row_number() OVER (ORDER BY COALESCE(m.rerank_score, m.score) DESC, m.created_at DESC, m.opportunity_id ASC) AS rn,
          EXISTS (SELECT 1 FROM candidate_match_feedback f
                   WHERE f.candidate_id = $1 AND f.opportunity_id = m.opportunity_id
@@ -109,11 +116,15 @@ WITH ranked AS (
     AND COALESCE(m.rerank_score, m.score) >= $2
     AND (ci.embedded_at IS NULL OR m.last_matched_at >= ci.embedded_at)
 )
-SELECT opportunity_id, status, eff, slug, title, company, apply_url, rn, nfm,
-       (SELECT count(*) FROM ranked l WHERE l.rn > $3 AND l.status <> 'dismissed') AS locked
-FROM ranked
-WHERE rn <= GREATEST($3, 1)
-ORDER BY rn`
+SELECT r.opportunity_id, r.status, r.eff, r.slug, r.title, r.company, r.apply_url,
+       r.why, r.fit_explanation, r.rn, r.nfm,
+       (SELECT count(*) FROM ranked l WHERE l.rn > $3 AND l.status <> 'dismissed') AS locked,
+       EXISTS (SELECT 1 FROM candidate_recommendations rec
+                WHERE rec.candidate_id = r.candidate_id AND rec.status = '` + RecommendationPending + `'
+                  AND (rec.match_id = r.match_id OR rec.opportunity_id = r.opportunity_id)) AS active_rec
+FROM ranked r
+WHERE r.rn <= GREATEST($3, 1)
+ORDER BY r.rn`
 	out := FreeShortlist{Unlocked: []string{}, Rows: []FreeShortlistRow{}, MinScore: floor}
 	// The not-for-me flag reads candidate_match_feedback (candidate RLS).
 	err := inCandidateTx(ctx, s.db, candidateID, true, func(tx *sql.Tx) error {
@@ -124,13 +135,17 @@ ORDER BY rn`
 		defer func() { _ = rows.Close() }()
 		for rows.Next() {
 			var (
-				r      FreeShortlistRow
-				status string
-				rn     int
-				nfm    bool
-				locked int
+				r           FreeShortlistRow
+				status      string
+				why         string
+				explanation []byte
+				rn          int
+				nfm         bool
+				locked      int
+				activeRec   bool
 			)
-			if err := rows.Scan(&r.OpportunityID, &status, &r.Score, &r.Slug, &r.Title, &r.Company, &r.ApplyURL, &rn, &nfm, &locked); err != nil {
+			if err := rows.Scan(&r.OpportunityID, &status, &r.Score, &r.Slug, &r.Title, &r.Company, &r.ApplyURL,
+				&why, &explanation, &rn, &nfm, &locked, &activeRec); err != nil {
 				return fmt.Errorf("matching: free shortlist scan: %w", err)
 			}
 			out.LockedCount = locked
@@ -142,6 +157,11 @@ ORDER BY rn`
 				continue // keeps its slot, not shown
 			}
 			r.Status = MatchStatus(status)
+			r.FitExplanation = DecodeFitExplanation(explanation)
+			if r.FitExplanation != nil {
+				r.FitExplanation.WhyNow = FitWhyNowFor(FilterMatches, activeRec)
+			}
+			r.Reason = MatchReason(why, r.FitExplanation)
 			out.Rows = append(out.Rows, r)
 		}
 		if err := rows.Err(); err != nil {

@@ -62,41 +62,49 @@ test.describe('sign-up → onboarding → free dashboard', () => {
 });
 
 /**
- * A free seeker's home: search first, honest counts of what subscribing
- * unlocks, and no job of the shortlist on the page (no auto-built list).
+ * A free seeker's home: their top matches with the fit reason, locked
+ * placeholders for the rest (no titles or reasons), and the subscribe
+ * prompt. No on-demand Find new matches action (the server runs no free
+ * refresh/rematch).
  */
-async function expectFreeDashboard(page: Page) {
-  await expect(page.getByTestId('free-dashboard')).toBeVisible();
-  await expect(page.getByTestId('free-search')).toBeVisible();
-  await expect(page.getByTestId('free-upsell')).toContainText('get their best match the moment it appears');
+async function expectFreeShortlist(page: Page) {
+  await expect(page.getByRole('heading', { name: 'Your shortlist' })).toBeVisible();
+  await expect(page.getByTestId('free-plan-note')).toContainText(
+    `your top ${freeTier.visibleMatches} ${freeTier.visibleMatches === 1 ? 'match' : 'matches'}`
+  );
   await expect(page.getByTestId('subscribe-prompt')).toBeVisible();
-  await expect(page.getByRole('tabpanel').getByText(/^Match \d\d:/)).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Find new matches' })).toHaveCount(0);
   await expect(page.getByTestId('plan-badge')).toHaveText('Free plan');
 }
 
 test.describe('shortlist by plan', () => {
-  test('free user: search-first dashboard; honest counts; search goes to the jobs list', async ({ page }) => {
+  test('free user: top matches with fit reasons, locked placeholders, subscribe prompt', async ({ page }) => {
     const state = candidateState({
       matchSummary: { matches: 12, strong: 4 },
       profileFields: { target_job_title: 'Registered nurse', preferred_locations: ['Nairobi'] },
     });
     await signIn(page, state);
-    await expectFreeDashboard(page);
-    await expect(page.getByRole('heading', { name: '4 strong matches found for you' })).toBeVisible();
-    await expect(page.getByTestId('free-locked-preview').locator('li')).toHaveCount(
-      Math.min(4, freeTier.lockedPreview)
+    await expectFreeShortlist(page);
+    const list = page.getByRole('tabpanel');
+    await expect(list.getByText(/^Match \d\d:/)).toHaveCount(
+      Math.min(state.matches.length, freeTier.visibleMatches)
     );
-    await expect(page.getByTestId('free-search').getByLabel('Job', { exact: true })).toHaveValue('Registered nurse');
-    await page.getByRole('button', { name: 'Search jobs' }).click();
-    await page.waitForURL((u) => u.pathname === '/jobs/' && u.searchParams.get('q') === 'Registered nurse');
-    expect(new URL(page.url()).searchParams.get('l')).toBe('Nairobi');
+    await expect(list.getByTestId('why-matched').first()).toContainText('Matches your experience as');
+    const locked = page.getByTestId('locked-matches');
+    await expect(locked.locator('li')).toHaveCount(
+      Math.min(state.matches.length - freeTier.visibleMatches, freeTier.lockedPreview)
+    );
+    await expect(locked).not.toContainText(/Match \d\d:|Matches your/);
   });
 
-  test('free user: no count when the summary is not available', async ({ page }) => {
-    await signIn(page, candidateState({ matchSummary: null }));
-    await expectFreeDashboard(page);
-    await expect(page.getByRole('heading', { name: 'Let us find the jobs that fit you' })).toBeVisible();
+  test('free user with no matches: Search jobs action, no refresh', async ({ page }) => {
+    await signIn(page, candidateState({ matches: [], matchSummary: { matches: 0, strong: 0 } }));
+    await expect(page.getByRole('heading', { name: 'No matches yet' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Find new matches' })).toHaveCount(0);
+    await expect(
+      page.getByRole('tabpanel').getByRole('link', { name: 'Search jobs' })
+    ).toHaveAttribute('href', '/jobs/');
+    await expect(page.getByTestId('subscribe-prompt')).toBeVisible();
   });
 
   test('paid user: every match, no locks, no upgrade prompt', async ({ page }) => {
@@ -217,7 +225,7 @@ test.describe('free dashboard screenshots', () => {
         profileFields: { target_job_title: 'Cook', preferred_locations: ['Kisumu'] },
       });
       await signIn(page, state, '/dashboard/?welcome=1#matches');
-      await expect(page.getByTestId('free-upsell')).toBeVisible();
+      await expect(page.getByTestId('free-plan-note')).toBeVisible();
       await page.waitForLoadState('networkidle');
       await page.screenshot({ path: `${process.env.FREE_DASHBOARD_SHOTS}/${tag}-free-dashboard.png`, fullPage: true });
     });

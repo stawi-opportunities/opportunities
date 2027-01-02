@@ -111,6 +111,51 @@ func TestStore_FreeShortlist_RowsAndConfiguredFloor(t *testing.T) {
 	require.Zero(t, got.LockedCount)
 }
 
+// Rows carry a grounded reason: persisted fit.why/explanation when present,
+// the explicit fallback when an older row has no fit metadata; locked rows
+// and their reasons are never returned.
+func TestStore_FreeShortlist_RowsCarryGroundedReasons(t *testing.T) {
+	db, ctx := setupStoreDB(t)
+	s := matching.NewStore(db)
+	base := time.Now().UTC().Add(-time.Hour)
+	for i := 1; i <= 4; i++ {
+		seedShortlistOpp(t, ctx, db, fmt.Sprintf("r%02d", i), false)
+	}
+	cand := "cand_reasons"
+	metadata := []string{
+		`{"fit":{"why":"Matches your 4 years as Nurse · Nairobi, Kenya · Senior","explanation":{"summary":"1 requirement matched from your CV/profile.","requirements_met":[{"requirement":"nursing","evidence":"Your profile lists nursing","source":"profile"}],"why_now":{"reason":"profile_preferences","explanation":"Shown because this role matches your CV and job preferences."},"model_version":"deterministic-1"}}}`,
+		`{}`,
+		`{}`,
+		`{"fit":{"why":"Locked reason must never leak"}}`,
+	}
+	for i := 1; i <= 4; i++ {
+		_, err := db.ExecContext(ctx, `INSERT INTO candidate_matches
+			(match_id, candidate_id, opportunity_id, status, score, created_at, metadata)
+			VALUES ($1, $2, $3, 'new', $4, $5, $6::jsonb)`,
+			fmt.Sprintf("m-r%02d", i), cand, fmt.Sprintf("r%02d", i), 0.95-float64(i)*0.01, base, metadata[i-1])
+		require.NoError(t, err)
+	}
+
+	got, err := s.FreeShortlist(ctx, cand, 2, 6, 0.70)
+	require.NoError(t, err)
+	require.Len(t, got.Rows, 2)
+	require.Equal(t, "Matches your 4 years as Nurse · Nairobi, Kenya · Senior", got.Rows[0].Reason)
+	require.NotNil(t, got.Rows[0].FitExplanation)
+	require.Equal(t, "1 requirement matched from your CV/profile.", got.Rows[0].FitExplanation.Summary)
+	require.Equal(t, matching.WhyNowProfilePreferences, got.Rows[0].FitExplanation.WhyNow.Reason)
+	require.Equal(t, matching.FallbackFitReason, got.Rows[1].Reason,
+		"a visible row without fit metadata gets the explicit fallback")
+	require.NotContains(t, got.Rows, matching.FreeShortlistRow{OpportunityID: "r04"})
+	require.Equal(t, 2, got.LockedCount)
+
+	// With one visible slot, only r01 is shown; the locked r04 reason is not
+	// in the unlocked rows.
+	got, err = s.FreeShortlist(ctx, cand, 1, 6, 0.70)
+	require.NoError(t, err)
+	require.Len(t, got.Rows, 1)
+	require.NotContains(t, got.Rows[0].Reason, "Locked reason")
+}
+
 // A listing whose deadline has passed takes no slot.
 func TestStore_FreeShortlist_ExcludesExpiredListings(t *testing.T) {
 	db, ctx := setupStoreDB(t)
