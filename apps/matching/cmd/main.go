@@ -707,6 +707,11 @@ func main() {
 	}
 	svc.Init(ctx, frame.WithCache(meV1.EmptyStateCacheName, emptyStateRaw))
 
+	// Dead-letter publisher is shared by every matching queue consumer.
+	svc.Init(ctx, deadLetterPublisherOption(&cfg))
+	dlqPub := &queuePublisherAdapter{svc: svc}
+	dlq := matchingv1.NewDLQGuard(dlqPub, eventsv1.SubjectMatchingDeadletter, cfg.MatchingDLQThreshold)
+
 	// --- Continuous matching pipeline (Path A fan-out + Path C gap-fill) ---
 	// Path A and Path C are independent flags so killing Path C does not stop live fan-out.
 	needMatchPipeline := cfg.MatchingCandidateChangeEnabled || cfg.MatchingFanOutEnabled
@@ -742,10 +747,6 @@ func main() {
 				log.Warn("matching: reranker enabled but no rerank backend configured ΓÇö using no-op")
 			}
 		}
-
-		svc.Init(ctx, deadLetterPublisherOption(&cfg))
-		dlqPub := &queuePublisherAdapter{svc: svc}
-		dlq := matchingv1.NewDLQGuard(dlqPub, eventsv1.SubjectMatchingDeadletter, cfg.MatchingDLQThreshold)
 
 		// Path C: embedding change ΓåÆ gap-fill (independent of Path A).
 		if cfg.MatchingCandidateChangeEnabled {
@@ -1215,6 +1216,26 @@ func main() {
 		} else {
 			log.WithError(dbErr).Warn("me/applications: sql.DB unwrap failed; apply will 502")
 		}
+	}
+	// Stawi Hire application stage changes from the ATS outbox: record them
+	// in the seeker outcome ledger and keep the tracker projection current
+	// without waiting for a tracker read.
+	if outcomeStore != nil && trackerDeps.Store != nil {
+		stageRef := strings.TrimSpace(cfg.ApplicationStageQueueName)
+		if stageRef == "" {
+			stageRef = eventsv1.SubjectApplicationStageChanged
+		}
+		if stageURI := strings.TrimSpace(cfg.ApplicationStageQueueURI); stageURI != "" {
+			svc.Init(ctx, frame.WithRegisterSubscriber(stageRef, stageURI,
+				matchingv1.NewApplicationStageConsumer(matchingv1.ApplicationStageConsumerDeps{
+					Store: trackerDeps.Store, Outcomes: outcomeStore, DLQ: dlq,
+				})))
+			log.WithField("queue", stageRef).Info("matching: Stawi Hire application stage stream consumer registered")
+		} else {
+			log.Warn("matching: APPLICATION_STAGE_QUEUE_URI empty; Stawi Hire stage stream consumer disabled")
+		}
+	} else {
+		log.Warn("matching: applications DB unavailable; Stawi Hire stage stream consumer not registered")
 	}
 	mux.Handle("POST /me/applications", authMW(
 		httpv1.ApplicationsHandler(httpv1.ApplicationsDeps{Starter: appStarter, Store: trackerDeps.Store, Outcomes: outcomeStore, Recommendations: matching.NewStore(sqlDB)}),
