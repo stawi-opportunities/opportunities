@@ -3,9 +3,13 @@
 package models
 
 import (
+	"encoding/json"
+	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/pitabwire/frame/v3/data"
+	"github.com/pitabwire/util"
 )
 
 // Job is an employer requisition (ATS source of truth).
@@ -77,6 +81,11 @@ type Application struct {
 	// plus the application id; note, consent text, summary and score are
 	// cleared).
 	ApplicantDeletedAt *time.Time `json:"applicant_deleted_at,omitempty"`
+	// StageRevision counts the application's stage transitions. Each
+	// Transition records an outbox row carrying the revision for a seeker
+	// who applied or consented to discovery; consumers apply a revision only
+	// when it is newer than the one they hold, so reordering is harmless.
+	StageRevision int64 `gorm:"not null;default:0" json:"stage_revision"`
 }
 
 // DeletedApplicantPrefix starts the ProfileID placeholder of an application
@@ -110,6 +119,81 @@ type StageEvent struct {
 }
 
 func (StageEvent) TableName() string { return "ats_stage_events" }
+
+// ApplicationStageChangedV1 is the seeker-visible payload of one ATS stage
+// change. It deliberately omits employer notes, internal scores, summaries,
+// cover notes and actor ids: those stay in the ATS.
+type ApplicationStageChangedV1 struct {
+	EventID       string    `json:"event_id"`
+	TenantID      string    `json:"tenant_id"`
+	PartitionID   string    `json:"partition_id"`
+	ApplicationID string    `json:"application_id"`
+	ProfileID     string    `json:"profile_id"`
+	JobID         string    `json:"job_id"`
+	FromStage     string    `json:"from_stage"`
+	ToStage       string    `json:"to_stage"`
+	Revision      int64     `json:"revision"`
+	OccurredAt    time.Time `json:"occurred_at"`
+}
+
+// ApplicationStageOutbox is the transactional outbox row for the application
+// stage stream. It is written in the same transaction as the application
+// update and stage event, only for applications whose candidate applied or
+// consented to discovery. Delivery metadata mirrors ats_outbox so the
+// publisher/consumer can lease, retry and dead-letter rows.
+type ApplicationStageOutbox struct {
+	data.BaseModel `gorm:"embedded"`
+
+	ApplicationID  string `gorm:"type:varchar(50);not null;index" json:"application_id"`
+	Revision       int64  `gorm:"not null;default:0" json:"revision"`
+	PayloadJSON    string `gorm:"type:text;not null" json:"payload_json"`
+	Status         string `gorm:"type:varchar(20);not null;default:'pending';index" json:"status"`
+	IdempotencyKey string `gorm:"type:varchar(120);not null;uniqueIndex" json:"idempotency_key"`
+	Attempts       int    `gorm:"not null;default:0" json:"attempts"`
+	// LeaseUntil and ClaimToken are set while one publisher holds the row.
+	LeaseUntil    *time.Time `gorm:"index" json:"lease_until,omitempty"`
+	ClaimToken    string     `gorm:"type:varchar(40);not null;default:''" json:"-"`
+	NextAttemptAt *time.Time `gorm:"index" json:"next_attempt_at,omitempty"`
+}
+
+// TableName is the transactional outbox table for stage changes.
+func (ApplicationStageOutbox) TableName() string { return "ats_application_stage_outbox" }
+
+// NewApplicationStageOutbox builds a pending outbox row whose payload carries
+// only what the seeker may see. a.StageRevision must already be the revision
+// of this transition.
+func NewApplicationStageOutbox(a *Application, ev *StageEvent, occurredAt time.Time) (*ApplicationStageOutbox, error) {
+	if a == nil || ev == nil {
+		return nil, fmt.Errorf("ats: stage outbox needs an application and stage event")
+	}
+	eventID := util.IDString()
+	event := ApplicationStageChangedV1{
+		EventID:       eventID,
+		TenantID:      a.TenantID,
+		PartitionID:   a.PartitionID,
+		ApplicationID: a.ID,
+		ProfileID:     a.ProfileID,
+		JobID:         a.JobID,
+		FromStage:     ev.FromStage,
+		ToStage:       ev.ToStage,
+		Revision:      a.StageRevision,
+		OccurredAt:    occurredAt.UTC(),
+	}
+	raw, err := json.Marshal(event)
+	if err != nil {
+		return nil, fmt.Errorf("ats: encode application stage event: %w", err)
+	}
+	row := &ApplicationStageOutbox{
+		ApplicationID:  a.ID,
+		Revision:       a.StageRevision,
+		PayloadJSON:    string(raw),
+		Status:         OutboxPending,
+		IdempotencyKey: "application.stage:" + a.ID + ":" + strconv.FormatInt(a.StageRevision, 10),
+	}
+	row.ID = eventID
+	row.TenantID, row.PartitionID = a.TenantID, a.PartitionID
+	return row, nil
+}
 
 // Availability is interviewer weekly free windows.
 type Availability struct {
@@ -268,6 +352,7 @@ func Schema() []any {
 		&Job{},
 		&Application{},
 		&StageEvent{},
+		&ApplicationStageOutbox{},
 		&Availability{},
 		&Interview{},
 		&OutboxMessage{},
