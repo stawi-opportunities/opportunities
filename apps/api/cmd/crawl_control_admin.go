@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -857,6 +858,41 @@ func (p *matchingAdminProxy) refanout(ctx context.Context, authorization string,
 		body, _ = json.Marshal(map[string]any{"error": map[string]string{"code": "matching_error", "message": strings.TrimSpace(string(body))}})
 	}
 	return resp.StatusCode, body, nil
+}
+
+// do forwards one request to a matching admin route. The operator's JWT is
+// forwarded so matching can verify the admin role and staff profile id.
+func (p *matchingAdminProxy) do(ctx context.Context, authorization, method, pathAndQuery string, body []byte) (int, []byte, error) {
+	if p == nil {
+		return 0, nil, errors.New("matching admin proxy not configured")
+	}
+	var reader io.Reader
+	if len(body) > 0 {
+		reader = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, p.base+pathAndQuery, reader)
+	if err != nil {
+		return 0, nil, fmt.Errorf("build matching admin request: %w", err)
+	}
+	if authorization != "" {
+		req.Header.Set("Authorization", authorization)
+	}
+	if len(body) > 0 {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := p.client.Do(req)
+	if err != nil {
+		return 0, nil, fmt.Errorf("matching admin request: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	out, err := io.ReadAll(io.LimitReader(resp.Body, maxProxyBody))
+	if err != nil {
+		return 0, nil, fmt.Errorf("read matching admin response: %w", err)
+	}
+	if !json.Valid(out) {
+		out, _ = json.Marshal(map[string]any{"error": map[string]string{"code": "matching_error", "message": strings.TrimSpace(string(out))}})
+	}
+	return resp.StatusCode, out, nil
 }
 
 // decodeOptionalJSON decodes a body when one is present.

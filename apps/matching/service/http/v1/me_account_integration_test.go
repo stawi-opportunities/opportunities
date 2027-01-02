@@ -114,6 +114,7 @@ var ownedTables = []struct {
 	{"candidate_match_feedback", "candidate_id", false},
 	{"candidate_saved_jobs", "candidate_id", false},
 	{"applications", "candidate_id", false},
+	{"managed_app_records", "candidate_id", false},
 	{"application_outcome_events", "candidate_id", false},
 	{"application_outcome_states", "candidate_id", false},
 	{"application_submit_preferences", "candidate_id", false},
@@ -213,6 +214,9 @@ func (s *AccountSuite) seed(f seekerFixture, mutate func(*domain.CandidateProfil
 		SeekerStage: &seekerStage, Channel: &channel, Source: "external", SourceRef: "ref_" + key,
 		JobTitle: "Cook", EmployerName: "Kitchen " + key, JobURL: "https://jobs.example/" + key, JobSource: "LinkedIn",
 		SubmissionConfirmedAt: &confirmedAt, Metadata: json.RawMessage(`{}`)})
+	must(&applications.ManagedApplicationRecord{FulfilmentID: "mf_" + key, ApplicationID: "app_" + key,
+		CandidateID: key, OpportunityID: f.oppID, IdempotencyKey: "mfk_" + key,
+		ActorType: string(applications.ActorStaff), ActorID: "staff_" + key, RecordedAt: now})
 	must(&applications.NoteRecord{NoteID: "note_" + key, ApplicationID: "app_" + key, Body: "called back"})
 	must(&applications.ReminderRecord{ReminderID: "rem_" + key, ApplicationID: "app_" + key, DueAt: now, Status: "pending"})
 	must(&applications.NotificationOutboxRecord{

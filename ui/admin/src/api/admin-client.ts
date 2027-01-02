@@ -1490,3 +1490,127 @@ export function optOutKindLabel(kind: string): string {
       return kind;
   }
 }
+
+// ── Managed-plan workbench ────────────────────────────────────────────
+
+export type ManagedQueueFilter = "needs_fulfilment" | "fulfilled" | "all";
+
+export type ManagedPlanState = {
+  id: string;
+  status: string;
+  period_end?: string;
+  cancel_at_period_end: boolean;
+};
+
+export type ManagedActor = {
+  type: string;
+  id: string;
+  recorded_at: string;
+};
+
+export type ManagedApplicationSummary = {
+  application_id: string;
+  opportunity_id: string;
+  job_title?: string;
+  employer_name?: string;
+  job_url?: string;
+  job_source?: string;
+  channel?: string;
+  status: string;
+  stage: string;
+  outcome?: string;
+  outcome_verification?: string;
+  submitted_at?: string;
+  created_at: string;
+  updated_at: string;
+  recorded_by?: ManagedActor;
+};
+
+export type ManagedSubscriber = {
+  candidate_id: string;
+  profile_id?: string;
+  display_name?: string;
+  plan: ManagedPlanState;
+  managed_since: string;
+  sla_age_seconds: number;
+  sla_target_seconds: number;
+  sla_overdue: boolean;
+  status: "needs_fulfilment" | "fulfilled";
+  application_progress: {
+    total: number;
+    active: number;
+    terminal: number;
+    staff_recorded: number;
+    applications: ManagedApplicationSummary[];
+  };
+};
+
+export type ManagedQueueResponse = {
+  items: ManagedSubscriber[];
+  filter: ManagedQueueFilter;
+  count: number;
+  has_more: boolean;
+  generated_at: string;
+};
+
+export type ManagedApplicationInput = {
+  opportunity_id?: string;
+  job_title: string;
+  employer_name?: string;
+  job_url?: string;
+  job_source?: string;
+  channel?: "online" | "phone" | "in_person";
+  applied_at?: string;
+  idempotency_key?: string;
+};
+
+export type ManagedApplicationResult = {
+  application_id: string;
+  opportunity_id: string;
+  candidate_id: string;
+  created: boolean;
+  recorded_by: ManagedActor;
+};
+
+export type ManagedOutcomeInput = {
+  stage: string;
+  occurred_at?: string;
+  idempotency_key?: string;
+};
+
+export type ManagedOutcomeResult = {
+  application_id: string;
+  candidate_id: string;
+  stage: string;
+  outcome: string;
+  verification: string;
+  updated: boolean;
+  recorded: boolean;
+  recorded_by: ManagedActor;
+};
+
+export const listManagedQueue = (status: ManagedQueueFilter = "needs_fulfilment", limit = 100, offset = 0) => {
+  const qs = new URLSearchParams({ status, limit: String(limit), offset: String(offset) });
+  return adminGet<ManagedQueueResponse>(`/admin/managed/queue?${qs.toString()}`);
+};
+
+export const recordManagedApplication = (candidateId: string, body: ManagedApplicationInput, reason?: string) =>
+  adminSend<ManagedApplicationResult>(
+    `/admin/managed/subscribers/${encodeURIComponent(candidateId)}/applications`,
+    "POST",
+    body,
+    { reason },
+  );
+
+export const recordManagedOutcome = (
+  candidateId: string,
+  applicationId: string,
+  body: ManagedOutcomeInput,
+  reason?: string,
+) =>
+  adminSend<ManagedOutcomeResult>(
+    `/admin/managed/subscribers/${encodeURIComponent(candidateId)}/applications/${encodeURIComponent(applicationId)}/outcomes`,
+    "POST",
+    body,
+    { reason },
+  );

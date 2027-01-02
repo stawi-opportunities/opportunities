@@ -205,6 +205,26 @@ type EventRecord struct {
 
 func (EventRecord) TableName() string { return "application_events" }
 
+// ManagedApplicationRecord is the Managed-plan workbench's explicit staff
+// actor record for an application recorded on a seeker's behalf. It links
+// the staff actor (type and id) and optional idempotency key to the
+// candidate's ordinary application row, so the application and its outcomes
+// are tracked like any other application. Kept out of candidate-facing
+// payloads and exports because ActorID is an internal staff profile id.
+type ManagedApplicationRecord struct {
+	FulfilmentID   string    `gorm:"primaryKey;type:text"`
+	ApplicationID  string    `gorm:"type:text;not null;uniqueIndex:managed_app_records_application_idx"`
+	CandidateID    string    `gorm:"type:text;not null;index:managed_app_records_candidate_idx,priority:1"`
+	OpportunityID  string    `gorm:"type:text;not null;default:''"`
+	IdempotencyKey string    `gorm:"type:text;not null;default:'';uniqueIndex:managed_app_records_candidate_idem_idx,expression:candidate_id\\,idempotency_key,where:idempotency_key <> ''"`
+	ActorType      string    `gorm:"type:text;not null;default:'staff'"`
+	ActorID        string    `gorm:"type:text;not null"`
+	RecordedAt     time.Time `gorm:"not null;default:now();index:managed_app_records_candidate_idx,priority:2,sort:desc"`
+	CreatedAt      time.Time `gorm:"not null;default:now()"`
+}
+
+func (ManagedApplicationRecord) TableName() string { return "managed_app_records" }
+
 // NotificationOutboxRecord is one durable candidate reminder/closure
 // notification waiting for delivery through service-notification. DedupeKey
 // makes enqueue idempotent; claim_token/lease_until/attempts make concurrent
@@ -249,6 +269,7 @@ func Schema() []any {
 		&OfferRecord{},
 		&IdempotencyRecord{},
 		&EventRecord{},
+		&ManagedApplicationRecord{},
 		&NotificationOutboxRecord{},
 		&OutcomeEventRecord{},
 		&OutcomeStateRecord{},

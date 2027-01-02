@@ -390,6 +390,7 @@ func main() {
 		}
 		registerSourcesAdmin(ctx, mux, &cfg, reg, loader, emitSchedulingChanged, dispatchCrawl, generateRecipe)
 		registerPayerReviewsAdmin(mux, payerReviewProfiles(ctx, &cfg))
+		registerManagedAdmin(mux, newMatchingAdminProxy(ctx, cfg.MatchingAdminURL))
 	}
 
 	// Report-a-listing is public on every api; only its triage routes

@@ -1677,6 +1677,20 @@ func main() {
 	} else {
 		log.Warn("reminder-delivery/job-closure-sweep: DB unavailable; Trustage endpoints not registered")
 	}
+
+	// Managed-plan workbench: active subscribers, staff-recorded applications
+	// and outcomes tracked in the same ledger as any other application.
+	var managedWorkbench adminv1.ManagedWorkbench
+	if sqlDB != nil && outcomeStore != nil {
+		managedWorkbench = applications.NewManagedStore(sqlDB, outcomeStore)
+	}
+	managedAdmin := adminv1.ManagedAdminDeps{Workbench: managedWorkbench}
+	mux.Handle("GET /_admin/managed/queue",
+		httpmw.RequireAdmin(adminAuth, adminv1.ManagedQueueHandler(managedAdmin)))
+	mux.Handle("POST /_admin/managed/subscribers/{candidate_id}/applications",
+		httpmw.RequireAdmin(adminAuth, adminv1.ManagedRecordApplicationHandler(managedAdmin)))
+	mux.Handle("POST /_admin/managed/subscribers/{candidate_id}/applications/{application_id}/outcomes",
+		httpmw.RequireAdmin(adminAuth, adminv1.ManagedRecordOutcomeHandler(managedAdmin)))
 	mux.Handle("GET /_admin/matches/feedback/export",
 		httpmw.RequireAdmin(adminAuth, adminv1.MatchFeedbackExportHandler(feedbackAdmin)))
 	mux.Handle("POST /_admin/matches/feedback/sweep",
