@@ -29,6 +29,10 @@ and what we do with it.
   application: which job, the message you wrote to the employer, the
   consent you gave, and how the employer moved it along (for example
   screened, interview, hired), with any interview they proposed.
+- **Hire story consent** — if you were hired through our hiring tools and
+  choose to share a hire story, the exact consent statement and version you
+  agreed to, the application and hired outcome it covers, the name and story
+  fields you allow us to show, and when you gave or withdrew consent.
 - **Payment data** — only if you buy a paid product. Card and mobile
   money payments are processed by our payment partner. We store a reference
   to your payment, never card numbers or mobile-money PINs.
@@ -63,6 +67,12 @@ explicit action:
 - **Applying on the employer's own site.** Some jobs send you to the
   employer's own application page. What you give there is between you
   and the employer and outside our control.
+- **Public hire stories.** If you give written consent to share a hire story,
+  we publish only the details you choose (your job title and/or employer,
+  with your name hidden, shown as initials, or shown as a first name). We
+  never publish your full name, contact details, CV, application message or
+  anything an employer wrote about you. You can withdraw consent at any time
+  from Settings, Privacy & data, and the story is removed immediately.
 
 ## Retention
 
@@ -79,6 +89,11 @@ explicit action:
   the employer's notes on you); the employer keeps only a line saying
   "Applicant deleted their account" in their hiring list. A copy you or
   the employer already downloaded or emailed is outside our control.
+- Hire story consent records: kept while your account is active. A withdrawn
+  consent stops publication immediately, and the record stays with its
+  withdrawal time for our audit trail. When you delete your account, your
+  consent records and any published story are deleted with it; a copy someone
+  else already saved is outside our control.
 - Payment records: kept as required by applicable tax law.
 
 ## Your rights
@@ -94,7 +109,8 @@ You can, at any time:
   including every application you made on {{< brand >}}: the job, the
   employer, your message and where it stands.
 - Object to processing or withdraw consent (where processing is based on
-  consent).
+  consent). Hire story consent can be given or withdrawn in Settings, Privacy
+  & data; see [Hire stories](/stories/).
 
 If you're in the EU/UK or a jurisdiction with similar laws (POPIA, CCPA),
 these rights apply and you can exercise them by contacting us.

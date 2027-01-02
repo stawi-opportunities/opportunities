@@ -71,6 +71,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/extraction"
 	"github.com/stawi-opportunities/opportunities/pkg/freetier"
 	"github.com/stawi-opportunities/opportunities/pkg/fx"
+	"github.com/stawi-opportunities/opportunities/pkg/hirestories"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
@@ -2036,6 +2037,17 @@ func main() {
 		log.Warn("account: ATS_SERVICE_URI unset; account delete is refused (applications to employers would be left)")
 	}
 	httpv1.AccountRoutes{Seeker: authMW}.Register(mux, accountSvc)
+
+	// Hire stories: a seeker records explicit written consent for a verified
+	// hired outcome, admins publish a sealed story only from a recorded
+	// consent, and the public read serves only stories with active consent.
+	hireStoryDeps := httpv1.HireStoryDeps{Store: hirestories.NewStore(dbFn)}
+	mux.Handle("GET /me/hire-story-consent", authMW(httpv1.MeHireStoryConsentHandler(hireStoryDeps)))
+	mux.Handle("PUT /me/hire-story-consent/{application_id}", authMW(httpv1.MeHireStoryConsentHandler(hireStoryDeps)))
+	mux.Handle("DELETE /me/hire-story-consent/{application_id}", authMW(httpv1.MeHireStoryConsentHandler(hireStoryDeps)))
+	mux.Handle("GET /public/hire-stories", httpv1.PublicHireStoriesHandler(hireStoryDeps))
+	mux.Handle("POST /_admin/hire-stories/publish",
+		httpmw.RequireAdmin(adminAuth, httpv1.AdminPublishHireStoryHandler(hireStoryDeps)))
 
 	// definitions.changed.v1 broadcast ΓÇö invalidates the loader cache
 	// and live-rebuilds the kind registry on admin edits. Registered as

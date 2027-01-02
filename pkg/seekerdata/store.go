@@ -27,6 +27,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/candidatestore"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/emailinsight"
+	"github.com/stawi-opportunities/opportunities/pkg/hirestories"
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
 	"github.com/stawi-opportunities/opportunities/pkg/savedjobs"
@@ -187,6 +188,9 @@ func (s *Store) Erase(ctx context.Context, keys Keys) (Erased, error) {
 		{"candidate_cv_fixes", &candidatestore.CVFixesRecord{}},
 		{"email_application_signals", &emailinsight.Signal{}},
 		{"email_mailbox_watches", &emailinsight.MailboxWatch{}},
+		// Stories first: their consent foreign key is restrictive.
+		{"hire_stories", &hirestories.StoryRecord{}},
+		{"hire_story_consents", &hirestories.ConsentRecord{}},
 	}
 	for _, t := range byCandidate {
 		if err := exec(t.table, db.Unscoped().Where("candidate_id IN ?", all).Delete(t.model)); err != nil {
@@ -254,8 +258,38 @@ type Data struct {
 	Feedback           []Feedback            `json:"match_feedback"`
 	Notifications      []NotificationSent    `json:"notifications_sent"`
 	EmailSignals       []emailinsight.Signal `json:"email_signals"`
+	HireStoryConsents  []HireStoryConsent    `json:"hire_story_consents"`
+	HireStories        []HireStory           `json:"hire_stories"`
 	// Truncated names the lists cut at Limits.Rows.
 	Truncated []string `json:"truncated,omitempty"`
+}
+
+// HireStoryConsent is one written consent record for a hire story.
+type HireStoryConsent struct {
+	ConsentID      string     `json:"consent_id"`
+	ApplicationID  string     `json:"application_id"`
+	Outcome        string     `json:"outcome"`
+	Version        int        `json:"version"`
+	ConsentVersion string     `json:"consent_version"`
+	ConsentText    string     `json:"consent_text"`
+	ConsentAt      time.Time  `json:"consent_at"`
+	WithdrawnAt    *time.Time `json:"withdrawn_at,omitempty"`
+	DisplayMode    string     `json:"display_mode"`
+	AllowedFields  []string   `json:"allowed_fields"`
+	Actor          string     `json:"actor"`
+}
+
+// HireStory is a sealed public hire story built from a consent record.
+type HireStory struct {
+	StoryID       string     `json:"story_id"`
+	ConsentID     string     `json:"consent_id"`
+	ApplicationID string     `json:"application_id"`
+	Outcome       string     `json:"outcome"`
+	DisplayName   string     `json:"display_name"`
+	JobTitle      string     `json:"job_title,omitempty"`
+	Employer      string     `json:"employer,omitempty"`
+	PublishedAt   time.Time  `json:"published_at"`
+	RevokedAt     *time.Time `json:"revoked_at,omitempty"`
 }
 
 // Preferences are the matching settings and opt-ins.
@@ -574,7 +608,8 @@ func (s *Store) Export(ctx context.Context, keys Keys, lim Limits) (*Data, error
 	out := &Data{SavedJobs: []SavedJob{}, Applications: []Application{}, ApplicationDrafts: []Draft{},
 		Interviews: []Interview{}, InterviewPreps: []InterviewPrep{}, Offers: []Offer{},
 		TimelineEvents: []TimelineEvent{}, NotificationOutbox: []NotificationOutbox{}, Matches: []Match{},
-		Feedback: []Feedback{}, Notifications: []NotificationSent{}, EmailSignals: []emailinsight.Signal{}}
+		Feedback: []Feedback{}, Notifications: []NotificationSent{}, EmailSignals: []emailinsight.Signal{},
+		HireStoryConsents: []HireStoryConsent{}, HireStories: []HireStory{}}
 	if len(all) == 0 {
 		return out, nil
 	}
@@ -624,6 +659,9 @@ func (s *Store) Export(ctx context.Context, keys Keys, lim Limits) (*Data, error
 	if err := s.exportApplicationExtras(ctx, db, all, lim, out, cut); err != nil {
 		return nil, err
 	}
+	if err := s.exportHireStories(db, all, lim, out, cut); err != nil {
+		return nil, err
+	}
 
 	var matches []matching.CandidateMatchRecord
 	if err := db.Where("candidate_id IN ?", all).Order("created_at DESC").Limit(lim.Rows + 1).Find(&matches).Error; err != nil {
@@ -668,6 +706,41 @@ func (s *Store) Export(ctx context.Context, keys Keys, lim Limits) (*Data, error
 	cut("email_signals", len(signals))
 	out.EmailSignals = append(out.EmailSignals, signals[:min(len(signals), lim.Rows)]...)
 	return out, nil
+}
+
+func (s *Store) exportHireStories(db *gorm.DB, all []string, lim Limits, out *Data, cut func(string, int)) error {
+	var consents []hirestories.ConsentRecord
+	if err := db.Where("profile_id IN ? OR candidate_id IN ?", all, all).
+		Order("created_at DESC").Limit(lim.Rows + 1).Find(&consents).Error; err != nil {
+		return fmt.Errorf("seekerdata: export hire story consents: %w", err)
+	}
+	cut("hire_story_consents", len(consents))
+	for _, c := range consents[:min(len(consents), lim.Rows)] {
+		fields := []string(c.AllowedFields)
+		if fields == nil {
+			fields = []string{}
+		}
+		out.HireStoryConsents = append(out.HireStoryConsents, HireStoryConsent{
+			ConsentID: c.ID, ApplicationID: c.ApplicationID, Outcome: c.Outcome,
+			Version: c.Version, ConsentVersion: c.ConsentVersion, ConsentText: c.ConsentText,
+			ConsentAt: c.ConsentAt, WithdrawnAt: c.WithdrawnAt,
+			DisplayMode: c.DisplayMode, AllowedFields: fields, Actor: c.Actor,
+		})
+	}
+	var stories []hirestories.StoryRecord
+	if err := db.Where("profile_id IN ? OR candidate_id IN ?", all, all).
+		Order("published_at DESC").Limit(lim.Rows + 1).Find(&stories).Error; err != nil {
+		return fmt.Errorf("seekerdata: export hire stories: %w", err)
+	}
+	cut("hire_stories", len(stories))
+	for _, st := range stories[:min(len(stories), lim.Rows)] {
+		out.HireStories = append(out.HireStories, HireStory{
+			StoryID: st.ID, ConsentID: st.ConsentID, ApplicationID: st.ApplicationID,
+			Outcome: st.Outcome, DisplayName: st.DisplayName, JobTitle: st.JobTitle,
+			Employer: st.Employer, PublishedAt: st.PublishedAt, RevokedAt: st.RevokedAt,
+		})
+	}
+	return nil
 }
 
 func (s *Store) exportPreferences(db *gorm.DB, all []string, out *Data) error {

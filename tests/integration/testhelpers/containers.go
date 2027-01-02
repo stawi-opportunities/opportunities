@@ -40,6 +40,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/emailinsight"
 	"github.com/stawi-opportunities/opportunities/pkg/frontier"
+	"github.com/stawi-opportunities/opportunities/pkg/hirestories"
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
 	"github.com/stawi-opportunities/opportunities/pkg/moderation"
@@ -300,6 +301,7 @@ func applyGreenfield(ctx context.Context, g *gorm.DB, db *sql.DB) error {
 	models = append(models, whatsappbot.Schema()...)
 	models = append(models, portfolio.Schema()...)
 	models = append(models, emailinsight.Schema()...)
+	models = append(models, hirestories.Schema()...)
 	models = append(models, catalogfix.Schema()...)
 	models = append(models, moderation.Schema()...)
 	models = append(models, scamguarantee.Schema()...)

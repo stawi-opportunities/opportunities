@@ -593,6 +593,43 @@ col fx_rates.reason text not null default ''::text
 col fx_rates.set_id text not null
 col fx_rates.source text not null
 col fx_rates.status text not null
+col hire_stories.allowed_fields text[] not null default '{}'::text[]
+col hire_stories.application_id text not null
+col hire_stories.candidate_id character varying(255) not null default ''::character varying
+col hire_stories.consent_id character varying(20) not null
+col hire_stories.created_at timestamp with time zone not null default now()
+col hire_stories.deleted_at timestamp with time zone
+col hire_stories.display_mode character varying(20) not null
+col hire_stories.display_name text not null
+col hire_stories.employer text not null default ''::text
+col hire_stories.id character varying(20) not null
+col hire_stories.job_title text not null default ''::text
+col hire_stories.outcome text not null default 'hired'::text
+col hire_stories.profile_id character varying(255) not null
+col hire_stories.published_at timestamp with time zone not null default now()
+col hire_stories.published_by character varying(255) not null
+col hire_stories.revoke_reason text not null default ''::text
+col hire_stories.revoked_at timestamp with time zone
+col hire_stories.revoked_by character varying(255) not null default ''::character varying
+col hire_stories.updated_at timestamp with time zone not null default now()
+col hire_story_consents.actor character varying(255) not null
+col hire_story_consents.allowed_fields text[] not null default '{}'::text[]
+col hire_story_consents.application_id text not null
+col hire_story_consents.candidate_id character varying(255) not null default ''::character varying
+col hire_story_consents.consent_at timestamp with time zone not null default now()
+col hire_story_consents.consent_text text not null
+col hire_story_consents.consent_version text not null
+col hire_story_consents.created_at timestamp with time zone not null default now()
+col hire_story_consents.deleted_at timestamp with time zone
+col hire_story_consents.display_mode character varying(20) not null
+col hire_story_consents.id character varying(20) not null
+col hire_story_consents.outcome text not null default 'hired'::text
+col hire_story_consents.profile_id character varying(255) not null
+col hire_story_consents.updated_at timestamp with time zone not null default now()
+col hire_story_consents.version bigint not null
+col hire_story_consents.withdrawal_reason text not null default ''::text
+col hire_story_consents.withdrawn_at timestamp with time zone
+col hire_story_consents.withdrawn_by character varying(255) not null default ''::character varying
 col idempotency_keys.candidate_id text not null
 col idempotency_keys.created_at timestamp with time zone not null default now()
 col idempotency_keys.expires_at timestamp with time zone not null
@@ -885,6 +922,9 @@ con email_mailbox_watches email_mailbox_watches_pkey PRIMARY KEY (id)
 con employer_listings employer_listings_pkey PRIMARY KEY (job_id)
 con engagement_events engagement_events_pkey PRIMARY KEY (event_id, occurred_at)
 con fx_rates fx_rates_pkey PRIMARY KEY (set_id, currency)
+con hire_stories fk_hire_stories_consent FOREIGN KEY (consent_id) REFERENCES hire_story_consents(id) ON DELETE RESTRICT
+con hire_stories hire_stories_pkey PRIMARY KEY (id)
+con hire_story_consents hire_story_consents_pkey PRIMARY KEY (id)
 con idempotency_keys idempotency_keys_pkey PRIMARY KEY (candidate_id, key, route_group)
 con interview_preps interview_preps_pkey PRIMARY KEY (prep_id)
 con managed_app_records managed_app_records_pkey PRIMARY KEY (fulfilment_id)
@@ -1013,6 +1053,16 @@ idx engagement_events_candidate_time_idx CREATE INDEX engagement_events_candidat
 idx engagement_events_opp_time_idx CREATE INDEX engagement_events_opp_time_idx ON public.engagement_events USING btree (opportunity_id, occurred_at DESC)
 idx engagement_events_pkey CREATE UNIQUE INDEX engagement_events_pkey ON public.engagement_events USING btree (event_id, occurred_at)
 idx fx_rates_pkey CREATE UNIQUE INDEX fx_rates_pkey ON public.fx_rates USING btree (set_id, currency)
+idx hire_stories_active_idx CREATE INDEX hire_stories_active_idx ON public.hire_stories USING btree (revoked_at) WHERE (revoked_at IS NULL)
+idx hire_stories_application_idx CREATE INDEX hire_stories_application_idx ON public.hire_stories USING btree (application_id)
+idx hire_stories_consent_idx CREATE UNIQUE INDEX hire_stories_consent_idx ON public.hire_stories USING btree (consent_id)
+idx hire_stories_pkey CREATE UNIQUE INDEX hire_stories_pkey ON public.hire_stories USING btree (id)
+idx hire_stories_profile_idx CREATE INDEX hire_stories_profile_idx ON public.hire_stories USING btree (profile_id)
+idx hire_story_consents_active_idx CREATE INDEX hire_story_consents_active_idx ON public.hire_story_consents USING btree (withdrawn_at) WHERE (withdrawn_at IS NULL)
+idx hire_story_consents_app_version_idx CREATE UNIQUE INDEX hire_story_consents_app_version_idx ON public.hire_story_consents USING btree (application_id, version)
+idx hire_story_consents_candidate_idx CREATE INDEX hire_story_consents_candidate_idx ON public.hire_story_consents USING btree (candidate_id)
+idx hire_story_consents_pkey CREATE UNIQUE INDEX hire_story_consents_pkey ON public.hire_story_consents USING btree (id)
+idx hire_story_consents_profile_idx CREATE INDEX hire_story_consents_profile_idx ON public.hire_story_consents USING btree (profile_id)
 idx idempotency_keys_pkey CREATE UNIQUE INDEX idempotency_keys_pkey ON public.idempotency_keys USING btree (candidate_id, key, route_group)
 idx idx_admin_audit_actor CREATE INDEX idx_admin_audit_actor ON public.admin_audit_log USING btree (actor_id)
 idx idx_admin_audit_created CREATE INDEX idx_admin_audit_created ON public.admin_audit_log USING btree (created_at)
@@ -1042,6 +1092,8 @@ idx idx_employer_listings_tenant_id CREATE INDEX idx_employer_listings_tenant_id
 idx idx_flag_slug_user CREATE UNIQUE INDEX idx_flag_slug_user ON public.opportunity_flags USING btree (opportunity_slug, submitted_by)
 idx idx_fx_rates_currency_fetched CREATE INDEX idx_fx_rates_currency_fetched ON public.fx_rates USING btree (currency, fetched_at DESC)
 idx idx_fx_rates_fetched CREATE INDEX idx_fx_rates_fetched ON public.fx_rates USING btree (fetched_at)
+idx idx_hire_stories_deleted_at CREATE INDEX idx_hire_stories_deleted_at ON public.hire_stories USING btree (deleted_at)
+idx idx_hire_story_consents_deleted_at CREATE INDEX idx_hire_story_consents_deleted_at ON public.hire_story_consents USING btree (deleted_at)
 idx idx_idempotency_keys_expires_at CREATE INDEX idx_idempotency_keys_expires_at ON public.idempotency_keys USING btree (expires_at)
 idx idx_match_alert_outbox_candidate_id CREATE INDEX idx_match_alert_outbox_candidate_id ON public.match_alert_outbox USING btree (candidate_id)
 idx idx_match_alert_outbox_dedupe_key CREATE UNIQUE INDEX idx_match_alert_outbox_dedupe_key ON public.match_alert_outbox USING btree (dedupe_key)

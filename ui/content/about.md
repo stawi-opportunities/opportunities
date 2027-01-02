@@ -41,6 +41,12 @@ contacts. Every other listing sends you to the employer's own site or the
 board that published it, so you control what you send and when. We never
 charge you to apply for a job, and we never ask applicants for money.
 
+## Hire stories
+
+If you were hired through Stawi Hire, you can read or share
+[consent-based hire stories](/stories/). A story is published only when a
+seeker gives written consent, and it is removed if they withdraw consent.
+
 ## Contact
 
 Questions, partnerships or a listing that looks wrong: write to

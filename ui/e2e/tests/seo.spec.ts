@@ -58,6 +58,7 @@ const PAGES: Record<string, string[]> = {
   '/pricing/employers/': ['Product', 'BreadcrumbList'],
   '/faq/': ['FAQPage', 'BreadcrumbList'],
   '/about/': [],
+  '/stories/': [],
   '/refunds/': [],
   '/guides/': ['BreadcrumbList'],
   '/guides/fake-job-scams/': ['Article', 'BreadcrumbList'],

@@ -25,6 +25,11 @@ vi.mock('@/api/emailInsights', () => ({
   fetchEmailStatus: vi.fn(),
   emailProblem: (e: unknown) => (e instanceof Error ? e.message : 'request failed'),
 }));
+vi.mock('@/api/hireStories', () => ({
+  fetchHireStoryConsent: vi.fn(() => new Promise(() => {})),
+  grantHireStoryConsent: vi.fn(),
+  withdrawHireStoryConsent: vi.fn(),
+}));
 
 const t = (_k: string, fallback?: string) => fallback ?? _k;
 

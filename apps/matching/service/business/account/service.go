@@ -295,6 +295,8 @@ type Bundle struct {
 	SubmissionEvents   []seekerdata.SubmissionEvent    `json:"application_submission_events"`
 	NotificationOutbox []seekerdata.NotificationOutbox `json:"application_notification_outbox"`
 	EmailSignals       []emailinsight.Signal           `json:"email_signals"`
+	HireStoryConsents  []seekerdata.HireStoryConsent   `json:"hire_story_consents"`
+	HireStories        []seekerdata.HireStory          `json:"hire_stories"`
 	// Mailbox is the seeker's connected-mailbox metadata (no tokens or bodies).
 	Mailbox *emailinsight.AccountExport `json:"mailbox,omitempty"`
 	// OnSiteApplications are the applications made on Stawi CV to an
@@ -384,6 +386,7 @@ const exportAbout = "Everything Stawi CV holds about you for job matching, as of
 	"Application notes, reminders, queued reminder/closure notification records, generated follow-up/offer drafts, " +
 	"interview details, interview prep briefs, offer details, negotiation guidance, the application timeline and " +
 	"the outcome metrics ledger/projection, and auto-apply preferences/attempts/status history are included. " +
+	"Your hire story consent records and any sealed hire stories published from them are included. " +
 	"Connected mailbox metadata (connections and grants) and derived email application signals are included; " +
 	"provider tokens, passwords, full email bodies and full mailbox contents are never exported."
 
@@ -415,10 +418,17 @@ func (s *Service) Export(ctx context.Context, profileID string) (*Bundle, error)
 		SubmissionEvents:   data.SubmissionEvents,
 		NotificationOutbox: data.NotificationOutbox,
 		Feedback:           data.Feedback, NotificationsSent: data.Notifications, EmailSignals: data.EmailSignals,
+		HireStoryConsents: data.HireStoryConsents, HireStories: data.HireStories,
 		Truncated: data.Truncated,
 	}
 	if b.EmailSignals == nil {
 		b.EmailSignals = []emailinsight.Signal{}
+	}
+	if b.HireStoryConsents == nil {
+		b.HireStoryConsents = []seekerdata.HireStoryConsent{}
+	}
+	if b.HireStories == nil {
+		b.HireStories = []seekerdata.HireStory{}
 	}
 	if b.NotificationOutbox == nil {
 		b.NotificationOutbox = []seekerdata.NotificationOutbox{}

@@ -4,6 +4,7 @@ import { Panel } from '@/components/dashboard/Panel';
 import { Button } from '@/components/ui/Button';
 import type { StringKey } from '@/i18n/strings';
 import { DeleteAccountPanel, ExportDataPanel } from './AccountDataPanels';
+import { SettingsHireStories } from './SettingsHireStories';
 
 function providerLabel(provider: string): string {
   if (provider === 'imap') return 'IMAP / SMTP';
@@ -228,6 +229,7 @@ export function SettingsPrivacy({
         )}
       </Panel>
 
+      <SettingsHireStories />
       <ExportDataPanel t={t} />
       <DeleteAccountPanel t={t} />
     </div>
