@@ -1,0 +1,44 @@
+{
+  "version": "1.0",
+  "name": "opportunities.candidates.cv-structure-reaper",
+  "description": "Every five minutes: fail a bounded batch of stale CV sectioning jobs (dead heartbeat or never claimed past the backstop) and delete finished jobs and old upload attempts past retention. Overlapping runs are idempotent.",
+  "input": {},
+  "config": {},
+  "timeout": "2m",
+  "on_error": {
+    "action": "abort"
+  },
+  "steps": [
+    {
+      "id": "cv_structure_reaper",
+      "type": "call",
+      "name": "Reap stale CV sectioning jobs",
+      "timeout": "90s",
+      "retry": {
+        "max_attempts": 2,
+        "backoff_strategy": "exponential",
+        "initial_backoff": "30s"
+      },
+      "call": {
+        "action": "http.request",
+        "input": {
+          "url": "http://opportunities-matching.${NAMESPACE}.svc/_admin/cv/structure/reap",
+          "method": "POST",
+          "auth": {"mode": "service"},
+          "headers": {
+            "Content-Type": "application/json"
+          },
+          "body": {}
+        },
+        "output_var": "cv_structure_reaper_result"
+      }
+    }
+  ],
+  "schedules": [
+    {
+      "name": "opportunities.candidates.cv-structure-reaper.every-five-minutes",
+      "cron_expr": "*/5 * * * *",
+      "timezone": "UTC"
+    }
+  ]
+}

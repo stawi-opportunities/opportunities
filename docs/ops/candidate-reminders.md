@@ -108,6 +108,16 @@ counting closed listings through the shared open-listing SQL.
 | `JOB_CLOSURE_SWEEP_INTERVAL` | `5m` | Legacy in-process loop interval; Trustage schedule controls endpoint cadence. |
 | `JOB_CLOSURE_SWEEP_BATCH` | `100` | Max applications processed per pass. |
 
+## CV structure jobs reaper
+
+`POST /_admin/cv/structure/reap` (`definitions/trustage/candidates-cv-structure-reaper.json`,
+every five minutes) replaces the old in-process `cv-structure-reaper` loop. A
+bounded pass (up to 500 rows per step) fails CV sectioning jobs whose consumer
+heartbeat is older than `HeartbeatStaleAfter` or that were never claimed within
+`QueuedBackstop`, and purges finished jobs and upload attempts older than
+`JobRetention`. It logs and returns an error if either step fails (502 so
+Trustage retries); reruns are idempotent. No new env knobs are required.
+
 ## LLM-grounded follow-up drafts
 
 `POST /me/applications/{id}/follow-up-draft` (explicit candidate request only)

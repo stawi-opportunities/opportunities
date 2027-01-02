@@ -61,4 +61,27 @@ func TestReembedWorker_DrainsQueuedCandidates(t *testing.T) {
 	require.NoError(t, err)
 	require.Zero(t, n)
 	require.Empty(t, calls)
+
+	// The Trustage sweep runs one bounded pass, drains new work and removes
+	// settled rows past retention without touching rows waiting to retry.
+	require.NoError(t, placement.EnqueueReembed(g, "cand_sweep", "test"))
+	calls = nil
+	sum, err := w.Sweep(ctx, 10)
+	require.NoError(t, err)
+	require.Equal(t, 1, sum.Drained)
+	require.Equal(t, []string{"cand_sweep"}, calls)
+	sum, err = w.Sweep(ctx, 10)
+	require.NoError(t, err)
+	require.Zero(t, sum.Drained)
+
+	_, err = sqlDB.ExecContext(ctx,
+		`UPDATE placement_reembed_outbox SET modified_at = now() - interval '31 days' WHERE status = 'sent'`)
+	require.NoError(t, err)
+	sum, err = w.Sweep(ctx, 10)
+	require.NoError(t, err)
+	require.EqualValues(t, 3, sum.RetentionDeleted)
+	var left int
+	require.NoError(t, sqlDB.QueryRowContext(ctx,
+		`SELECT count(*) FROM placement_reembed_outbox`).Scan(&left))
+	require.Equal(t, 1, left, "the failed row waiting to retry is kept")
 }

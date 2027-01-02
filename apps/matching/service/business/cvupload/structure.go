@@ -9,7 +9,6 @@ import (
 	"github.com/pitabwire/frame/v3/workerpool"
 	"github.com/pitabwire/util"
 
-	"github.com/stawi-opportunities/opportunities/pkg/background"
 	"github.com/stawi-opportunities/opportunities/pkg/candidatestore"
 	"github.com/stawi-opportunities/opportunities/pkg/cv"
 	"github.com/stawi-opportunities/opportunities/pkg/extraction"
@@ -337,40 +336,64 @@ func str(v any) string {
 	return s
 }
 
-// Reaper is the background loop that fails jobs whose consumer died
-// (heartbeat older than HeartbeatStaleAfter) or that were never claimed
-// within QueuedBackstop, and deletes finished jobs past JobRetention.
-// Queued jobs younger than the backstop are left to the queue, however
-// long the GPU backlog.
-func Reaper(jobs candidatestore.CVJobRepository, every time.Duration) background.Loop {
-	return background.Loop{Name: "cv-structure-reaper", Run: func(ctx context.Context) error {
-		if jobs == nil {
-			return nil
-		}
-		t := time.NewTicker(every)
-		defer t.Stop()
-		for {
-			ReapOnce(ctx, jobs, time.Now())
-			select {
-			case <-ctx.Done():
-				return nil
-			case <-t.C:
-			}
-		}
-	}}
+// ReaperBatchLimit bounds how many stale jobs and rows the reaper handles
+// per Trustage pass.
+const ReaperBatchLimit = 500
+
+// ReaperSummary is one reaper pass's outcome.
+type ReaperSummary struct {
+	Failed int64
+	Purged int64
 }
 
-// ReapOnce runs one reaper pass at now.
-func ReapOnce(ctx context.Context, jobs candidatestore.CVJobRepository, now time.Time) {
+// ReaperRunner adapts ReapOnce to the Trustage-scheduled reaper endpoint.
+type ReaperRunner struct {
+	Jobs  candidatestore.CVJobRepository
+	Now   func() time.Time
+	Limit int
+}
+
+// RunOnce runs one bounded reaper pass at the runner's clock.
+func (r ReaperRunner) RunOnce(ctx context.Context) (ReaperSummary, error) {
+	now := time.Now
+	if r.Now != nil {
+		now = r.Now
+	}
+	return ReapOnceLimit(ctx, r.Jobs, now(), r.Limit)
+}
+
+// ReapOnce runs one bounded reaper pass at now with ReaperBatchLimit.
+func ReapOnce(ctx context.Context, jobs candidatestore.CVJobRepository, now time.Time) (ReaperSummary, error) {
+	return ReapOnceLimit(ctx, jobs, now, ReaperBatchLimit)
+}
+
+// ReapOnceLimit fails bounded batches of jobs whose consumer died (heartbeat
+// older than HeartbeatStaleAfter) or that were never claimed within
+// QueuedBackstop, and deletes finished jobs and old upload attempts past
+// JobRetention. Queued jobs younger than the backstop are left to the queue,
+// however long the GPU backlog. It is the Trustage-scheduled replacement for
+// the old in-process loop; a failed step returns an error so Trustage retries.
+func ReapOnceLimit(ctx context.Context, jobs candidatestore.CVJobRepository, now time.Time, limit int) (ReaperSummary, error) {
+	var sum ReaperSummary
+	if jobs == nil {
+		return sum, nil
+	}
+	if limit <= 0 {
+		limit = ReaperBatchLimit
+	}
 	log := util.Log(ctx)
-	n, err := jobs.Reap(ctx, now.Add(-HeartbeatStaleAfter), now.Add(-QueuedBackstop))
+	n, reapErr := jobs.Reap(ctx, now.Add(-HeartbeatStaleAfter), now.Add(-QueuedBackstop), limit)
+	sum.Failed = n
 	switch {
-	case err != nil && ctx.Err() == nil:
-		log.WithError(err).Warn("cv structure: stale job sweep failed")
-	case n > 0:
+	case reapErr != nil && ctx.Err() == nil:
+		log.WithError(reapErr).Warn("cv structure: stale job sweep failed")
+	case reapErr == nil && n > 0:
 		log.WithField("failed", n).Warn("cv structure: failed stale sectioning jobs")
 	}
-	if _, err := jobs.Purge(ctx, now.Add(-JobRetention)); err != nil && ctx.Err() == nil {
-		log.WithError(err).Warn("cv structure: job retention sweep failed")
+	purged, purgeErr := jobs.Purge(ctx, now.Add(-JobRetention), limit)
+	sum.Purged = purged
+	if purgeErr != nil && ctx.Err() == nil {
+		log.WithError(purgeErr).Warn("cv structure: job retention sweep failed")
 	}
+	return sum, errors.Join(reapErr, purgeErr)
 }

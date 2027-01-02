@@ -8,7 +8,6 @@ import (
 
 	"github.com/pitabwire/util"
 
-	"github.com/stawi-opportunities/opportunities/pkg/background"
 	"github.com/stawi-opportunities/opportunities/pkg/candidatestore"
 	"github.com/stawi-opportunities/opportunities/pkg/extraction"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
@@ -46,39 +45,19 @@ type CandidateReembedder struct {
 	// (placement.EnqueueReembed); nil marks them -1 (next refresh rebuilds).
 	QueuePersona func(ctx context.Context, candidateID string) error
 	Batch        int
-	Interval     time.Duration
-}
-
-// Loop registers the re-embed loop (background.Option).
-func (r *CandidateReembedder) Loop() background.Loop {
-	return background.Loop{Name: "candidate-reembed", Run: r.Run}
-}
-
-// Run re-embeds until ctx ends.
-func (r *CandidateReembedder) Run(ctx context.Context) error {
-	interval := r.Interval
-	if interval <= 0 {
-		interval = 30 * time.Second
-	}
-	t := time.NewTicker(interval)
-	defer t.Stop()
-	for {
-		if n, err := r.Step(ctx); err != nil {
-			util.Log(ctx).WithError(err).Warn("candidate reembed: tick aborted")
-		} else if n > 0 {
-			util.Log(ctx).WithField("candidates", n).Info("candidate reembed: seeker vectors rebuilt")
-		}
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-t.C:
-		}
-	}
+	// Interval is the legacy in-process loop interval; the Trustage schedule
+	// controls endpoint cadence now.
+	Interval time.Duration
 }
 
 // Step rebuilds one leased batch and returns how many vectors it replaced
-// (persona rebuilds queued are not counted).
+// (persona rebuilds queued are not counted). It is the Trustage-scheduled
+// replacement for the old in-process loop: overlapping passes claim disjoint
+// leases. With no store or embedder configured it is a no-op.
 func (r *CandidateReembedder) Step(ctx context.Context) (int, error) {
+	if r == nil || r.DB == nil || r.Index == nil || r.Embedder == nil {
+		return 0, nil
+	}
 	batch := r.Batch
 	if batch <= 0 {
 		batch = 32

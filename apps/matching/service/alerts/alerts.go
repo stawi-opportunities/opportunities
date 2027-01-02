@@ -35,7 +35,6 @@ import (
 	"github.com/rs/xid"
 	"gorm.io/gorm"
 
-	"github.com/stawi-opportunities/opportunities/pkg/background"
 	"github.com/stawi-opportunities/opportunities/pkg/billing"
 	"github.com/stawi-opportunities/opportunities/pkg/freetier"
 	"github.com/stawi-opportunities/opportunities/pkg/leasedoutbox"
@@ -678,39 +677,69 @@ func (d *Dispatcher) DeliverDue(ctx context.Context, limit int) (int, error) {
 	return sent, nil
 }
 
-// Loop drains due alerts every interval and drops settled rows after 30
-// days. Register it through background.Option.
-func (d *Dispatcher) Loop(interval time.Duration) background.Loop {
-	return background.Loop{Name: "match-alert-outbox", Run: func(ctx context.Context) error {
-		t := time.NewTicker(interval)
-		defer t.Stop()
-		for {
-			if gate := d.gate(); gate != nil {
-				if n, err := gate.ExpireClosedRecommendations(ctx, 100); err != nil && ctx.Err() == nil {
-					util.Log(ctx).WithError(err).Warn("alerts: expire closed recommendations failed")
-				} else if n > 0 {
-					util.Log(ctx).WithField("expired", n).Info("alerts: closed pending recommendations expired")
-				}
+// SweepSummary is one alert-outbox sweep pass's outcome.
+type SweepSummary struct {
+	Sent                   int
+	ExpiredRecommendations int64
+	RetentionDeleted       int64
+}
+
+const (
+	// SweepDefaultLimit bounds how many due alerts one Trustage pass delivers.
+	SweepDefaultLimit = 500
+	sweepBatchSize    = 100
+)
+
+// Sweep runs one bounded alert-outbox pass: expire closed pending
+// recommendations, deliver up to limit due alerts in batches and delete
+// settled rows past retention. It is the Trustage-scheduled replacement for
+// the old in-process loop. Overlapping passes are safe through the outbox
+// leases and unique dedupe keys; a failed claim answers an error so Trustage
+// can retry. With no database configured it is a no-op.
+func (d *Dispatcher) Sweep(ctx context.Context, limit int) (SweepSummary, error) {
+	var sum SweepSummary
+	if d == nil || d.DB == nil {
+		return sum, nil
+	}
+	if limit <= 0 {
+		limit = SweepDefaultLimit
+	}
+	if limit > SweepDefaultLimit {
+		limit = SweepDefaultLimit
+	}
+	if gate := d.gate(); gate != nil {
+		n, err := gate.ExpireClosedRecommendations(ctx, sweepBatchSize)
+		if err != nil {
+			if ctx.Err() == nil {
+				util.Log(ctx).WithError(err).Warn("alerts: expire closed recommendations failed")
 			}
-			for {
-				n, err := d.DeliverDue(ctx, 100)
-				if err != nil {
-					util.Log(ctx).WithError(err).Warn("alerts: outbox drain failed")
-				}
-				if err != nil || n < 100 {
-					break
-				}
-			}
-			if err := d.DB(ctx, false).WithContext(ctx).Exec(
-				`DELETE FROM match_alert_outbox WHERE status IN (?, ?) AND modified_at < now() - make_interval(secs => ?)`,
-				leasedoutbox.Sent, leasedoutbox.Failed, settledRetained.Seconds()).Error; err != nil && ctx.Err() == nil {
-				util.Log(ctx).WithError(err).Warn("alerts: outbox retention sweep failed")
-			}
-			select {
-			case <-ctx.Done():
-				return nil
-			case <-t.C:
+		} else {
+			sum.ExpiredRecommendations = n
+			if n > 0 {
+				util.Log(ctx).WithField("expired", n).Info("alerts: closed pending recommendations expired")
 			}
 		}
-	}}
+	}
+	for sum.Sent < limit {
+		batch := min(sweepBatchSize, limit-sum.Sent)
+		n, err := d.DeliverDue(ctx, batch)
+		if err != nil {
+			return sum, fmt.Errorf("alerts: outbox sweep deliver due: %w", err)
+		}
+		sum.Sent += n
+		if n < batch {
+			break
+		}
+	}
+	res := d.DB(ctx, false).WithContext(ctx).Exec(
+		`DELETE FROM match_alert_outbox WHERE status IN (?, ?) AND modified_at < now() - make_interval(secs => ?)`,
+		leasedoutbox.Sent, leasedoutbox.Failed, settledRetained.Seconds())
+	if res.Error != nil {
+		if ctx.Err() == nil {
+			util.Log(ctx).WithError(res.Error).Warn("alerts: outbox retention sweep failed")
+		}
+		return sum, nil
+	}
+	sum.RetentionDeleted = res.RowsAffected
+	return sum, nil
 }

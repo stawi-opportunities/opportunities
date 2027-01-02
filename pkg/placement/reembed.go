@@ -10,7 +10,6 @@ import (
 	"github.com/rs/xid"
 	"gorm.io/gorm"
 
-	"github.com/stawi-opportunities/opportunities/pkg/background"
 	"github.com/stawi-opportunities/opportunities/pkg/leasedoutbox"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
 )
@@ -108,44 +107,49 @@ func (w *ReembedWorker) reembed(ctx context.Context, candidateID string) (err er
 	return w.Reembed(ctx, candidateID)
 }
 
-// drainOnce drains due rows and sweeps settled ones; a panic is logged and
-// the loop carries on, so it can never take the other background loops
-// (match alerts) down with it.
-func (w *ReembedWorker) drainOnce(ctx context.Context) {
-	defer func() {
-		if r := recover(); r != nil {
-			util.Log(ctx).WithField("panic", fmt.Sprint(r)).Error("placement: re-embed drain panicked")
-		}
-	}()
-	for {
-		n, err := w.DrainDue(ctx, reembedBatchLimit)
-		if err != nil && ctx.Err() == nil {
-			util.Log(ctx).WithError(err).Warn("placement: re-embed outbox drain failed")
-		}
-		if err != nil || n < reembedBatchLimit {
-			break
-		}
-	}
-	if err := w.DB(ctx, false).WithContext(ctx).Exec(
-		`DELETE FROM placement_reembed_outbox WHERE status IN (?, ?) AND modified_at < now() - make_interval(secs => ?)`,
-		leasedoutbox.Sent, leasedoutbox.Failed, reembedRetained.Seconds()).Error; err != nil && ctx.Err() == nil {
-		util.Log(ctx).WithError(err).Warn("placement: re-embed outbox retention sweep failed")
-	}
+// ReembedSummary is one re-embed sweep pass's outcome.
+type ReembedSummary struct {
+	Drained          int
+	RetentionDeleted int64
 }
 
-// Loop drains the outbox every interval and drops settled rows after 30
-// days. Register it through background.Option.
-func (w *ReembedWorker) Loop(interval time.Duration) background.Loop {
-	return background.Loop{Name: "placement-reembed-outbox", Run: func(ctx context.Context) error {
-		t := time.NewTicker(interval)
-		defer t.Stop()
-		for {
-			w.drainOnce(ctx)
-			select {
-			case <-ctx.Done():
-				return nil
-			case <-t.C:
-			}
+const (
+	// ReembedBatchLimit is the default maximum queued candidates one sweep
+	// pass processes.
+	ReembedBatchLimit = reembedBatchLimit
+	reembedSweepMax   = 500
+)
+
+// Sweep runs one bounded re-embed outbox pass: drain up to limit due
+// candidates and delete settled rows past retention. It is the
+// Trustage-scheduled replacement for the old in-process loop. Overlapping
+// passes are safe through the outbox leases; with no worker configuration it
+// is a no-op.
+func (w *ReembedWorker) Sweep(ctx context.Context, limit int) (ReembedSummary, error) {
+	var sum ReembedSummary
+	if w == nil || w.DB == nil || w.Reembed == nil {
+		return sum, nil
+	}
+	if limit <= 0 {
+		limit = reembedBatchLimit
+	}
+	if limit > reembedSweepMax {
+		limit = reembedSweepMax
+	}
+	n, err := w.DrainDue(ctx, limit)
+	sum.Drained = n
+	if err != nil {
+		return sum, err
+	}
+	res := w.DB(ctx, false).WithContext(ctx).Exec(
+		`DELETE FROM placement_reembed_outbox WHERE status IN (?, ?) AND modified_at < now() - make_interval(secs => ?)`,
+		leasedoutbox.Sent, leasedoutbox.Failed, reembedRetained.Seconds())
+	if res.Error != nil {
+		if ctx.Err() == nil {
+			util.Log(ctx).WithError(res.Error).Warn("placement: re-embed outbox retention sweep failed")
 		}
-	}}
+		return sum, nil
+	}
+	sum.RetentionDeleted = res.RowsAffected
+	return sum, nil
 }
