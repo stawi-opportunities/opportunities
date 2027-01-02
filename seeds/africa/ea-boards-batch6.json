@@ -1,0 +1,54 @@
+[
+  {
+    "source_type": "generic_html",
+    "base_url": "https://work.co.ug",
+    "name": "Work.co.ug (Uganda job index)",
+    "country": "UG",
+    "language": "en",
+    "region": "east_africa",
+    "crawl_interval_sec": 43200,
+    "priority": "hot",
+    "kinds": ["job"],
+    "recipe": "work-ug",
+    "status": "active"
+  },
+  {
+    "source_type": "generic_html",
+    "base_url": "https://work.tz",
+    "name": "Work.tz (Tanzania job index)",
+    "country": "TZ",
+    "language": "en",
+    "region": "east_africa",
+    "crawl_interval_sec": 43200,
+    "priority": "hot",
+    "kinds": ["job"],
+    "recipe": "work-tz",
+    "status": "active"
+  },
+  {
+    "source_type": "generic_html",
+    "base_url": "https://workrwanda.net",
+    "name": "WorkRwanda (Rwanda job index)",
+    "country": "RW",
+    "language": "en",
+    "region": "east_africa",
+    "crawl_interval_sec": 43200,
+    "priority": "hot",
+    "kinds": ["job"],
+    "recipe": "work-rw",
+    "status": "active"
+  },
+  {
+    "source_type": "api",
+    "base_url": "https://hr.hcm.go.ug/JobPortal",
+    "name": "Government of Uganda Job Portal (HCM)",
+    "country": "UG",
+    "language": "en",
+    "region": "east_africa",
+    "crawl_interval_sec": 43200,
+    "priority": "hot",
+    "kinds": ["job"],
+    "recipe": "uganda-hcm",
+    "status": "active"
+  }
+]

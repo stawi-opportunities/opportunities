@@ -313,7 +313,7 @@ Hard rules for every item that touches Go: no ad-hoc goroutines or tickers; peri
 
 ### P1-08 — East Africa and empty-occupation supply
 
-- **Status:** `[ ] Open`
+- **Status:** `[~] In progress` — Work.co.ug, Work.tz, WorkRwanda and the Uganda HCM portal added with tested recipes in PR [#547](https://github.com/stawi-opportunities/opportunities/pull/547); `TestSupplementCatalogue` coverage measurement remains before done.
 - **Phase:** 1
 - **Goal:** Raise coverage by adding sources, not by weakening fit rules.
 - **Acceptance criteria:**
