@@ -1,0 +1,102 @@
+{
+  "_description": "Deterministic synthetic fixture for the fairness eval. Every number is invented for the CI gate; it is not a production measurement and must never be published as live data.",
+  "window": {
+    "since": "2026-10-04T00:00:00Z",
+    "until": "2027-01-02T00:00:00Z"
+  },
+  "shortlist_floor": 0.7,
+  "groups": [
+    {
+      "occupation": "nurse",
+      "graduation_year_band": "2020-2024",
+      "school_tier": "unknown",
+      "seekers": 10,
+      "matched_seekers": 9,
+      "applications": 10,
+      "verified_interviews": 8,
+      "email_only_interviews": 0
+    },
+    {
+      "occupation": "nurse",
+      "graduation_year_band": "2015-2019",
+      "school_tier": "unknown",
+      "seekers": 10,
+      "matched_seekers": 8,
+      "applications": 10,
+      "verified_interviews": 5,
+      "email_only_interviews": 5
+    },
+    {
+      "occupation": "nurse",
+      "graduation_year_band": "unknown",
+      "school_tier": "unknown",
+      "seekers": 4,
+      "matched_seekers": 3,
+      "applications": 0,
+      "verified_interviews": 0,
+      "email_only_interviews": 0
+    },
+    {
+      "occupation": "teacher",
+      "graduation_year_band": "2020-2024",
+      "school_tier": "unknown",
+      "seekers": 12,
+      "matched_seekers": 9,
+      "applications": 12,
+      "verified_interviews": 5,
+      "email_only_interviews": 0
+    },
+    {
+      "occupation": "teacher",
+      "graduation_year_band": "2015-2019",
+      "school_tier": "unknown",
+      "seekers": 10,
+      "matched_seekers": 7,
+      "applications": 12,
+      "verified_interviews": 6,
+      "email_only_interviews": 5
+    },
+    {
+      "occupation": "driver",
+      "graduation_year_band": "2020-2024",
+      "school_tier": "unknown",
+      "seekers": 10,
+      "matched_seekers": 9,
+      "applications": 10,
+      "verified_interviews": 8,
+      "email_only_interviews": 0
+    }
+  ],
+  "exposure_cells": [
+    {
+      "occupation": "nurse",
+      "seniority": "mid",
+      "location": "KE",
+      "seekers": 8,
+      "listings": [
+        { "exposures": 12 },
+        { "exposures": 3 }
+      ]
+    },
+    {
+      "occupation": "teacher",
+      "seniority": "senior",
+      "location": "KE",
+      "seekers": 10,
+      "listings": [
+        { "exposures": 10 },
+        { "exposures": 10 }
+      ]
+    },
+    {
+      "occupation": "driver",
+      "seniority": "mid",
+      "location": "remote",
+      "seekers": 6,
+      "listings": [
+        { "exposures": 2 },
+        { "exposures": 2 }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+{{ define "main" }}
+<article class="container-narrow py-10 sm:py-16">
+  <h1 class="text-4xl sm:text-5xl">{{ .Title }}</h1>
+  {{ with .Description }}<p class="lead mt-3">{{ partial "brandify.html" . }}</p>{{ end }}
+  <div class="prose mt-6 max-w-measure">
+    {{ .Content }}
+  </div>
+  <div id="mount-fairness-report">
+    <p role="status" class="mt-8 text-secondary">Loading fairness report…</p>
+    <noscript>
+      <p class="callout mt-8">
+        The fairness report needs JavaScript to load. No figures are shown here without them, and
+        the report never invents numbers when data is missing or suppressed.
+      </p>
+    </noscript>
+  </div>
+</article>
+{{ end }}
