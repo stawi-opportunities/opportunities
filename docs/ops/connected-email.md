@@ -93,6 +93,8 @@ grant revoke the local watch stops; `GET /me/email` reconciles local watches wit
 - Stawi CV stores only derived `email_application_signals` (kind, confidence, short excerpt, structured fields,
   provenance) and `email_mailbox_watches` (connection ids/cursors). Full messages stay in the Mailbox Service's
   short-lived encrypted cache.
+- Settings → **Privacy & data** (`ui/app/src/components/settings/SettingsPrivacy.tsx`) lists connected mailboxes
+  and grants with safe metadata only, and hosts the one-click account export and delete confirmation flow.
 - Account export includes `email_signals` and a safe `mailbox` block with connection/grant metadata (no tokens,
   passwords or bodies).
 - Account delete calls `MailboxService.DeleteProfileData` for the profile (erasing connections, grants, cached

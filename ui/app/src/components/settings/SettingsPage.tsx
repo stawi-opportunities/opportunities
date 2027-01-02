@@ -5,10 +5,12 @@ import { SettingsAccount } from './SettingsAccount';
 import { SettingsPreferences } from './SettingsPreferences';
 import { SettingsEmail } from './SettingsEmail';
 import { SettingsJobSearch } from './SettingsJobSearch';
+import { SettingsPrivacy } from './SettingsPrivacy';
 
 export type SettingsTab =
   | 'notifications'
   | 'email'
+  | 'privacy'
   | 'jobSearch'
   | 'payments'
   | 'account'
@@ -17,6 +19,7 @@ export type SettingsTab =
 const TABS: { id: SettingsTab; key: StringKey }[] = [
   { id: 'notifications', key: 'settings.sectionNotifications' },
   { id: 'email', key: 'settings.sectionEmail' },
+  { id: 'privacy', key: 'settings.sectionPrivacy' },
   { id: 'jobSearch', key: 'settings.sectionJobSearch' },
   { id: 'payments', key: 'settings.sectionPayments' },
   { id: 'account', key: 'settings.sectionAccount' },
@@ -45,12 +48,14 @@ export function SettingsPage({
         return <SettingsNotifications t={t} />;
       case 'email':
         return <SettingsEmail />;
+      case 'privacy':
+        return <SettingsPrivacy t={t} onManageEmail={() => setActive('email')} />;
       case 'jobSearch':
         return <SettingsJobSearch t={t} />;
       case 'payments':
         return <SettingsPreferences />;
       case 'account':
-        return <SettingsAccount t={t} />;
+        return <SettingsAccount t={t} onOpenPrivacy={() => setActive('privacy')} />;
       case 'subscription':
         return subscriptionPanel ?? null;
     }
@@ -71,7 +76,8 @@ export function SettingsPage({
       <div>
         <h2 className="text-2xl font-bold">Settings</h2>
         <p className="mt-1 text-secondary">
-          Notifications, connected email, job search, payments, language, account and plan.
+          Notifications, connected email, privacy and data, job search, payments, language, account
+          and plan.
         </p>
       </div>
       <div

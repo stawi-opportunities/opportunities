@@ -352,7 +352,7 @@ Hard rules for every item that touches Go: no ad-hoc goroutines or tickers; peri
 
 ### P1-11 — Data controls page
 
-- **Status:** `[ ] Open`
+- **Status:** `[x] Done` ([PR #537](https://github.com/stawi-opportunities/opportunities/pull/537))
 - **Phase:** 1
 - **Goal:** Seekers can see connected mailboxes, grants, export, and delete.
 - **Acceptance criteria:**

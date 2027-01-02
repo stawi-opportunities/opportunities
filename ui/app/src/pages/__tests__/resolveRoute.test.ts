@@ -27,6 +27,15 @@ describe('dashboard resolveRoute', async () => {
       settingsTab: 'subscription',
     });
     expect(resolveRoute('#tools', '')).toEqual({ section: 'cv' });
+    expect(resolveRoute('', '?tab=privacy')).toEqual({
+      section: 'settings',
+      settingsTab: 'privacy',
+    });
+    expect(resolveRoute('#privacy', '')).toEqual({
+      section: 'settings',
+      settingsTab: 'privacy',
+    });
+    expect(resolveRoute('#matches', '?tab=privacy')).toEqual({ section: 'matches' });
     expect(resolveRoute('', '')).toEqual({ section: 'matches' });
     expect(resolveRoute('#nonsense', '')).toEqual({ section: 'matches' });
   });

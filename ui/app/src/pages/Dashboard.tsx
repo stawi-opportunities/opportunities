@@ -78,6 +78,12 @@ export function resolveRoute(
   ) {
     return { section: 'settings', settingsTab: 'email' };
   }
+  if (
+    (hash === 'privacy' || params.get('tab') === 'privacy') &&
+    (!hash || hash === 'settings' || hash === 'privacy')
+  ) {
+    return { section: 'settings', settingsTab: 'privacy' };
+  }
   if (hash === 'tools' || hash === 'preferences') {
     return { section: 'cv' };
   }

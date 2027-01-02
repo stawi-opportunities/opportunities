@@ -85,11 +85,11 @@ const SCREENS: { name: string; next: string; state: () => CandidateState; ready:
     },
   },
   {
-    name: 'settings, Account (delete confirm open)',
+    name: 'settings, Privacy & data (delete confirm open)',
     next: '/dashboard/#settings',
     state: () => candidateState(),
     ready: async (p) => {
-      await p.getByRole('tab', { name: 'Account' }).click();
+      await p.getByRole('tab', { name: 'Privacy & data' }).click();
       await p.getByRole('button', { name: 'Delete my account' }).click();
       await expect(p.getByRole('region', { name: 'Delete your account?' })).toBeVisible();
     },
