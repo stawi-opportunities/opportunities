@@ -788,6 +788,340 @@ func TestEmailInsightWorkerFailureRetriesWithoutAdvancingCursor(t *testing.T) {
 	require.Len(t, signals, 1)
 }
 
+func (e *testEnv) insertSuggestedSignal(t *testing.T, profile, id, appID, oppID, connectionID, messageID, kind, stageSuggestion string) *Signal {
+	t.Helper()
+	sig := &Signal{
+		ID: id, CandidateID: profile, ConnectionID: connectionID, MailboxMessageID: messageID,
+		ThreadID: "thread-" + messageID, ApplicationID: appID, OpportunityID: oppID,
+		SignalKind: kind, Confidence: 0.72, StageSuggestion: stageSuggestion,
+		Employer: "Acme Ltd", Role: "Backend Engineer", Sender: "secret-sender@acme.test",
+		SenderDomain: "acme.test", SenderVerified: true, Excerpt: "SECRET_EXCERPT_MARKER",
+		DataJSON: `{"classifier":"email-signal-v1"}`, Status: SignalStatusSuggested,
+		ReceivedAt: e.now.Add(-time.Minute), CreatedAt: e.now, UpdatedAt: e.now,
+	}
+	inserted, err := e.store.InsertSignal(e.ctx, sig)
+	require.NoError(t, err)
+	require.True(t, inserted)
+	var (
+		outcome   applications.Outcome
+		eventType applications.OutcomeEventType
+		hasLedger bool
+	)
+	switch kind {
+	case KindInterviewInvite, KindInterviewChange:
+		outcome, eventType, hasLedger = applications.OutcomeInterview, applications.OutcomeEventInterview, true
+	case KindOffer:
+		outcome, eventType, hasLedger = applications.OutcomeOffer, applications.OutcomeEventOffer, true
+	case KindRejection:
+		outcome, eventType, hasLedger = applications.OutcomeNotSelected, applications.OutcomeEventOutcome, true
+	}
+	if appID != "" && oppID != "" && hasLedger {
+		_, err := e.outcomes.Record(e.ctx, applications.OutcomeEventInput{
+			CandidateID: profile, ApplicationID: appID, EventType: eventType, Outcome: outcome,
+			Verification: applications.VerificationEmailDetected, Source: applications.SourceExternal,
+			Actor: applications.ActorSystem, OccurredAt: sig.ReceivedAt,
+			DedupeKey: "email_signal:" + connectionID + ":" + messageID + ":detected",
+			Data:      map[string]any{"kind": sig.SignalKind, "confidence": sig.Confidence, "signal_id": sig.ID, "application_id": appID},
+		})
+		require.NoError(t, err)
+	}
+	return sig
+}
+
+func TestEmailInsightConfirmAndCorrectPromptsRecordLedgerCorrectionsIdempotently(t *testing.T) {
+	e := newTestEnv(t)
+	profile := "profile-confirm-correct"
+	e.insertApplication(t, profile, "app-confirm", "opp-confirm", "Backend Engineer", "Acme Ltd")
+	e.insertApplication(t, profile, "app-correct", "opp-correct", "Data Analyst", "Beta Corp")
+	e.insertApplication(t, profile, "app-other", "opp-other", "Ops Lead", "Gamma Co")
+
+	confirmSig := e.insertSuggestedSignal(t, profile, "sig-confirm", "app-confirm", "opp-confirm", "conn-1", "msg-confirm", KindInterviewInvite, "interview")
+	correctSig := e.insertSuggestedSignal(t, profile, "sig-correct", "app-correct", "opp-correct", "conn-1", "msg-correct", KindOffer, "offer")
+
+	// One-tap confirm: accepts the detected outcome as email_confirmed and sets
+	// the tracker stage. Repeating it records nothing new.
+	confirmed, err := e.svc.ConfirmSignal(e.ctx, profile, confirmSig.ID, "")
+	require.NoError(t, err)
+	require.Equal(t, SignalStatusConfirmed, confirmed.Status)
+	require.Equal(t, ConfirmationCandidate, confirmed.ConfirmationSource)
+	app, err := e.apps.GetByPair(e.ctx, profile, "opp-confirm")
+	require.NoError(t, err)
+	require.Equal(t, string(applications.SeekerInterview), app.SeekerStage)
+	state, err := e.outcomes.GetState(e.ctx, "app-confirm")
+	require.NoError(t, err)
+	require.Equal(t, applications.OutcomeInterview, state.CurrentOutcome)
+	require.Equal(t, applications.VerificationEmailConfirmed, state.Verification)
+	count, err := e.outcomes.CountEvents(e.ctx, "app-confirm")
+	require.NoError(t, err)
+	require.Equal(t, 2, count, "detected plus confirmed")
+	again, err := e.svc.ConfirmSignal(e.ctx, profile, confirmSig.ID, "")
+	require.NoError(t, err)
+	require.Equal(t, SignalStatusConfirmed, again.Status)
+	count, err = e.outcomes.CountEvents(e.ctx, "app-confirm")
+	require.NoError(t, err)
+	require.Equal(t, 2, count, "repeat confirm is idempotent")
+
+	// Correcting a detected outcome chooses a valid tracker stage, marks the
+	// signal corrected, updates the tracker stage and records a correction
+	// event at candidate_reported level (not email_confirmed).
+	corrected, err := e.svc.CorrectSignal(e.ctx, profile, correctSig.ID, "rejected")
+	require.NoError(t, err)
+	require.Equal(t, SignalStatusCorrected, corrected.Status)
+	require.Equal(t, ConfirmationCandidateCorrection, corrected.ConfirmationSource)
+	app, err = e.apps.GetByPair(e.ctx, profile, "opp-correct")
+	require.NoError(t, err)
+	require.Equal(t, string(applications.SeekerNotSelected), app.SeekerStage)
+	state, err = e.outcomes.GetState(e.ctx, "app-correct")
+	require.NoError(t, err)
+	require.Equal(t, applications.OutcomeNotSelected, state.CurrentOutcome)
+	require.Equal(t, applications.VerificationCandidateReported, state.Verification)
+	count, err = e.outcomes.CountEvents(e.ctx, "app-correct")
+	require.NoError(t, err)
+	require.Equal(t, 2, count, "detected offer plus correction")
+
+	events, err := e.outcomes.ListEventsByApplication(e.ctx, profile, "app-correct", 20)
+	require.NoError(t, err)
+	foundCorrection := false
+	for _, ev := range events {
+		if ev.EventType == string(applications.OutcomeEventCorrection) {
+			foundCorrection = true
+			require.Equal(t, string(applications.OutcomeNotSelected), ev.Outcome)
+			require.Equal(t, string(applications.VerificationCandidateReported), ev.Verification)
+			require.Equal(t, string(applications.ActorUser), ev.Actor)
+			raw := string(ev.Data)
+			require.Contains(t, raw, `"signal_id"`)
+			require.Contains(t, raw, `"sig-correct"`)
+			require.Contains(t, raw, `"corrected_stage"`)
+			require.Contains(t, raw, `"not_selected"`)
+			require.NotContains(t, raw, "secret-sender@acme.test")
+			require.NotContains(t, raw, "SECRET_EXCERPT_MARKER")
+		}
+	}
+	require.True(t, foundCorrection, "correction must be recorded in the outcome ledger")
+
+	// Repeating the same correction is idempotent and adds no duplicate event.
+	again, err = e.svc.CorrectSignal(e.ctx, profile, correctSig.ID, "rejected")
+	require.NoError(t, err)
+	require.Equal(t, SignalStatusCorrected, again.Status)
+	count, err = e.outcomes.CountEvents(e.ctx, "app-correct")
+	require.NoError(t, err)
+	require.Equal(t, 2, count, "repeat correction is idempotent")
+
+	// A second, different correction is a new ledger event and moves the
+	// projection to the newly chosen stage.
+	_, err = e.svc.CorrectSignal(e.ctx, profile, correctSig.ID, "interview")
+	require.NoError(t, err)
+	app, _ = e.apps.GetByPair(e.ctx, profile, "opp-correct")
+	require.Equal(t, string(applications.SeekerInterview), app.SeekerStage)
+	state, _ = e.outcomes.GetState(e.ctx, "app-correct")
+	require.Equal(t, applications.OutcomeInterview, state.CurrentOutcome)
+	require.Equal(t, applications.VerificationCandidateReported, state.Verification)
+	count, _ = e.outcomes.CountEvents(e.ctx, "app-correct")
+	require.Equal(t, 3, count)
+
+	// Another candidate cannot confirm or correct this signal, and the owner's
+	// signal state is unchanged.
+	_, err = e.svc.ConfirmSignal(e.ctx, "other-profile", confirmSig.ID, "")
+	require.ErrorIs(t, err, ErrNotFound)
+	_, err = e.svc.CorrectSignal(e.ctx, "other-profile", correctSig.ID, "hired")
+	require.ErrorIs(t, err, ErrNotFound)
+	still, err := e.store.SignalByID(e.ctx, profile, correctSig.ID)
+	require.NoError(t, err)
+	require.Equal(t, SignalStatusCorrected, still.Status)
+
+	// Unlinked or missing signals cannot be corrected into a fabricated ledger
+	// outcome, and invalid stages are rejected. Confirm after correction is a
+	// conflict rather than a duplicate confirmation.
+	unlinked := e.insertSuggestedSignal(t, profile, "sig-unlinked", "", "", "conn-1", "msg-unlinked", KindOffer, "offer")
+	eventsBefore, err := e.outcomes.ListEventsByCandidate(e.ctx, profile, 100)
+	require.NoError(t, err)
+	_, err = e.svc.CorrectSignal(e.ctx, profile, unlinked.ID, "offer")
+	require.ErrorIs(t, err, ErrInvalid)
+	eventsAfter, err := e.outcomes.ListEventsByCandidate(e.ctx, profile, 100)
+	require.NoError(t, err)
+	require.Len(t, eventsAfter, len(eventsBefore), "unlinked signal correction must not write a ledger event")
+	unlinkedAfter, err := e.store.SignalByID(e.ctx, profile, unlinked.ID)
+	require.NoError(t, err)
+	require.Equal(t, SignalStatusSuggested, unlinkedAfter.Status)
+	_, err = e.svc.CorrectSignal(e.ctx, profile, "sig-missing", "offer")
+	require.ErrorIs(t, err, ErrNotFound)
+	_, err = e.svc.CorrectSignal(e.ctx, profile, correctSig.ID, "not-a-stage")
+	require.ErrorIs(t, err, ErrInvalid)
+	_, err = e.svc.ConfirmSignal(e.ctx, profile, correctSig.ID, "")
+	require.ErrorIs(t, err, ErrConflict)
+
+	// The ledger stores only derived metadata: never raw mailbox content,
+	// sender addresses, excerpts or tokens.
+	allEvents, err := e.outcomes.ListEventsByCandidate(e.ctx, profile, 100)
+	require.NoError(t, err)
+	for _, ev := range allEvents {
+		raw := string(ev.Data)
+		require.NotContains(t, raw, "secret-sender@acme.test")
+		require.NotContains(t, raw, "SECRET_EXCERPT_MARKER")
+		require.NotContains(t, raw, "SECRET_BODY_MARKER")
+	}
+}
+
+func TestEmailInsightCorrectionDoesNotOverrideStrongerATSEvidence(t *testing.T) {
+	e := newTestEnv(t)
+	profile := "profile-ats-preserve"
+	e.insertApplication(t, profile, "app-ats", "opp-ats", "Nurse", "Afya")
+	// An authenticated ATS milestone already set the application to interview.
+	_, err := e.outcomes.Record(e.ctx, applications.OutcomeEventInput{
+		CandidateID: profile, ApplicationID: "app-ats",
+		EventType: applications.OutcomeEventEmployer, Outcome: applications.OutcomeInterview,
+		Verification: applications.VerificationATSReported, Source: applications.SourceStawiHire,
+		Actor: applications.ActorSystem, OccurredAt: e.now.Add(-2 * time.Hour),
+		DedupeKey: "ats:interview:app-ats",
+	})
+	require.NoError(t, err)
+
+	// A later email signal is corrected by the seeker to a different stage.
+	sig := &Signal{
+		ID: "sig-ats", CandidateID: profile, ConnectionID: "conn-ats", MailboxMessageID: "msg-ats",
+		ApplicationID: "app-ats", OpportunityID: "opp-ats", SignalKind: KindOffer,
+		Confidence: 0.75, StageSuggestion: "offer", Employer: "Afya", Role: "Nurse",
+		Sender: "secret-sender@afya.test", Excerpt: "SECRET_EXCERPT_MARKER",
+		Status: SignalStatusSuggested, ReceivedAt: e.now.Add(-time.Minute),
+		CreatedAt: e.now, UpdatedAt: e.now,
+	}
+	inserted, err := e.store.InsertSignal(e.ctx, sig)
+	require.NoError(t, err)
+	require.True(t, inserted)
+
+	corrected, err := e.svc.CorrectSignal(e.ctx, profile, sig.ID, "not_selected")
+	require.NoError(t, err)
+	require.Equal(t, SignalStatusCorrected, corrected.Status)
+
+	// The seeker's tracker stage reflects their explicit correction...
+	app, err := e.apps.GetByPair(e.ctx, profile, "opp-ats")
+	require.NoError(t, err)
+	require.Equal(t, string(applications.SeekerNotSelected), app.SeekerStage)
+
+	// ...and the ledger keeps the correction as history, but the stronger
+	// ats_reported projection is not overwritten by weaker candidate evidence.
+	state, err := e.outcomes.GetState(e.ctx, "app-ats")
+	require.NoError(t, err)
+	require.Equal(t, applications.OutcomeInterview, state.CurrentOutcome)
+	require.Equal(t, applications.VerificationATSReported, state.Verification)
+	require.Equal(t, string(applications.SourceStawiHire), state.Source)
+
+	events, err := e.outcomes.ListEventsByApplication(e.ctx, profile, "app-ats", 20)
+	require.NoError(t, err)
+	require.Len(t, events, 2)
+	var sawCorrection bool
+	for _, ev := range events {
+		if ev.EventType == string(applications.OutcomeEventCorrection) {
+			sawCorrection = true
+			require.Equal(t, string(applications.OutcomeNotSelected), ev.Outcome)
+			require.Equal(t, string(applications.VerificationCandidateReported), ev.Verification)
+		}
+	}
+	require.True(t, sawCorrection, "correction remains in ledger history even when ATS evidence is stronger")
+
+	// Repeating the same correction is idempotent.
+	_, err = e.svc.CorrectSignal(e.ctx, profile, sig.ID, "not_selected")
+	require.NoError(t, err)
+	count, err := e.outcomes.CountEvents(e.ctx, "app-ats")
+	require.NoError(t, err)
+	require.Equal(t, 2, count)
+}
+
+func TestEmailInsightPromptsRemainOffUntilEnabled(t *testing.T) {
+	e := newTestEnv(t)
+	profile := "profile-prompts-off"
+	e.insertApplication(t, profile, "app-prompt", "opp-prompt", "Backend Engineer", "Acme Ltd")
+	view, err := e.svc.ConnectImap(e.ctx, profile, ConnectImapInput{
+		IMAPHost: "imap.fastmail.com", Username: "candidate@example.com", Password: "pw", EmailAddress: "candidate@example.com",
+	})
+	require.NoError(t, err)
+	e.addMessage(t, profile, view.ID, "msg-prompt", "jobs@acme.test", "Interview invitation - Backend Engineer", "Let's schedule your interview", "Interview invite body")
+	e.classify.outputs = []*Classification{{
+		Relevant: true, SignalKind: KindInterviewInvite, Confidence: 0.72,
+		ApplicationID: "app-prompt", Stage: "interview", Employer: "Acme Ltd",
+	}}
+	sender := &recordingPromptSender{}
+	e.worker.Prompts = sender
+	// PromptsEnabled stays false by default: WhatsApp delivery waits for P1-09.
+	require.False(t, e.worker.PromptsEnabled)
+
+	sum, err := e.worker.RunOnce(e.ctx)
+	require.NoError(t, err)
+	require.Equal(t, 1, sum.Signals)
+	require.Empty(t, sender.prompts, "WhatsApp prompt delivery must stay off until enabled")
+	signals, err := e.store.ListSignals(e.ctx, profile, "", 10)
+	require.NoError(t, err)
+	require.Len(t, signals, 1)
+	require.Equal(t, SignalStatusSuggested, signals[0].Status)
+}
+
+type recordingPromptSender struct {
+	prompts []SignalPrompt
+}
+
+func (r *recordingPromptSender) SendSignalPrompt(_ context.Context, prompt SignalPrompt) error {
+	r.prompts = append(r.prompts, prompt)
+	return nil
+}
+
+func TestEmailInsightCorrectSignalHandlerOwnershipAndValidation(t *testing.T) {
+	e := newTestEnv(t)
+	profile := "profile-correct-api"
+	e.insertApplication(t, profile, "app-api", "opp-api", "Backend Engineer", "Acme Ltd")
+	sig := e.insertSuggestedSignal(t, profile, "sig-api", "app-api", "opp-api", "conn-api", "msg-api", KindInterviewInvite, "interview")
+
+	mux := http.NewServeMux()
+	Routes{Seeker: httpmw.NewCandidateAuth(nil)}.Register(mux, e.svc)
+	do := func(method, path, candidate, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		if candidate != "" {
+			req.Header.Set("X-Candidate-ID", candidate)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// Ownership: another candidate cannot correct the signal.
+	rec := do(http.MethodPost, "/me/email/signals/"+sig.ID+"/correct", "other-profile", `{"stage":"offer"}`)
+	require.Equal(t, http.StatusNotFound, rec.Code, rec.Body.String())
+	still, err := e.store.SignalByID(e.ctx, profile, sig.ID)
+	require.NoError(t, err)
+	require.Equal(t, SignalStatusSuggested, still.Status)
+
+	// Invalid and missing stages are rejected.
+	rec = do(http.MethodPost, "/me/email/signals/"+sig.ID+"/correct", profile, `{"stage":"nonsense"}`)
+	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+	rec = do(http.MethodPost, "/me/email/signals/"+sig.ID+"/correct", profile, `{}`)
+	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+
+	// Owner correction succeeds and response exposes no raw mailbox body/token.
+	rec = do(http.MethodPost, "/me/email/signals/"+sig.ID+"/correct", profile, `{"stage":"offer"}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Contains(t, rec.Body.String(), `"status":"corrected"`)
+	require.NotContains(t, rec.Body.String(), "SECRET_BODY_MARKER")
+	require.NotContains(t, rec.Body.String(), "secret-token")
+	app, err := e.apps.GetByPair(e.ctx, profile, "opp-api")
+	require.NoError(t, err)
+	require.Equal(t, string(applications.SeekerOffer), app.SeekerStage)
+
+	// Replay does not duplicate ledger events.
+	countBefore, err := e.outcomes.CountEvents(e.ctx, "app-api")
+	require.NoError(t, err)
+	rec = do(http.MethodPost, "/me/email/signals/"+sig.ID+"/correct", profile, `{"stage":"offer"}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	countAfter, err := e.outcomes.CountEvents(e.ctx, "app-api")
+	require.NoError(t, err)
+	require.Equal(t, countBefore, countAfter)
+
+	// Wrong method and missing signal are rejected safely.
+	rec = do(http.MethodGet, "/me/email/signals/"+sig.ID+"/correct", profile, "")
+	require.Equal(t, http.StatusMethodNotAllowed, rec.Code)
+	rec = do(http.MethodPost, "/me/email/signals/sig-missing/correct", profile, `{"stage":"offer"}`)
+	require.Equal(t, http.StatusNotFound, rec.Code)
+}
+
 func TestEmailInsightHandlersEndToEnd(t *testing.T) {
 	e := newTestEnv(t)
 	mux := http.NewServeMux()

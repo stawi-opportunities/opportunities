@@ -242,7 +242,8 @@ FROM application_outcome_states WHERE application_id = $1`, in.ApplicationID)
 	} else {
 		noop = existing != nil && existing.CurrentOutcome == in.Outcome &&
 			existing.Verification == in.Verification && existing.Source == string(in.Source) &&
-			in.EventType != OutcomeEventInterview && in.EventType != OutcomeEventOffer
+			in.EventType != OutcomeEventInterview && in.EventType != OutcomeEventOffer &&
+			(in.EventType != OutcomeEventCorrection || strings.TrimSpace(in.DedupeKey) == "")
 	}
 	if noop {
 		// No new event is needed, but the condition must still hold at commit.
@@ -317,6 +318,17 @@ RETURNING event_id`,
 	}
 
 	next := buildOutcomeState(existing, ev, now)
+	if preservesStrongerATSCorrection(existing, ev) {
+		// A weaker seeker correction against a stronger ATS-reported outcome
+		// stays in the ledger as history, but must not overwrite the ATS
+		// projection. P1-02 extends this into full evidence fusion.
+		next = *existing
+		next.LastEventID = insertedID
+		next.UpdatedAt = now
+		if ev.OccurredAt.After(next.LastEventAt) {
+			next.LastEventAt = ev.OccurredAt
+		}
+	}
 	// Later weaker evidence for the same milestone never lowers the
 	// application's verification level: an existing ats_reported interview
 	// stays ats_reported when an unconfirmed email signal is also detected.
@@ -392,6 +404,27 @@ func previousOutcome(st *OutcomeState) string {
 		return ""
 	}
 	return string(st.CurrentOutcome)
+}
+
+// preservesStrongerATSCorrection reports whether a seeker correction would
+// replace a different outcome already established by stronger ATS evidence.
+// The correction event is still written to the ledger, but the projection
+// keeps the ATS-confirmed outcome.
+func preservesStrongerATSCorrection(existing *OutcomeState, ev OutcomeEventInput) bool {
+	if existing == nil || ev.EventType != OutcomeEventCorrection ||
+		ev.Outcome == "" || ev.Outcome == OutcomeJobClosed {
+		return false
+	}
+	if existing.CurrentOutcome == ev.Outcome {
+		return false
+	}
+	existingVerification := NormalizeOutcomeVerification(OutcomeVerification(existing.Verification))
+	switch existingVerification {
+	case VerificationATSReported, VerificationCorroborated:
+	default:
+		return false
+	}
+	return verificationRank(existingVerification) > verificationRank(ev.Verification)
 }
 
 // verificationRank orders the evidence ladder from weakest (candidate report)

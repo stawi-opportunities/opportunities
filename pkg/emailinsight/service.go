@@ -725,8 +725,26 @@ func (s *Service) RevokeGrant(ctx context.Context, profileID, grantID string) er
 	return nil
 }
 
+// signalSuggestedStage returns the candidate-visible tracker stage suggested
+// by a signal, if the classifier produced one.
+func signalSuggestedStage(sig *Signal) (applications.SeekerStage, bool) {
+	if sig == nil {
+		return "", false
+	}
+	raw := strings.TrimSpace(sig.StageSuggestion)
+	if raw == "" {
+		raw = stageForKind(sig.SignalKind)
+	}
+	if raw == "" {
+		return "", false
+	}
+	return applications.CanonicalSeekerStage(raw)
+}
+
 // ConfirmSignal accepts a suggested email signal and applies its stage to the
-// linked application tracker when present. The candidate may override the stage.
+// linked application tracker when present. Passing a stage that differs from
+// the detected suggestion is a correction, not new email evidence: it records
+// a candidate_reported correction event and marks the signal handled.
 func (s *Service) ConfirmSignal(ctx context.Context, profileID, signalID, stageOverride string) (*SignalView, error) {
 	if s.Store == nil {
 		return nil, fmt.Errorf("%w: email signals unavailable", ErrNotConfigured)
@@ -738,17 +756,31 @@ func (s *Service) ConfirmSignal(ctx context.Context, profileID, signalID, stageO
 		}
 		return nil, err
 	}
-	if sig.Status == SignalStatusIgnored {
+	switch sig.Status {
+	case SignalStatusIgnored:
 		return nil, fmt.Errorf("%w: this email update was ignored", ErrConflict)
+	case SignalStatusSuperseded:
+		return nil, fmt.Errorf("%w: this email update was superseded", ErrConflict)
+	case SignalStatusCorrected:
+		return nil, fmt.Errorf("%w: this email update was already corrected", ErrConflict)
 	}
-	explicitStage := normalizeStage(stageOverride)
-	stageText := explicitStage
-	if strings.TrimSpace(stageOverride) != "" && stageText == "" {
-		return nil, fmt.Errorf("%w: unknown application stage", ErrInvalid)
+	var explicitStage applications.SeekerStage
+	if strings.TrimSpace(stageOverride) != "" {
+		canonical, ok := applications.CanonicalSeekerStage(stageOverride)
+		if !ok {
+			return nil, fmt.Errorf("%w: unknown application stage", ErrInvalid)
+		}
+		explicitStage = canonical
 	}
-	if stageText == "" {
-		stageText = normalizeStage(sig.StageSuggestion)
+	suggestedStage, hasSuggestion := signalSuggestedStage(sig)
+	stageText := suggestedStage
+	if explicitStage != "" {
+		stageText = explicitStage
 	}
+	// An explicit stage that differs from the detected suggestion is the
+	// seeker correcting the classifier, so the ledger records candidate
+	// evidence rather than claiming email_confirmed for the corrected outcome.
+	isCorrection := explicitStage != "" && (!hasSuggestion || explicitStage != suggestedStage)
 	wasSuggested := sig.Status == SignalStatusSuggested
 	var app *CandidateApplication
 	if wasSuggested && sig.ApplicationID != "" && stageText != "" && s.Applications != nil {
@@ -760,9 +792,8 @@ func (s *Service) ConfirmSignal(ctx context.Context, profileID, signalID, stageO
 			}
 			return nil, appErr
 		}
-		stage := applications.SeekerStage(stageText)
-		if stage.Valid() {
-			if _, setErr := s.Applications.SetSeekerStage(ctx, profileID, app.OpportunityID, applications.StageUpdate{Stage: &stage}); setErr != nil {
+		if stageText.Valid() {
+			if _, setErr := s.Applications.SetSeekerStage(ctx, profileID, app.OpportunityID, applications.StageUpdate{Stage: &stageText}); setErr != nil {
 				if !errors.Is(setErr, applications.ErrNotFound) {
 					return nil, setErr
 				}
@@ -779,7 +810,7 @@ func (s *Service) ConfirmSignal(ctx context.Context, profileID, signalID, stageO
 		}
 		return nil, err
 	}
-	if s.Outcomes != nil && updated.ApplicationID != "" {
+	if s.Outcomes != nil && updated.ApplicationID != "" && (wasSuggested || updated.ConfirmationSource == ConfirmationAuto) {
 		if app == nil {
 			var appErr error
 			app, appErr = s.Store.ApplicationForCandidate(ctx, profileID, updated.ApplicationID)
@@ -791,15 +822,83 @@ func (s *Service) ConfirmSignal(ctx context.Context, profileID, signalID, stageO
 			}
 		}
 		if app != nil {
-			override := ""
-			if wasSuggested {
-				override = explicitStage
+			if wasSuggested && isCorrection {
+				if recErr := recordSignalCorrection(ctx, s.Outcomes, updated, app, stageText, s.now()); recErr != nil {
+					util.Log(ctx).WithError(recErr).WithField("signal_id", updated.ID).
+						Warn("email-insight: record corrected outcome evidence failed")
+				}
+			} else {
+				override := ""
+				if wasSuggested && explicitStage != "" {
+					override = string(explicitStage)
+				}
+				if recErr := recordSignalOutcome(ctx, s.Outcomes, updated, app, override,
+					applications.VerificationEmailConfirmed, s.now()); recErr != nil {
+					util.Log(ctx).WithError(recErr).WithField("signal_id", updated.ID).
+						Warn("email-insight: record confirmed outcome evidence failed")
+				}
 			}
-			if recErr := recordSignalOutcome(ctx, s.Outcomes, updated, app, override,
-				applications.VerificationEmailConfirmed, s.now()); recErr != nil {
-				util.Log(ctx).WithError(recErr).WithField("signal_id", updated.ID).
-					Warn("email-insight: record confirmed outcome evidence failed")
+		}
+	}
+	view := signalView(*updated)
+	return &view, nil
+}
+
+// CorrectSignal records the seeker's correction of a detected email outcome:
+// it sets the real tracker stage, marks the signal corrected so it stops
+// prompting, and writes a candidate_reported correction event to the outcome
+// ledger. A repeat correction is idempotent.
+func (s *Service) CorrectSignal(ctx context.Context, profileID, signalID, stage string) (*SignalView, error) {
+	if s.Store == nil {
+		return nil, fmt.Errorf("%w: email signals unavailable", ErrNotConfigured)
+	}
+	sig, err := s.Store.SignalByID(ctx, profileID, strings.TrimSpace(signalID))
+	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	switch sig.Status {
+	case SignalStatusIgnored:
+		return nil, fmt.Errorf("%w: this email update was ignored", ErrConflict)
+	case SignalStatusSuperseded:
+		return nil, fmt.Errorf("%w: this email update was superseded", ErrConflict)
+	}
+	canonical, ok := applications.CanonicalSeekerStage(stage)
+	if !ok {
+		return nil, fmt.Errorf("%w: unknown application stage", ErrInvalid)
+	}
+	if strings.TrimSpace(sig.ApplicationID) == "" {
+		return nil, fmt.Errorf("%w: this email update is not linked to a tracked application", ErrInvalid)
+	}
+	app, err := s.Store.ApplicationForCandidate(ctx, profileID, sig.ApplicationID)
+	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return nil, fmt.Errorf("%w: linked application no longer exists", ErrNotFound)
+		}
+		return nil, err
+	}
+	updated, err := s.Store.CorrectSignalStatus(ctx, profileID, sig.ID, ConfirmationCandidateCorrection, s.now())
+	if err != nil {
+		if errors.Is(err, ErrAlreadyRecorded) {
+			return nil, fmt.Errorf("%w: this email update was already handled", ErrConflict)
+		}
+		if errors.Is(err, ErrNotFound) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	if s.Applications != nil {
+		if _, setErr := s.Applications.SetSeekerStage(ctx, profileID, app.OpportunityID, applications.StageUpdate{Stage: &canonical}); setErr != nil {
+			if !errors.Is(setErr, applications.ErrNotFound) {
+				return nil, setErr
 			}
+		}
+	}
+	if s.Outcomes != nil {
+		if recErr := recordSignalCorrection(ctx, s.Outcomes, updated, app, canonical, s.now()); recErr != nil {
+			return nil, recErr
 		}
 	}
 	view := signalView(*updated)

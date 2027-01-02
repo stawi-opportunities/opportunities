@@ -196,6 +196,17 @@ export async function confirmSignal(
   });
 }
 
+export async function correctSignal(
+  signalId: string,
+  stage: string
+): Promise<{ signal: EmailSignal }> {
+  return authRuntime().fetch(`/matching/me/email/signals/${encodeURIComponent(signalId)}/correct`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ stage }),
+  });
+}
+
 export async function ignoreSignal(signalId: string): Promise<{ signal: EmailSignal }> {
   return authRuntime().fetch(`/matching/me/email/signals/${encodeURIComponent(signalId)}/ignore`, {
     method: 'POST',

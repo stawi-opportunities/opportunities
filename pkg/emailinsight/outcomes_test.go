@@ -55,4 +55,9 @@ func TestEmailSignalDedupeKeyStablePerSignalAndEvidenceLevel(t *testing.T) {
 
 	fallback := emailSignalDedupeKey(&Signal{ID: "sig-only"}, applications.VerificationEmailDetected)
 	require.Equal(t, "email_signal:sig-only:detected", fallback)
+
+	correctedOffer := emailSignalCorrectionDedupeKey(&Signal{ID: "sig-1", ConnectionID: "conn-1", MailboxMessageID: "msg-1"}, applications.SeekerOffer)
+	require.Equal(t, "email_signal:conn-1:msg-1:corrected:offer", correctedOffer)
+	require.NotEqual(t, correctedOffer, emailSignalCorrectionDedupeKey(&Signal{ID: "sig-1", ConnectionID: "conn-1", MailboxMessageID: "msg-1"}, applications.SeekerInterview))
+	require.NotEqual(t, correctedOffer, confirmed)
 }

@@ -61,19 +61,29 @@ func outcomeForStage(raw string) (applications.Outcome, applications.OutcomeEven
 	}
 }
 
-// emailSignalDedupeKey is stable per signal and evidence level, so worker and
-// confirmation retries record each step once while a confirmation can still
-// upgrade a detected signal to email_confirmed.
-func emailSignalDedupeKey(sig *Signal, verification applications.OutcomeVerification) string {
+func signalDedupeBase(sig *Signal) string {
 	base := strings.TrimSpace(sig.ID)
 	if conn, msg := strings.TrimSpace(sig.ConnectionID), strings.TrimSpace(sig.MailboxMessageID); conn != "" && msg != "" {
 		base = conn + ":" + msg
 	}
+	return base
+}
+
+// emailSignalDedupeKey is stable per signal and evidence level, so worker and
+// confirmation retries record each step once while a confirmation can still
+// upgrade a detected signal to email_confirmed.
+func emailSignalDedupeKey(sig *Signal, verification applications.OutcomeVerification) string {
 	suffix := "detected"
 	if applications.NormalizeOutcomeVerification(verification) == applications.VerificationEmailConfirmed {
 		suffix = "confirmed"
 	}
-	return "email_signal:" + base + ":" + suffix
+	return "email_signal:" + signalDedupeBase(sig) + ":" + suffix
+}
+
+// emailSignalCorrectionDedupeKey is stable per signal and corrected stage, so
+// a repeated or replayed correction records one ledger event.
+func emailSignalCorrectionDedupeKey(sig *Signal, stage applications.SeekerStage) string {
+	return "email_signal:" + signalDedupeBase(sig) + ":corrected:" + string(stage)
 }
 
 // recordSignalOutcome writes one derived email evidence event. It records only
@@ -132,6 +142,68 @@ func recordSignalOutcome(ctx context.Context, outcomes *applications.OutcomeStor
 	})
 	if err != nil {
 		return fmt.Errorf("emailinsight: record signal outcome: %w", err)
+	}
+	return nil
+}
+
+// recordSignalCorrection writes the seeker's correction as a ledger correction
+// event at candidate_reported level: the email signal did not prove the
+// corrected outcome, so it must not claim email evidence. It stores only
+// derived metadata, never mailbox content, sender addresses or tokens.
+func recordSignalCorrection(ctx context.Context, outcomes *applications.OutcomeStore, sig *Signal, app *CandidateApplication, stage applications.SeekerStage, fallback time.Time) error {
+	if outcomes == nil || sig == nil || app == nil {
+		return nil
+	}
+	if strings.TrimSpace(sig.ApplicationID) == "" || sig.ApplicationID != app.ApplicationID {
+		return nil
+	}
+	canonical, ok := applications.CanonicalSeekerStage(string(stage))
+	if !ok {
+		return fmt.Errorf("%w: unknown application stage %q", ErrInvalid, stage)
+	}
+	outcome := applications.Outcome(canonical)
+	if !outcome.Valid() {
+		return fmt.Errorf("%w: unknown application stage %q", ErrInvalid, stage)
+	}
+	src := applications.Source(app.Source)
+	if !src.Valid() {
+		src = applications.SourceExternal
+	}
+	occurred := sig.ReceivedAt
+	if occurred.IsZero() {
+		occurred = fallback
+	}
+	if occurred.IsZero() {
+		occurred = time.Now().UTC()
+	}
+	var appliedAt *time.Time
+	if !app.AppliedAt.IsZero() {
+		at := app.AppliedAt.UTC()
+		appliedAt = &at
+	}
+	_, err := outcomes.Record(ctx, applications.OutcomeEventInput{
+		CandidateID:   sig.CandidateID,
+		ApplicationID: sig.ApplicationID,
+		EventType:     applications.OutcomeEventCorrection,
+		Outcome:       outcome,
+		Verification:  applications.VerificationCandidateReported,
+		Source:        src,
+		Channel:       app.Channel,
+		JobSource:     app.JobSource,
+		Actor:         applications.ActorUser,
+		OccurredAt:    occurred,
+		AppliedAt:     appliedAt,
+		DedupeKey:     emailSignalCorrectionDedupeKey(sig, canonical),
+		Data: map[string]any{
+			"kind":            sig.SignalKind,
+			"confidence":      sig.Confidence,
+			"signal_id":       sig.ID,
+			"application_id":  sig.ApplicationID,
+			"corrected_stage": string(canonical),
+		},
+	})
+	if err != nil {
+		return fmt.Errorf("emailinsight: record signal correction: %w", err)
 	}
 	return nil
 }

@@ -23,6 +23,7 @@ import {
   type TrackerStage,
 } from '@/api/applications';
 import { DraftCard, TrackerInterviewSection, TrackerOfferSection } from './TrackerWorkflow';
+import { confirmSignal, correctSignal } from '@/api/emailInsights';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { Field } from '@/components/ui/Field';
@@ -703,6 +704,9 @@ function ApplicationDetail({
   const [reminderNote, setReminderNote] = useState('');
   const [followupContext, setFollowupContext] = useState('');
   const [busy, setBusy] = useState(false);
+  const [evidenceBusy, setEvidenceBusy] = useState<string | null>(null);
+  const [correctingSignalId, setCorrectingSignalId] = useState<string | null>(null);
+  const [correctStage, setCorrectStage] = useState<TrackerStage | ''>('');
 
   const loadDetail = useCallback(async () => {
     setLoading(true);
@@ -818,6 +822,49 @@ function ApplicationDetail({
     }
   }
 
+  async function confirmEvidence(signalId: string) {
+    setEvidenceBusy(signalId);
+    try {
+      await confirmSignal(signalId);
+      await loadDetail();
+      toast('Detected update confirmed.', 'success');
+    } catch {
+      toast('Could not confirm that update. Try again.', 'error');
+    } finally {
+      setEvidenceBusy(null);
+    }
+  }
+
+  async function saveEvidenceCorrection(signalId: string) {
+    if (!correctStage) return;
+    setEvidenceBusy(signalId);
+    try {
+      await correctSignal(signalId, correctStage);
+      setCorrectingSignalId(null);
+      setCorrectStage('');
+      await loadDetail();
+      toast('Correction saved.', 'success');
+    } catch {
+      toast('Could not save that correction. Try again.', 'error');
+    } finally {
+      setEvidenceBusy(null);
+    }
+  }
+
+  const handledEmailSignals = useMemo(() => {
+    const handled = new Set<string>();
+    for (const ev of detail?.evidence ?? []) {
+      if (!ev.signal_id) continue;
+      if (
+        normalizeVerification(ev.verification) === 'email_confirmed' ||
+        ev.event_type === 'correction'
+      ) {
+        handled.add(ev.signal_id);
+      }
+    }
+    return handled;
+  }, [detail?.evidence]);
+
   const current = { ...(detail?.application ?? app), ...app };
 
   return (
@@ -871,30 +918,107 @@ function ApplicationDetail({
         {loading ? (
           <p className="mt-2 text-xs text-secondary">Loading evidence…</p>
         ) : detail?.evidence?.length ? (
-          <ul className="mt-2 space-y-1 text-xs text-secondary">
-            {detail.evidence.map((ev) => (
-              <li
-                key={ev.evidence_id}
-                data-testid="tracker-evidence-row"
-                data-verification={normalizeVerification(ev.verification)}
-              >
-                {formatDate(ev.occurred_at)} · {evidenceHeadline(ev)}
-                {verificationLabel(ev.verification)
-                  ? ` · ${verificationLabel(ev.verification)}`
-                  : ''}
-                {ev.source ? ` · ${evidenceSourceLabel(ev.source)}` : ''}
-                {typeof ev.confidence === 'number'
-                  ? ` · ${Math.round(ev.confidence * 100)}% confidence`
-                  : ''}
-              </li>
-            ))}
+          <ul className="mt-2 space-y-2 text-xs text-secondary">
+            {detail.evidence.map((ev) => {
+              const emailDetected =
+                normalizeVerification(ev.verification) === 'email_detected' && !!ev.signal_id;
+              const canPrompt = emailDetected && !handledEmailSignals.has(ev.signal_id!);
+              const rowBusy = evidenceBusy === ev.signal_id;
+              return (
+                <li
+                  key={ev.evidence_id}
+                  data-testid="tracker-evidence-row"
+                  data-verification={normalizeVerification(ev.verification)}
+                >
+                  <span>
+                    {formatDate(ev.occurred_at)} · {evidenceHeadline(ev)}
+                    {verificationLabel(ev.verification)
+                      ? ` · ${verificationLabel(ev.verification)}`
+                      : ''}
+                    {ev.source ? ` · ${evidenceSourceLabel(ev.source)}` : ''}
+                    {typeof ev.confidence === 'number'
+                      ? ` · ${Math.round(ev.confidence * 100)}% confidence`
+                      : ''}
+                  </span>
+                  {canPrompt && (
+                    <div
+                      className="mt-2 flex flex-wrap items-start gap-2"
+                      data-testid="tracker-evidence-actions"
+                    >
+                      {correctingSignalId === ev.signal_id ? (
+                        <>
+                          <select
+                            aria-label={`Corrected stage for ${evidenceHeadline(ev)}`}
+                            className="input min-h-[44px] text-sm"
+                            value={correctStage}
+                            disabled={rowBusy}
+                            onChange={(e) => setCorrectStage(e.target.value as TrackerStage | '')}
+                          >
+                            <option value="">Choose the real stage…</option>
+                            {TRACKER_STAGES.map((s) => (
+                              <option key={s.id} value={s.id}>
+                                {s.label}
+                              </option>
+                            ))}
+                          </select>
+                          <Button
+                            type="button"
+                            size="sm"
+                            loading={rowBusy}
+                            disabled={!correctStage}
+                            onClick={() => void saveEvidenceCorrection(ev.signal_id!)}
+                          >
+                            Save correction
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            disabled={rowBusy}
+                            onClick={() => {
+                              setCorrectingSignalId(null);
+                              setCorrectStage('');
+                            }}
+                          >
+                            Cancel
+                          </Button>
+                        </>
+                      ) : (
+                        <>
+                          <Button
+                            type="button"
+                            size="sm"
+                            loading={rowBusy}
+                            onClick={() => void confirmEvidence(ev.signal_id!)}
+                          >
+                            Confirm
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            disabled={rowBusy}
+                            onClick={() => {
+                              setCorrectingSignalId(ev.signal_id!);
+                              setCorrectStage('');
+                            }}
+                          >
+                            Correct
+                          </Button>
+                        </>
+                      )}
+                    </div>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         ) : (
           <p className="mt-2 text-xs text-secondary">No verification evidence recorded yet.</p>
         )}
         <p className="mt-2 text-xs text-secondary">
-          Evidence is read-only here and shows only structured details, never mailbox content or
-          sender addresses. Review or confirm detected email updates in Settings → Connected email.
+          Evidence is read-only here except the confirm/correct controls for detected email updates.
+          Only structured details are shown — never mailbox content or sender addresses or tokens.
         </p>
       </div>
 
