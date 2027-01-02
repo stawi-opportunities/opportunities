@@ -6,7 +6,6 @@
     "apps/ats/service/repository/workspace.go": 4,
     "apps/calendar/service/repository/reserve.go": 1,
     "pkg/applications/outbox.go": 2,
-    "pkg/applications/outcome_store.go": 2,
     "pkg/candidatestore/cv_structure_jobs.go": 1,
     "pkg/candidatestore/seeker_profile.go": 1,
     "pkg/crawlsettings/store.go": 1,
@@ -19,24 +18,15 @@
     "pkg/jobqueue/peel.go": 1,
     "pkg/jobqueue/store.go": 5,
     "pkg/leasedoutbox/leasedoutbox.go": 2,
-    "pkg/matching/feedback.go": 2,
-    "pkg/matching/index_store.go": 2,
-    "pkg/matching/location_nudge.go": 4,
-    "pkg/matching/recommendations.go": 1,
     "pkg/portfolio/repository.go": 1,
-    "pkg/reminders/closure.go": 2,
     "pkg/repository/candidate.go": 11,
     "pkg/repository/candidate_billing.go": 2,
     "pkg/savedjobs/store.go": 1,
     "pkg/whatsappbot/process.go": 1
   },
   "goroutines": {
-    "apps/crawler/cmd/main.go": 1,
     "cmd/embed-backfill/main.go": 3,
     "cmd/how-to-apply-backfill/main.go": 2,
-    "pkg/analytics/client.go": 1,
-    "pkg/definitions/r2.go": 1,
-    "pkg/memconfig/memconfig.go": 1,
     "pkg/sourcediscovery/ats.go": 1,
     "pkg/sourcediscovery/employer.go": 1,
     "pkg/sourceverify/dispatcher.go": 1
@@ -62,7 +52,6 @@
     "pkg/crawlsettings/provider.go": 1,
     "pkg/definitions/r2.go": 1,
     "pkg/howtoapply/backfill.go": 1,
-    "pkg/memconfig/memconfig.go": 1,
     "pkg/placement/reembed.go": 1
   }
 }
