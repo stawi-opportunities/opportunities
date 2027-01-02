@@ -1,0 +1,44 @@
+{
+  "version": "1.0",
+  "name": "opportunities.candidates.reembed-sweep",
+  "description": "Every minute: rebuild a bounded batch of stale seeker match vectors in the current embedding format, leasing disjoint candidates and queueing persona-owned vectors for the persona rebuild instead. Overlapping runs are safe.",
+  "input": {},
+  "config": {},
+  "timeout": "2m",
+  "on_error": {
+    "action": "abort"
+  },
+  "steps": [
+    {
+      "id": "candidate_reembed_sweep",
+      "type": "call",
+      "name": "Rebuild stale seeker match vectors",
+      "timeout": "90s",
+      "retry": {
+        "max_attempts": 2,
+        "backoff_strategy": "exponential",
+        "initial_backoff": "30s"
+      },
+      "call": {
+        "action": "http.request",
+        "input": {
+          "url": "http://opportunities-matching.${NAMESPACE}.svc/_admin/candidates/reembed/sweep",
+          "method": "POST",
+          "auth": {"mode": "service"},
+          "headers": {
+            "Content-Type": "application/json"
+          },
+          "body": {}
+        },
+        "output_var": "candidate_reembed_sweep_result"
+      }
+    }
+  ],
+  "schedules": [
+    {
+      "name": "opportunities.candidates.reembed-sweep.every-minute",
+      "cron_expr": "* * * * *",
+      "timezone": "UTC"
+    }
+  ]
+}

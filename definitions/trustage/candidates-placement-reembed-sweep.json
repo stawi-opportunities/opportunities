@@ -1,0 +1,44 @@
+{
+  "version": "1.0",
+  "name": "opportunities.candidates.placement-reembed-sweep",
+  "description": "Every minute: drain a bounded batch of the placement re-embed outbox with leased claims and retry backoff, and delete settled rows older than 30 days. Overlapping runs are safe.",
+  "input": {},
+  "config": {},
+  "timeout": "2m",
+  "on_error": {
+    "action": "abort"
+  },
+  "steps": [
+    {
+      "id": "placement_reembed_sweep",
+      "type": "call",
+      "name": "Sweep queued placement persona re-embeds",
+      "timeout": "90s",
+      "retry": {
+        "max_attempts": 2,
+        "backoff_strategy": "exponential",
+        "initial_backoff": "30s"
+      },
+      "call": {
+        "action": "http.request",
+        "input": {
+          "url": "http://opportunities-matching.${NAMESPACE}.svc/_admin/candidates/placement-reembed/sweep",
+          "method": "POST",
+          "auth": {"mode": "service"},
+          "headers": {
+            "Content-Type": "application/json"
+          },
+          "body": {}
+        },
+        "output_var": "placement_reembed_sweep_result"
+      }
+    }
+  ],
+  "schedules": [
+    {
+      "name": "opportunities.candidates.placement-reembed-sweep.every-minute",
+      "cron_expr": "* * * * *",
+      "timezone": "UTC"
+    }
+  ]
+}

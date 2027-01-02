@@ -1,0 +1,44 @@
+{
+  "version": "1.0",
+  "name": "opportunities.matches.alert-outbox-sweep",
+  "description": "Every minute: expire closed pending recommendations, deliver a bounded batch of due match-alert outbox rows with leases/dedupe/retries, and delete settled rows older than 30 days. Overlapping runs are safe.",
+  "input": {},
+  "config": {},
+  "timeout": "2m",
+  "on_error": {
+    "action": "abort"
+  },
+  "steps": [
+    {
+      "id": "alert_outbox_sweep",
+      "type": "call",
+      "name": "Sweep due match-alert outbox rows",
+      "timeout": "90s",
+      "retry": {
+        "max_attempts": 2,
+        "backoff_strategy": "exponential",
+        "initial_backoff": "30s"
+      },
+      "call": {
+        "action": "http.request",
+        "input": {
+          "url": "http://opportunities-matching.${NAMESPACE}.svc/_admin/matches/alerts/sweep",
+          "method": "POST",
+          "auth": {"mode": "service"},
+          "headers": {
+            "Content-Type": "application/json"
+          },
+          "body": {}
+        },
+        "output_var": "alert_outbox_sweep_result"
+      }
+    }
+  ],
+  "schedules": [
+    {
+      "name": "opportunities.matches.alert-outbox-sweep.every-minute",
+      "cron_expr": "* * * * *",
+      "timezone": "UTC"
+    }
+  ]
+}

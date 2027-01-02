@@ -194,10 +194,11 @@ type CandidatesConfig struct {
 	// product default is index-only gap-fill (skip of GapFill is a later task).
 	// Set MATCHING_CANDIDATE_CHANGE_ENABLED=false to disable in emergency.
 	MatchingCandidateChangeEnabled bool `env:"MATCHING_CANDIDATE_CHANGE_ENABLED" envDefault:"true"`
-	// Candidate re-embed loop: rebuilds seeker vectors from before the Qwen
+	// Candidate re-embed sweep: rebuilds seeker vectors from before the Qwen
 	// query instruction (candidate_match_indexes.embedding_version < 2),
-	// CANDIDATE_REEMBED_BATCH per CANDIDATE_REEMBED_INTERVAL. Off by default:
-	// turn it on once every matching pod runs this release
+	// CANDIDATE_REEMBED_BATCH per Trustage pass (CANDIDATE_REEMBED_INTERVAL is
+	// the legacy loop interval; the Trustage schedule controls cadence). Off
+	// by default: turn it on once every matching pod runs this release
 	// (docs/ops/matching-pipeline.md).
 	CandidateReembedEnabled  bool          `env:"CANDIDATE_REEMBED_ENABLED" envDefault:"false"`
 	CandidateReembedBatch    int           `env:"CANDIDATE_REEMBED_BATCH" envDefault:"32"`

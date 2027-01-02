@@ -132,12 +132,13 @@ type CVJobRepository interface {
 	// queue (never a reserved one, however old: its enqueue may still
 	// fail). Supersession decisions use it.
 	LatestQueued(ctx context.Context, candidateID string) (*CVStructureJobRecord, error)
-	// Reap fails running jobs whose heartbeat is older than heartbeatBefore
-	// and processing jobs created before queuedBefore.
-	Reap(ctx context.Context, heartbeatBefore, queuedBefore time.Time) (int64, error)
-	// Purge deletes finished jobs last updated before `before`, and
-	// upload attempts older than it; it returns the rows deleted.
-	Purge(ctx context.Context, before time.Time) (int64, error)
+	// Reap fails up to limit running jobs whose heartbeat is older than
+	// heartbeatBefore and processing jobs created before queuedBefore.
+	Reap(ctx context.Context, heartbeatBefore, queuedBefore time.Time, limit int) (int64, error)
+	// Purge deletes up to limit finished jobs last updated before `before`,
+	// and up to limit upload attempts older than it; it returns the rows
+	// deleted.
+	Purge(ctx context.Context, before time.Time, limit int) (int64, error)
 }
 
 type cvJobRepository struct {
@@ -348,10 +349,15 @@ func (r *cvJobRepository) LatestQueued(ctx context.Context, candidateID string) 
 	return &job, nil
 }
 
-func (r *cvJobRepository) Reap(ctx context.Context, heartbeatBefore, queuedBefore time.Time) (int64, error) {
-	res := r.db(ctx, false).WithContext(ctx).Model(&CVStructureJobRecord{}).
+func (r *cvJobRepository) Reap(ctx context.Context, heartbeatBefore, queuedBefore time.Time, limit int) (int64, error) {
+	// A fresh session per statement: a reused gorm chain keeps the first
+	// statement's model and conditions.
+	stale := r.db(ctx, false).WithContext(ctx).Model(&CVStructureJobRecord{}).Select("id").
 		Where("(status = ? AND updated_at < ?) OR (status IN (?, ?) AND created_at < ?)",
 			CVStructureRunning, heartbeatBefore, CVStructureReserved, CVStructureProcessing, queuedBefore).
+		Order("created_at").Limit(limit)
+	res := r.db(ctx, false).WithContext(ctx).Model(&CVStructureJobRecord{}).
+		Where("id IN (?)", stale).
 		Updates(map[string]any{"status": CVStructureFailed, "error_code": CVJobTimeout, "updated_at": gorm.Expr("now()")})
 	if res.Error != nil {
 		return 0, fmt.Errorf("candidatestore: reap cv structure jobs: %w", res.Error)
@@ -359,17 +365,23 @@ func (r *cvJobRepository) Reap(ctx context.Context, heartbeatBefore, queuedBefor
 	return res.RowsAffected, nil
 }
 
-func (r *cvJobRepository) Purge(ctx context.Context, before time.Time) (int64, error) {
+func (r *cvJobRepository) Purge(ctx context.Context, before time.Time, limit int) (int64, error) {
 	// A fresh session per statement: a reused gorm chain keeps the first
 	// statement's model and conditions.
-	jobs := r.db(ctx, false).WithContext(ctx).Unscoped().
+	jobIDs := r.db(ctx, false).WithContext(ctx).Model(&CVStructureJobRecord{}).Unscoped().Select("id").
 		Where("status IN (?, ?) AND updated_at < ?", CVStructureDone, CVStructureFailed, before).
+		Order("created_at").Limit(limit)
+	jobs := r.db(ctx, false).WithContext(ctx).Unscoped().
+		Where("id IN (?)", jobIDs).
 		Delete(&CVStructureJobRecord{})
 	if jobs.Error != nil {
 		return 0, fmt.Errorf("candidatestore: purge cv structure jobs: %w", jobs.Error)
 	}
-	attempts := r.db(ctx, false).WithContext(ctx).Unscoped().
+	attemptIDs := r.db(ctx, false).WithContext(ctx).Model(&CVUploadAttemptRecord{}).Unscoped().Select("id").
 		Where("created_at < ?", before).
+		Order("created_at").Limit(limit)
+	attempts := r.db(ctx, false).WithContext(ctx).Unscoped().
+		Where("id IN (?)", attemptIDs).
 		Delete(&CVUploadAttemptRecord{})
 	if attempts.Error != nil {
 		return jobs.RowsAffected, fmt.Errorf("candidatestore: purge cv upload attempts: %w", attempts.Error)

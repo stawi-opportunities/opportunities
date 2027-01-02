@@ -48,6 +48,21 @@ Users set cadence under Settings → Notifications (`PUT /me/notifications`).
 Weekly summary toggle and email channel also gate delivery. Optional body
 `{"cadence":"weekly"}` (or `twice_daily` / `daily`) forces that mode for one sweep.
 
+### Matching maintenance sweeps
+
+These endpoints each run one bounded pass; overlapping fires are safe through
+the existing outbox leases, conditional claims and unique dedupe keys, and
+failures answer 502 for Trustage retry.
+
+| Definition | Default cron (UTC) | Target |
+|------------|--------------------|--------|
+| `matches-alert-outbox-sweep.json` | `* * * * *` | Expire closed pending recommendations, deliver due match-alert outbox rows and delete settled rows past retention (`POST /_admin/matches/alerts/sweep`) |
+| `candidates-placement-reembed-sweep.json` | `* * * * *` | Drain queued placement persona re-embeds and delete settled outbox rows (`POST /_admin/candidates/placement-reembed/sweep`) |
+| `candidates-reembed-sweep.json` | `* * * * *` | Rebuild stale seeker match vectors in the current embedding format; persona-owned vectors go to the placement re-embed outbox (`POST /_admin/candidates/reembed/sweep`; endpoint registered only when `CANDIDATE_REEMBED_ENABLED=true` with an embedder and DB) |
+| `candidates-cv-structure-reaper.json` | `*/5 * * * *` | Fail stale CV sectioning jobs and purge finished jobs/attempts past retention (`POST /_admin/cv/structure/reap`) |
+| `candidates-reminder-delivery.json` | `* * * * *` | Deliver due reminder/job-closed notifications (`POST /_admin/applications/reminders/deliver`) |
+| `candidates-job-closure-sweep.json` | `*/5 * * * *` | Sweep tracked applications whose linked job closed/expired/withdrawn (`POST /_admin/applications/job-closure-sweep`) |
+
 ### Match feedback
 
 | Definition | Default cron (UTC) | Target |

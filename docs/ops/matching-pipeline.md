@@ -273,7 +273,7 @@ Sourcing reads it to decide which boards to add next.
 | `MATCHING_FANOUT_ENABLED` | **`false`** | Path A consumer (invoke-only product default) |
 | `MATCHING_REFANOUT_MAX_BATCH` | `500` | Max listings per `/_admin/matches/refanout` call |
 | `CANDIDATE_REEMBED_ENABLED` | **`false`** | Rebuild pre-Qwen seeker vectors ([migration](#embedding-format-migration-qwen-documents-and-queries)) |
-| `CANDIDATE_REEMBED_BATCH` / `_INTERVAL` | `32` / `30s` | Seekers per tick / tick |
+| `CANDIDATE_REEMBED_BATCH` / `_INTERVAL` | `32` / `30s` | Seekers per Trustage pass / legacy loop interval (schedule controls cadence) |
 | `MATCHING_REFANOUT_RATE_PER_SEC` | `50` | Re-fan publish rate limit |
 | `MATCHING_REFANOUT_PUBLISH_URI` | fan-out queue URI | Queue URI re-fan publishes to |
 | `OPPORTUNITY_FANOUT_QUEUE_URI` | mem://… | NATS workqueue for fan-out jobs |
@@ -506,10 +506,13 @@ older release can write the old format over a rebuilt vector:
      pauses the loop without counting against listings; a listing whose
      input the embedder rejects (400/413/422) five times keeps its old vector
      (`embedding_attempts`).
-   - Matching: `CANDIDATE_REEMBED_BATCH` seekers (32) per
-     `CANDIDATE_REEMBED_INTERVAL` (30s), leased per replica
-     (`reembed_leased_until`), rebuilt from the current profile;
-     `embedded_at` is not touched, so current matches stay current.
+   - Matching: `CANDIDATE_REEMBED_BATCH` seekers (32) per Trustage fire
+     (`definitions/trustage/candidates-reembed-sweep.json`, every minute;
+     `CANDIDATE_REEMBED_ENABLED` must be true and an embedder configured),
+     leased per replica (`reembed_leased_until`), rebuilt from the current
+     profile; `embedded_at` is not touched, so current matches stay current.
+     `CANDIDATE_REEMBED_INTERVAL` is the legacy loop interval and no longer
+     schedules work.
      Persona-owned vectors (`rerank_text` set) are queued to the placement
      re-embed outbox instead and rebuilt from the persona (marked `-2` while
      queued). Candidates without a seeker profile, or whose own input the
@@ -523,6 +526,29 @@ older release can write the old format over a rebuilt vector:
    then `refanout?retire=true` as in
    [Retire matches](#retire-matches-that-no-longer-fit). Matches written while
    the catalogue mixed both formats are then rescored on the new vectors.
+
+## Periodic matching sweeps (Trustage)
+
+Matching registers no in-process ticker for these sweeps. Trustage calls the
+admin endpoints on the schedules in `definitions/trustage/` (UTC); each call
+runs one bounded synchronous pass, returns a JSON summary, and answers 502 on
+pass failure so Trustage retries. Overlapping fires are safe through the
+existing leases, conditional claims and unique dedupe keys.
+
+| Definition | Endpoint | Cadence | Work per pass |
+|---|---|---|---|
+| `matches-alert-outbox-sweep.json` | `POST /_admin/matches/alerts/sweep` | every minute | Expire up to 100 closed pending recommendations, deliver up to 500 due `match_alert_outbox` rows (batches of 100, preserving lease/dedupe/retry/quiet-hour semantics) and delete settled rows older than 30 days |
+| `candidates-placement-reembed-sweep.json` | `POST /_admin/candidates/placement-reembed/sweep` | every minute | Drain up to 50 queued `placement_reembed_outbox` rows with leased claims and delete settled rows older than 30 days |
+| `candidates-reembed-sweep.json` | `POST /_admin/candidates/reembed/sweep` | every minute | Rebuild up to `CANDIDATE_REEMBED_BATCH` (max 128) stale seeker vectors; persona-owned vectors are queued to the placement re-embed outbox. Endpoint is registered only when `CANDIDATE_REEMBED_ENABLED=true` and an embedder/DB are configured |
+| `candidates-cv-structure-reaper.json` | `POST /_admin/cv/structure/reap` | every five minutes | Fail up to 500 stale `cv_structure_jobs` (dead heartbeat or unclaimed past the 24h backstop) and purge up to 500 finished jobs and old upload attempts past retention |
+
+The reminder-delivery and job-closure sweeps have their own definitions and
+are documented in [candidate-reminders.md](candidate-reminders.md).
+
+Remaining frame-managed loops in `apps/matching/cmd/main.go` (not moved by
+this slice): the per-replica chat session-end loop (in-memory session store),
+WhatsApp assistant session purge, email-insight mailbox polling, and the R2
+definitions cache refresh. They are reported for the next P1-14 slice.
 
 ## Reliability notes
 

@@ -2012,11 +2012,10 @@ func main() {
 		log.WithField("topic", eventsv1.TopicDefinitionsChanged).Info("definitions: broadcast consumer wired")
 	}
 
-	svc.Init(ctx, frame.WithHTTPHandler(mux))
-	// The service's only background consumer (pkg/background): delayed
-	// free-tier match alerts fall due here, and queued placement re-embeds.
-	// Placement personas rewritten outside a rebuild (setup data fixtures)
-	// get their match vector rebuilt here.
+	// Trustage-scheduled matching sweeps: delayed match alerts, placement and
+	// candidate re-embeds and the CV structure reaper each run one bounded
+	// pass per fire (no in-process ticker). Routes are registered here so all
+	// admin endpoints stay behind the shared admin auth.
 	reembedDeps := &meV1.Deps{DB: sqlDB, Placement: placementSvc}
 	placementReembed := &placement.ReembedWorker{
 		DB: dbFn,
@@ -2024,33 +2023,48 @@ func main() {
 			return meV1.ReembedCandidate(ctx, reembedDeps, candidateID)
 		},
 	}
+	if sqlDB != nil {
+		mux.Handle("POST /_admin/matches/alerts/sweep",
+			httpmw.RequireAdmin(adminAuth, adminv1.MatchAlertSweepHandler(adminv1.MatchAlertSweepDeps{Runner: matchAlerts})))
+		mux.Handle("POST /_admin/candidates/placement-reembed/sweep",
+			httpmw.RequireAdmin(adminAuth, adminv1.PlacementReembedSweepHandler(adminv1.PlacementReembedSweepDeps{Runner: placementReembed})))
+		mux.Handle("POST /_admin/cv/structure/reap",
+			httpmw.RequireAdmin(adminAuth, adminv1.CVStructureReaperHandler(adminv1.CVStructureReaperDeps{
+				Runner: cvupload.ReaperRunner{Jobs: cvJobs},
+			})))
+		if cfg.CandidateReembedEnabled && extractor != nil {
+			candidateReembedder := &matchingv1.CandidateReembedder{
+				DB: sqlDB, Index: matching.NewIndexStore(sqlDB), Embedder: extractor,
+				// Persona-owned vectors are rebuilt by the placement re-embed
+				// sweep, from the persona.
+				QueuePersona: func(ctx context.Context, candidateID string) error {
+					// A fresh reason per claim: a candidate whose vector goes
+					// stale again is queued again, not deduped against an
+					// earlier, settled rebuild (the claim lease already stops
+					// duplicates).
+					return placement.EnqueueReembed(dbFn(ctx, false).WithContext(ctx), candidateID,
+						fmt.Sprintf("embed-version-%d-%s", matching.CandidateEmbedVersion, util.IDString()))
+				},
+				Batch: cfg.CandidateReembedBatch, Interval: cfg.CandidateReembedInterval,
+			}
+			mux.Handle("POST /_admin/candidates/reembed/sweep",
+				httpmw.RequireAdmin(adminAuth, adminv1.CandidateReembedSweepHandler(adminv1.CandidateReembedSweepDeps{Runner: candidateReembedder})))
+			log.Info("candidate-reembed: Trustage endpoint enabled")
+		} else {
+			log.Info("candidate-reembed: disabled or no extractor; Trustage endpoint not registered")
+		}
+	} else {
+		log.Warn("matching sweeps: DB unavailable; Trustage endpoints not registered")
+	}
+
+	svc.Init(ctx, frame.WithHTTPHandler(mux))
+	// Remaining frame-managed background loops: chat session end, WhatsApp
+	// session purge, email-insight mailbox polling and the R2 definitions
+	// refresh. Periodic matching sweeps above run on Trustage.
 	loops := append(backgroundLoops, waWiring.loops...)
 	loops = append(loops, emailLoops...)
 	if loader != nil {
 		loops = append(loops, loader.Loop())
-	}
-	loops = append(loops,
-		matchAlerts.Loop(time.Minute),
-		placementReembed.Loop(time.Minute),
-		// CV sectioning jobs whose queue retries ran out stay processing;
-		// fail them so the candidate is told and can upload again.
-		cvupload.Reaper(cvJobs, 5*time.Minute),
-	)
-	if cfg.CandidateReembedEnabled && extractor != nil && sqlDB != nil {
-		loops = append(loops, (&matchingv1.CandidateReembedder{
-			DB: sqlDB, Index: matching.NewIndexStore(sqlDB), Embedder: extractor,
-			// Persona-owned vectors are rebuilt by the placement re-embed
-			// worker above, from the persona.
-			QueuePersona: func(ctx context.Context, candidateID string) error {
-				// A fresh reason per claim: a candidate whose vector goes
-				// stale again is queued again, not deduped against an
-				// earlier, settled rebuild (the claim lease already stops
-				// duplicates).
-				return placement.EnqueueReembed(dbFn(ctx, false).WithContext(ctx), candidateID,
-					fmt.Sprintf("embed-version-%d-%s", matching.CandidateEmbedVersion, util.IDString()))
-			},
-			Batch: cfg.CandidateReembedBatch, Interval: cfg.CandidateReembedInterval,
-		}).Loop())
 	}
 	svc.Init(ctx, background.Option(loops...))
 

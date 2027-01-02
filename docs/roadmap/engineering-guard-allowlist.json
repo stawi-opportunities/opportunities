@@ -38,10 +38,8 @@
     "apps/crawler/service/internal_overdue.go": 1,
     "apps/frontier-worker/cmd/main.go": 1,
     "apps/matching/cmd/whatsapp.go": 1,
-    "apps/matching/service/alerts/alerts.go": 1,
-    "apps/matching/service/business/cvupload/structure.go": 2,
+    "apps/matching/service/business/cvupload/structure.go": 1,
     "apps/matching/service/http/v1/session_store.go": 1,
-    "apps/matching/service/matching/v1/candidate_reembed.go": 1,
     "apps/worker/service/catalog_commands.go": 1,
     "apps/worker/service/employer_listing.go": 1,
     "apps/worker/service/postgres_processor.go": 1,
@@ -51,7 +49,6 @@
     "pkg/analytics/client.go": 1,
     "pkg/crawlsettings/provider.go": 1,
     "pkg/definitions/r2.go": 1,
-    "pkg/howtoapply/backfill.go": 1,
-    "pkg/placement/reembed.go": 1
+    "pkg/howtoapply/backfill.go": 1
   }
 }
