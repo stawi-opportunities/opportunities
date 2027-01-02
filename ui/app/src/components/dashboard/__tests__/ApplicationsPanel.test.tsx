@@ -643,7 +643,7 @@ describe('ApplicationsPanel unified tracker', () => {
 
     const atsItem = itemFor('Operations Supervisor');
     expect(within(atsItem).getByTestId('outcome-verification')).toHaveTextContent(
-      'Employer/platform verified'
+      'Employer verified'
     );
     expect(within(atsItem).queryByTestId('outcome-detected')).toBeNull();
 
@@ -724,7 +724,7 @@ describe('ApplicationsPanel unified tracker', () => {
     expect(rows[0]).toHaveTextContent('72% confidence');
     expect(rows[0]).toHaveTextContent('External');
     expect(rows[1]).toHaveTextContent('Interview');
-    expect(rows[1]).toHaveTextContent('Employer/platform verified');
+    expect(rows[1]).toHaveTextContent('Employer verified');
     expect(rows[1]).toHaveTextContent('Stawi Hire');
     expect(evidence).toHaveTextContent('Evidence is read-only');
     expect(evidence).toHaveTextContent('never mailbox content or sender addresses');

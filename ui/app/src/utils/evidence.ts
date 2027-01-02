@@ -2,7 +2,7 @@ import { humanizeEnum } from './labels';
 
 /** Candidate-facing wording for the outcome evidence ladder. */
 const VERIFICATION_LABELS: Record<string, string> = {
-  ats_reported: 'Employer/platform verified',
+  ats_reported: 'Employer verified',
   email_detected: 'Detected from email',
   email_confirmed: 'Confirmed from email',
   corroborated: 'Verified by employer and email',
