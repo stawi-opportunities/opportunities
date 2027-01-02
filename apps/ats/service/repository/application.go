@@ -161,7 +161,10 @@ func createWithEvent(db *gorm.DB, a *models.Application, ev *models.StageEvent) 
 func (r *applicationRepository) Transition(ctx context.Context, a *models.Application, fields []string,
 	ev *models.StageEvent, hire *models.HireOutcome,
 ) error {
+	occurredAt := time.Now().UTC()
 	return r.Pool().DB(ctx, false).Transaction(func(tx *gorm.DB) error {
+		a.StageRevision++
+		fields = withField(fields, "stage_revision")
 		if err := updateVersioned(tx, a, fields); err != nil {
 			return err
 		}
@@ -178,8 +181,30 @@ func (r *applicationRepository) Transition(ctx context.Context, a *models.Applic
 				return fmt.Errorf("ats: record hire outcome: %w", err)
 			}
 		}
+		// Only a seeker who applied or consented to discovery receives the
+		// stage stream; a profile an employer typed in stays private. The
+		// row is written in this transaction so it commits with the change.
+		if a.ConsentAt != nil && ev != nil {
+			msg, err := models.NewApplicationStageOutbox(a, ev, occurredAt)
+			if err != nil {
+				return err
+			}
+			if err := tx.Create(msg).Error; err != nil {
+				return fmt.Errorf("ats: record stage outbox: %w", err)
+			}
+		}
 		return nil
 	})
+}
+
+// withField returns fields with field appended once.
+func withField(fields []string, field string) []string {
+	for _, f := range fields {
+		if f == field {
+			return fields
+		}
+	}
+	return append(fields, field)
 }
 
 func (r *applicationRepository) RecordCandidateApply(ctx context.Context, a *models.Application) error {
@@ -284,6 +309,10 @@ func (r *applicationRepository) EraseCandidate(ctx context.Context, profileID st
 			if err := tx.Unscoped().Where("payload_json LIKE ? AND status <> ?", like, models.OutboxSending).
 				Delete(&models.OutboxMessage{}).Error; err != nil {
 				return fmt.Errorf("ats: drop messages: %w", err)
+			}
+			if err := tx.Unscoped().Where("payload_json LIKE ? AND status <> ?", like, models.OutboxSending).
+				Delete(&models.ApplicationStageOutbox{}).Error; err != nil {
+				return fmt.Errorf("ats: drop stage outbox events: %w", err)
 			}
 			res = tx.Table(models.Interview{}.TableName()).
 				Where("application_id = ? AND status IN ? AND deleted_at IS NULL", a.ID,

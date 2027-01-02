@@ -61,9 +61,12 @@ type ApplicationRepository interface {
 	// candidate apply path (a replay returns the existing application).
 	GetActiveForCandidate(ctx context.Context, tenantID, partitionID, jobID, profileID string) (*models.Application, error)
 	// Transition applies a stage change atomically: it updates fields of a
-	// (optimistically, on the version a was read at), appends ev and, when
-	// hire is set, records the hire outcome. ErrConflict when a changed
-	// since it was read (a concurrent advance), so no update is lost.
+	// (optimistically, on the version a was read at), appends ev, when hire
+	// is set records the hire outcome, and advances a.StageRevision. For an
+	// application whose candidate applied or consented to discovery it also
+	// writes the seeker-visible stage outbox row in the same transaction.
+	// ErrConflict when a changed since it was read (a concurrent advance), so
+	// no update is lost.
 	Transition(ctx context.Context, a *models.Application, fields []string, ev *models.StageEvent, hire *models.HireOutcome) error
 	// EraseCandidate withdraws and anonymises every application of
 	// profileID in every partition, in one transaction: see

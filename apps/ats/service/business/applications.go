@@ -276,9 +276,10 @@ func (s *Service) ApplicantPortfolio(ctx context.Context, applicationID string) 
 }
 
 // Advance moves an application to toStage. The stage change, its history
-// row and (for hired) the hire outcome are written in one transaction that
-// fails with ErrConflict if the application changed since it was read, so
-// two concurrent advances cannot both apply.
+// row, (for hired) the hire outcome and the seeker-visible stage outbox row
+// (for a candidate who applied or consented to discovery) are written in one
+// transaction that fails with ErrConflict if the application changed since it
+// was read, so two concurrent advances cannot both apply.
 func (s *Service) Advance(ctx context.Context, applicationID, toStage, note string) (*models.Application, error) {
 	sc, err := ScopeFromContext(ctx)
 	if err != nil {
