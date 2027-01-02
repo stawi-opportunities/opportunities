@@ -124,7 +124,7 @@ Hard rules for every item that touches Go: no ad-hoc goroutines or tickers; peri
 
 ### P0-09 — Write email signals to the outcome ledger
 
-- **Status:** `[ ] Open`
+- **Status:** `[~] In progress` — PR [#534](https://github.com/stawi-opportunities/opportunities/pull/534)
 - **Phase:** 0
 - **Goal:** Detected and confirmed email interviews, offers, and rejections become ledger evidence.
 - **Acceptance criteria:**
