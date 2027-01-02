@@ -149,7 +149,7 @@ func (CandidatePlacementProfileRecord) TableName() string { return "candidate_pl
 
 // MatchNotificationReceiptRecord records that a match was included in a
 // notification for a channel (email digest). Used to exclude already-sent
-// matches from subsequent digests (top-3 unseen).
+// matches from subsequent digests (at most one unseen).
 type MatchNotificationReceiptRecord struct {
 	CandidateID   string    `gorm:"primaryKey;type:text;index:match_notification_receipts_cand_sent_idx,priority:1"`
 	MatchID       string    `gorm:"primaryKey;type:text"`

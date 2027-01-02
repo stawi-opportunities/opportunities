@@ -163,7 +163,7 @@ describe('SettingsNotifications — instant match alerts', () => {
     const alerts = await screen.findByRole('switch', { name: 'Instant match alerts' });
     await waitFor(() => expect(alerts).toHaveAttribute('aria-checked', 'true'));
     expect(alerts).toHaveAccessibleDescription(/On for subscribers/);
-    expect(alerts).toHaveAccessibleDescription(/best 2/);
+    expect(alerts).toHaveAccessibleDescription(/best new match/);
   });
 
   it('does not send the alerts setting when the seeker did not flip it', async () => {

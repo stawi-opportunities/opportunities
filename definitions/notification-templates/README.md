@@ -8,7 +8,7 @@ The matching service **ensures** they exist during setup/migrate
 |-------------|--------------|---------|
 | `template.opportunities.matches.ready` | `MESSAGE_TEMPLATE_MATCHES_READY` | Per-match alerts (on for subscribers unless turned off: `domain.MatchAlertsOn`) |
 | `template.opportunities.matches.free` | `MESSAGE_TEMPLATE_MATCHES_FREE` | Free-tier match alerts (after the free-tier delay): unlocked matches plus an upgrade teaser for the locked ones |
-| `template.opportunities.matches.digest` | `MESSAGE_TEMPLATE_MATCHES_DIGEST` | Paid match digest (≤3 unseen) |
+| `template.opportunities.matches.digest` | `MESSAGE_TEMPLATE_MATCHES_DIGEST` | Paid match digest (at most one unseen) |
 | `template.opportunities.weekly_jobs.digest` | `MESSAGE_TEMPLATE_WEEKLY_JOBS_DIGEST` | Free weekly jobs re-engagement |
 | `template.opportunities.cv.stale_nudge` | `MESSAGE_TEMPLATE_CV_STALE_NUDGE` | CV freshness Trustage job |
 | `template.opportunities.cv.ats_report` | `MESSAGE_TEMPLATE_ATS_REPORT` | Paid CV ATS report email |

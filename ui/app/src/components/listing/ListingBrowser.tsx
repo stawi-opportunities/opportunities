@@ -730,7 +730,7 @@ function NoResults({
       >
         {state.q
           ? 'Try a shorter or more general word, check the spelling, or widen the filters.'
-          : 'New listings arrive every morning. Create a free profile and we will email you a very strong match at most every 2 days; on Starter, your best 2 matches arrive the moment they appear.'}
+          : 'New listings arrive every morning. Create a free profile and we will email you a very strong match at most every 2 days; on Starter, your best match arrives the moment it appears.'}
       </EmptyState>
     </div>
   );

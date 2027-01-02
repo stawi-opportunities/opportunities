@@ -67,7 +67,7 @@ describe('FreeDashboard', () => {
     summary = { paid: false, matches: 9, strong: 4 };
     wrap();
     expect(await screen.findByText('4 strong matches found for you')).toBeInTheDocument();
-    expect(screen.getByText(/get their best 2 the moment they appear/)).toBeInTheDocument();
+    expect(screen.getByText(/get their best match the moment it appears/)).toBeInTheDocument();
     expect(screen.getByText(/Subscribe to see them/)).toBeInTheDocument();
     const preview = screen.getByTestId('free-locked-preview');
     expect(preview.querySelectorAll('li')).toHaveLength(4);

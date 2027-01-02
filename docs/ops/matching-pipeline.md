@@ -9,7 +9,7 @@
 | **A FanOut** | Opportunity embed succeeds | Reverse-KNN → score → `candidate_matches` | `Send` when match alerts are on (`domain.MatchAlertsOn`) |
 | **C Index-only** | Persona/CV embedding event | Upsert `candidate_match_indexes` only — **no auto gap-fill** | None |
 | **MatchInvoke** (`user_refresh`) | `POST /me/matches/refresh` (“Find matches”) | Shared `MatchInvoke` KNN + score ≥ floor → upsert | In-app only (no every-match email) |
-| **MatchInvoke** (`digest`) | Trustage paid match-digest cron | `MatchInvoke` then top-**3 unseen** with receipts | Always `Send` (`matches.digest`) when ≥1 eligible |
+| **MatchInvoke** (`digest`) | Trustage paid match-digest cron | `MatchInvoke` then at most **one unseen** match with receipts | Always `Send` (`matches.digest`) when ≥1 eligible |
 | **Preference / profile** | Preferences updated | May refresh vectors/index; matches wait for next invoke | — |
 | **Weekly jobs digest** | Trustage free re-engagement | Market summary (not personalized MatchInvoke) | `weekly_jobs.digest` |
 | **CV stale** | Trustage cron | Nudge for old CV | Always `Send` (`cv.stale_nudge`) |
@@ -66,7 +66,7 @@ All invoke paths use the same cosine term (`CosineFromPGDistance` / blend weight
 | Reason | Source | Consumes daily invoke budget? | Notification |
 |--------|--------|-------------------------------|--------------|
 | `user_refresh` | `POST /me/matches/refresh` | Yes | No |
-| `digest` | Admin / Trustage paid digest | No | Yes (top-3 unseen) |
+| `digest` | Admin / Trustage paid digest | No | Yes (at most one unseen) |
 | `onboard_seed` (optional) | Post-index seed | Yes (or counts as free daily) | No |
 
 | Tier | Default invokes / UTC day | Env |
@@ -86,7 +86,7 @@ at onboard. Paid period end without rebill demotes to free
 
 | Audience | Definition | Content |
 |----------|------------|---------|
-| Paid / trial | `candidates-matches-weekly-digest` | After `MatchInvoke(digest)`, email **≤3 highest-scoring unseen** matches; notification **receipts** suppress repeats |
+| Paid / trial | `candidates-matches-weekly-digest` | After `MatchInvoke(digest)`, email the **highest-scoring unseen** match (cap one); notification **receipts** suppress repeats |
 | Free (and paused plans) | `candidates-weekly-jobs-digest` | Market / jobs summary (not personalized match rows) |
 
 **Paid cadence** (`email_digest` on profile, Settings → Notifications):
