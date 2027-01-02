@@ -446,6 +446,7 @@ col candidate_recommendations.status text not null default 'pending'::text
 col candidate_recommendations.updated_at timestamp with time zone not null default now()
 col candidate_reminder_settings.candidate_id text not null
 col candidate_reminder_settings.created_at timestamp with time zone not null default now()
+col candidate_reminder_settings.deadline_opt_in boolean not null default false
 col candidate_reminder_settings.followup_delay_days bigint not null default 7
 col candidate_reminder_settings.followup_opt_in boolean not null default false
 col candidate_reminder_settings.interview_opt_in boolean not null default false
@@ -493,6 +494,9 @@ col email_application_signals.employer text not null default ''::text
 col email_application_signals.event_time timestamp with time zone
 col email_application_signals.excerpt text not null default ''::text
 col email_application_signals.id text not null
+col email_application_signals.link_confidence numeric not null default 0
+col email_application_signals.link_evidence jsonb not null default '{}'::jsonb
+col email_application_signals.link_method text not null default ''::text
 col email_application_signals.location text not null default ''::text
 col email_application_signals.mailbox_message_id text not null
 col email_application_signals.meeting_link text not null default ''::text
@@ -565,6 +569,15 @@ col interview_preps.prep_id text not null
 col interview_preps.status text not null default 'active'::text
 col interview_preps.updated_at timestamp with time zone not null default now()
 col interview_preps.user_feedback text not null default ''::text
+col managed_app_records.actor_id text not null
+col managed_app_records.actor_type text not null default 'staff'::text
+col managed_app_records.application_id text not null
+col managed_app_records.candidate_id text not null
+col managed_app_records.created_at timestamp with time zone not null default now()
+col managed_app_records.fulfilment_id text not null
+col managed_app_records.idempotency_key text not null default ''::text
+col managed_app_records.opportunity_id text not null default ''::text
+col managed_app_records.recorded_at timestamp with time zone not null default now()
 col match_alert_outbox.attempts bigint not null default 0
 col match_alert_outbox.candidate_id text not null
 col match_alert_outbox.claim_token character varying(40) not null default ''::character varying
@@ -798,6 +811,7 @@ con engagement_events engagement_events_pkey PRIMARY KEY (event_id, occurred_at)
 con fx_rates fx_rates_pkey PRIMARY KEY (set_id, currency)
 con idempotency_keys idempotency_keys_pkey PRIMARY KEY (candidate_id, key, route_group)
 con interview_preps interview_preps_pkey PRIMARY KEY (prep_id)
+con managed_app_records managed_app_records_pkey PRIMARY KEY (fulfilment_id)
 con match_alert_outbox match_alert_outbox_pkey PRIMARY KEY (id)
 con match_notification_receipts match_notification_receipts_pkey PRIMARY KEY (candidate_id, match_id, channel)
 con match_rules match_rules_pkey PRIMARY KEY (candidate_id)
@@ -977,6 +991,10 @@ idx idx_post_review_notices_job_id CREATE INDEX idx_post_review_notices_job_id O
 idx idx_whatsapp_inbound_messages_created_at CREATE INDEX idx_whatsapp_inbound_messages_created_at ON public.whatsapp_inbound_messages USING btree (created_at)
 idx idx_whatsapp_sessions_expires_at CREATE INDEX idx_whatsapp_sessions_expires_at ON public.whatsapp_sessions USING btree (expires_at)
 idx interview_preps_pkey CREATE UNIQUE INDEX interview_preps_pkey ON public.interview_preps USING btree (prep_id)
+idx managed_app_records_application_idx CREATE UNIQUE INDEX managed_app_records_application_idx ON public.managed_app_records USING btree (application_id)
+idx managed_app_records_candidate_idem_idx CREATE UNIQUE INDEX managed_app_records_candidate_idem_idx ON public.managed_app_records USING btree (candidate_id, idempotency_key) WHERE (idempotency_key <> ''::text)
+idx managed_app_records_candidate_idx CREATE INDEX managed_app_records_candidate_idx ON public.managed_app_records USING btree (candidate_id, recorded_at DESC)
+idx managed_app_records_pkey CREATE UNIQUE INDEX managed_app_records_pkey ON public.managed_app_records USING btree (fulfilment_id)
 idx match_alert_outbox_due_idx CREATE INDEX match_alert_outbox_due_idx ON public.match_alert_outbox USING btree (status, next_attempt_at)
 idx match_alert_outbox_pkey CREATE UNIQUE INDEX match_alert_outbox_pkey ON public.match_alert_outbox USING btree (id)
 idx match_notification_receipts_cand_sent_idx CREATE INDEX match_notification_receipts_cand_sent_idx ON public.match_notification_receipts USING btree (candidate_id, sent_at DESC)

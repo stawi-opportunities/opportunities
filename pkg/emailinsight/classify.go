@@ -342,26 +342,19 @@ var knownATSCompanyDomains = []string{
 }
 
 // VerifiedSender reports whether the sender domain is a known ATS/recruiting
-// platform or matches the linked employer's domain (when known).
+// platform or matches the linked employer's registrable domain (when known).
+// Consumer mailbox domains never count as an employer match, and matching is
+// by registrable domain label so lookalike subdomains (for example
+// acme.evil.test) do not spoof a company.
 func VerifiedSender(address, employer string) bool {
 	domain := SenderDomain(address)
 	if domain == "" {
 		return false
 	}
-	for _, known := range knownATSCompanyDomains {
-		if domain == known || strings.HasSuffix(domain, "."+known) {
-			return true
-		}
-	}
-	employer = normaliseText(employer)
-	if employer == "" {
-		return false
-	}
-	label := strings.ReplaceAll(employer, " ", "")
-	if len(label) >= 4 && (domain == label+".com" || strings.Contains(domain, label)) {
+	if isKnownATSDomain(domain) {
 		return true
 	}
-	return false
+	return employerDomainMatches(domain, employer)
 }
 
 // relevantKeywords are broad application/recruiting terms used to avoid

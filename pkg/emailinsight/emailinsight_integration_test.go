@@ -313,9 +313,10 @@ func (e *testEnv) insertApplication(t *testing.T, candidateID, appID, oppID, tit
 	_, err := e.db.ExecContext(e.ctx, `INSERT INTO opportunities (canonical_id, slug, kind, title, issuing_entity, apply_url, status)
 		VALUES ($1::varchar, $2::text, 'job', $3, $4, 'https://apply.test', 'active') ON CONFLICT DO NOTHING`, oppID, oppID, title, employer)
 	require.NoError(t, err)
+	appliedAt := e.now.Add(-24 * time.Hour)
 	_, err = e.apps.Create(e.ctx, applications.Application{
 		ApplicationID: appID, CandidateID: candidateID, OpportunityID: oppID, MatchID: "manual-" + appID,
-		Status: applications.StatusSubmitted,
+		Status: applications.StatusSubmitted, SubmittedAt: &appliedAt,
 	})
 	require.NoError(t, err)
 }
@@ -634,6 +635,117 @@ func TestEmailInsightAutoApplyKeepsSeekerStageAndRecordsDetected(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, applications.OutcomeInterview, state.CurrentOutcome)
 	require.Equal(t, applications.VerificationEmailDetected, state.Verification)
+}
+
+func TestEmailInsightDeterministicLinkingStoresMethodAndFailsClosed(t *testing.T) {
+	e := newTestEnv(t)
+	profile := "profile-linking"
+	e.insertApplication(t, profile, "app-acme", "opp-acme", "Backend Engineer", "Acme Ltd")
+	e.insertApplication(t, profile, "app-beta", "opp-beta", "Data Analyst", "Beta Corp")
+	e.insertApplication(t, profile, "app-amb-1", "opp-amb-1", "Ops Lead", "Gamma Co")
+	e.insertApplication(t, profile, "app-amb-2", "opp-amb-2", "Ops Lead", "Gamma Co")
+	e.insertApplication(t, profile, "app-future", "opp-future", "Nurse", "Afya")
+	e.insertApplication(t, profile, "app-thread", "opp-thread", "Cook", "Kitchen")
+	future := e.now.Add(48 * time.Hour)
+	_, err := e.db.ExecContext(e.ctx, `UPDATE applications SET submitted_at = $1 WHERE candidate_id = $2 AND application_id = 'app-future'`, future, profile)
+	require.NoError(t, err)
+
+	view, err := e.svc.ConnectImap(e.ctx, profile, ConnectImapInput{
+		IMAPHost: "imap.fastmail.com", Username: "candidate@example.com", Password: "pw", EmailAddress: "candidate@example.com",
+	})
+	require.NoError(t, err)
+
+	e.addMessage(t, profile, view.ID, "msg-domain", "jobs@acme.test", "Your application update", "Update", "SECRET_BODY_MARKER domain body")
+	e.addMessage(t, profile, view.ID, "msg-spoof", "jobs@acme-jobs.evil.test", "Your application update", "Update", "SECRET_BODY_MARKER spoof body")
+	e.addMessage(t, profile, view.ID, "msg-ambiguous", "jobs@gamma.test", "Your application update", "Update", "SECRET_BODY_MARKER ambiguous body")
+	e.addMessage(t, profile, view.ID, "msg-before", "jobs@afya.test", "Your application update", "Update", "SECRET_BODY_MARKER before body")
+	e.addMessage(t, profile, view.ID, "msg-thread-1", "jobs@kitchen.test", "Your application update", "Update", "SECRET_BODY_MARKER thread one")
+	e.addMessage(t, profile, view.ID, "msg-thread-2", "jobs@relay.test", "Your application update", "Update", "SECRET_BODY_MARKER thread two")
+	e.mailbox.messages["msg-thread-1"].ThreadId = "thread-continuity"
+	e.mailbox.messages["msg-thread-2"].ThreadId = "thread-continuity"
+	e.classify.outputs = []*Classification{
+		{Relevant: true, SignalKind: KindInterviewInvite, Confidence: 0.91, ApplicationID: "app-beta",
+			Stage: "interview", Employer: "Acme Ltd", Role: "Backend Engineer", Excerpt: "domain excerpt"},
+		{Relevant: true, SignalKind: KindInterviewInvite, Confidence: 0.91, ApplicationID: "app-acme",
+			Stage: "interview", Employer: "Acme Ltd", Excerpt: "spoof excerpt"},
+		{Relevant: true, SignalKind: KindInterviewInvite, Confidence: 0.91,
+			Stage: "interview", Employer: "Gamma Co", Role: "Ops Lead", Excerpt: "ambiguous excerpt"},
+		{Relevant: true, SignalKind: KindInterviewInvite, Confidence: 0.91, ApplicationID: "app-future",
+			Stage: "interview", Employer: "Afya", Role: "Nurse", Excerpt: "before excerpt"},
+		{Relevant: true, SignalKind: KindScreening, Confidence: 0.8,
+			Stage: "responded", Employer: "Kitchen", Excerpt: "thread one excerpt"},
+		{Relevant: true, SignalKind: KindRecruiterReply, Confidence: 0.8,
+			Stage: "responded", Excerpt: "thread two excerpt"},
+	}
+
+	sum, err := e.worker.RunOnce(e.ctx)
+	require.NoError(t, err)
+	require.Equal(t, 0, sum.Errors)
+	require.Equal(t, 6, sum.Signals)
+
+	decodeEvidence := func(sig Signal) map[string]any {
+		t.Helper()
+		var evidence map[string]any
+		require.NoError(t, json.Unmarshal([]byte(sig.LinkEvidenceJSON), &evidence))
+		return evidence
+	}
+	byMsg := map[string]Signal{}
+	signals, err := e.store.ListSignals(e.ctx, profile, "", 20)
+	require.NoError(t, err)
+	for _, sig := range signals {
+		byMsg[sig.MailboxMessageID] = sig
+		require.NotContains(t, sig.LinkEvidenceJSON, "@", "stored link evidence must not contain a raw sender address")
+		require.NotContains(t, sig.LinkEvidenceJSON, "SECRET_BODY_MARKER")
+	}
+
+	domain := byMsg["msg-domain"]
+	require.Equal(t, "app-acme", domain.ApplicationID, "deterministic evidence overrides the wrong LLM guess")
+	require.Equal(t, LinkMethodSenderDomain, domain.LinkMethod)
+	require.GreaterOrEqual(t, domain.LinkConfidence, 0.9)
+	domainEvidence := decodeEvidence(domain)
+	require.Equal(t, true, domainEvidence["llm_suggestion_overridden"])
+	require.Equal(t, true, domainEvidence["sender_domain_match"])
+	require.Equal(t, "interview", domain.StageSuggestion)
+
+	spoof := byMsg["msg-spoof"]
+	require.Empty(t, spoof.ApplicationID)
+	require.Equal(t, LinkMethodNone, spoof.LinkMethod)
+	require.Zero(t, spoof.LinkConfidence)
+	require.Empty(t, spoof.StageSuggestion)
+	require.Equal(t, false, decodeEvidence(spoof)["sender_domain_match"])
+
+	ambiguous := byMsg["msg-ambiguous"]
+	require.Empty(t, ambiguous.ApplicationID)
+	require.Equal(t, LinkMethodNone, ambiguous.LinkMethod)
+	require.Equal(t, true, decodeEvidence(ambiguous)["ambiguous"])
+
+	before := byMsg["msg-before"]
+	require.Empty(t, before.ApplicationID)
+	beforeEvidence := decodeEvidence(before)
+	require.Equal(t, "before", beforeEvidence["timing"])
+	require.Equal(t, true, beforeEvidence["llm_suggestion_ignored"])
+
+	threadOne := byMsg["msg-thread-1"]
+	require.Equal(t, "app-thread", threadOne.ApplicationID)
+	require.Equal(t, LinkMethodSenderDomain, threadOne.LinkMethod)
+	threadTwo := byMsg["msg-thread-2"]
+	require.Equal(t, "app-thread", threadTwo.ApplicationID, "same thread continues the earlier application link")
+	require.Equal(t, LinkMethodThread, threadTwo.LinkMethod)
+	require.GreaterOrEqual(t, threadTwo.LinkConfidence, 0.9)
+
+	// The candidate API exposes derived link metadata, never body markers.
+	status, err := e.svc.Status(e.ctx, profile)
+	require.NoError(t, err)
+	rawStatus := mustJSON(t, status)
+	require.Contains(t, rawStatus, `"link_method":"thread_continuity"`)
+	require.NotContains(t, rawStatus, "SECRET_BODY_MARKER")
+	for _, sigView := range status.Signals {
+		if sigView.MailboxMessageID == "msg-domain" {
+			require.Equal(t, LinkMethodSenderDomain, sigView.LinkMethod)
+			require.NotEmpty(t, sigView.LinkEvidence)
+			require.NotContains(t, mustJSON(t, sigView.LinkEvidence), "@")
+		}
+	}
 }
 
 func TestEmailInsightWorkerClassifiesAppliesAndConfirmsIdempotently(t *testing.T) {

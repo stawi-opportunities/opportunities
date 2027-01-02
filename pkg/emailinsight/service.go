@@ -137,6 +137,9 @@ type SignalView struct {
 	Sender             string         `json:"sender,omitempty"`
 	SenderDomain       string         `json:"sender_domain,omitempty"`
 	SenderVerified     bool           `json:"sender_verified"`
+	LinkMethod         string         `json:"link_method,omitempty"`
+	LinkConfidence     float64        `json:"link_confidence,omitempty"`
+	LinkEvidence       map[string]any `json:"link_evidence,omitempty"`
 	Excerpt            string         `json:"excerpt,omitempty"`
 	Status             string         `json:"status"`
 	ConfirmationSource string         `json:"confirmation_source,omitempty"`
@@ -323,14 +326,20 @@ func signalView(sig Signal) SignalView {
 	if strings.TrimSpace(sig.DataJSON) != "" {
 		_ = json.Unmarshal([]byte(sig.DataJSON), &fields)
 	}
+	linkEvidence := map[string]any{}
+	if strings.TrimSpace(sig.LinkEvidenceJSON) != "" {
+		_ = json.Unmarshal([]byte(sig.LinkEvidenceJSON), &linkEvidence)
+	}
 	return SignalView{
 		ID: sig.ID, ConnectionID: sig.ConnectionID, MailboxMessageID: sig.MailboxMessageID,
 		ThreadID: sig.ThreadID, ApplicationID: sig.ApplicationID, OpportunityID: sig.OpportunityID,
 		SignalKind: sig.SignalKind, Confidence: sig.Confidence, StageSuggestion: sig.StageSuggestion,
 		Employer: sig.Employer, Role: sig.Role, Deadline: sig.Deadline, EventTime: sig.EventTime,
 		Location: sig.Location, MeetingLink: sig.MeetingLink, Sender: sig.Sender,
-		SenderDomain: sig.SenderDomain, SenderVerified: sig.SenderVerified, Excerpt: sig.Excerpt,
-		Status: sig.Status, ConfirmationSource: sig.ConfirmationSource, ReceivedAt: sig.ReceivedAt,
+		SenderDomain: sig.SenderDomain, SenderVerified: sig.SenderVerified,
+		LinkMethod: sig.LinkMethod, LinkConfidence: sig.LinkConfidence, LinkEvidence: linkEvidence,
+		Excerpt: sig.Excerpt,
+		Status:  sig.Status, ConfirmationSource: sig.ConfirmationSource, ReceivedAt: sig.ReceivedAt,
 		ConfirmedAt: sig.ConfirmedAt, Fields: fields,
 	}
 }

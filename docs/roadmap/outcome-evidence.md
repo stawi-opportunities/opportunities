@@ -82,7 +82,7 @@ This target design is **proposed**.
 
 2. **Detect.** The existing relevance gate (`PotentiallyRelevant`) skips unrelated mail before any body is fetched. The classifier labels interview invitations, changes, cancellations, offers and rejections with a confidence.
 
-3. **Match to application and employer.** Today linking relies on the classifier picking an application id. Add deterministic checks: sender domain against the employer's domain or known ATS, thread continuity with earlier application mail, role title similarity, and timing after the application. Store the link method with the signal.
+3. **Match to application and employer.** **Exists (P1-01 code, pending real labelled sample):** the classifier's application guess is validated/overridden by deterministic checks — derived sender domain against the application/employer domain, thread continuity with earlier application mail, role title similarity, employer name, and timing after the application. `link_method`, `link_confidence` and privacy-safe derived `link_evidence` are stored; ambiguous or weak evidence fails closed (no guessed link). The real ≥300-email human-labelled precision measurement remains to be collected (see `docs/ops/email-insight-eval.md`).
 
 4. **Write to the outcome ledger.** Add verification levels `email_detected` (classifier only) and `email_confirmed` (seeker confirmed, or high confidence from an authenticated sender and a strong link). Record through `OutcomeStore.Record` with a dedupe key per signal, so retries do not double count. An ATS event for the same milestone upgrades it to corroborated.
 

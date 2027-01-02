@@ -213,8 +213,8 @@ func (s *Store) SignalByMessage(ctx context.Context, candidateID, connectionID, 
 SELECT id, candidate_id, connection_id, mailbox_message_id, thread_id, application_id,
        opportunity_id, signal_kind, confidence, stage_suggestion, employer, role,
        deadline, event_time, location, meeting_link, sender, sender_domain, sender_verified,
-       excerpt, data_json, status, confirmation_source, received_at, confirmed_at,
-       created_at, updated_at
+       link_method, link_confidence, link_evidence::text, excerpt, data_json, status,
+       confirmation_source, received_at, confirmed_at, created_at, updated_at
 FROM email_application_signals
 WHERE candidate_id = $1 AND connection_id = $2 AND mailbox_message_id = $3`,
 		candidateID, connectionID, messageID)
@@ -244,22 +244,26 @@ func (s *Store) InsertSignal(ctx context.Context, sig *Signal) (bool, error) {
 	if strings.TrimSpace(sig.DataJSON) == "" {
 		sig.DataJSON = "{}"
 	}
+	if strings.TrimSpace(sig.LinkEvidenceJSON) == "" {
+		sig.LinkEvidenceJSON = "{}"
+	}
 	res, err := s.db.ExecContext(ctx, `
 INSERT INTO email_application_signals (
     id, candidate_id, connection_id, mailbox_message_id, thread_id, application_id,
     opportunity_id, signal_kind, confidence, stage_suggestion, employer, role,
     deadline, event_time, location, meeting_link, sender, sender_domain, sender_verified,
-    excerpt, data_json, status, confirmation_source, received_at, confirmed_at,
-    created_at, updated_at
+    link_method, link_confidence, link_evidence, excerpt, data_json, status,
+    confirmation_source, received_at, confirmed_at, created_at, updated_at
 ) VALUES (
     $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,
-    $13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27
+    $13,$14,$15,$16,$17,$18,$19,$20,$21,$22::jsonb,$23,$24,$25,$26,$27,$28,$29,$30
 )
 ON CONFLICT (candidate_id, connection_id, mailbox_message_id) DO NOTHING`,
 		sig.ID, sig.CandidateID, sig.ConnectionID, sig.MailboxMessageID, sig.ThreadID, sig.ApplicationID,
 		sig.OpportunityID, sig.SignalKind, sig.Confidence, sig.StageSuggestion, sig.Employer, sig.Role,
 		timeOrNil(sig.Deadline), timeOrNil(sig.EventTime), sig.Location, sig.MeetingLink,
-		sig.Sender, sig.SenderDomain, sig.SenderVerified, sig.Excerpt, sig.DataJSON,
+		sig.Sender, sig.SenderDomain, sig.SenderVerified, sig.LinkMethod, sig.LinkConfidence,
+		sig.LinkEvidenceJSON, sig.Excerpt, sig.DataJSON,
 		sig.Status, sig.ConfirmationSource, sig.ReceivedAt, timeOrNil(sig.ConfirmedAt), now, sig.UpdatedAt,
 	)
 	if err != nil {
@@ -279,19 +283,23 @@ func (s *Store) UpdateSuggestedSignal(ctx context.Context, sig *Signal) (bool, e
 		return false, errors.New("emailinsight: database not configured")
 	}
 	now := time.Now().UTC()
+	if strings.TrimSpace(sig.LinkEvidenceJSON) == "" {
+		sig.LinkEvidenceJSON = "{}"
+	}
 	res, err := s.db.ExecContext(ctx, `
 UPDATE email_application_signals
 SET thread_id = $3, application_id = $4, opportunity_id = $5, signal_kind = $6,
     confidence = $7, stage_suggestion = $8, employer = $9, role = $10,
     deadline = $11, event_time = $12, location = $13, meeting_link = $14,
-    sender = $15, sender_domain = $16, sender_verified = $17, excerpt = $18,
-    data_json = $19, received_at = $20, updated_at = $21
+    sender = $15, sender_domain = $16, sender_verified = $17,
+    link_method = $18, link_confidence = $19, link_evidence = $20::jsonb,
+    excerpt = $21, data_json = $22, received_at = $23, updated_at = $24
 WHERE id = $1 AND candidate_id = $2 AND status = 'suggested'`,
 		sig.ID, sig.CandidateID, sig.ThreadID, sig.ApplicationID, sig.OpportunityID, sig.SignalKind,
 		sig.Confidence, sig.StageSuggestion, sig.Employer, sig.Role,
 		timeOrNil(sig.Deadline), timeOrNil(sig.EventTime), sig.Location, sig.MeetingLink,
-		sig.Sender, sig.SenderDomain, sig.SenderVerified, sig.Excerpt, sig.DataJSON,
-		sig.ReceivedAt, now)
+		sig.Sender, sig.SenderDomain, sig.SenderVerified, sig.LinkMethod, sig.LinkConfidence,
+		sig.LinkEvidenceJSON, sig.Excerpt, sig.DataJSON, sig.ReceivedAt, now)
 	if err != nil {
 		return false, fmt.Errorf("emailinsight: update signal: %w", err)
 	}
@@ -310,8 +318,8 @@ func (s *Store) SignalByID(ctx context.Context, candidateID, id string) (*Signal
 SELECT id, candidate_id, connection_id, mailbox_message_id, thread_id, application_id,
        opportunity_id, signal_kind, confidence, stage_suggestion, employer, role,
        deadline, event_time, location, meeting_link, sender, sender_domain, sender_verified,
-       excerpt, data_json, status, confirmation_source, received_at, confirmed_at,
-       created_at, updated_at
+       link_method, link_confidence, link_evidence::text, excerpt, data_json, status,
+       confirmation_source, received_at, confirmed_at, created_at, updated_at
 FROM email_application_signals
 WHERE candidate_id = $1 AND id = $2`, candidateID, id)
 	sig, err := scanSignal(row)
@@ -335,8 +343,8 @@ func (s *Store) ListSignals(ctx context.Context, candidateID, status string, lim
 SELECT id, candidate_id, connection_id, mailbox_message_id, thread_id, application_id,
        opportunity_id, signal_kind, confidence, stage_suggestion, employer, role,
        deadline, event_time, location, meeting_link, sender, sender_domain, sender_verified,
-       excerpt, data_json, status, confirmation_source, received_at, confirmed_at,
-       created_at, updated_at
+       link_method, link_confidence, link_evidence::text, excerpt, data_json, status,
+       confirmation_source, received_at, confirmed_at, created_at, updated_at
 FROM email_application_signals
 WHERE candidate_id = $1`
 	args := []any{candidateID}
@@ -451,7 +459,8 @@ WHERE candidate_id = $1 AND connection_id = $2 AND mailbox_message_id = $3 AND s
 }
 
 // CandidateApplication is the minimal application card given to the email
-// classifier so it can ground application_id in the candidate's own tracker.
+// classifier and deterministic linker so it can ground application_id in the
+// candidate's own tracker.
 type CandidateApplication struct {
 	ApplicationID string
 	OpportunityID string
@@ -462,20 +471,40 @@ type CandidateApplication struct {
 	JobSource     string
 	Title         string
 	Employer      string
+	JobURL        string
+	ApplyURL      string
 	AppliedAt     time.Time
 }
 
+// candidateApplicationColumns reads snapshot fields first, then the catalogue
+// opportunity fallback. The application's own title/employer/URL are what the
+// seeker applied to, which is what the deterministic linker compares against.
+const candidateApplicationColumns = `
+       a.application_id, a.opportunity_id, COALESCE(a.seeker_stage, ''), a.status,
+       COALESCE(a.channel, ''), COALESCE(a.source, 'external'), COALESCE(a.job_source, ''),
+       COALESCE(NULLIF(btrim(a.job_title), ''), o.title, ''),
+       COALESCE(NULLIF(btrim(a.employer_name), ''), o.issuing_entity, ''),
+       COALESCE(a.job_url, ''), COALESCE(o.apply_url, ''),
+       COALESCE(a.submitted_at, a.created_at)`
+
+func scanCandidateApplication(row rowScanner) (*CandidateApplication, error) {
+	app := &CandidateApplication{}
+	if err := row.Scan(&app.ApplicationID, &app.OpportunityID, &app.SeekerStage, &app.Status,
+		&app.Channel, &app.Source, &app.JobSource, &app.Title, &app.Employer,
+		&app.JobURL, &app.ApplyURL, &app.AppliedAt); err != nil {
+		return nil, err
+	}
+	return app, nil
+}
+
 // ApplicationsForCandidate returns the candidate's applications with listing
-// title/employer for grounded extraction.
+// title/employer/URLs for grounded extraction and deterministic linking.
 func (s *Store) ApplicationsForCandidate(ctx context.Context, candidateID string) ([]CandidateApplication, error) {
 	if s == nil || s.db == nil {
 		return nil, errors.New("emailinsight: database not configured")
 	}
 	rows, err := s.db.QueryContext(ctx, `
-SELECT a.application_id, a.opportunity_id, COALESCE(a.seeker_stage, ''), a.status,
-       COALESCE(a.channel, ''), COALESCE(a.source, 'external'), COALESCE(a.job_source, ''),
-       COALESCE(o.title, ''), COALESCE(o.issuing_entity, ''),
-       COALESCE(a.submitted_at, a.created_at)
+SELECT `+candidateApplicationColumns+`
 FROM applications a
 LEFT JOIN opportunities o ON o.canonical_id = a.opportunity_id
 WHERE a.candidate_id = $1
@@ -487,12 +516,11 @@ LIMIT 80`, candidateID)
 	defer func() { _ = rows.Close() }()
 	out := make([]CandidateApplication, 0)
 	for rows.Next() {
-		var app CandidateApplication
-		if scanErr := rows.Scan(&app.ApplicationID, &app.OpportunityID, &app.SeekerStage, &app.Status,
-			&app.Channel, &app.Source, &app.JobSource, &app.Title, &app.Employer, &app.AppliedAt); scanErr != nil {
+		app, scanErr := scanCandidateApplication(rows)
+		if scanErr != nil {
 			return nil, fmt.Errorf("emailinsight: scan candidate application: %w", scanErr)
 		}
-		out = append(out, app)
+		out = append(out, *app)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("emailinsight: iterate candidate applications: %w", err)
@@ -506,23 +534,54 @@ func (s *Store) ApplicationForCandidate(ctx context.Context, candidateID, applic
 		return nil, errors.New("emailinsight: database not configured")
 	}
 	row := s.db.QueryRowContext(ctx, `
-SELECT a.application_id, a.opportunity_id, COALESCE(a.seeker_stage, ''), a.status,
-       COALESCE(a.channel, ''), COALESCE(a.source, 'external'), COALESCE(a.job_source, ''),
-       COALESCE(o.title, ''), COALESCE(o.issuing_entity, ''),
-       COALESCE(a.submitted_at, a.created_at)
+SELECT `+candidateApplicationColumns+`
 FROM applications a
 LEFT JOIN opportunities o ON o.canonical_id = a.opportunity_id
 WHERE a.candidate_id = $1 AND a.application_id = $2`, candidateID, applicationID)
-	var app CandidateApplication
-	err := row.Scan(&app.ApplicationID, &app.OpportunityID, &app.SeekerStage, &app.Status,
-		&app.Channel, &app.Source, &app.JobSource, &app.Title, &app.Employer, &app.AppliedAt)
+	app, err := scanCandidateApplication(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
 		return nil, fmt.Errorf("emailinsight: load candidate application: %w", err)
 	}
-	return &app, nil
+	return app, nil
+}
+
+// ThreadLinkedApplications returns the distinct applications that earlier
+// signals in the same candidate/connection thread were linked to. Thread
+// continuity is scoped by candidate and connection so one seeker's thread ids
+// can never link another's applications.
+func (s *Store) ThreadLinkedApplications(ctx context.Context, candidateID, connectionID, threadID, excludeMessageID string) ([]string, error) {
+	if s == nil || s.db == nil {
+		return nil, errors.New("emailinsight: database not configured")
+	}
+	if strings.TrimSpace(threadID) == "" {
+		return nil, nil
+	}
+	rows, err := s.db.QueryContext(ctx, `
+SELECT DISTINCT application_id
+FROM email_application_signals
+WHERE candidate_id = $1 AND connection_id = $2 AND thread_id = $3
+  AND application_id <> '' AND mailbox_message_id <> $4
+ORDER BY application_id
+LIMIT 10`, candidateID, connectionID, strings.TrimSpace(threadID), excludeMessageID)
+	if err != nil {
+		return nil, fmt.Errorf("emailinsight: load thread application links: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	out := make([]string, 0)
+	for rows.Next() {
+		var appID string
+		if scanErr := rows.Scan(&appID); scanErr != nil {
+			return nil, fmt.Errorf("emailinsight: scan thread application link: %w", scanErr)
+		}
+		out = append(out, appID)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("emailinsight: iterate thread application links: %w", err)
+	}
+	return out, nil
 }
 
 type rowScanner interface {
@@ -536,6 +595,7 @@ func scanSignal(row rowScanner) (*Signal, error) {
 		&sig.ApplicationID, &sig.OpportunityID, &sig.SignalKind, &sig.Confidence,
 		&sig.StageSuggestion, &sig.Employer, &sig.Role, &sig.Deadline, &sig.EventTime,
 		&sig.Location, &sig.MeetingLink, &sig.Sender, &sig.SenderDomain, &sig.SenderVerified,
+		&sig.LinkMethod, &sig.LinkConfidence, &sig.LinkEvidenceJSON,
 		&sig.Excerpt, &sig.DataJSON, &sig.Status, &sig.ConfirmationSource, &sig.ReceivedAt,
 		&sig.ConfirmedAt, &sig.CreatedAt, &sig.UpdatedAt,
 	)

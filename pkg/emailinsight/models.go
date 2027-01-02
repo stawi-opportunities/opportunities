@@ -81,6 +81,9 @@ type Signal struct {
 	Sender             string     `gorm:"type:text;not null;default:''"`
 	SenderDomain       string     `gorm:"type:text;not null;default:''"`
 	SenderVerified     bool       `gorm:"not null;default:false"`
+	LinkMethod         string     `gorm:"type:text;not null;default:''"`
+	LinkConfidence     float64    `gorm:"not null;default:0"`
+	LinkEvidenceJSON   string     `gorm:"column:link_evidence;type:jsonb;not null;default:'{}'"`
 	Excerpt            string     `gorm:"type:text;not null;default:''"`
 	DataJSON           string     `gorm:"type:jsonb;not null;default:'{}'"`
 	Status             string     `gorm:"type:text;not null;default:'suggested';index:email_signal_candidate_idx,priority:2"`
