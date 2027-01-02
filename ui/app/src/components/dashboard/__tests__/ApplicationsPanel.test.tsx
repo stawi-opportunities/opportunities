@@ -839,7 +839,7 @@ describe('ApplicationsPanel unified tracker', () => {
       'Employer/platform and email sources disagree'
     );
     const milestones = await screen.findByTestId('tracker-milestones');
-    expect(milestones).toHaveTextContent('Interview · Employer/platform verified · Disputed');
+    expect(milestones).toHaveTextContent('Interview · Employer verified · Disputed');
     expect(milestones).toHaveTextContent('Not selected · Detected from email · Disputed');
     const rows = within(evidence).getAllByTestId('tracker-evidence-row');
     expect(rows[0]).toHaveAttribute('data-disputed', 'true');

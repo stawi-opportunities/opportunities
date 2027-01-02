@@ -233,7 +233,7 @@ Hard rules for every item that touches Go: no ad-hoc goroutines or tickers; peri
 
 ### P1-02 — Fuse ATS and email evidence
 
-- **Status:** `[ ] Open`
+- **Status:** `[~] In progress` — PR [#552](https://github.com/stawi-opportunities/opportunities/pull/552)
 - **Phase:** 1
 - **Goal:** One fused evidence level per application and milestone, with conflict handling.
 - **Acceptance criteria:**
