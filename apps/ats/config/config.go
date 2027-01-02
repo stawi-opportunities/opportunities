@@ -171,6 +171,12 @@ type Config struct {
 	// published job never reaches the public board.
 	EmployerListingQueueURL string `env:"EMPLOYER_LISTING_QUEUE_URL" envDefault:""`
 
+	// ApplicationStageQueueURL publishes seeker-visible application stage
+	// changes to matching (subject
+	// svc.opportunities.ats.application.stage_changed.v1). Empty leaves
+	// stage changes pending in the outbox.
+	ApplicationStageQueueURL string `env:"APPLICATION_STAGE_QUEUE_URL" envDefault:""`
+
 	// OutboxPollIntervalSeconds between outbox drain cycles (default 15).
 	OutboxPollIntervalSeconds int `env:"ATS_OUTBOX_POLL_SECONDS" envDefault:"15"`
 

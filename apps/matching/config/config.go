@@ -135,6 +135,14 @@ type CandidatesConfig struct {
 	// Default mem:// is for local/dev only.
 	OpportunityFanOutQueueURI  string `env:"OPPORTUNITY_FANOUT_QUEUE_URI"  envDefault:"mem://svc.opportunities.matching.opportunity.fanout.v1"`
 	OpportunityFanOutQueueName string `env:"OPPORTUNITY_FANOUT_QUEUE_NAME" envDefault:"svc.opportunities.matching.opportunity.fanout.v1"`
+
+	// Application stage stream: Stawi Hire publishes seeker-visible stage
+	// changes on SubjectApplicationStageChanged; this consumer records them in
+	// the outcome ledger without a tracker read. Production sets
+	// APPLICATION_STAGE_QUEUE_URI to the same NATS URL as the ATS publisher's
+	// APPLICATION_STAGE_QUEUE_URL. Default mem:// is for local/dev only.
+	ApplicationStageQueueURI  string `env:"APPLICATION_STAGE_QUEUE_URI"  envDefault:"mem://svc.opportunities.ats.application.stage_changed.v1"`
+	ApplicationStageQueueName string `env:"APPLICATION_STAGE_QUEUE_NAME" envDefault:"svc.opportunities.ats.application.stage_changed.v1"`
 	// MatchingFanOutEnabled defaults OFF (product: invoke-only matching).
 	// Set true to re-enable live Path A fan-out as jobs arrive.
 	MatchingFanOutEnabled bool `env:"MATCHING_FANOUT_ENABLED" envDefault:"false"`

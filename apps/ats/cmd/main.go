@@ -159,6 +159,17 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 		log.Warn("ats: EMPLOYER_LISTING_QUEUE_URL unset — listing changes stay in the outbox")
 	}
 
+	// Application stage changes go to matching (and its outcome ledger)
+	// through the stage outbox and this queue.
+	var stages business.StagePublisher
+	if u := strings.TrimSpace(cfg.ApplicationStageQueueURL); u != "" {
+		queueOpts = append(queueOpts, queueurl.RegisterPublisher(eventsv1.SubjectApplicationStageChanged, u))
+		stages = business.FrameApplicationStagePublisher{Svc: svc}
+	} else {
+		log.Warn("ats: APPLICATION_STAGE_QUEUE_URL unset — application stage changes stay in the outbox")
+	}
+	stageOutbox := repository.NewApplicationStageOutboxRepository(ctx, dbPool, workMan)
+
 	notifyClient, err := setupNotificationClient(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("ats: notification client: %w", err)
@@ -371,6 +382,8 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 	}
 	worker := &business.OutboxWorker{
 		Outbox:               outbox,
+		StageOutbox:          stageOutbox,
+		Stages:               stages,
 		Notify:               notifyClient,
 		Template:             cfg.MessageTemplateInterviewScheduled,
 		ApplicationTemplate:  cfg.MessageTemplateApplicationUpdated,

@@ -36,3 +36,36 @@ func (p FrameListingPublisher) PublishListing(ctx context.Context, body []byte) 
 	}
 	return nil
 }
+
+// StagePublisher carries one seeker-visible application stage change
+// (an ApplicationStageChangedV1 JSON body) to the matching outcome consumer.
+type StagePublisher interface {
+	PublishApplicationStage(ctx context.Context, body []byte) error
+}
+
+// FrameApplicationStagePublisher publishes application stage changes to the
+// matching queue (eventsv1.SubjectApplicationStageChanged, registered with
+// frame.WithRegisterPublisher under that reference).
+type FrameApplicationStagePublisher struct {
+	Svc *frame.Service
+}
+
+// PublishApplicationStage wraps one outbox payload
+// (an ApplicationStageChangedV1) in the event envelope and publishes it.
+func (p FrameApplicationStagePublisher) PublishApplicationStage(ctx context.Context, body []byte) error {
+	if p.Svc == nil || p.Svc.QueueManager() == nil {
+		return fmt.Errorf("ats: stage queue not configured")
+	}
+	var ev eventsv1.ApplicationStageChangedV1
+	if err := json.Unmarshal(body, &ev); err != nil {
+		return fmt.Errorf("ats: stage payload: %w", err)
+	}
+	raw, err := json.Marshal(eventsv1.NewEnvelope(eventsv1.SubjectApplicationStageChanged, ev))
+	if err != nil {
+		return fmt.Errorf("ats: stage envelope: %w", err)
+	}
+	if err := p.Svc.QueueManager().Publish(ctx, eventsv1.SubjectApplicationStageChanged, raw); err != nil {
+		return fmt.Errorf("ats: publish stage change: %w", err)
+	}
+	return nil
+}
