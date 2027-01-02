@@ -26,6 +26,7 @@ import (
 
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
+	"github.com/stawi-opportunities/opportunities/pkg/moderation"
 	"github.com/stawi-opportunities/opportunities/pkg/repository"
 )
 
@@ -54,6 +55,17 @@ type jobsLookup interface {
 type opportunityHider interface {
 	Hide(context.Context, string, string) error
 }
+
+// scamModeration is the classifier-backed moderation surface the flag
+// handler uses: evaluate a flagged listing and hide it when confirmed, and
+// record handling time when a moderator resolves a hide. *moderation.ScamService
+// implements it; nil (unit tests without a database) keeps the legacy
+// threshold-only path.
+type scamModeration interface {
+	Available() bool
+	EvaluateAndAct(ctx context.Context, slug string) (moderation.ScamActionResult, error)
+	RecordOperatorRemoval(ctx context.Context, slug, reason, actor string) (moderation.ScamActionResult, error)
+}
 type postgresOpportunityHider struct {
 	db func(context.Context, bool) *gorm.DB
 }
@@ -76,6 +88,7 @@ type flagsAdmin struct {
 	sourceRepo sourceAdminRepo // reused for ban_source action
 	jobs       jobsLookup
 	hider      opportunityHider
+	scam       scamModeration
 }
 
 // registerFlagsAdmin wires the user-facing POST /opportunities/{slug}/flag
@@ -105,6 +118,9 @@ func registerFlagsAdmin(
 		sourceRepo: repository.NewSourceRepository(db),
 		jobs:       jm,
 		hider:      postgresOpportunityHider{db: db},
+	}
+	if db != nil && db(ctx, true) != nil {
+		a.scam = moderation.NewScamService(db)
 	}
 
 	// A verified JWT is required. The edge gateway does not verify tokens,
@@ -247,6 +263,29 @@ func (a *flagsAdmin) handleUserFlag(w http.ResponseWriter, r *http.Request) {
 			util.Log(r.Context()).WithError(err).
 				WithField("slug", slug).
 				Warn("flag threshold check failed")
+		} else if a.scam != nil && a.scam.Available() {
+			// The classifier combines the text signals, this report and
+			// source reputation; it also applies the legacy three-flag
+			// threshold. A classifier failure falls back to the threshold.
+			res, serr := a.scam.EvaluateAndAct(r.Context(), slug)
+			if serr != nil {
+				util.Log(r.Context()).WithError(serr).WithField("slug", slug).
+					Warn("flag scam classification failed")
+				if count >= domain.FlagAutoActionThreshold {
+					autoActioned = a.hideAutoFlag(r.Context(), slug, kind, count)
+				}
+			} else if res.Action == moderation.ScamActionRemoved {
+				autoActioned = true
+				log := util.Log(r.Context()).
+					WithField("slug", slug).
+					WithField("handled_by", res.HandledBy).
+					WithField("score", res.Evaluation.Assessment.Score).
+					WithField("hidden_reason", res.HiddenReason)
+				if res.HandlingSeconds != nil {
+					log = log.WithField("handling_seconds", *res.HandlingSeconds)
+				}
+				log.Info("opportunity scam classifier removed listing")
+			}
 		} else if count >= domain.FlagAutoActionThreshold {
 			autoActioned = a.hideAutoFlag(r.Context(), slug, kind, count)
 		}
@@ -412,6 +451,19 @@ func (a *flagsAdmin) handleResolve(w http.ResponseWriter, r *http.Request) {
 			resp["hide_error"] = err.Error()
 		} else {
 			resp["hidden"] = true
+			if a.scam != nil && a.scam.Available() {
+				if res, serr := a.scam.RecordOperatorRemoval(r.Context(), flag.OpportunitySlug, reason, operator); serr != nil {
+					util.Log(r.Context()).WithError(serr).
+						WithField("slug", flag.OpportunitySlug).
+						Warn("flag resolve hide: handling-time record failed")
+				} else {
+					if res.HandlingSeconds != nil {
+						resp["handling_seconds"] = *res.HandlingSeconds
+					}
+					resp["scam_score"] = res.Evaluation.Assessment.Score
+					resp["scam_reasons"] = res.Evaluation.Assessment.Reasons
+				}
+			}
 		}
 	}
 

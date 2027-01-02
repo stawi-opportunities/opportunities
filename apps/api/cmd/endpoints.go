@@ -225,6 +225,9 @@ var privateAttributeKeys = map[string]struct{}{
 	"description":  {},
 	"title":        {},
 	"content_hash": {},
+	// Scam classifier assessments and removal/handling records are for
+	// moderators (admin opportunity detail), never the public response.
+	"moderation": {},
 }
 
 // privateAttributePrefix covers how_to_apply (the paywalled application

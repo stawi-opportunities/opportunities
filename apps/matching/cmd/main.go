@@ -1694,6 +1694,15 @@ func main() {
 					alertTenant, alertPartition)
 			},
 		})))
+	// Scam classifier moderation sweep (Trustage, definitions/trustage/
+	// moderation-scam-sweep.json): evaluates live listings with unresolved
+	// scam flags and removes confirmed scams, recording reasons and handling
+	// time from the first report. One bounded pass per fire; no ticker.
+	scamSvc := moderation.NewScamService(dbFn)
+	mux.Handle("POST /_admin/moderation/scam-sweep",
+		httpmw.RequireAdmin(adminAuth, adminv1.ScamSweepHandler(adminv1.ScamSweepDeps{Runner: scamSvc})))
+	mux.Handle("GET /_admin/moderation/scam/metrics",
+		httpmw.RequireAdmin(adminAuth, adminv1.ScamMetricsHandler(adminv1.ScamMetricsDeps{Runner: scamSvc})))
 	mux.Handle("GET /_admin/matches/supply-gaps",
 		httpmw.RequireAdmin(adminAuth, adminv1.SupplyGapsHandler(adminv1.SupplyGapsDeps{
 			Gaps: func(ctx context.Context, opt matching.SupplyGapOptions) ([]matching.SupplyGap, error) {

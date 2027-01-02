@@ -25,16 +25,16 @@ var (
 	// applicantPayRe: the applicant is the one who pays or sends
 	// ("Applicants will be required to pay a fee"); clause is what follows
 	// within the sentence.
-	applicantPayRe = regexp.MustCompile(`(?i)\b(?:you|applicants?|candidates?|job\s*seekers?|interested\s+(?:persons?|candidates?|applicants?)|wewe|waombaji|mwombaji)\b([^.!?\n]{0,40}?)\b(?:pay|send|deposit|lipa|tuma|kulipa)\b([^.!?\n]*)`)
+	applicantPayRe = regexp.MustCompile(`(?i)\b(?:you|applicants?|candidates?|job\s*seekers?|interested\s+(?:persons?|candidates?|applicants?)|wewe|waombaji|mwombaji)\b([^.!?\n]{0,40}?)\b(?:pay|send|deposit|lipa|lipeni|tuma|tumeni|kulipa)\b([^.!?\n]*)`)
 	// payAmountRe: a payment verb followed directly by an amount ("pay
 	// Ksh 500", "lipa 500", "send 300 to 07…").
-	payAmountRe = regexp.MustCompile(`(?i)\b(pay|send|deposit|lipa|tuma)\s+(?:a\s+(?:fee\s+of\s+)?)?(` + amount + `)`)
+	payAmountRe = regexp.MustCompile(`(?i)\b(pay|send|deposit|lipa|lipeni|tuma|tumeni)\s+(?:a\s+(?:fee\s+of\s+)?)?(` + amount + `)`)
 	// feeAmountRe: a named fee with its amount ("registration fee of Ksh
 	// 500", "processing fee: 1,000"). It holds even beside a warning.
 	feeAmountRe = regexp.MustCompile(`(?i)\b(?:registration|application|processing|interview|training|uniform|placement|booking|commitment|clearance|medical)\s+fees?\s*(?:of|is|:|-)?\s*` + amount +
 		`|\bada\s+ya\s+(?:usajili|maombi|fomu)\s+(?:ni\s+)?` + amount)
 	// payTheFeeRe: "lipa ada" (pay the fee).
-	payTheFeeRe = regexp.MustCompile(`(?i)\blipa\s+ada\b`)
+	payTheFeeRe = regexp.MustCompile(`(?i)\blip(?:a|eni)\s+ada\b`)
 	// moneyWordRe: the clause is about money, not attention or reports.
 	moneyWordRe = regexp.MustCompile(`(?i)\b(?:fees?|money|pesa|m-?pesa|ada|ksh|kes|kshs|shilingi|shs?|usd|charges?|malipo)\b|\$`)
 	// statementRe: M-Pesa statements are documents an applicant sends.
@@ -72,7 +72,7 @@ var (
 	purposeTailRe = regexp.MustCompile(`(?i)^\s*(?:ksh\.?|kes|kshs\.?|shs?\.?|shilingi|usd|\$)?\s*[\d,.\s/=]*\s*(?:for|upate|kupata|ili\s+upate|to\s+(?:get|secure|book|reserve|register))\b`)
 	// sendMoneyTailRe: what follows "send <figure>" makes it money: a
 	// currency or money word, or a phone number to send it to.
-	sendMoneyTailRe = regexp.MustCompile(`(?i)^[\d,.\s]*(?:ksh|kes|kshs|shs?|shilingi|bob|pesa|m-?pesa|(?:via|kwa|through|on|by)\s+m-?pesa|to\s+\+?0?\d{6,}|to\s+07|to\s+01)`)
+	sendMoneyTailRe = regexp.MustCompile(`(?i)^[\d,.\s]*(?:ksh|kes|kshs|shs?|shilingi|bob|pesa|m-?pesa|(?:via|kwa|through|on|by)\s+m-?pesa|(?:to|kwa)\s+\+?0?\d{6,}|to\s+07|to\s+01)`)
 	// warningRe marks a paragraph that warns about fees rather than asks
 	// for one: "we don't ask candidates to pay any money", "never pay",
 	// "registration fee scams are common", "Hakuna ada".
@@ -117,21 +117,6 @@ func HoldReason(title, description string) string {
 		return reason
 	}
 	return ""
-}
-
-// holdReasonFor is HoldReason where scams are: job ads that name no
-// employer, or any job ad from a board of informal classifieds
-// (Source.Informal). A named company's ad that handles "processing fees"
-// is a credit officer's job, not a scam. Discriminatory restrictions are
-// checked on every job ad, named employer or not.
-func holdReasonFor(kind string, src *domain.Source, company, title, description string) string {
-	if kind != "job" {
-		return "" // a tender's document fee or a scholarship's application fee
-	}
-	if !src.Informal && !domain.PlaceholderEmployer(domain.EmployerKey(company)) {
-		return discriminatoryReason(title, description)
-	}
-	return HoldReason(title, description)
 }
 
 // asksFee reports whether a paragraph asks the seeker to pay. A named fee
