@@ -152,23 +152,23 @@ func (d *dualDB) parkOpen(t *testing.T, id string) bool {
 }
 
 // A release that hides nothing because another replica holds the source's
-// sweep lock fails and leaves the park open; once the lock is free the
+// sweep lease fails and leaves the park open; once the lease is free the
 // release goes through, and a second release finds nothing parked.
 func TestReleaseClosedSource_BusyLockKeepsThePark(t *testing.T) {
 	d := newDualDB(t)
 	p := jobqueue.ExpiryPolicy{ClosedGrace: 14 * day}
 	d.parkClosed(t, "closed", p)
 
-	tx := d.product.Begin()
 	released := false
 	release := func() {
 		if !released {
 			released = true
-			require.NoError(t, tx.Rollback().Error)
+			require.NoError(t, d.product.Exec(`DELETE FROM source_sweep_leases WHERE source_id = ?`, "closed").Error)
 		}
 	}
-	t.Cleanup(release) // a failed assertion must not leave the lock held
-	require.NoError(t, tx.Exec(`SELECT pg_advisory_xact_lock(hashtextextended(?, 0))`, "opportunities.expire:closed").Error)
+	t.Cleanup(release) // a failed assertion must not leave the lease held
+	require.NoError(t, d.product.Exec(`INSERT INTO source_sweep_leases (source_id, owner, expires_at)
+		VALUES (?, ?, now() + interval '5 minutes')`, "closed", "other-worker").Error)
 	res, err := d.store.ReleaseClosedSource(d.ctx, "closed", "op@example.org", p, time.Now())
 	require.ErrorIs(t, err, jobqueue.ErrReleaseBusy)
 	require.True(t, res.Skipped)

@@ -11,6 +11,7 @@ import (
 
 	"github.com/stawi-opportunities/opportunities/pkg/adminaudit"
 	"github.com/stawi-opportunities/opportunities/pkg/crawlsettings"
+	"github.com/stawi-opportunities/opportunities/pkg/dataguard"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/frontier"
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
@@ -58,6 +59,8 @@ func Models() []any {
 		&adminaudit.Entry{},
 		// The owner-managed crawl opt-out list.
 		&optout.Entry{},
+		// Optimistic compare-and-set guards replace per-key database locks.
+		&dataguard.Record{},
 	}
 	return append(models, frontier.Schema()...)
 }

@@ -259,16 +259,29 @@ func processOne(ctx context.Context, db *sql.DB, peeler Peeler, r Row, force, dr
 	return outPeeled, writeSplit(ctx, db, r, clean, how, jobqueue.PeelSourceFingerprint(src))
 }
 
-// claimQuery leases the next backlog row ($1 minimum length) and returns it.
-func claimQuery() string {
+// claimCandidateQuery selects one backlog candidate ($1 minimum length)
+// without locking it; the conditional update below claims it.
+func claimCandidateQuery() string {
 	inner := strings.Replace(fetchQuery(false), "$2", "$1", 1)
-	inner = strings.Replace(inner, "LIMIT $1", "LIMIT 1 FOR UPDATE SKIP LOCKED", 1)
+	inner = strings.Replace(inner, "LIMIT $1", "LIMIT 1", 1)
+	return `SELECT canonical_id FROM (` + inner + `) candidate`
+}
+
+// claimByIDQuery leases one still-eligible backlog row ($1 canonical id,
+// $2 minimum length, $3 owner token) and returns it. The eligibility
+// predicate is rechecked by the update itself, so two concurrent workers
+// never both claim the row.
+func claimByIDQuery() string {
 	return `
 UPDATE opportunities o
    SET attributes = COALESCE(o.attributes,'{}'::jsonb)
-       || jsonb_build_object('how_to_apply_peel_lease', ` + isoLease() + `, 'how_to_apply_peel_lease_owner', $2::text)
-  FROM (` + inner + `) next
- WHERE o.canonical_id = next.canonical_id
+       || jsonb_build_object('how_to_apply_peel_lease', ` + isoLease() + `, 'how_to_apply_peel_lease_owner', $3::text)
+ WHERE o.canonical_id = $1
+   AND ` + backlogPredicate + `
+   AND ` + peelSourceLenSQL + ` >= $2
+   AND COALESCE(o.attributes->>'how_to_apply_peel_failed_at','') < to_char((now() - interval '` + failureCooldown + `') AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
+   AND COALESCE(o.attributes->>'how_to_apply_peel_lease','') < ` + isoNow + `
+   AND COALESCE(o.attributes->>'how_to_apply_peel_unavailable_at','') < to_char((now() - interval '` + unavailableSkip + `') AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
 RETURNING o.canonical_id, o.slug, o.kind, COALESCE(o.title,''),
        ` + descriptionSQL("o.") + `,
        COALESCE(o.how_to_apply,''), COALESCE(o.description_raw,''), COALESCE(o.attributes,'{}'),
@@ -276,17 +289,31 @@ RETURNING o.canonical_id, o.slug, o.kind, COALESCE(o.title,''),
 }
 
 // claimOne leases the next row waiting for a peel; ok is false when none is
-// left.
+// left. A worker that loses the conditional update retries with the next
+// candidate, so concurrent replicas claim disjoint rows.
 func claimOne(ctx context.Context, db *sql.DB, minRunes int) (r Row, ok bool, err error) {
-	err = db.QueryRowContext(ctx, claimQuery(), minRunes, util.IDString()).
-		Scan(&r.CanonicalID, &r.Slug, &r.Kind, &r.Title, &r.Description, &r.HowToApply, &r.Raw, &r.Attrs, &r.LeaseOwner)
-	if errors.Is(err, sql.ErrNoRows) {
-		return Row{}, false, nil
+	for {
+		if err := ctx.Err(); err != nil {
+			return Row{}, false, err
+		}
+		var id string
+		if err := db.QueryRowContext(ctx, claimCandidateQuery(), minRunes).Scan(&id); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return Row{}, false, nil
+			}
+			return Row{}, false, fmt.Errorf("howtoapply: claim candidate: %w", err)
+		}
+		owner := util.IDString()
+		err := db.QueryRowContext(ctx, claimByIDQuery(), id, minRunes, owner).
+			Scan(&r.CanonicalID, &r.Slug, &r.Kind, &r.Title, &r.Description, &r.HowToApply, &r.Raw, &r.Attrs, &r.LeaseOwner)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue // another worker claimed it or it stopped qualifying
+		}
+		if err != nil {
+			return Row{}, false, fmt.Errorf("howtoapply: claim: %w", err)
+		}
+		return r, true, nil
 	}
-	if err != nil {
-		return Row{}, false, fmt.Errorf("howtoapply: claim: %w", err)
-	}
-	return r, true, nil
 }
 
 // Run processes up to opts.Limit rows. The schema must exist already (the

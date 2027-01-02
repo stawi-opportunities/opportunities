@@ -377,7 +377,7 @@ Hard rules for every item that touches Go: no ad-hoc goroutines or tickers; peri
 
 ### P1-13 — Replace remaining locks
 
-- **Status:** `[ ] Open`
+- **Status:** `[x] Done` ([PR #558](https://github.com/stawi-opportunities/opportunities/pull/558))
 - **Phase:** 1
 - **Goal:** Bring advisory and row locks to zero.
 - **Acceptance criteria:**

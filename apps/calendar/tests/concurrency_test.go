@@ -312,3 +312,54 @@ func (s *BusinessSuite) TestCreateBooking_KeyOfACanceledBookingBooksAgain() {
 	require.NoError(t, err)
 	require.NotEqual(t, h.ID, again.ID)
 }
+
+// Concurrent confirmations of two holds that fit together both land and keep
+// their capacity check serialised on the guarded reservation path.
+func (s *BusinessSuite) TestConfirmBooking_ConcurrentHoldsBothConfirm() {
+	t := s.T()
+	ctx, deps := s.CreateServiceInMode(t, tenancy.ModeHybrid)
+	tenant := "t-confirm-" + util.IDString()
+	actor := ClaimsContext(ctx, tenant, "p1", "recruiter-1")
+	res, err := deps.Svc.EnsureResource(actor, business.EnsureResourceInput{
+		Type: "person", SubjectKind: "profile", SubjectID: "prof-confirm", Timezone: "UTC", Capacity: 2,
+	})
+	require.NoError(t, err)
+	_, err = deps.Svc.SetAvailability(actor, business.SetAvailabilityInput{
+		ResourceID: res.ID, Timezone: "UTC", Rules: weekdays9to5(),
+	})
+	require.NoError(t, err)
+	slots, err := deps.Svc.ListSlots(actor, []string{res.ID}, 30, time.Time{}, time.Time{})
+	require.NoError(t, err)
+	require.NotEmpty(t, slots)
+	slot := slots[0]
+
+	mk := func(key string) string {
+		b, _, err := deps.Svc.CreateBooking(actor, business.CreateBookingInput{
+			Lines: []models.BookingLine{{ResourceID: res.ID, Quantity: 1}},
+			Start: slot.Start, End: slot.End, Status: models.BookingHold,
+			HoldTTLSeconds: 600, IdempotencyKey: key,
+		})
+		require.NoError(t, err)
+		return b.ID
+	}
+	first, second := mk("hold-a"), mk("hold-b")
+
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	errs := make([]error, 2)
+	for i, id := range []string{first, second} {
+		wg.Add(1)
+		go func(i int, id string) {
+			defer wg.Done()
+			<-start
+			_, _, errs[i] = deps.Svc.ConfirmBooking(actor, id)
+		}(i, id)
+	}
+	close(start)
+	wg.Wait()
+	require.NoError(t, errs[0])
+	require.NoError(t, errs[1])
+	busy, err := deps.Svc.ListBusy(actor, []string{res.ID}, slot.Start, slot.End)
+	require.NoError(t, err)
+	require.Len(t, busy, 2, "both confirmed holds occupy one unit each")
+}

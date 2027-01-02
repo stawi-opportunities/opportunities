@@ -76,30 +76,41 @@ func spendCredit(tx *gorm.DB, poster, postID string, use CreditUse, now time.Tim
 	default:
 		return fmt.Errorf("ats: post credit use with unknown effect %q", use.Effect)
 	}
-	q := tx.Session(&gorm.Session{NewDB: true}).Model(&models.PostCredit{}).
-		Where("poster_profile_id = ? AND post_id = '' AND revoked_at IS NULL", poster)
-	if use.PromptID != "" {
-		q = q.Where("prompt_id = ?", use.PromptID)
-	} else {
-		q = q.Where("days = ?", use.Days).Where(notReservedSQL, postID)
+	for attempt := 0; attempt < 16; attempt++ {
+		q := tx.Session(&gorm.Session{NewDB: true}).Model(&models.PostCredit{}).
+			Where("poster_profile_id = ? AND post_id = '' AND revoked_at IS NULL", poster)
+		if use.PromptID != "" {
+			q = q.Where("prompt_id = ?", use.PromptID)
+		} else {
+			q = q.Where("days = ?", use.Days).Where(notReservedSQL, postID)
+		}
+		var ids []string
+		if err := q.Order("created_at, seq").Limit(16).Pluck("id", &ids).Error; err != nil {
+			return fmt.Errorf("ats: pick post credit: %w", err)
+		}
+		if len(ids) == 0 {
+			return ErrNoCredit
+		}
+		for _, id := range ids {
+			cond := "id = ? AND poster_profile_id = ? AND post_id = '' AND revoked_at IS NULL"
+			args := []any{postID, now, use.Effect, use.Run, now, id, poster}
+			if use.PromptID != "" {
+				cond += " AND prompt_id = ?"
+				args = append(args, use.PromptID)
+			} else {
+				cond += " AND days = ? AND " + notReservedSQL
+				args = append(args, use.Days, postID)
+			}
+			res := tx.Exec("UPDATE ats_post_credits SET post_id = ?, used_at = ?, effect = ?, run = ?, modified_at = ?, version = version + 1 WHERE "+cond, args...)
+			if res.Error != nil {
+				return fmt.Errorf("ats: use post credit: %w", res.Error)
+			}
+			if res.RowsAffected == 1 {
+				return nil
+			}
+		}
 	}
-	var ids []string
-	if err := q.Order("created_at, seq").Limit(1).
-		Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).Pluck("id", &ids).Error; err != nil {
-		return fmt.Errorf("ats: pick post credit: %w", err)
-	}
-	if len(ids) == 0 {
-		return ErrNoCredit
-	}
-	res := tx.Exec("UPDATE ats_post_credits SET post_id = ?, used_at = ?, effect = ?, run = ?, modified_at = ?, version = version + 1 WHERE id = ? AND post_id = '' AND revoked_at IS NULL",
-		postID, now, use.Effect, use.Run, now, ids[0])
-	if res.Error != nil {
-		return fmt.Errorf("ats: use post credit: %w", res.Error)
-	}
-	if res.RowsAffected == 0 {
-		return ErrNoCredit
-	}
-	return nil
+	return ErrNoCredit
 }
 
 // insertFreeClaims claims the poster identity's free post for postID.

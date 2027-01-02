@@ -625,3 +625,42 @@ func TestClaimCVNudge_OncePerGapAndRelease(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, ok)
 }
+
+// Concurrent expiry sweeps claim each ended pass once: conditional updates
+// recheck the ended predicate at commit time instead of a row lock.
+func TestFinalizeExpired_ConcurrentSweepsClaimEachRowOnce(t *testing.T) {
+	e := newPassEnv(t)
+	for i := 0; i < 20; i++ {
+		e.exec(`INSERT INTO candidate_profiles (id, profile_id, status, subscription, current_period_end, cancel_at_period_end)
+			VALUES ($1, $2, 'active', 'paid', now() - interval '1 minute', false)`,
+			fmt.Sprintf("exp_%02d", i), fmt.Sprintf("p_exp_%02d", i))
+	}
+	const workers = 4
+	results := make(chan int64, workers)
+	errs := make(chan error, workers)
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			n, err := e.repo.FinalizeExpiredCancellations(e.ctx, 7)
+			results <- n
+			errs <- err
+		}()
+	}
+	wg.Wait()
+	close(results)
+	close(errs)
+	for err := range errs {
+		require.NoError(t, err)
+	}
+	var total int64
+	for n := range results {
+		total += n
+	}
+	require.EqualValues(t, 20, total, "each expired pass is finalized once")
+	var free int64
+	require.NoError(t, e.db.QueryRowContext(e.ctx,
+		`SELECT count(*) FROM candidate_profiles WHERE id LIKE 'exp_%' AND subscription = 'free'`).Scan(&free))
+	require.EqualValues(t, 20, free)
+}

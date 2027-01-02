@@ -484,6 +484,7 @@ col candidate_recommendations.status text not null default 'pending'::text
 col candidate_recommendations.updated_at timestamp with time zone not null default now()
 col candidate_reminder_settings.candidate_id text not null
 col candidate_reminder_settings.created_at timestamp with time zone not null default now()
+col candidate_reminder_settings.deadline_opt_in boolean not null default false
 col candidate_reminder_settings.followup_delay_days bigint not null default 7
 col candidate_reminder_settings.followup_opt_in boolean not null default false
 col candidate_reminder_settings.interview_opt_in boolean not null default false
@@ -518,6 +519,8 @@ col cv_upload_attempts.created_at timestamp with time zone not null default now(
 col cv_upload_attempts.deleted_at timestamp with time zone
 col cv_upload_attempts.id character varying(20) not null
 col cv_upload_attempts.updated_at timestamp with time zone not null default now()
+col data_guards.key text not null
+col data_guards.version bigint not null default 0
 col email_application_signals.application_id text not null default ''::text
 col email_application_signals.candidate_id text not null
 col email_application_signals.confidence numeric not null default 0
@@ -780,6 +783,9 @@ col post_review_notices.slug text not null default ''::text
 col post_review_notices.status character varying(20) not null default 'pending'::character varying
 col post_review_notices.title text not null default ''::text
 col post_review_notices.version bigint not null default 0
+col source_sweep_leases.expires_at timestamp with time zone not null default now()
+col source_sweep_leases.owner text not null default ''::text
+col source_sweep_leases.source_id character varying(20) not null
 col whatsapp_inbound_messages.created_at timestamp with time zone not null default now()
 col whatsapp_inbound_messages.message_id character varying(64) not null
 col whatsapp_sessions.contact_id character varying(64) not null
@@ -831,6 +837,7 @@ con candidate_saved_jobs candidate_saved_jobs_pkey PRIMARY KEY (candidate_id, op
 con catalog_repairs catalog_repairs_pkey PRIMARY KEY (id)
 con cv_structure_jobs cv_structure_jobs_pkey PRIMARY KEY (id)
 con cv_upload_attempts cv_upload_attempts_pkey PRIMARY KEY (id)
+con data_guards data_guards_pkey PRIMARY KEY (key)
 con email_application_signals email_application_signals_pkey PRIMARY KEY (id)
 con email_mailbox_watches email_mailbox_watches_pkey PRIMARY KEY (id)
 con employer_listings employer_listings_pkey PRIMARY KEY (job_id)
@@ -856,6 +863,7 @@ con opportunity_sources opportunity_sources_apply_url_required CHECK ((btrim(app
 con opportunity_sources opportunity_sources_pkey PRIMARY KEY (canonical_id, source_id, external_id)
 con placement_reembed_outbox placement_reembed_outbox_pkey PRIMARY KEY (id)
 con post_review_notices post_review_notices_pkey PRIMARY KEY (id)
+con source_sweep_leases source_sweep_leases_pkey PRIMARY KEY (source_id)
 con whatsapp_inbound_messages whatsapp_inbound_messages_pkey PRIMARY KEY (message_id)
 con whatsapp_sessions whatsapp_sessions_pkey PRIMARY KEY (contact_id)
 ext vector
@@ -950,6 +958,7 @@ idx cv_structure_jobs_open_idx CREATE INDEX cv_structure_jobs_open_idx ON public
 idx cv_structure_jobs_pkey CREATE UNIQUE INDEX cv_structure_jobs_pkey ON public.cv_structure_jobs USING btree (id)
 idx cv_upload_attempts_candidate_created_idx CREATE INDEX cv_upload_attempts_candidate_created_idx ON public.cv_upload_attempts USING btree (candidate_id, created_at DESC)
 idx cv_upload_attempts_pkey CREATE UNIQUE INDEX cv_upload_attempts_pkey ON public.cv_upload_attempts USING btree (id)
+idx data_guards_pkey CREATE UNIQUE INDEX data_guards_pkey ON public.data_guards USING btree (key)
 idx email_application_signals_pkey CREATE UNIQUE INDEX email_application_signals_pkey ON public.email_application_signals USING btree (id)
 idx email_mailbox_watches_pkey CREATE UNIQUE INDEX email_mailbox_watches_pkey ON public.email_mailbox_watches USING btree (id)
 idx email_signal_candidate_idx CREATE INDEX email_signal_candidate_idx ON public.email_application_signals USING btree (candidate_id, status)
@@ -1061,6 +1070,7 @@ idx placement_reembed_outbox_due_idx CREATE INDEX placement_reembed_outbox_due_i
 idx placement_reembed_outbox_pkey CREATE UNIQUE INDEX placement_reembed_outbox_pkey ON public.placement_reembed_outbox USING btree (id)
 idx post_review_notices_due_idx CREATE INDEX post_review_notices_due_idx ON public.post_review_notices USING btree (status, next_attempt_at)
 idx post_review_notices_pkey CREATE UNIQUE INDEX post_review_notices_pkey ON public.post_review_notices USING btree (id)
+idx source_sweep_leases_pkey CREATE UNIQUE INDEX source_sweep_leases_pkey ON public.source_sweep_leases USING btree (source_id)
 idx uidx_candidate_checkouts_session_ref CREATE UNIQUE INDEX uidx_candidate_checkouts_session_ref ON public.candidate_checkouts USING btree (billing_session_ref) WHERE (billing_session_ref <> ''::text)
 idx uq_application_offers_app CREATE UNIQUE INDEX uq_application_offers_app ON public.application_offers USING btree (application_id)
 idx uq_candidate_profiles_profile_id CREATE UNIQUE INDEX uq_candidate_profiles_profile_id ON public.candidate_profiles USING btree (profile_id) WHERE (((profile_id)::text <> ''::text) AND (deleted_at IS NULL))

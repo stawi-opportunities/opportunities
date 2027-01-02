@@ -7,7 +7,7 @@
 // extracted result.
 //
 // Horizontally scalable: multiple replicas race on Dequeue's
-// SKIP LOCKED claim and never double-claim. Initial replicas = 2.
+// conditional claim and never double-claim. Initial replicas = 2.
 package main
 
 import (

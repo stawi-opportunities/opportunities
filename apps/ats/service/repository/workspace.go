@@ -13,6 +13,7 @@ import (
 	"gorm.io/gorm/clause"
 
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/models"
+	"github.com/stawi-opportunities/opportunities/pkg/dataguard"
 )
 
 // Registry is the tenancy the workspace registry (workspaces, members,
@@ -131,8 +132,9 @@ func (r *workspaceRepository) stamp(m *data.BaseModel) {
 	m.TenantID, m.PartitionID = r.registry.TenantID, r.registry.PartitionID
 }
 
-// wsCreateLock serialises the limit check and reservation of every
-// workspace create (a short transaction: tenancy is called outside it).
+// wsCreateLock is the optimistic guard key that serialises the limit check
+// and reservation of every workspace create (a short transaction: tenancy
+// is called outside it).
 const wsCreateLock = "ats:workspace:create"
 
 func (r *workspaceRepository) ReserveWorkspace(ctx context.Context, ws *models.Workspace, limits CreateLimits, now time.Time) (*models.Workspace, error) {
@@ -141,8 +143,8 @@ func (r *workspaceRepository) ReserveWorkspace(ctx context.Context, ws *models.W
 	}
 	var existing *models.Workspace
 	err := r.db(ctx, false).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", wsCreateLock).Error; err != nil {
-			return fmt.Errorf("ats: workspace create lock: %w", err)
+		if err := dataguard.Claim(tx, wsCreateLock); err != nil {
+			return fmt.Errorf("ats: workspace create claim: %w", err)
 		}
 		// Abandoned reservations that never got a partition free their name
 		// and stop counting; one with a partition waits for the sweeper,
@@ -380,11 +382,16 @@ func (r *workspaceRepository) Members(ctx context.Context, workspaceID string) (
 	return out, nil
 }
 
-// lockMembers locks the workspace's member rows for an owner-count check.
+// lockMembers claims the workspace's member guard and reads its rows for
+// an owner-count check, so concurrent role changes and removals serialise
+// on the guard instead of row locks.
 func lockMembers(tx *gorm.DB, workspaceID string) ([]*models.WorkspaceMember, error) {
+	if err := dataguard.Claim(tx, "ats:workspace:members:"+workspaceID); err != nil {
+		return nil, fmt.Errorf("ats: claim members: %w", err)
+	}
 	var rows []*models.WorkspaceMember
-	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("workspace_id = ?", workspaceID).Find(&rows).Error; err != nil {
-		return nil, fmt.Errorf("ats: lock members: %w", err)
+	if err := tx.Where("workspace_id = ?", workspaceID).Find(&rows).Error; err != nil {
+		return nil, fmt.Errorf("ats: read members: %w", err)
 	}
 	return rows, nil
 }
@@ -456,10 +463,8 @@ func (r *workspaceRepository) CreateInvite(ctx context.Context, inv *models.Work
 	err := r.db(ctx, false).Transaction(func(tx *gorm.DB) error {
 		// Concurrent invites of one workspace or one inviter serialise here,
 		// so the counts below cannot be passed together.
-		for _, key := range []string{"ats:invite:ws:" + inv.WorkspaceID, "ats:invite:by:" + inv.InvitedBy} {
-			if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", key).Error; err != nil {
-				return fmt.Errorf("ats: invite lock: %w", err)
-			}
+		if err := dataguard.Claim(tx, "ats:invite:ws:"+inv.WorkspaceID, "ats:invite:by:"+inv.InvitedBy); err != nil {
+			return fmt.Errorf("ats: invite claim: %w", err)
 		}
 		since := now.Add(-24 * time.Hour)
 		var perWS, perInviter int64
@@ -540,8 +545,7 @@ func (r *workspaceRepository) RevokeInvite(ctx context.Context, workspaceID, inv
 func (r *workspaceRepository) AcceptInvite(ctx context.Context, tokenHash, profileID string, now time.Time) (*models.Workspace, error) {
 	var ws *models.Workspace
 	err := r.db(ctx, false).Transaction(func(tx *gorm.DB) error {
-		inv, err := first[models.WorkspaceInvite](tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			Where("token_hash = ?", tokenHash))
+		inv, err := first[models.WorkspaceInvite](tx.Where("token_hash = ?", tokenHash))
 		if err != nil {
 			return fmt.Errorf("ats: read invite: %w", err)
 		}
@@ -555,14 +559,22 @@ func (r *workspaceRepository) AcceptInvite(ctx context.Context, tokenHash, profi
 		if w == nil {
 			return fmt.Errorf("%w: workspace no longer exists", models.ErrNotFound)
 		}
+		// Claim the invite through a conditional update: a concurrent accept
+		// loses the race and sees no row affected instead of adding a second
+		// member or accepting after a revoke.
+		res := tx.Table(models.WorkspaceInvite{}.TableName()).
+			Where("id = ? AND status = ? AND expires_at > ?", inv.ID, models.InvitePending, now).
+			Updates(map[string]any{"status": models.InviteAccepted, "accepted_by": profileID, "accepted_at": now, "modified_at": now})
+		if res.Error != nil {
+			return fmt.Errorf("ats: close invite: %w", res.Error)
+		}
+		if res.RowsAffected == 0 {
+			return fmt.Errorf("%w: invite is not valid (unknown, used, revoked or expired)", models.ErrNotFound)
+		}
 		m := &models.WorkspaceMember{WorkspaceID: w.ID, ProfileID: profileID, Role: inv.Role}
 		r.stamp(&m.BaseModel)
 		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(m).Error; err != nil {
 			return fmt.Errorf("ats: add member: %w", err)
-		}
-		if err := tx.Table(models.WorkspaceInvite{}.TableName()).Where("id = ?", inv.ID).
-			Updates(map[string]any{"status": models.InviteAccepted, "accepted_by": profileID, "accepted_at": now, "modified_at": now}).Error; err != nil {
-			return fmt.Errorf("ats: close invite: %w", err)
 		}
 		ws = w
 		return nil

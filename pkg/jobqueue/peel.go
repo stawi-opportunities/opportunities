@@ -278,8 +278,8 @@ func excerpt(s string, n int) string {
 	return strings.TrimRight(cut, " ,;:.") + "…"
 }
 
-// loadPeelPrior reads, and locks, the row's peel state and the content hash
-// this source last delivered for it.
+// loadPeelPrior reads the row's peel state and the content hash this source
+// last delivered for it. The caller holds the listing's optimistic guard.
 func loadPeelPrior(tx *gorm.DB, canonicalID, sourceID, externalID string) (peelPrior, error) {
 	var rows []struct {
 		Description, HowToApply, Raw, Mark, PeeledFrom string
@@ -292,8 +292,7 @@ func loadPeelPrior(tx *gorm.DB, canonicalID, sourceID, externalID string) (peelP
 		FROM opportunities o
 		LEFT JOIN opportunity_sources os
 		  ON os.canonical_id = o.canonical_id AND os.source_id = ? AND os.external_id = ?
-		WHERE o.canonical_id = ?
-		FOR UPDATE OF o`, sourceID, externalID, canonicalID).Scan(&rows).Error; err != nil {
+		WHERE o.canonical_id = ?`, sourceID, externalID, canonicalID).Scan(&rows).Error; err != nil {
 		return peelPrior{}, fmt.Errorf("load peel state: %w", err)
 	}
 	if len(rows) == 0 {

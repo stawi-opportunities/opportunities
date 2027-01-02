@@ -11,6 +11,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/models"
+	"github.com/stawi-opportunities/opportunities/pkg/dataguard"
 )
 
 // PostLimits bound new posts: per poster per day, open per poster, and
@@ -189,12 +190,13 @@ func (r *postRepository) db(ctx context.Context, part Partition, readOnly bool) 
 	}), readOnly)
 }
 
-// postCreateLock serialises every post create's limit check and insert.
+// postCreateLock is the optimistic guard key that serialises every post
+// create's limit check and insert.
 const postCreateLock = "ats:post:create"
 
 func lockAndCountOpen(tx *gorm.DB, poster, exceptJobID string) (int64, error) {
-	if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", postCreateLock).Error; err != nil {
-		return 0, fmt.Errorf("ats: post create lock: %w", err)
+	if err := dataguard.Claim(tx, postCreateLock); err != nil {
+		return 0, fmt.Errorf("ats: post create claim: %w", err)
 	}
 	var open int64
 	q := tx.Model(&models.Post{}).Where("poster_profile_id = ? AND closed_reason = ''", poster)

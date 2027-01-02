@@ -484,23 +484,54 @@ func SetRemotePreference(ctx context.Context, db *sql.DB, key, pref string) erro
 }
 
 // AddPreferredCountries appends ISO-2 countries to the candidate's
-// preferred countries (kept as written; duplicates skipped). The row is
-// locked for the read-modify-write, so concurrent widenings both land.
+// preferred countries (kept as written; duplicates skipped). The write is a
+// compare-and-set on the current value, retrying from the committed value
+// when another widening wins, so concurrent widenings both land without a
+// row lock.
 func AddPreferredCountries(ctx context.Context, db *sql.DB, key string, add []string) error {
+	const maxAttempts = 32
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("preferred countries %s: %w", key, err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	var id, current string
-	err = tx.QueryRowContext(ctx, `SELECT id, COALESCE(preferred_countries, '') FROM candidate_profiles
-		WHERE id = (`+oneProfileID+`) FOR UPDATE`, key).Scan(&id, &current)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrProfileNotFound
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		var id, current string
+		err = tx.QueryRowContext(ctx, `SELECT id, COALESCE(preferred_countries, '') FROM candidate_profiles
+			WHERE id = (`+oneProfileID+`)`, key).Scan(&id, &current)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrProfileNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("preferred countries %s: %w", key, err)
+		}
+		merged, changed := mergePreferredCountries(current, add)
+		if !changed {
+			if err := tx.Commit(); err != nil {
+				return fmt.Errorf("preferred countries %s: %w", key, err)
+			}
+			return nil
+		}
+		res, err := tx.ExecContext(ctx, `UPDATE candidate_profiles SET preferred_countries = $2, updated_at = now()
+			WHERE id = $1 AND COALESCE(preferred_countries, '') = $3`,
+			id, joinCSV(merged), current)
+		if err != nil {
+			return fmt.Errorf("preferred countries %s: %w", key, err)
+		}
+		if n, err := res.RowsAffected(); err == nil && n == 1 {
+			if err := tx.Commit(); err != nil {
+				return fmt.Errorf("preferred countries %s: %w", key, err)
+			}
+			return nil
+		}
 	}
-	if err != nil {
-		return fmt.Errorf("preferred countries %s: %w", key, err)
-	}
+	return fmt.Errorf("preferred countries %s: concurrent update contention", key)
+}
+
+func mergePreferredCountries(current string, add []string) ([]string, bool) {
 	var merged []string
 	have := map[string]bool{}
 	for _, c := range append(strings.Split(current, ","), add...) {
@@ -518,14 +549,7 @@ func AddPreferredCountries(ctx context.Context, db *sql.DB, key string, add []st
 		have[k] = true
 		merged = append(merged, c)
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE candidate_profiles SET preferred_countries = $2, updated_at = now() WHERE id = $1`,
-		id, joinCSV(merged)); err != nil {
-		return fmt.Errorf("preferred countries %s: %w", key, err)
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("preferred countries %s: %w", key, err)
-	}
-	return nil
+	return merged, joinCSV(merged) != current
 }
 
 // oneProfileID selects the single candidate_profiles row a key ($1) names,

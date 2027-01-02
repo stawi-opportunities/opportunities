@@ -10,6 +10,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/models"
+	"github.com/stawi-opportunities/opportunities/pkg/dataguard"
 )
 
 // DraftLimits bound drafts made from messages: per phone per day and
@@ -67,8 +68,8 @@ func (r *postDraftRepository) Create(ctx context.Context, d *models.PostDraft, r
 	}
 	created := false
 	err := r.db(ctx, false).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", draftCreateLock).Error; err != nil {
-			return fmt.Errorf("ats: draft create lock: %w", err)
+		if err := dataguard.Claim(tx, draftCreateLock); err != nil {
+			return fmt.Errorf("ats: draft create claim: %w", err)
 		}
 		var seen int64
 		if err := tx.Model(&models.PostDraft{}).Where("source_message_id = ?", d.SourceMessageID).Count(&seen).Error; err != nil {
@@ -120,8 +121,8 @@ const helpReplyLock = "ats:post-draft:help"
 func (r *postDraftRepository) RecordHelpReply(ctx context.Context, reply *models.OutboxMessage, phone string, perPhone, global int64, now time.Time) (bool, error) {
 	stored := false
 	err := r.db(ctx, false).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", helpReplyLock).Error; err != nil {
-			return fmt.Errorf("ats: help reply lock: %w", err)
+		if err := dataguard.Claim(tx, helpReplyLock); err != nil {
+			return fmt.Errorf("ats: help reply claim: %w", err)
 		}
 		since := now.Add(-24 * time.Hour)
 		helps := tx.Model(&models.OutboxMessage{}).Where("kind = ? AND idempotency_key LIKE 'intake-help:%' AND created_at >= ?",

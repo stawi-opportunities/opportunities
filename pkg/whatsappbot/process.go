@@ -9,7 +9,8 @@ import (
 
 	"github.com/pitabwire/util"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
+
+	"github.com/stawi-opportunities/opportunities/pkg/dataguard"
 )
 
 // Limits per sender.
@@ -24,8 +25,8 @@ const (
 )
 
 // Processor runs one inbound message: once (idempotent on its id), with
-// the sender's session locked for the whole step, so two messages from
-// one sender never interleave, across replicas.
+// the sender's session claimed for the whole step by an optimistic guard,
+// so two messages from one sender never interleave, across replicas.
 type Processor struct {
 	DB          func(ctx context.Context, readOnly bool) *gorm.DB
 	Engine      *Engine
@@ -97,9 +98,12 @@ func (p *Processor) Process(ctx context.Context, s Sender, in Input) (Outcome, e
 			VALUES (?, '{}', ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`, s.ContactID, now, now, now, now, now).Error; err != nil {
 			return fmt.Errorf("whatsappbot: open session: %w", err)
 		}
+		if err := dataguard.Claim(tx, "whatsapp_session:"+s.ContactID); err != nil {
+			return fmt.Errorf("whatsappbot: claim session: %w", err)
+		}
 		var rec SessionRecord
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("contact_id = ?", s.ContactID).Take(&rec).Error; err != nil {
-			return fmt.Errorf("whatsappbot: lock session: %w", err)
+		if err := tx.Where("contact_id = ?", s.ContactID).Take(&rec).Error; err != nil {
+			return fmt.Errorf("whatsappbot: read session: %w", err)
 		}
 
 		var st State

@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"github.com/pitabwire/frame/v3/data"
+
+	"github.com/stawi-opportunities/opportunities/pkg/dataguard"
 )
 
 // Resource is anything bookable: person time, room, equipment, property, etc.
@@ -198,5 +200,6 @@ func Schema() []any {
 		&BookingLine{},
 		&ExternalConnection{},
 		&SyncOutbox{},
+		&dataguard.Record{},
 	}
 }

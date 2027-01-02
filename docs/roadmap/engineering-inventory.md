@@ -1,6 +1,6 @@
 # Engineering baseline inventory
 
-**Recorded:** 2 Jan 2027, after P1-12 lock removal, P0-03/P0-04 managed background work and the first P1-14 Trustage slice.
+**Recorded:** 2 Jan 2027, after P1-12 and P1-13 lock removal, P0-03/P0-04 managed background work and the first P1-14 Trustage slice.
 **Recorded on:** `6862cadd` (working tree of the P0-02 guard PR).
 **Source:** exact non-test scan by `tests/engineering/guards_test.go`; comments stripped, string literals retained so SQL clauses are counted. The machine-readable allowlist is [engineering-guard-allowlist.json](engineering-guard-allowlist.json).
 
@@ -8,39 +8,15 @@
 
 | Category | Constructs | Files |
 |---|---:|---:|
-| Database locks (`pg_advisory*`, `FOR UPDATE`, `SKIP LOCKED`, `clause.Locking`) | 58 | 23 |
+| Database locks (`pg_advisory*`, `FOR UPDATE`, `SKIP LOCKED`, `clause.Locking`) | 0 | 0 |
 | Bare goroutines (`go` statements) | 8 | 5 |
 | In-process tickers (`time.NewTicker` / `time.Tick`) | 25 | 21 |
 
-The audit recorded about 63 lock uses (16 advisory calls), about 12 bare goroutines and 26 periodic tickers. The scanner totals here are construct occurrences, so a `FOR UPDATE SKIP LOCKED` pair counts as two; remaining sites are the legacy inventory in the allowlist, not new approvals.
+The audit recorded about 63 lock uses (16 advisory calls), about 12 bare goroutines and 26 periodic tickers. The scanner totals here are construct occurrences, so a `FOR UPDATE SKIP LOCKED` pair counts as two. P1-13 replaced the 58 legacy lock constructs in the 23 previously listed files with portable conditional updates, compare-and-set row versions, unique constraints, optimistic data guards (`pkg/dataguard`, table `data_guards`) and committed sweep leases (`source_sweep_leases`); the guard allowlist now has an empty `locks` map. Bare goroutines (8) and in-process tickers (25) remain for P0-03/P0-04 and P1-14.
 
 ## Database locks by file
 
-| File | Count |
-|---|---:|
-| `apps/ats/service/repository/post.go` | 1 |
-| `apps/ats/service/repository/post_credit.go` | 2 |
-| `apps/ats/service/repository/post_draft.go` | 2 |
-| `apps/ats/service/repository/workspace.go` | 4 |
-| `apps/calendar/service/repository/reserve.go` | 1 |
-| `pkg/applications/outbox.go` | 2 |
-| `pkg/candidatestore/cv_structure_jobs.go` | 1 |
-| `pkg/candidatestore/seeker_profile.go` | 1 |
-| `pkg/crawlsettings/store.go` | 1 |
-| `pkg/destination/store.go` | 5 |
-| `pkg/frontier/postgres.go` | 5 |
-| `pkg/howtoapply/backfill.go` | 2 |
-| `pkg/jobqueue/catalog.go` | 3 |
-| `pkg/jobqueue/employer.go` | 3 |
-| `pkg/jobqueue/identity.go` | 1 |
-| `pkg/jobqueue/peel.go` | 1 |
-| `pkg/jobqueue/store.go` | 5 |
-| `pkg/leasedoutbox/leasedoutbox.go` | 2 |
-| `pkg/portfolio/repository.go` | 1 |
-| `pkg/repository/candidate.go` | 11 |
-| `pkg/repository/candidate_billing.go` | 2 |
-| `pkg/savedjobs/store.go` | 1 |
-| `pkg/whatsappbot/process.go` | 1 |
+None. The allowlist [`engineering-guard-allowlist.json`](engineering-guard-allowlist.json) records `"locks": {}`.
 
 ## Bare goroutines by file
 

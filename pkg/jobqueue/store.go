@@ -17,6 +17,7 @@ import (
 
 	"github.com/stawi-opportunities/opportunities/pkg/backoff"
 	"github.com/stawi-opportunities/opportunities/pkg/crawlaccept"
+	"github.com/stawi-opportunities/opportunities/pkg/dataguard"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/extraction"
 )
@@ -187,7 +188,7 @@ func (s *Store) Enqueue(ctx context.Context, r EnqueueRequest) error {
 	id := xid.New().String()
 	return s.db(ctx, false).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if s.maxPending > 0 {
-			if err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtext('job_ingest_queue_capacity'))`).Error; err != nil {
+			if err := dataguard.Claim(tx, "job_ingest_queue_capacity"); err != nil {
 				return err
 			}
 			var exists bool
@@ -243,6 +244,8 @@ type Item struct {
 }
 
 // Claim leases disjoint work across replicas and reclaims expired leases.
+// Each claim is a conditional update that rechecks the due predicate at
+// commit time, so concurrent workers never receive the same row.
 func (s *Store) Claim(ctx context.Context, owner string, limit int, lease time.Duration) ([]Item, error) {
 	if limit <= 0 {
 		limit = 100
@@ -250,23 +253,42 @@ func (s *Store) Claim(ctx context.Context, owner string, limit int, lease time.D
 	if lease <= 0 {
 		lease = 2 * time.Minute
 	}
-	var rows []Item
-	err := s.db(ctx, false).WithContext(ctx).Raw(`WITH picked AS (
+	rows := make([]Item, 0, limit)
+	for attempt := 0; len(rows) < limit && attempt < 1000; attempt++ {
+		var batch []Item
+		err := s.db(ctx, false).WithContext(ctx).Raw(`WITH picked AS (
 		SELECT id FROM job_ingest_queue
 		WHERE ((status IN ('pending','retry') AND available_at <= now())
 		    OR (status = 'processing' AND lease_expires_at < now()))
 		ORDER BY available_at, created_at
-		LIMIT ? FOR UPDATE SKIP LOCKED
+		LIMIT ?
 	)
 	UPDATE job_ingest_queue q SET status='processing', attempt=q.attempt+1,
 		claimed_at=now(), lease_expires_at=now()+make_interval(secs => ?),
 		claimed_by=?, updated_at=now()
 	FROM picked WHERE q.id=picked.id
+	  AND ((q.status IN ('pending','retry') AND q.available_at <= now())
+	    OR (q.status = 'processing' AND q.lease_expires_at < now()))
 	RETURNING q.id, q.variant_id, q.source_id,
 		COALESCE(q.crawl_run_id,''), COALESCE(q.crawl_job_id,''),
-		q.claimed_by, q.payload::text AS payload, q.attempt`, limit, lease.Seconds(), owner).Scan(&rows).Error
-	if err != nil {
-		return nil, fmt.Errorf("claim jobs: %w", err)
+		q.claimed_by, q.payload::text AS payload, q.attempt`, limit-len(rows), lease.Seconds(), owner).Scan(&batch).Error
+		if err != nil {
+			return nil, fmt.Errorf("claim jobs: %w", err)
+		}
+		if len(batch) > 0 {
+			rows = append(rows, batch...)
+			break
+		}
+		var due bool
+		if err := s.db(ctx, false).WithContext(ctx).Raw(`SELECT EXISTS (
+			SELECT 1 FROM job_ingest_queue
+			WHERE ((status IN ('pending','retry') AND available_at <= now())
+			    OR (status = 'processing' AND lease_expires_at < now())))`).Scan(&due).Error; err != nil {
+			return nil, fmt.Errorf("claim jobs: %w", err)
+		}
+		if !due {
+			break
+		}
 	}
 	return rows, nil
 }
@@ -403,28 +425,55 @@ type StaleEmbedding struct {
 
 // ClaimStaleEmbeddings leases up to limit live listings whose stored vector
 // was built with an older document format (or is missing), oldest version
-// first, for lease. One statement on the primary: concurrent replicas get
-// disjoint rows (SKIP LOCKED) and no transaction stays open while they embed.
+// first, for lease. Each row is claimed by a conditional update, so
+// concurrent replicas get disjoint rows and no transaction stays open while
+// they embed.
 func (s *Store) ClaimStaleEmbeddings(ctx context.Context, limit int, lease time.Duration) ([]StaleEmbedding, error) {
 	if s == nil || s.db == nil {
 		return nil, errors.New("jobqueue: database is not configured")
 	}
-	var rows []StaleEmbedding
-	err := s.product()(ctx, false).WithContext(ctx).Raw(
-		`UPDATE opportunities o SET embedding_lease_until = now() + make_interval(secs => ?)
-		  WHERE o.canonical_id IN (
-		        SELECT canonical_id FROM opportunities
-		         WHERE hidden = false AND status = 'active' AND embedding_version < ? AND embedding_attempts < ?
-		           AND (embedding_lease_until IS NULL OR embedding_lease_until < now())
-		         ORDER BY embedding_attempts, embedding_version, canonical_id
-		         LIMIT ?
-		         FOR UPDATE SKIP LOCKED)
-		 RETURNING o.canonical_id, o.title, COALESCE(o.issuing_entity, '') AS issuing_entity,
-		           COALESCE(o.description, '') AS description`,
-		lease.Seconds(), extraction.DocumentEmbedVersion, ReembedMaxAttempts, limit,
-	).Scan(&rows).Error
-	if err != nil {
-		return nil, fmt.Errorf("jobqueue: claim stale embeddings: %w", err)
+	if limit <= 0 {
+		return nil, nil
+	}
+	rows := make([]StaleEmbedding, 0, limit)
+	for attempt := 0; len(rows) < limit && attempt < 1000; attempt++ {
+		var batch []StaleEmbedding
+		err := s.product()(ctx, false).WithContext(ctx).Raw(
+			`WITH picked AS (
+			   SELECT canonical_id FROM opportunities
+			    WHERE hidden = false AND status = 'active' AND embedding_version < ? AND embedding_attempts < ?
+			      AND (embedding_lease_until IS NULL OR embedding_lease_until < now())
+			    ORDER BY embedding_attempts, embedding_version, canonical_id
+			    LIMIT ?
+			 )
+			 UPDATE opportunities o SET embedding_lease_until = now() + make_interval(secs => ?)
+			 FROM picked
+			 WHERE o.canonical_id = picked.canonical_id
+			   AND o.hidden = false AND o.status = 'active' AND o.embedding_version < ? AND o.embedding_attempts < ?
+			   AND (o.embedding_lease_until IS NULL OR o.embedding_lease_until < now())
+			 RETURNING o.canonical_id, o.title, COALESCE(o.issuing_entity, '') AS issuing_entity,
+			           COALESCE(o.description, '') AS description`,
+			extraction.DocumentEmbedVersion, ReembedMaxAttempts, limit-len(rows), lease.Seconds(),
+			extraction.DocumentEmbedVersion, ReembedMaxAttempts,
+		).Scan(&batch).Error
+		if err != nil {
+			return nil, fmt.Errorf("jobqueue: claim stale embeddings: %w", err)
+		}
+		if len(batch) > 0 {
+			rows = append(rows, batch...)
+			break
+		}
+		var due bool
+		if err := s.product()(ctx, false).WithContext(ctx).Raw(
+			`SELECT EXISTS (SELECT 1 FROM opportunities
+			 WHERE hidden = false AND status = 'active' AND embedding_version < ? AND embedding_attempts < ?
+			   AND (embedding_lease_until IS NULL OR embedding_lease_until < now()))`,
+			extraction.DocumentEmbedVersion, ReembedMaxAttempts).Scan(&due).Error; err != nil {
+			return nil, fmt.Errorf("jobqueue: claim stale embeddings: %w", err)
+		}
+		if !due {
+			break
+		}
 	}
 	return rows, nil
 }
@@ -573,6 +622,9 @@ func (s *Store) CompleteIngest(ctx context.Context, item Item, c Canonical) (Com
 			return idErr
 		}
 		canonicalID = id
+		if err := dataguard.Claim(tx, "opportunity:"+canonicalID); err != nil {
+			return fmt.Errorf("claim opportunity %s: %w", canonicalID, err)
+		}
 		prior, err := loadPeelPrior(tx, canonicalID, c.SourceID, c.ExternalID)
 		if err != nil {
 			return err
