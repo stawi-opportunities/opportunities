@@ -327,7 +327,7 @@ Hard rules for every item that touches Go: no ad-hoc goroutines or tickers; peri
 
 ### P1-09 — WhatsApp, Swahili assistant, and Swahili UI start
 
-- **Status:** `[ ] Open`
+- **Status:** `[~] In progress` — Swahili UI strings/language switch and code-readiness notes shipped in PR [#554](https://github.com/stawi-opportunities/opportunities/pull/554); WhatsApp/Meta enablement remains operator-blocked on Meta verification, template approval, credentials and production flags.
 - **Phase:** 1
 - **Goal:** Turn on built WhatsApp and Swahili assistant paths, and start Swahili UI strings.
 - **Acceptance criteria:**
