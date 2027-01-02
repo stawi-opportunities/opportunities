@@ -52,6 +52,12 @@ type CompanyListingV1 struct {
 	Industry    string `json:"industry,omitempty"`
 	Country     string `json:"country,omitempty"`
 	City        string `json:"city,omitempty"`
+	// Verified is the employer's current Stawi CV verification status
+	// (docs/ops/employer-verification.md). It becomes the listing's public
+	// attributes.employer_verified badge; revocation sends false and the
+	// badge disappears. Never set from anything but the ATS verification
+	// record.
+	Verified bool `json:"verified,omitempty"`
 }
 
 // Pay periods of a post (attributes.salary_period on the listing).

@@ -36,6 +36,10 @@ type Workspace struct {
 	// industry, location). One per company workspace, reused by every job and
 	// listing of the workspace; empty until provisioned / backfilled.
 	CompanyProfileID string `gorm:"type:varchar(50);not null;default:''" json:"company_profile_id"`
+	// ContactVerifiedAt is when this workspace's creator proved a verified
+	// email address or phone number (CreateWorkspace requires one). It is
+	// internal evidence for the employer verification checks, never public.
+	ContactVerifiedAt *time.Time `json:"-"`
 }
 
 func (Workspace) TableName() string { return "ats_workspaces" }

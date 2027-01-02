@@ -29,6 +29,20 @@ type MatchingTalent interface {
 	ConsentedAt(ctx context.Context, profileID string) (*time.Time, error)
 }
 
+// EmployerStanding is an employer workspace's moderation history in the
+// public catalog: confirmed scam flags and listings removed by a moderator.
+// It is used by the deterministic employer verification checks.
+type EmployerStanding struct {
+	ConfirmedScamFlags int
+	RemovedListings    int
+}
+
+// EmployerStandingReader reads an employer workspace's catalog standing by
+// its tenancy partition.
+type EmployerStandingReader interface {
+	EmployerStanding(ctx context.Context, tenantID, partitionID string) (EmployerStanding, error)
+}
+
 // CatalogListings answers whether a listing is on the public board now.
 // The ATS asks before taking an application to a free post: the catalog
 // holds a first post for review and moderators remove posts there, and

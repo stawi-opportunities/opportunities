@@ -952,6 +952,15 @@ message CompanyProfile {
   // ISO 3166-1 alpha-2 country code.
   string country = 7;
   string city = 8;
+  // True while the workspace passes the ATS employer verification checks
+  // (docs/ops/employer-verification.md). The public job listing carries the
+  // same badge as attributes.employer_verified; a revocation clears it.
+  bool verified = 9;
+  // unverified | verified | revoked. Internal evaluation evidence, actor and
+  // revocation reason are never returned here.
+  string verification_status = 10;
+  // RFC3339 time the workspace became verified (empty unless verified).
+  string verified_at = 11;
 }
 
 message GetCompanyProfileRequest {}

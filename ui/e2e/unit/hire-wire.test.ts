@@ -229,6 +229,9 @@ describe('company profile mapper', () => {
       industry: 'Dairy',
       country: 'KE',
       city: 'Nakuru',
+      verified: true,
+      verificationStatus: 'verified',
+      verifiedAt: '2027-01-02T09:00:00Z',
     } as WireCompanyProfile);
     expect(cp).toEqual({
       profile_id: 'cp_1',
@@ -239,7 +242,26 @@ describe('company profile mapper', () => {
       industry: 'Dairy',
       country: 'KE',
       city: 'Nakuru',
+      verified: true,
+      verification_status: 'verified',
+      verified_at: '2027-01-02T09:00:00Z',
     });
-    expect(toCompanyProfile(undefined)).toMatchObject({ profile_id: '', name: '', logo_url: '' });
+    expect(toCompanyProfile(undefined)).toMatchObject({
+      profile_id: '',
+      name: '',
+      logo_url: '',
+      verified: false,
+      verification_status: 'unverified',
+    });
+    // A verification flag without the matching status, or an unknown status,
+    // never renders as verified.
+    expect(toCompanyProfile({ verified: true, verificationStatus: 'revoked' })).toMatchObject({
+      verified: false,
+      verification_status: 'revoked',
+    });
+    expect(toCompanyProfile({ verified: true, verificationStatus: 'weird' })).toMatchObject({
+      verified: false,
+      verification_status: 'unverified',
+    });
   });
 });

@@ -79,6 +79,21 @@ func (p *jobsPostgres) ListCompanyJobs(ctx context.Context, companyID string, li
 		page.Truncated = true
 		page.Jobs = page.Jobs[:limit]
 	}
+	// The public verified-employer badge travels as the boolean listing
+	// attribute copied from the ATS verification record; never infer it
+	// from anything else.
+	if err := db.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM opportunities o
+		INNER JOIN employer_listings e ON e.job_id = o.canonical_id
+		WHERE e.partition_id = $1
+		  AND e.listed = true
+		  AND o.source_id = $2
+		  AND o.hidden = false
+		  AND o.status = 'active'
+		  AND `+domain.DeadlineOpenSQL("o.deadline")+`
+		  AND o.attributes->>'employer_verified' = 'true')`, companyID, jobqueue.EmployerSourceID).Scan(&page.Verified); err != nil {
+		return page, fmt.Errorf("company jobs: verified badge: %w", err)
+	}
 	return page, nil
 }
 

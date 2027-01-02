@@ -5235,8 +5235,17 @@ type CompanyProfile struct {
 	Website  string `protobuf:"bytes,5,opt,name=website,proto3" json:"website,omitempty"`
 	Industry string `protobuf:"bytes,6,opt,name=industry,proto3" json:"industry,omitempty"`
 	// ISO 3166-1 alpha-2 country code.
-	Country       string `protobuf:"bytes,7,opt,name=country,proto3" json:"country,omitempty"`
-	City          string `protobuf:"bytes,8,opt,name=city,proto3" json:"city,omitempty"`
+	Country string `protobuf:"bytes,7,opt,name=country,proto3" json:"country,omitempty"`
+	City    string `protobuf:"bytes,8,opt,name=city,proto3" json:"city,omitempty"`
+	// True while the workspace passes the ATS employer verification checks
+	// (docs/ops/employer-verification.md). The public job listing carries the
+	// same badge as attributes.employer_verified; a revocation clears it.
+	Verified bool `protobuf:"varint,9,opt,name=verified,proto3" json:"verified,omitempty"`
+	// unverified | verified | revoked. Internal evaluation evidence, actor and
+	// revocation reason are never returned here.
+	VerificationStatus string `protobuf:"bytes,10,opt,name=verification_status,json=verificationStatus,proto3" json:"verification_status,omitempty"`
+	// RFC3339 time the workspace became verified (empty unless verified).
+	VerifiedAt    string `protobuf:"bytes,11,opt,name=verified_at,json=verifiedAt,proto3" json:"verified_at,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5323,6 +5332,27 @@ func (x *CompanyProfile) GetCountry() string {
 func (x *CompanyProfile) GetCity() string {
 	if x != nil {
 		return x.City
+	}
+	return ""
+}
+
+func (x *CompanyProfile) GetVerified() bool {
+	if x != nil {
+		return x.Verified
+	}
+	return false
+}
+
+func (x *CompanyProfile) GetVerificationStatus() string {
+	if x != nil {
+		return x.VerificationStatus
+	}
+	return ""
+}
+
+func (x *CompanyProfile) GetVerifiedAt() string {
+	if x != nil {
+		return x.VerifiedAt
 	}
 	return ""
 }
@@ -7952,7 +7982,7 @@ const file_ats_v1_ats_proto_rawDesc = "" +
 	"\x13RemoveMemberRequest\x12\x1d\n" +
 	"\n" +
 	"profile_id\x18\x01 \x01(\tR\tprofileId\"\x16\n" +
-	"\x14RemoveMemberResponse\"\xe4\x01\n" +
+	"\x14RemoveMemberResponse\"\xd2\x02\n" +
 	"\x0eCompanyProfile\x12\x1d\n" +
 	"\n" +
 	"profile_id\x18\x01 \x01(\tR\tprofileId\x12\x12\n" +
@@ -7962,7 +7992,12 @@ const file_ats_v1_ats_proto_rawDesc = "" +
 	"\awebsite\x18\x05 \x01(\tR\awebsite\x12\x1a\n" +
 	"\bindustry\x18\x06 \x01(\tR\bindustry\x12\x18\n" +
 	"\acountry\x18\a \x01(\tR\acountry\x12\x12\n" +
-	"\x04city\x18\b \x01(\tR\x04city\"\x1a\n" +
+	"\x04city\x18\b \x01(\tR\x04city\x12\x1a\n" +
+	"\bverified\x18\t \x01(\bR\bverified\x12/\n" +
+	"\x13verification_status\x18\n" +
+	" \x01(\tR\x12verificationStatus\x12\x1f\n" +
+	"\vverified_at\x18\v \x01(\tR\n" +
+	"verifiedAt\"\x1a\n" +
 	"\x18GetCompanyProfileRequest\"M\n" +
 	"\x19GetCompanyProfileResponse\x120\n" +
 	"\acompany\x18\x01 \x01(\v2\x16.ats.v1.CompanyProfileR\acompany\"\xd2\x01\n" +

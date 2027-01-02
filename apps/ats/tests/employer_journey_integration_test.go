@@ -199,6 +199,11 @@ func (s *EmployerJourneySuite) TestEmployerJourney() {
 	})
 	require.NoError(t, err)
 	require.Empty(t, cat.search(t, word), "a draft is not public")
+	// A complete company profile (real name and website) qualifies the
+	// workspace for the verified-employer badge when it publishes.
+	require.NoError(t, deps.Companies.UpdateProfile(ctx, ws.CompanyProfileID, business.CompanyProfileInput{
+		Name: "Acme Ltd", Website: "https://acme.test",
+	}))
 
 	// 2. Publish: the job becomes a public, employer-verified listing.
 	_, err = deps.Svc.PublishJob(employer, job.ID)

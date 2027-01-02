@@ -61,6 +61,13 @@ type Deps struct {
 	Billing    BillingEmitter
 	// Workspaces stores employer workspaces, members and invites.
 	Workspaces repository.WorkspaceRepository
+	// Verifications stores employer verification state, evidence, revocation
+	// reason/actor and audits revocations.
+	Verifications repository.VerificationRepository
+	// Standing reads an employer's catalog moderation history (confirmed
+	// scam flags and removed listings) for verification. Nil fails closed
+	// (an employer is not verified without it).
+	Standing EmployerStandingReader
 	// Partitions creates workspace tenancy partitions.
 	Partitions PartitionProvisioner
 	// Emails reads a profile's verified email addresses (invite binding).

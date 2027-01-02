@@ -351,7 +351,7 @@ func TestApplyEmployerListing_HireJobKeepsItsBehaviour(t *testing.T) {
 	var attrs map[string]any
 	require.NoError(t, json.Unmarshal(row.Attributes, &attrs))
 	require.Equal(t, "stawi_hire", attrs["apply_channel"])
-	require.Equal(t, true, attrs["employer_verified"])
+	require.Equal(t, false, attrs["employer_verified"], "a Hire job without an ATS-verified workspace is not badged")
 	require.Nil(t, row.Country)
 
 	d.moderatorHide(t, l.JobID)
@@ -485,7 +485,7 @@ func TestApplyEmployerListing_CompanyDetails(t *testing.T) {
 	l.Company = &eventsv1.CompanyListingV1{
 		ProfileID: "company-profile-1", LogoURL: "https://cdn.acme.test/logo.png",
 		Description: "A farmer-owned dairy.", Website: "https://acme.test",
-		Industry: "Dairy", Country: "KE", City: "Nakuru",
+		Industry: "Dairy", Country: "KE", City: "Nakuru", Verified: true,
 	}
 	d.apply(t, l)
 	row := d.row(t, l.JobID)
@@ -502,7 +502,8 @@ func TestApplyEmployerListing_CompanyDetails(t *testing.T) {
 	require.Equal(t, "stawi_hire", attrs["apply_channel"])
 	require.Equal(t, true, attrs["employer_verified"])
 
-	// Clearing the logo and description removes the stale brand attributes.
+	// Clearing the logo and description removes the stale brand attributes;
+	// a later event without Verified clears the public badge too.
 	edit := l
 	edit.Revision = 2
 	edit.Company = &eventsv1.CompanyListingV1{ProfileID: "company-profile-1", Website: "https://acme.test"}
@@ -515,4 +516,5 @@ func TestApplyEmployerListing_CompanyDetails(t *testing.T) {
 	require.NotContains(t, attrs, "company_profile")
 	require.NotContains(t, attrs, "company_industry")
 	require.Equal(t, "https://acme.test", attrs["company_website"])
+	require.Equal(t, false, attrs["employer_verified"], "a revoked/unverified employer loses the public badge")
 }

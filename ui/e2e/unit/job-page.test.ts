@@ -801,4 +801,20 @@ describe('company brand on the job page', () => {
   it('omits the company block when the company profile has no details', () => {
     expect(renderArticle(snap(), '<p>Body.</p>', NOW)).not.toContain('about-company');
   });
+
+  it('shows the verified-employer badge only when the public flag is true', () => {
+    const verified = renderArticle(snap({ attributes: { employment_type: 'full_time', employer_verified: true } }), '<p>Body.</p>', NOW);
+    expect(verified).toContain('data-testid="verified-employer-badge"');
+    expect(verified).toContain('>Verified employer</span>');
+    expect(verified).toContain('data-testid="verified-employer-badge" title="Stawi CV verified this employer');
+    for (const off of [
+      snap(),
+      snap({ attributes: { employment_type: 'full_time', employer_verified: false } }),
+      snap({ attributes: { employment_type: 'full_time', employer_verified: 'true' } }),
+    ]) {
+      const html = renderArticle(off, '<p>Body.</p>', NOW);
+      expect(html).not.toContain('verified-employer-badge');
+      expect(html).not.toContain('Verified employer');
+    }
+  });
 });

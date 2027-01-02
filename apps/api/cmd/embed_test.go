@@ -120,7 +120,8 @@ func embedMux(l companyJobLister) *http.ServeMux {
 func TestCompanyJobs_PublicFieldsCacheAndCORS(t *testing.T) {
 	t.Parallel()
 	stub := &embedStub{page: companyJobPage{
-		Company: "Stawi Labs Limited",
+		Company:  "Stawi Labs Limited",
+		Verified: true,
 		Jobs: []storedCompanyJob{
 			{
 				ID: "job-live", Title: "Engineer <script>alert(1)</script>",
@@ -151,6 +152,7 @@ func TestCompanyJobs_PublicFieldsCacheAndCORS(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
 	require.Equal(t, "dc6h9ujfukkqbc4s8a2g", body.CompanyID)
 	require.Equal(t, "Stawi Labs Limited", body.Company)
+	require.True(t, body.Verified)
 	require.Len(t, body.Jobs, 1)
 	require.Equal(t, "job-live", body.Jobs[0].ID)
 	require.Equal(t, "Engineer <script>alert(1)</script>", body.Jobs[0].Title)
@@ -256,7 +258,20 @@ func TestEmbedFrame_AncestorsEmptyErrorAndEscape(t *testing.T) {
 		require.Contains(t, body, `target="_top"`)
 		require.Contains(t, body, "Kampala · Part-time · 2 Jan 2026")
 		require.Contains(t, body, "--stawi-accent:#0f8534")
+		require.NotContains(t, body, "verified-employer-badge", "an unverified page carries no verified badge")
 		require.NotContains(t, body, "evil.example")
+	})
+
+	t.Run("verified employer shows the badge", func(t *testing.T) {
+		vstub := &embedStub{page: companyJobPage{
+			Company: "Verified Co", Verified: true,
+			Jobs: []storedCompanyJob{{ID: "j1", Title: "Role", ApplyURL: "https://stawicv.com/jobs/role/#apply"}},
+		}}
+		rec := httptest.NewRecorder()
+		embedMux(vstub).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/embed/companies/cmpstawi01", nil))
+		require.Equal(t, http.StatusOK, rec.Code)
+		require.Contains(t, rec.Body.String(), `data-testid="verified-employer-badge"`)
+		require.Contains(t, rec.Body.String(), "Verified employer")
 	})
 
 	t.Run("unsafe accent is replaced", func(t *testing.T) {

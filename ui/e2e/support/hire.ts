@@ -6,7 +6,7 @@ type Job = { id: string; title: string; description: string; location: string; s
 type Role = 'owner' | 'recruiter' | 'interviewer';
 /** kind personal: a poster's workspace for free job posts (left out: company). */
 type WS = { id: string; name: string; kind?: 'company' | 'personal'; members: { profile_id: string; role: Role }[] };
-type CompanyProfile = { profile_id: string; name: string; logo_url: string; description: string; website: string; industry: string; country: string; city: string };
+type CompanyProfile = { profile_id: string; name: string; logo_url: string; description: string; website: string; industry: string; country: string; city: string; verified?: boolean; verification_status?: string; verified_at?: string };
 type Inv = { id: string; workspace_id: string; email: string; role: Role; status: string; token: string; accepted_by?: string };
 
 /** The workspace every signed-in test starts in unless it seeds its own. */
@@ -106,6 +106,8 @@ export function hireBackend(
       industry: '',
       country: '',
       city: '',
+      verified: false,
+      verification_status: 'unverified',
       ...(seed.companyProfiles?.[w.id] ?? {}),
     };
   }
@@ -131,7 +133,7 @@ export function hireBackend(
   const storedLogoURL = () => `https://api.stawi.org/files/v1/public/media/service_file/logo-${n++}`;
   const companyFor = (id: string) => companyProfiles[id] ?? (companyProfiles[id] = {
     profile_id: `cp_${id}`, name: workspaces.find((w) => w.id === id)?.name ?? '', logo_url: '', description: '',
-    website: '', industry: '', country: '', city: '',
+    website: '', industry: '', country: '', city: '', verified: false, verification_status: 'unverified',
   });
 
   const listMine = (b: Record<string, unknown>) => ({ interviews: ownApp(String(b.application_id)) ? (seed.interviews?.[String(b.application_id)] ?? []) : [] });
@@ -144,7 +146,7 @@ export function hireBackend(
       if (name.length < 2) throw new RpcError('invalid_argument', 400, 'name must be 2-100 characters');
       const w: WS = { id: `ws_${n++}`, name, members: [{ profile_id: caller, role: 'owner' }] };
       workspaces.push(w);
-      companyProfiles[w.id] = { profile_id: `cp_${w.id}`, name, logo_url: '', description: '', website: '', industry: '', country: '', city: '' };
+      companyProfiles[w.id] = { profile_id: `cp_${w.id}`, name, logo_url: '', description: '', website: '', industry: '', country: '', city: '', verified: false, verification_status: 'unverified' };
       return { workspace: wsOut(w), created: true };
     },
     AcceptInvite: (b) => {

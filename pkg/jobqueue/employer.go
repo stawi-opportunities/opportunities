@@ -22,9 +22,10 @@ import (
 )
 
 // EmployerSourceID is the source of listings employers post through Stawi
-// CV Hire (the ATS). The employer is a verified workspace on the platform,
-// so these listings carry attributes.employer_verified = true. It is never
-// crawled: no source row, recipe or reconcile touches it.
+// CV Hire (the ATS). A Hire listing carries attributes.employer_verified =
+// true only while the workspace passes the ATS employer verification checks
+// (EmployerListingV1.Company.Verified); revocation clears the badge. It is
+// never crawled: no source row, recipe or reconcile touches it.
 const EmployerSourceID = "stawi-hire"
 
 // EmployerListingRecord is the catalog's view of one ATS job: which
@@ -368,8 +369,9 @@ var companyAttributeKeys = []string{
 func employerAttributes(l eventsv1.EmployerListingV1) (attrs map[string]any, replaced []string) {
 	p := l.Post
 	if p == nil {
+		verified := l.Company != nil && l.Company.Verified
 		attrs = map[string]any{
-			"employer_verified": true,
+			"employer_verified": verified,
 			"apply_channel":     "stawi_hire",
 			"ats_job_id":        l.JobID,
 		}

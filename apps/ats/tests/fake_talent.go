@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/stawi-opportunities/opportunities/apps/ats/service/business"
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/models"
 )
 
@@ -84,9 +85,35 @@ func (f *FakePortfolios) Portfolio(_ context.Context, profileID string) (*models
 // FakeCatalog stands in for matching's listing state: every listing is
 // live unless Hide marks it held or removed.
 type FakeCatalog struct {
-	mu      sync.Mutex
-	hidden  map[string]bool
-	failing map[string]bool
+	mu       sync.Mutex
+	hidden   map[string]bool
+	failing  map[string]bool
+	standing business.EmployerStanding
+	standErr error
+}
+
+// SetEmployerStanding sets the moderation history returned for every
+// workspace (confirmed scam flags / removed listings).
+func (f *FakeCatalog) SetEmployerStanding(s business.EmployerStanding) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.standing = s
+}
+
+// FailEmployerStanding makes the standing lookup fail.
+func (f *FakeCatalog) FailEmployerStanding(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.standErr = err
+}
+
+func (f *FakeCatalog) EmployerStanding(_ context.Context, _, _ string) (business.EmployerStanding, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.standErr != nil {
+		return business.EmployerStanding{}, f.standErr
+	}
+	return f.standing, nil
 }
 
 // Hide makes id not live (held for review, removed, expired).

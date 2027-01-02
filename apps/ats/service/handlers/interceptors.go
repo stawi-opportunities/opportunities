@@ -116,6 +116,10 @@ func NewConnectMux(
 			httpmw.RequireAdmin(admin, PostRefundSweepHandler(PostRefundSweepDeps{Runner: biz})))
 		mux.Handle("POST /_admin/outbox/drain",
 			httpmw.RequireAdmin(admin, OutboxDrainHandler(OutboxDrainDeps{Runner: opts.Outbox})))
+		mux.Handle("POST /_admin/employers/{workspaceID}/verification/revoke",
+			httpmw.RequireAdmin(admin, RevokeEmployerVerificationHandler(biz)))
+		mux.Handle("POST /_admin/employers/verification/refresh",
+			httpmw.RequireAdmin(admin, RefreshEmployerVerificationHandler(biz)))
 	}
 	if opts.Authenticator != nil && len(opts.HireCallers) > 0 && strings.TrimSpace(opts.HireAudience) != "" {
 		mux.Handle("GET /_internal/hires", httpmw.RequireServiceCaller(

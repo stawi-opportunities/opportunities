@@ -36,6 +36,7 @@ func TestListCompanyJobs_OnlyThatCompanysOpenHireJobs(t *testing.T) {
 	tenant := "tenant-secret-" + xid.New().String()
 
 	newer := hireListing(t, companyID, tenant, "Support Lead", "Kampala", "Stawi Labs Limited", time.Date(2026, 6, 10, 9, 0, 0, 0, time.UTC))
+	newer.Company = &eventsv1.CompanyListingV1{ProfileID: "cp1", Website: "https://stawilabs.test", Verified: true}
 	older := hireListing(t, companyID, tenant, "Platform Engineer", "Nairobi", "Stawi Labs Limited", time.Date(2026, 1, 2, 9, 0, 0, 0, time.UTC))
 	older.Description = secret
 	closed := hireListing(t, companyID, tenant, "Closed Role", "Nairobi", "Stawi Labs Limited", time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC))
@@ -77,6 +78,7 @@ func TestListCompanyJobs_OnlyThatCompanysOpenHireJobs(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
 	require.Equal(t, companyID, body.CompanyID)
 	require.Equal(t, "Stawi Labs Limited", body.Company)
+	require.True(t, body.Verified)
 	require.False(t, body.Truncated)
 	require.Len(t, body.Jobs, 2)
 	require.Equal(t, newer.JobID, body.Jobs[0].ID)
@@ -99,6 +101,7 @@ func TestListCompanyJobs_OnlyThatCompanysOpenHireJobs(t *testing.T) {
 	require.Contains(t, frame.Header().Get("Content-Security-Policy"), "frame-ancestors *")
 	require.Contains(t, frame.Body.String(), "Support Lead")
 	require.Contains(t, frame.Body.String(), "Open roles at Stawi Labs Limited")
+	require.Contains(t, frame.Body.String(), "verified-employer-badge")
 	require.NotContains(t, frame.Body.String(), secret)
 	require.NotContains(t, frame.Body.String(), "Crawled Stawi Role")
 }

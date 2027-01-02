@@ -166,6 +166,29 @@ test('a company profile saves the brand applicants see on jobs', async ({ browse
   expect(String(upload?.body.data ?? '').length).toBeGreaterThan(10);
 });
 
+test('the company profile shows the employer verification state and badge', async ({ browser, baseURL }) => {
+  const backend = hireBackend({
+    companyProfiles: {
+      ws_1: { verified: true, verification_status: 'verified', verified_at: '2027-01-02T09:00:00Z' },
+    },
+  });
+  const page = await open(browser, baseURL, backend, 'prof_e2e_recruiter');
+  await page.goto('/ats/settings/');
+  await page.getByRole('button', { name: 'Sign in to start hiring' }).click();
+  const panel = page.getByRole('region', { name: 'Company profile' });
+  await expect(panel).toBeVisible();
+  const status = panel.getByTestId('employer-verification');
+  await expect(status).toContainText('Verified employer');
+  await expect(status.getByTestId('verified-employer-badge')).toBeVisible();
+
+  const unverified = hireBackend();
+  const page2 = await open(browser, baseURL, unverified, 'prof_e2e_recruiter');
+  await page2.goto('/ats/settings/');
+  await page2.getByRole('button', { name: 'Sign in to start hiring' }).click();
+  await expect(page2.getByTestId('employer-verification')).toContainText('Not verified yet');
+  await expect(page2.getByTestId('verified-employer-badge')).toHaveCount(0);
+});
+
 test('no employer call goes out without the workspace', async ({ browser, baseURL }) => {
   const backend = hireBackend();
   const page = await open(browser, baseURL, backend, 'prof_e2e_recruiter');

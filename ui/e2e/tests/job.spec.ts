@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { islandReady, mockBackends } from '../support/mock';
 // @ts-ignore -- plain ESM fixture module
-import { ENDED_TODAY_SLUG, EXPIRED_SLUG, JOBS, LAST_DAY_SLUG, MISSING_SLUG, NOW, SCHOLARSHIP_SLUG, XSS_SLUG } from '../fixtures/data.mjs';
+import { ENDED_TODAY_SLUG, EXPIRED_SLUG, HIRE_SLUG, JOBS, LAST_DAY_SLUG, MISSING_SLUG, NOW, SCHOLARSHIP_SLUG, XSS_SLUG } from '../fixtures/data.mjs';
 
 const JOB = JOBS[0];
 
@@ -135,6 +135,24 @@ test.describe('search → job → apply', () => {
     await expect(page.getByTestId('apply-closed')).toBeVisible();
     await expect(page.getByTestId('apply-in-site')).toHaveCount(0);
     await expect(page.getByRole('group', { name: /Closed, closes 29 Nov/ })).toBeVisible();
+  });
+
+  test('the verified-employer badge shows on a verified employer and is absent otherwise', async ({ page }) => {
+    await page.clock.setFixedTime(new Date(NOW));
+    await mockBackends(page);
+    const res = await page.goto(`/jobs/${HIRE_SLUG}/`);
+    expect(res?.status()).toBe(200);
+    expect(await res!.text()).toContain('data-testid="verified-employer-badge"');
+    await islandReady(page, 'mount-job-detail');
+    await expect(page.getByTestId('verified-employer-badge')).toHaveText(/Verified employer/);
+    await expect(page.getByTestId('verified-employer-badge')).toHaveAttribute(
+      'title',
+      /Stawi CV verified this employer/
+    );
+
+    await page.goto(`/jobs/${JOB.slug}/`);
+    await islandReady(page, 'mount-job-detail');
+    await expect(page.getByTestId('verified-employer-badge')).toHaveCount(0);
   });
 
   test('a missing listing answers 404 with the site not-found page and a way on', async ({ page }) => {

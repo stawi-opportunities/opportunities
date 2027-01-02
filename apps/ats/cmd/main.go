@@ -136,12 +136,13 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 	var matching business.MatchingTalent = business.EmptyTalent{}
 	var portfolios business.ApplicantPortfolios = business.EmptyPortfolios{}
 	var catalog business.CatalogListings
+	var standing business.EmployerStandingReader
 	if cfg.MatchingServiceURI != "" {
 		mc := business.MatchingClient{HTTP: svc.HTTPClientManager().Client(ctx), BaseURL: cfg.MatchingServiceURI}
-		matching, portfolios, catalog = mc, mc, mc
+		matching, portfolios, catalog, standing = mc, mc, mc, mc
 		log.Info("ats: consented talent via opportunities-matching")
 	} else {
-		log.Warn("ats: MATCHING_SERVICE_URI unset — no suggested candidates")
+		log.Warn("ats: MATCHING_SERVICE_URI unset — no suggested candidates; employer verification cannot pass without catalog standing")
 	}
 	for _, legacy := range []string{"ATS_MATCHING_DATABASE_URL", "ATS_PRODUCT_DATABASE_URL"} {
 		if os.Getenv(legacy) != "" {
@@ -339,6 +340,8 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 			PerPosterPerDay: cfg.PostsPerPosterDaily, OpenPerPoster: cfg.PostsOpenMax, GlobalPerDay: cfg.PostsGlobalDaily,
 		},
 		Workspaces:        repository.NewWorkspaceRepository(dbPool, registry),
+		Verifications:     repository.NewVerificationRepository(dbPool, registry),
+		Standing:          standing,
 		Partitions:        partitions,
 		Emails:            emails,
 		Companies:         companies,
@@ -429,6 +432,9 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 	if authenticator == nil && cfg.AdminSharedSecret == "" {
 		log.Warn("ats: /_admin/* has no authenticator and no ADMIN_SHARED_SECRET — admin routes reject all requests")
 	}
+	// Moderators may also revoke verified-employer badges; operators/admins
+	// retain access to all ATS admin routes.
+	adminAuth.Roles = []string{"admin", "moderator"}
 	mux, err := handlers.NewConnectMux(ctx, biz, handlers.ConnectOptions{
 		Authenticator:   authenticator,
 		AllowDevHeaders: allowDev,

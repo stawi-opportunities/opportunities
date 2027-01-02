@@ -78,6 +78,9 @@ type companyJobPage struct {
 	Company   string
 	Jobs      []storedCompanyJob
 	Truncated bool
+	// Verified is true when the workspace has a live listing carrying the
+	// ATS employer verification badge (attributes.employer_verified = true).
+	Verified bool
 }
 
 // publicCompanyJob is one role as an employer site is allowed to see it.
@@ -94,6 +97,7 @@ type publicCompanyJob struct {
 type companyJobsResponse struct {
 	CompanyID string             `json:"company_id"`
 	Company   string             `json:"company,omitempty"`
+	Verified  bool               `json:"verified,omitempty"`
 	Jobs      []publicCompanyJob `json:"jobs"`
 	Truncated bool               `json:"truncated,omitempty"`
 }
@@ -164,7 +168,7 @@ func embedFrameHandler(jobs companyJobLister) http.HandlerFunc {
 		accent := embedAccent(req.URL.Query().Get("accent"))
 		id := req.PathValue("id")
 		if !validCompanyID(id) {
-			writeEmbedPage(req.Context(), w, http.StatusBadRequest, embedDocument(accent, "", nil, embedInvalidCopy))
+			writeEmbedPage(req.Context(), w, http.StatusBadRequest, embedDocument(accent, "", nil, embedInvalidCopy, false))
 			return
 		}
 		page, err := jobs.ListCompanyJobs(req.Context(), id, embedJobLimit)
@@ -175,7 +179,7 @@ func embedFrameHandler(jobs companyJobLister) http.HandlerFunc {
 				return
 			}
 			util.Log(req.Context()).WithError(err).Error("api: company embed failed")
-			writeEmbedPage(req.Context(), w, http.StatusBadGateway, embedDocument(accent, "", nil, embedErrorCopy))
+			writeEmbedPage(req.Context(), w, http.StatusBadGateway, embedDocument(accent, "", nil, embedErrorCopy, false))
 			return
 		}
 		pub := page.response(id)
@@ -183,7 +187,7 @@ func embedFrameHandler(jobs companyJobLister) http.HandlerFunc {
 		if len(pub.Jobs) == 0 {
 			note = embedEmptyCopy
 		}
-		writeEmbedPage(req.Context(), w, http.StatusOK, embedDocument(accent, pub.Company, pub.Jobs, note))
+		writeEmbedPage(req.Context(), w, http.StatusOK, embedDocument(accent, pub.Company, pub.Jobs, note, pub.Verified))
 	}
 }
 
@@ -228,6 +232,7 @@ func (p companyJobPage) response(companyID string) companyJobsResponse {
 	out := companyJobsResponse{
 		CompanyID: companyID,
 		Company:   strings.TrimSpace(p.Company),
+		Verified:  p.Verified,
 		Jobs:      make([]publicCompanyJob, 0, len(p.Jobs)),
 		Truncated: p.Truncated,
 	}
@@ -279,15 +284,16 @@ type embedLink struct {
 }
 
 type embedPageData struct {
-	Title   string
-	Heading string
-	Message string
-	Accent  string
-	CSS     template.CSS
-	Jobs    []embedLink
+	Title    string
+	Heading  string
+	Message  string
+	Accent   string
+	CSS      template.CSS
+	Jobs     []embedLink
+	Verified bool
 }
 
-func embedDocument(accent, company string, jobs []publicCompanyJob, message string) embedPageData {
+func embedDocument(accent, company string, jobs []publicCompanyJob, message string, verified bool) embedPageData {
 	heading := "Open roles"
 	if company != "" {
 		heading = "Open roles at " + company
@@ -302,7 +308,7 @@ func embedDocument(accent, company string, jobs []publicCompanyJob, message stri
 		"\nbody{margin:0;padding:1rem;background:#fff;font-family:system-ui,-apple-system,\"Segoe UI\",sans-serif}"
 	return embedPageData{
 		Title: heading, Heading: heading, Message: message,
-		Accent: accent, CSS: template.CSS(sheet), Jobs: links,
+		Accent: accent, CSS: template.CSS(sheet), Jobs: links, Verified: verified,
 	}
 }
 
@@ -318,6 +324,7 @@ const embedPageHTML = `<!DOCTYPE html>
 <body>
 <main data-stawi-embed>
 <h1>{{.Heading}}</h1>
+{{if .Verified}}<p class="stawi-verified" data-testid="verified-employer-badge">✓ Verified employer</p>{{end}}
 {{if .Message}}<p class="stawi-note">{{.Message}}</p>{{end}}
 {{if .Jobs}}<ul>
 {{range .Jobs}}<li><a href="{{.URL}}" target="_top" rel="noopener noreferrer"><span class="stawi-title">{{.Title}}</span>{{if .Meta}}<span class="stawi-meta">{{.Meta}}</span>{{end}}</a></li>

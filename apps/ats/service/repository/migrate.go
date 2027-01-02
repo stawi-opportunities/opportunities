@@ -9,6 +9,7 @@ import (
 	"github.com/pitabwire/frame/v3/datastore/pool"
 
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/models"
+	"github.com/stawi-opportunities/opportunities/pkg/adminaudit"
 	"github.com/stawi-opportunities/opportunities/pkg/billing"
 	"github.com/stawi-opportunities/opportunities/pkg/schemafix"
 )
@@ -29,6 +30,9 @@ func Migrate(ctx context.Context, dbManager datastore.Manager, migrationPath str
 	// The posting checkout ledger is pkg/billing's (paid job posts use the
 	// same checkout, activation and reconcile path as the seeker products).
 	schema := append(models.Schema(), billing.Schema()...)
+	// Employer-verification revocations write an operator audit row in the same
+	// transaction as the change (pkg/adminaudit).
+	schema = append(schema, &adminaudit.Entry{})
 	return dbManager.Migrate(ctx, p, migrationPath, schema...)
 }
 

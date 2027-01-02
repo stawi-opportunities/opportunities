@@ -543,6 +543,22 @@ function money(snap: JobSnapshot): string {
   return `${cur} ${range}/${period}`;
 }
 
+/** True when the employer passed the ATS verification checks (public flag). */
+export function verifiedEmployer(snap: JobSnapshot): boolean {
+  return snap.attributes?.employer_verified === true;
+}
+
+/**
+ * The verified-employer badge shown next to the employer on a job page.
+ * The React island mirrors the same element and attrs.
+ */
+function verifiedEmployerBadgeHtml(esc: (s: string) => string): string {
+  return (
+    '<span class="tag-brand" data-testid="verified-employer-badge" title="Stawi CV verified this employer\'s contact, company website and listing history.">' +
+    `<span aria-hidden="true">✓</span>${esc('Verified employer')}</span>`
+  );
+}
+
 /**
  * The company brand block rendered under the job header (logo/website/
  * description/industry/location from the employer's company profile). The
@@ -668,11 +684,14 @@ export function renderArticle(snap: JobSnapshot, descriptionHtml: string, now: n
     // An informal ad may name no employer: no "?" tile, no empty name.
     company
       ? [
-          '<div class="flex items-center gap-3 text-lg font-semibold text-main">',
+          '<div class="flex flex-wrap items-center gap-x-3 gap-y-2 text-lg font-semibold text-main">',
+          '<div class="flex items-center gap-3">',
           logo && /^https:\/\//.test(logo)
             ? `<img src="${e(logo)}" alt="" width="48" height="48" class="h-12 w-12 shrink-0 rounded-leaf-sm border border-muted bg-surface object-contain">`
             : `<span class="grid h-12 w-12 shrink-0 place-items-center rounded-leaf-sm bg-surface-muted text-lg font-bold text-brand-ink" aria-hidden="true">${e(monogram(company))}</span>`,
           `<span class="min-w-0 break-words">${e(company)}</span>`,
+          '</div>',
+          verifiedEmployer(snap) ? verifiedEmployerBadgeHtml(e) : '',
           '</div>',
         ].join('')
       : '',
