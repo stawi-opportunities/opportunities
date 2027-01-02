@@ -86,6 +86,7 @@ func scanOutcomeState(row interface{ Scan(...any) error }) (*OutcomeState, error
 		&s.CreatedAt, &s.UpdatedAt); err != nil {
 		return nil, err
 	}
+	s.Verification = NormalizeOutcomeVerification(s.Verification)
 	s.AppliedAt = nullTimePtr(applied)
 	s.FirstResponseAt = nullTimePtr(resp)
 	s.FirstInterviewAt = nullTimePtr(interview)
@@ -149,11 +150,12 @@ func (s *OutcomeStore) Record(ctx context.Context, in OutcomeEventInput) (Outcom
 	}
 	if in.Verification == "" {
 		if in.Source == SourceStawiHire {
-			in.Verification = VerificationPlatformConfirmed
+			in.Verification = VerificationATSReported
 		} else {
 			in.Verification = VerificationCandidateReported
 		}
 	}
+	in.Verification = NormalizeOutcomeVerification(in.Verification)
 	if in.Actor == "" {
 		in.Actor = ActorSystem
 	}
@@ -352,7 +354,7 @@ func validateOutcomeEvent(in OutcomeEventInput) error {
 	if in.Outcome == "" {
 		return fmt.Errorf("%w: outcome required", ErrInvalidStageUpdate)
 	}
-	if in.Verification != VerificationPlatformConfirmed && in.Verification != VerificationCandidateReported {
+	if !in.Verification.Valid() {
 		return fmt.Errorf("%w: unknown verification %q", ErrInvalidStageUpdate, in.Verification)
 	}
 	return nil
@@ -457,6 +459,7 @@ LIMIT $2`, candidateID, limit)
 			&r.Actor, &r.OccurredAt, &r.RecordedAt, &data); err != nil {
 			return nil, fmt.Errorf("applications: scan outcome event: %w", err)
 		}
+		r.Verification = string(NormalizeOutcomeVerification(OutcomeVerification(r.Verification)))
 		if len(data) > 0 {
 			r.Data = json.RawMessage(data)
 		} else {

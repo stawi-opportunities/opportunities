@@ -23,7 +23,7 @@ All of this follows Peter's engineering rules: Frame queue consumers process eve
 
 ## Evidence ladder: fusing ATS and email per application
 
-The ladder is kept per application and per milestone, so an application can have a corroborated interview and a later corroborated rejection. The current ledger stores one verification value per event and per application (`pkg/applications/outcome_models.go`); the fusion adds a per-milestone evidence record without removing history. Existing `platform_confirmed` records map to `ats_reported`. Confidence values below are **proposed** defaults.
+The ladder is kept per application and per milestone, so an application can have a corroborated interview and a later corroborated rejection. The ledger now defines the five verification levels per event and per application (`pkg/applications/outcome_models.go`), with existing `platform_confirmed` records normalized and migrated to `ats_reported`; the fusion adds a per-milestone evidence record without removing history. Confidence values below are **proposed** defaults.
 
 | Level | Meaning | Confidence rule (proposed) |
 |---|---|---|
@@ -33,7 +33,7 @@ The ladder is kept per application and per milestone, so an application can have
 | `ats_reported` | An authenticated Stawi Hire event, or a signed event or authorised API result from an external ATS the employer connected, linked to the application. | 0.90. An external event with an ambiguous link stays at candidate confirmation level until linked. |
 | `corroborated` | ATS and email independently agree on the same application and milestone, or the employer explicitly confirms the outcome through Stawi Hire or a signed confirmation request. | 0.98. Two emails, or two events from the same ATS, do not count as two sources. |
 
-Fusion is idempotent. Each incoming item uses a unique dedupe key: provider, connection and external event id for ATS; mailbox connection and message id for email, which `email_application_signals` already enforces. Adding evidence never creates a second milestone: the milestone itself is unique on application and outcome. When new evidence arrives, the fused level is recomputed from all active evidence and written with a conditional update on the record's version, retrying if another writer changed it. This replaces the advisory lock in the current `OutcomeStore.Record` (`pkg/applications/outcome_store.go`). Later weaker evidence cannot lower a stronger level unless it is an explicit correction.
+Fusion is idempotent. Each incoming item uses a unique dedupe key: provider, connection and external event id for ATS; mailbox connection and message id for email, which `email_application_signals` already enforces. Adding evidence never creates a second milestone: the milestone itself is unique on application and outcome. When new evidence arrives, the fused level is recomputed from all active evidence and written with a conditional update on the record's version, retrying if another writer changed it. `OutcomeStore.Record` now uses optimistic compare-and-set on `last_event_id` without advisory or row locks; fusion builds on that ledger. Later weaker evidence cannot lower a stronger level unless it is an explicit correction.
 
 | Conflict | Resolution |
 |---|---|
@@ -66,7 +66,7 @@ Only corroborated and undisputed ATS-confirmed outcomes count toward money and p
 | Stawi CV consumer | `pkg/emailinsight` classifies application mail into acknowledgement, screening, assessment, interview_invite, interview_change, interview_cancel, offer, rejection, recruiter_reply and unrelated, with a confidence score, and links it to one of the seeker's applications. Settings, Email lets seekers connect a mailbox. | `pkg/emailinsight/models.go`, `classify.go`, `worker.go`; `ui/app/src/components/settings/SettingsEmail.tsx` |
 | Sender check | `SenderVerified` is true when the sender domain is a known ATS platform or resembles the employer name. | `pkg/emailinsight/classify.go`, `VerifiedSender` |
 | What happens next | At confidence 0.90 or more, a linked signal sets the seeker's tracker stage only if the seeker has not set one. Confirming a signal also sets the tracker stage. Neither path writes the outcome ledger: `recordStageOutcome` is called only from the tracker handler. | `pkg/emailinsight/worker.go` `maybeAutoApply`; `service.go` `ConfirmSignal`; `apps/matching/service/http/v1/me_tracker.go` |
-| Outcome ledger today | Only two verification levels exist: `platform_confirmed` and `candidate_reported`. | `pkg/applications/outcome_models.go` |
+| Outcome ledger today | The five verification levels are defined in `pkg/applications/outcome_models.go`; Stawi Hire pull sync records `ats_reported`, and the email/fusion writers are still planned. | `pkg/applications/outcome_models.go` |
 
 So the detection pieces are built, but detected interviews, offers and rejections stop at the seeker's tracker and never become outcome evidence. Whether the mailbox integration is switched on in production (`MAILBOX_SERVICE_URI` and provider OAuth) was not checked from the cluster for this roadmap.
 
