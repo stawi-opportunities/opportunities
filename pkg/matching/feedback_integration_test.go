@@ -438,7 +438,7 @@ func TestFeedback_MetricsExportAndSupplyGaps(t *testing.T) {
 }
 
 // Two wrong-location votes cast at the same moment still add up (the
-// per-candidate lock), and the nudge expires with its votes.
+// profile's compare-and-set), and the nudge expires with its votes.
 func TestFeedback_LocationNudgeIsRaceFreeAndExpires(t *testing.T) {
 	owner, app, ctx := feedbackDBs(t)
 	insertListings(t, ctx, owner, listing{id: "de1", country: "DE", location: "Berlin"}, listing{id: "de2", country: "DE", location: "Hamburg"})
@@ -776,4 +776,168 @@ func TestFeedback_ReasonTextRetentionAndErasure(t *testing.T) {
 	var left int
 	require.NoError(t, owner.QueryRowContext(ctx, `SELECT count(*) FROM candidate_match_feedback`).Scan(&left))
 	require.Equal(t, 2, left, "only c1's votes are erased")
+}
+
+// Concurrent wrong-location votes on different listings all count: the
+// avoid list update is a compare-and-set on the profile, so a writer that
+// loses a race retries from the committed votes instead of overwriting them.
+func TestFeedback_ConcurrentWrongLocationVotesAllCount(t *testing.T) {
+	owner, app, ctx := feedbackDBs(t)
+	ls := make([]listing, 0, 10)
+	for i := 0; i < 10; i++ {
+		ls = append(ls, listing{id: fmt.Sprintf("de%02d", i), country: "DE", location: "Berlin"})
+	}
+	insertListings(t, ctx, owner, ls...)
+	_, err := owner.ExecContext(ctx, `INSERT INTO candidate_profiles (id, profile_id) VALUES ('cp1', 'c1')`)
+	require.NoError(t, err)
+	fs := matching.NewFeedbackStore(app)
+
+	run := func(action func(opp string) error) {
+		t.Helper()
+		var wg sync.WaitGroup
+		errs := make(chan error, len(ls))
+		for _, l := range ls {
+			wg.Add(1)
+			go func(opp string) {
+				defer wg.Done()
+				errs <- action(opp)
+			}(l.id)
+		}
+		wg.Wait()
+		close(errs)
+		for err := range errs {
+			require.NoError(t, err)
+		}
+	}
+	run(func(opp string) error {
+		_, err := fs.Put(ctx, matching.FeedbackInput{
+			CandidateID: "c1", OpportunityID: opp, Vote: matching.VoteNotForMe, Reason: matching.ReasonWrongLocation,
+		})
+		return err
+	})
+	var avoid string
+	var until sql.NullTime
+	require.NoError(t, owner.QueryRowContext(ctx,
+		`SELECT array_to_string(match_avoid_countries, ','), match_avoid_until FROM candidate_profiles WHERE id = 'cp1'`).
+		Scan(&avoid, &until))
+	require.Equal(t, "DE", avoid)
+	require.True(t, until.Valid)
+
+	run(func(opp string) error {
+		_, err := fs.Delete(ctx, "c1", opp)
+		return err
+	})
+	require.NoError(t, owner.QueryRowContext(ctx,
+		`SELECT array_to_string(match_avoid_countries, ','), match_avoid_until FROM candidate_profiles WHERE id = 'cp1'`).
+		Scan(&avoid, &until))
+	require.Empty(t, avoid)
+	require.False(t, until.Valid)
+}
+
+// Concurrent rematches apply the avoid list once: the version compare-and-set
+// makes the losers retry, so matches are retired exactly once and untouched
+// rows keep their state.
+func TestStore_ConcurrentApplyAvoidToMatchesIsIdempotent(t *testing.T) {
+	owner, app, ctx := feedbackDBs(t)
+	ls := make([]listing, 0, 7)
+	ids := make([]string, 0, 7)
+	for i := 0; i < 6; i++ {
+		id := fmt.Sprintf("de_site_%02d", i)
+		ls = append(ls, listing{id: id, country: "DE", location: "Berlin"})
+		ids = append(ids, id)
+	}
+	ls = append(ls, listing{id: "ke_site", country: "KE", location: "Nairobi"})
+	ids = append(ids, "ke_site")
+	insertListings(t, ctx, owner, ls...)
+	insertMatches(t, ctx, owner, "c1", ids...)
+	_, err := owner.ExecContext(ctx, `INSERT INTO candidate_profiles (id, profile_id, match_avoid_countries, match_avoid_dirty_at)
+		VALUES ('cp1', 'c1', '{DE}', now())`)
+	require.NoError(t, err)
+
+	store := matching.NewStore(app)
+	type result struct {
+		retired, restored int
+		err               error
+	}
+	results := make(chan result, 4)
+	var wg sync.WaitGroup
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			retired, restored, _, err := store.ApplyAvoidToMatches(ctx, "c1", nil)
+			results <- result{retired: retired, restored: restored, err: err}
+		}()
+	}
+	wg.Wait()
+	close(results)
+	totalRetired, totalRestored := 0, 0
+	for res := range results {
+		require.NoError(t, res.err)
+		totalRetired += res.retired
+		totalRestored += res.restored
+	}
+	require.Equal(t, 6, totalRetired, "each avoided match is retired once across concurrent applies")
+	require.Zero(t, totalRestored)
+
+	var retiredDE, newKE int
+	require.NoError(t, owner.QueryRowContext(ctx,
+		`SELECT count(*) FILTER (WHERE status = 'retired'), count(*) FILTER (WHERE status = 'new')
+		   FROM candidate_matches WHERE candidate_id = 'c1' AND opportunity_id LIKE 'de_site_%'`).Scan(&retiredDE, &newKE))
+	require.Equal(t, 6, retiredDE)
+	require.Zero(t, newKE)
+	var keStatus string
+	require.NoError(t, owner.QueryRowContext(ctx,
+		`SELECT status FROM candidate_matches WHERE candidate_id = 'c1' AND opportunity_id = 'ke_site'`).Scan(&keStatus))
+	require.Equal(t, "new", keStatus)
+}
+
+// Concurrent expiry sweeps clear each lapsed nudge once: the conditional
+// update rechecks the expiry predicate, so no key is returned twice and no
+// freshly renewed nudge is cleared.
+func TestFeedback_ConcurrentExpireAvoidClearsEachNudgeOnce(t *testing.T) {
+	owner, app, ctx := feedbackDBs(t)
+	keys := make([]string, 0, 8)
+	for i := 0; i < 8; i++ {
+		id := fmt.Sprintf("cp%d", i)
+		key := fmt.Sprintf("c%d", i)
+		keys = append(keys, key)
+		_, err := owner.ExecContext(ctx, `INSERT INTO candidate_profiles
+			(id, profile_id, match_avoid_countries, match_avoid_until)
+			VALUES ($1, $2, '{DE}', now() - interval '1 minute')`, id, key)
+		require.NoError(t, err)
+	}
+	fs := matching.NewFeedbackStore(app)
+	results := make(chan []string, 3)
+	errs := make(chan error, 3)
+	var wg sync.WaitGroup
+	for i := 0; i < 3; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			got, err := fs.ExpireAvoid(ctx, 10)
+			errs <- err
+			results <- got
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	close(results)
+	for err := range errs {
+		require.NoError(t, err)
+	}
+	seen := map[string]int{}
+	for got := range results {
+		for _, k := range got {
+			seen[k]++
+		}
+	}
+	require.Len(t, seen, len(keys))
+	for _, k := range keys {
+		require.Equal(t, 1, seen[k], "key %s should be expired by exactly one sweep", k)
+	}
+	var remaining int
+	require.NoError(t, owner.QueryRowContext(ctx, `SELECT count(*) FROM candidate_profiles
+		WHERE cardinality(match_avoid_countries) > 0 OR match_avoid_until IS NOT NULL`).Scan(&remaining))
+	require.Zero(t, remaining)
 }

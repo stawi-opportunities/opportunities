@@ -365,7 +365,7 @@ Hard rules for every item that touches Go: no ad-hoc goroutines or tickers; peri
 
 ### P1-12 — Replace outcome-store and matching locks
 
-- **Status:** `[~] In progress` — first slices PR [#524](https://github.com/stawi-opportunities/opportunities/pull/524) (outcome store) and PR [#525](https://github.com/stawi-opportunities/opportunities/pull/525) (closure sweep); matching `feedback.go` / `location_nudge.go` sites remain.
+- **Status:** `[~] In progress` — PR [#524](https://github.com/stawi-opportunities/opportunities/pull/524) (outcome store), PR [#525](https://github.com/stawi-opportunities/opportunities/pull/525) (closure sweep), PR [#542](https://github.com/stawi-opportunities/opportunities/pull/542) (matching feedback, location nudge, discovery and re-embed locks).
 - **Phase:** 1
 - **Goal:** Remove advisory and row locks from outcome recording and matching writes.
 - **Acceptance criteria:**

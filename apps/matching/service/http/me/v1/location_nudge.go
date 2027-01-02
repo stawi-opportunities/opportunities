@@ -131,7 +131,7 @@ func (d *Deps) RematchAfterNudge(ctx context.Context, key string) error {
 	if err != nil {
 		return fmt.Errorf("rematch: seeker: %w", err)
 	}
-	// The stored list is read under the feedback lock inside the apply, so
+	// The stored list is read and claimed optimistically inside the apply, so
 	// concurrent rematches apply lists in order; stated countries are left
 	// out as everywhere else.
 	effective := func(stored []string) []string {

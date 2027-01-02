@@ -398,6 +398,7 @@ col candidate_profiles.match_avoid_countries text[] not null default '{}'::text[
 col candidate_profiles.match_avoid_dirty_at timestamp with time zone
 col candidate_profiles.match_avoid_reset_at timestamp with time zone
 col candidate_profiles.match_avoid_until timestamp with time zone
+col candidate_profiles.match_avoid_version bigint not null default 0
 col candidate_profiles.match_seniority_widen character varying(10) not null default ''::character varying
 col candidate_profiles.matches_sent bigint not null default 0
 col candidate_profiles.message_channels_chosen_at timestamp with time zone

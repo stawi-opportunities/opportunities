@@ -3,6 +3,8 @@
 package matching_test
 
 import (
+	"fmt"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -232,4 +234,119 @@ func TestRecommendations_ExpireClosedRecommendationsSweep(t *testing.T) {
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT status FROM candidate_recommendations WHERE id='r-exp'`).Scan(&status))
 	require.Equal(t, matching.RecommendationExpired, status)
 
+}
+
+// Concurrent reservations for one candidate create exactly one pending
+// recommendation: the partial unique index arbitrates the insert instead of
+// an advisory lock.
+func TestRecommendations_ConcurrentReserveCreatesOnePending(t *testing.T) {
+	db, ctx := setupStoreDB(t)
+	s := matching.NewStore(db)
+	const cand = "rec-cr-1"
+	_, err := db.ExecContext(ctx, `INSERT INTO candidate_profiles (id, profile_id) VALUES ($1, $1)`, cand)
+	require.NoError(t, err)
+	const workers = 12
+	opps := make([]string, 0, workers)
+	for i := 0; i < workers; i++ {
+		opp := fmt.Sprintf("rec-res-%02d", i)
+		opps = append(opps, opp)
+		_, err := db.ExecContext(ctx, `INSERT INTO opportunities
+			(canonical_id, slug, kind, title, apply_url, status, hidden)
+			VALUES ($1::varchar(20), $1::text, 'job', 'Job '||$1::text, 'https://x.test/'||$1::text, 'active', false)`, opp)
+		require.NoError(t, err)
+	}
+	type result struct {
+		id  string
+		opp string
+		ok  bool
+		err error
+	}
+	results := make(chan result, workers)
+	var wg sync.WaitGroup
+	for i, opp := range opps {
+		wg.Add(1)
+		go func(i int, opp string) {
+			defer wg.Done()
+			id, ok, err := s.ReserveRecommendation(ctx, cand, opp, fmt.Sprintf("m-%d", i), "b")
+			results <- result{id: id, opp: opp, ok: ok, err: err}
+		}(i, opp)
+	}
+	wg.Wait()
+	close(results)
+	winner := ""
+	okCount := 0
+	for res := range results {
+		require.NoError(t, res.err)
+		if res.ok {
+			okCount++
+			winner = res.opp
+			require.NotEmpty(t, res.id)
+		} else {
+			require.Empty(t, res.id)
+		}
+	}
+	require.Equal(t, 1, okCount, "only one concurrent reservation may occupy the pending slot")
+	var count int
+	var pendingOpp string
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*), COALESCE(max(opportunity_id), '')
+		FROM candidate_recommendations WHERE candidate_id = $1 AND status = 'pending'`, cand).Scan(&count, &pendingOpp))
+	require.Equal(t, 1, count)
+	require.Equal(t, winner, pendingOpp)
+}
+
+// Concurrent confirmations bind a pending reservation once: the conditional
+// update checks the previously read opportunity and match, so a later writer
+// cannot silently overwrite another confirmation.
+func TestRecommendations_ConcurrentConfirmBindsOnce(t *testing.T) {
+	db, ctx := setupStoreDB(t)
+	s := matching.NewStore(db)
+	const cand = "rec-cf-1"
+	const workers = 8
+	_, err := db.ExecContext(ctx, `INSERT INTO candidate_profiles (id, profile_id) VALUES ($1, $1)`, cand)
+	require.NoError(t, err)
+	opps := make([]string, 0, workers)
+	for i := 0; i < workers; i++ {
+		opp := fmt.Sprintf("rec-confirm-%02d", i)
+		opps = append(opps, opp)
+		_, err := db.ExecContext(ctx, `INSERT INTO opportunities
+			(canonical_id, slug, kind, title, apply_url, status, hidden)
+			VALUES ($1::varchar(20), $1::text, 'job', 'Job '||$1::text, 'https://x.test/'||$1::text, 'active', false)`, opp)
+		require.NoError(t, err)
+	}
+	recID, ok, err := s.ReserveRecommendation(ctx, cand, "", "", "b")
+	require.NoError(t, err)
+	require.True(t, ok)
+	type result struct {
+		opp string
+		ok  bool
+		err error
+	}
+	results := make(chan result, workers)
+	var wg sync.WaitGroup
+	for i, opp := range opps {
+		wg.Add(1)
+		go func(i int, opp string) {
+			defer wg.Done()
+			confirmed, err := s.ConfirmRecommendation(ctx, recID, cand, opp, fmt.Sprintf("m-%d", i))
+			results <- result{opp: opp, ok: confirmed, err: err}
+		}(i, opp)
+	}
+	wg.Wait()
+	close(results)
+	winner := ""
+	okCount := 0
+	for res := range results {
+		require.NoError(t, res.err)
+		if res.ok {
+			okCount++
+			winner = res.opp
+		}
+	}
+	require.Equal(t, 1, okCount, "only one concurrent confirmation may bind the pending reservation")
+	var pendingOpp, pendingMatch string
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT opportunity_id, match_id
+		FROM candidate_recommendations WHERE id = $1 AND candidate_id = $2 AND status = 'pending'`, recID, cand).
+		Scan(&pendingOpp, &pendingMatch))
+	require.Equal(t, winner, pendingOpp)
+	require.NotEmpty(t, pendingMatch)
 }

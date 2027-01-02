@@ -63,22 +63,41 @@ SELECT CASE WHEN match_avoid_until IS NULL OR match_avoid_until > now() THEN COA
 func (s *FeedbackStore) ResetAvoid(ctx context.Context, candidateID string) ([]string, error) {
 	var before pq.StringArray
 	err := inCandidateTx(ctx, s.db, candidateID, false, func(tx *sql.Tx) error {
-		if err := lockFeedbackCandidate(ctx, tx, candidateID); err != nil {
-			return err
-		}
-		err := tx.QueryRowContext(ctx, `
-UPDATE candidate_profiles p SET match_avoid_countries = '{}', match_avoid_until = NULL,
+		for attempt := 0; attempt < avoidWriteMaxAttempts; attempt++ {
+			var (
+				profileID string
+				old       pq.StringArray
+				version   int64
+			)
+			err := tx.QueryRowContext(ctx, `SELECT id, COALESCE(match_avoid_countries, '{}'), match_avoid_version
+  FROM candidate_profiles WHERE `+domain.CandidateKeyWhere+` `+domain.CandidateKeyPick, candidateID).
+				Scan(&profileID, &old, &version)
+			if errors.Is(err, sql.ErrNoRows) {
+				return ErrNoProfile
+			}
+			if err != nil {
+				return err
+			}
+			res, err := tx.ExecContext(ctx, `UPDATE candidate_profiles
+   SET match_avoid_countries = '{}', match_avoid_until = NULL,
        match_avoid_reset_at = now(),
-       match_avoid_dirty_at = CASE WHEN cardinality(o.old) > 0 THEN now() ELSE p.match_avoid_dirty_at END,
-       updated_at = now()
-  FROM (SELECT id, COALESCE(match_avoid_countries, '{}') AS old FROM candidate_profiles
-         WHERE `+domain.CandidateKeyWhere+` `+domain.CandidateKeyPick+` FOR UPDATE) o
- WHERE p.id = o.id
-RETURNING o.old`, candidateID).Scan(&before)
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrNoProfile
+       match_avoid_dirty_at = CASE WHEN $2 THEN now() ELSE match_avoid_dirty_at END,
+       match_avoid_version = match_avoid_version + 1, updated_at = now()
+ WHERE id = $1 AND match_avoid_version = $3 AND deleted_at IS NULL`,
+				profileID, len(old) > 0, version)
+			if err != nil {
+				return err
+			}
+			n, err := res.RowsAffected()
+			if err != nil {
+				return err
+			}
+			if n > 0 {
+				before = old
+				return nil
+			}
 		}
-		return err
+		return fmt.Errorf("reset location nudge: contention after %d attempts", avoidWriteMaxAttempts)
 	})
 	if err != nil {
 		if errors.Is(err, ErrNoProfile) {
@@ -86,23 +105,32 @@ RETURNING o.old`, candidateID).Scan(&before)
 		}
 		return nil, fmt.Errorf("matching: reset location nudge: %w", err)
 	}
+	if before == nil {
+		before = pq.StringArray{}
+	}
 	return []string(before), nil
 }
 
 // ExpireAvoid clears up to limit nudges whose votes have left the window
 // and returns the match keys of the seekers whose list it cleared (to be
-// matched again).
+// matched again). Concurrent sweeps claim each row through the conditional
+// update itself: the expiry predicate is rechecked after any concurrent
+// writer commits, so a cleared row is never returned twice and a freshly
+// renewed nudge is left alone.
 func (s *FeedbackStore) ExpireAvoid(ctx context.Context, limit int) ([]string, error) {
 	if limit <= 0 {
 		limit = 500
 	}
 	rows, err := s.db.QueryContext(ctx, `
 UPDATE candidate_profiles p SET match_avoid_countries = '{}', match_avoid_until = NULL,
-       match_avoid_dirty_at = now(), updated_at = now()
+       match_avoid_dirty_at = now(), updated_at = now(),
+       match_avoid_version = match_avoid_version + 1
  WHERE p.id IN (SELECT id FROM candidate_profiles
                  WHERE match_avoid_until <= now() AND cardinality(match_avoid_countries) > 0
                    AND deleted_at IS NULL
-                 ORDER BY match_avoid_until LIMIT $1 FOR UPDATE SKIP LOCKED)
+                 ORDER BY match_avoid_until LIMIT $1)
+   AND p.match_avoid_until <= now() AND cardinality(p.match_avoid_countries) > 0
+   AND p.deleted_at IS NULL
 RETURNING COALESCE(NULLIF(p.profile_id, ''), p.id)`, limit)
 	if err != nil {
 		return nil, fmt.Errorf("matching: expire location nudges: %w", err)
@@ -220,9 +248,15 @@ SELECT COALESCE(NULLIF(profile_id, ''), id) FROM candidate_profiles
 // retiredByNudge marks a match the location nudge retired (metadata).
 const retiredByNudge = "location_nudge"
 
+// avoidApplyMaxAttempts bounds optimistic retries when concurrent avoid
+// writes or rematches bump MatchAvoidVersion while a list is applied.
+const avoidApplyMaxAttempts = 16
+
 // ApplyAvoidToMatches brings the candidate's existing matches in line with
-// their avoid list, under the per-candidate feedback lock so concurrent
-// rematches apply lists in order:
+// their avoid list. Concurrent avoid writers and rematches coordinate
+// through the profile's MatchAvoidVersion compare-and-set instead of a
+// database lock; a lost race rolls back and retries against the committed
+// list, so concurrent rematches apply lists in order:
 //
 //   - the stored list is read in the same transaction (an expired one is
 //     empty) and effective turns it into the list matching applies (stated
@@ -237,31 +271,70 @@ const retiredByNudge = "location_nudge"
 //     caller clears it with ClearAvoidDirty once the follow-up gap-fill has
 //     also succeeded, so a failure anywhere leaves it for the sweep.
 //
-// Matches the seeker acted on (viewed, applied, dismissed) are never touched.
+// Matches the seeker acted on (viewed, applied, dismissed) are never touched:
+// every match write is conditional on the row still being untouched and in
+// the expected status when it commits.
 func (s *Store) ApplyAvoidToMatches(ctx context.Context, candidateID string, effective func(stored []string) []string) (retired, restored int, mark *time.Time, err error) {
+	for attempt := 0; attempt < avoidApplyMaxAttempts; attempt++ {
+		if attempt > 0 && ctx.Err() != nil {
+			return 0, 0, nil, ctx.Err()
+		}
+		retired, restored, mark, retry, err := s.applyAvoidAttempt(ctx, candidateID, effective)
+		if err != nil {
+			return 0, 0, nil, err
+		}
+		if !retry {
+			return retired, restored, mark, nil
+		}
+	}
+	return 0, 0, nil, fmt.Errorf("matching: apply avoid: contention after %d attempts", avoidApplyMaxAttempts)
+}
+
+func (s *Store) applyAvoidAttempt(ctx context.Context, candidateID string, effective func(stored []string) []string) (retired, restored int, mark *time.Time, retry bool, err error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return 0, 0, nil, fmt.Errorf("matching: apply avoid: begin: %w", err)
+		return 0, 0, nil, false, fmt.Errorf("matching: apply avoid: begin: %w", err)
 	}
-	defer func() {
-		if err != nil {
-			_ = tx.Rollback()
-		}
-	}()
-	if err = lockFeedbackCandidate(ctx, tx, candidateID); err != nil {
-		return 0, 0, nil, err
-	}
+	defer func() { _ = tx.Rollback() }()
+
 	var (
-		stored pq.StringArray
-		dirty  sql.NullTime
+		profileID  string
+		stored     pq.StringArray
+		dirty      sql.NullTime
+		version    int64
+		hasProfile bool
 	)
 	err = tx.QueryRowContext(ctx, `
-SELECT CASE WHEN match_avoid_until IS NULL OR match_avoid_until > now() THEN COALESCE(match_avoid_countries, '{}') ELSE '{}' END,
-       match_avoid_dirty_at
-  FROM candidate_profiles WHERE `+domain.CandidateKeyWhere+` `+domain.CandidateKeyPick, candidateID).Scan(&stored, &dirty)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return 0, 0, nil, fmt.Errorf("matching: apply avoid: profile: %w", err)
+SELECT id,
+       CASE WHEN match_avoid_until IS NULL OR match_avoid_until > now() THEN COALESCE(match_avoid_countries, '{}') ELSE '{}' END,
+       match_avoid_dirty_at, match_avoid_version
+  FROM candidate_profiles WHERE `+domain.CandidateKeyWhere+` `+domain.CandidateKeyPick, candidateID).
+		Scan(&profileID, &stored, &dirty, &version)
+	if err == nil {
+		hasProfile = true
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return 0, 0, nil, false, fmt.Errorf("matching: apply avoid: profile: %w", err)
 	}
+	if hasProfile {
+		// Claim the avoid state optimistically before touching matches: a
+		// concurrent Put, Reset, expiry or rematch that read the same
+		// version will fail its compare-and-set and retry against our
+		// committed result.
+		res, err := tx.ExecContext(ctx, `UPDATE candidate_profiles
+   SET match_avoid_version = match_avoid_version + 1
+ WHERE id = $1 AND match_avoid_version = $2 AND deleted_at IS NULL`, profileID, version)
+		if err != nil {
+			return 0, 0, nil, false, fmt.Errorf("matching: apply avoid: claim: %w", err)
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return 0, 0, nil, false, fmt.Errorf("matching: apply avoid: claim rows: %w", err)
+		}
+		if n == 0 {
+			return 0, 0, nil, true, nil
+		}
+	}
+
 	avoid := []string(stored)
 	if effective != nil {
 		avoid = effective(avoid)
@@ -281,10 +354,9 @@ SELECT m.match_id, m.status, COALESCE(m.metadata->>'retired_by', ''), m.metadata
  WHERE m.candidate_id = $1
    AND m.viewed_at IS NULL AND m.applied_at IS NULL AND m.dismissed_at IS NULL
    AND (m.status = 'new' OR (m.status = 'retired' AND m.metadata->>'retired_by' = $2))
- ORDER BY COALESCE(m.rerank_score, m.score) DESC, m.created_at DESC
-   FOR UPDATE OF m`, candidateID, retiredByNudge)
+ ORDER BY COALESCE(m.rerank_score, m.score) DESC, m.created_at DESC`, candidateID, retiredByNudge)
 	if err != nil {
-		return 0, 0, nil, fmt.Errorf("matching: apply avoid: %w", err)
+		return 0, 0, nil, false, fmt.Errorf("matching: apply avoid: %w", err)
 	}
 	var toRetire, restoreRecent, restoreOld []string
 	for rows.Next() {
@@ -296,7 +368,7 @@ SELECT m.match_id, m.status, COALESCE(m.metadata->>'retired_by', ''), m.metadata
 		)
 		if err = rows.Scan(&id, &status, &by, &fitRetired, &recent, &j.Title, &j.Country, &j.Remote, &j.RemoteType, &j.LocationText); err != nil {
 			_ = rows.Close()
-			return 0, 0, nil, fmt.Errorf("matching: apply avoid: %w", err)
+			return 0, 0, nil, false, fmt.Errorf("matching: apply avoid: %w", err)
 		}
 		cc := OnsiteCountry(j)
 		in := cc != "" && avoided[cc]
@@ -313,17 +385,26 @@ SELECT m.match_id, m.status, COALESCE(m.metadata->>'retired_by', ''), m.metadata
 	}
 	if err = rows.Err(); err != nil {
 		_ = rows.Close()
-		return 0, 0, nil, fmt.Errorf("matching: apply avoid: %w", err)
+		return 0, 0, nil, false, fmt.Errorf("matching: apply avoid: %w", err)
 	}
 	if err = rows.Close(); err != nil {
-		return 0, 0, nil, fmt.Errorf("matching: apply avoid: %w", err)
+		return 0, 0, nil, false, fmt.Errorf("matching: apply avoid: %w", err)
 	}
 	if len(toRetire) > 0 {
-		if _, err = tx.ExecContext(ctx, `UPDATE candidate_matches
+		res, err := tx.ExecContext(ctx, `UPDATE candidate_matches
    SET status = 'retired', metadata = metadata || jsonb_build_object('retired_by', $2::text), updated_at = now()
- WHERE match_id = ANY($1)`, pq.StringArray(toRetire), retiredByNudge); err != nil {
-			return 0, 0, nil, fmt.Errorf("matching: apply avoid: retire: %w", err)
+ WHERE match_id = ANY($1)
+   AND status = 'new'
+   AND viewed_at IS NULL AND applied_at IS NULL AND dismissed_at IS NULL`,
+			pq.StringArray(toRetire), retiredByNudge)
+		if err != nil {
+			return 0, 0, nil, false, fmt.Errorf("matching: apply avoid: retire: %w", err)
 		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return 0, 0, nil, false, fmt.Errorf("matching: apply avoid: retire rows: %w", err)
+		}
+		retired = int(n)
 	}
 	// Recent matches count against the weekly budget (after the retirements
 	// above freed their slots); the best ones come back first.
@@ -336,7 +417,7 @@ SELECT (SELECT weekly_cap FROM candidate_match_indexes WHERE candidate_id = $1),
        (SELECT count(*) FROM candidate_matches WHERE candidate_id = $1
           AND status NOT IN ('overflow', 'retired') AND created_at > now() - interval '7 days')`,
 			candidateID).Scan(&budget, &used); err != nil {
-			return 0, 0, nil, fmt.Errorf("matching: apply avoid: weekly budget: %w", err)
+			return 0, 0, nil, false, fmt.Errorf("matching: apply avoid: weekly budget: %w", err)
 		}
 		if budget.Valid {
 			keep = min(keep, max(int(budget.Int64)-used, 0))
@@ -345,27 +426,43 @@ SELECT (SELECT weekly_cap FROM candidate_match_indexes WHERE candidate_id = $1),
 	restore := append(append([]string{}, restoreRecent[:keep]...), restoreOld...)
 	park := restoreRecent[keep:]
 	if len(restore) > 0 {
-		if _, err = tx.ExecContext(ctx, `UPDATE candidate_matches
+		res, err := tx.ExecContext(ctx, `UPDATE candidate_matches
    SET status = 'new', metadata = metadata - 'retired_by', updated_at = now()
- WHERE match_id = ANY($1)`, pq.StringArray(restore)); err != nil {
-			return 0, 0, nil, fmt.Errorf("matching: apply avoid: restore: %w", err)
+ WHERE match_id = ANY($1)
+   AND status = 'retired'
+   AND metadata->>'retired_by' = $2
+   AND NOT (metadata ? 'retired')
+   AND viewed_at IS NULL AND applied_at IS NULL AND dismissed_at IS NULL`,
+			pq.StringArray(restore), retiredByNudge)
+		if err != nil {
+			return 0, 0, nil, false, fmt.Errorf("matching: apply avoid: restore: %w", err)
 		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return 0, 0, nil, false, fmt.Errorf("matching: apply avoid: restore rows: %w", err)
+		}
+		restored = int(n)
 	}
 	if len(park) > 0 {
-		if _, err = tx.ExecContext(ctx, `UPDATE candidate_matches
+		if _, err := tx.ExecContext(ctx, `UPDATE candidate_matches
    SET status = 'overflow', metadata = metadata - 'retired_by', updated_at = now()
- WHERE match_id = ANY($1)`, pq.StringArray(park)); err != nil {
-			return 0, 0, nil, fmt.Errorf("matching: apply avoid: park: %w", err)
+ WHERE match_id = ANY($1)
+   AND status = 'retired'
+   AND metadata->>'retired_by' = $2
+   AND NOT (metadata ? 'retired')
+   AND viewed_at IS NULL AND applied_at IS NULL AND dismissed_at IS NULL`,
+			pq.StringArray(park), retiredByNudge); err != nil {
+			return 0, 0, nil, false, fmt.Errorf("matching: apply avoid: park: %w", err)
 		}
 	}
 	if err = tx.Commit(); err != nil {
-		return 0, 0, nil, fmt.Errorf("matching: apply avoid: commit: %w", err)
+		return 0, 0, nil, false, fmt.Errorf("matching: apply avoid: commit: %w", err)
 	}
 	if dirty.Valid {
 		t := dirty.Time
 		mark = &t
 	}
-	return len(toRetire), len(restore), mark, nil
+	return retired, restored, mark, false, nil
 }
 
 // ClearAvoidDirty clears the profile's dirty mark when it is still the one
