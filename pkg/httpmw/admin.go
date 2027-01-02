@@ -31,6 +31,10 @@ type AdminAuthConfig struct {
 	// (OAUTH2_RESOURCE_AUDIENCE). Service tokens must list it in aud. Empty
 	// allows no service callers.
 	ServiceAudience string
+	// Roles are the verified JWT roles accepted by the admin gate (default
+	// "admin"). A surface that also accepts moderators adds "moderator" here;
+	// the caller's role still comes from a verified token only.
+	Roles []string
 	// AllowUnauthenticated is for unit tests only. Never set in production.
 	AllowUnauthenticated bool
 }
@@ -99,7 +103,7 @@ func RequireAdmin(cfg AdminAuthConfig, next http.Handler) http.Handler {
 
 		// JWT admin role path — claims must already be on context (see wrapper).
 		claims := security.ClaimsFromContext(r.Context())
-		if claims != nil && containsRole(claims.GetRoles(), "admin") {
+		if claims != nil && hasAllowedRole(claims.GetRoles(), cfg.Roles) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -188,6 +192,20 @@ func RequireAdminFunc(cfg AdminAuthConfig, next http.HandlerFunc) http.HandlerFu
 func containsRole(roles []string, want string) bool {
 	for _, r := range roles {
 		if r == want {
+			return true
+		}
+	}
+	return false
+}
+
+// hasAllowedRole reports whether roles holds any of allowed; an empty
+// allowed list means only "admin".
+func hasAllowedRole(roles, allowed []string) bool {
+	if len(allowed) == 0 {
+		return containsRole(roles, "admin")
+	}
+	for _, want := range allowed {
+		if containsRole(roles, want) {
 			return true
 		}
 	}

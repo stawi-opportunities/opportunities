@@ -349,6 +349,7 @@ func Schema() []any {
 		&Workspace{},
 		&WorkspaceMember{},
 		&WorkspaceInvite{},
+		&EmployerVerification{},
 		&Post{},
 		&PostDraft{},
 		&PostCredit{},

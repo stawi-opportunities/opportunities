@@ -65,17 +65,19 @@ func TestPublicAttributes(t *testing.T) {
 		"employment_type":               "full_time",
 		"categories":                    []any{"nursing"},
 		"field_of_study":                "medicine",
+		"employer_verified":             true,
 	}
 	got := publicAttributes(in)
 	want := map[string]any{
-		"employment_type": "full_time",
-		"categories":      []any{"nursing"},
-		"field_of_study":  "medicine",
+		"employment_type":   "full_time",
+		"categories":        []any{"nursing"},
+		"field_of_study":    "medicine",
+		"employer_verified": true,
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("publicAttributes = %v, want %v", got, want)
 	}
-	if len(in) != 10 {
+	if len(in) != 11 {
 		t.Fatalf("input map was mutated: %v", in)
 	}
 	if publicAttributes(nil) != nil {

@@ -59,6 +59,12 @@ type WorkspaceRepository interface {
 	SetCompanyProfileID(ctx context.Context, workspaceID, profileID string) error
 	// Rename changes the workspace display name and its owner-scoped key.
 	Rename(ctx context.Context, workspaceID, name, nameKey string) error
+	// MarkContactVerified records when a verified contact was proved for the
+	// workspace, keeping the first proof (no-op once set).
+	MarkContactVerified(ctx context.Context, workspaceID string, at time.Time) error
+	// ListActiveCompanyWorkspaces returns active company workspaces for a
+	// bounded verification refresh, oldest first.
+	ListActiveCompanyWorkspaces(ctx context.Context, limit int) ([]*models.Workspace, error)
 	// Membership is the profile's membership of the active workspace and
 	// the workspace, or (nil, nil) when it is not a member.
 	Membership(ctx context.Context, workspaceID, profileID string) (*models.WorkspaceMember, *models.Workspace, error)
@@ -122,10 +128,16 @@ func NewWorkspaceRepository(dbPool pool.Pool, registry Registry) WorkspaceReposi
 
 // db binds the registry partition: the query sees only registry rows.
 func (r *workspaceRepository) db(ctx context.Context, readOnly bool) *gorm.DB {
-	return r.pool.DB(tenancy.WithClaims(ctx, &tenancy.Claims{
-		TenantID:     r.registry.TenantID,
-		PartitionIDs: []string{r.registry.PartitionID},
-	}), readOnly)
+	return r.pool.DB(withRegistryClaims(ctx, r.registry), readOnly)
+}
+
+// withRegistryClaims binds ctx to the registry partition (configured, never
+// taken from a request).
+func withRegistryClaims(ctx context.Context, registry Registry) context.Context {
+	return tenancy.WithClaims(ctx, &tenancy.Claims{
+		TenantID:     registry.TenantID,
+		PartitionIDs: []string{registry.PartitionID},
+	})
 }
 
 func (r *workspaceRepository) stamp(m *data.BaseModel) {
@@ -311,6 +323,29 @@ func (r *workspaceRepository) SetCompanyProfileID(ctx context.Context, workspace
 		return nil
 	}
 	return fmt.Errorf("%w: workspace already has another company profile", models.ErrConflict)
+}
+
+func (r *workspaceRepository) MarkContactVerified(ctx context.Context, workspaceID string, at time.Time) error {
+	res := r.db(ctx, false).Table(models.Workspace{}.TableName()).
+		Where("id = ? AND status = ? AND deleted_at IS NULL AND contact_verified_at IS NULL", workspaceID, models.WorkspaceActive).
+		Updates(map[string]any{"contact_verified_at": at, "modified_at": time.Now().UTC()})
+	if res.Error != nil {
+		return fmt.Errorf("ats: mark contact verified: %w", res.Error)
+	}
+	return nil
+}
+
+func (r *workspaceRepository) ListActiveCompanyWorkspaces(ctx context.Context, limit int) ([]*models.Workspace, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	var out []*models.Workspace
+	if err := r.db(ctx, true).
+		Where("status = ? AND kind = ?", models.WorkspaceActive, models.WorkspaceKindCompany).
+		Order("created_at, id").Limit(limit).Find(&out).Error; err != nil {
+		return nil, fmt.Errorf("ats: list company workspaces: %w", err)
+	}
+	return out, nil
 }
 
 func (r *workspaceRepository) Rename(ctx context.Context, workspaceID, name, nameKey string) error {

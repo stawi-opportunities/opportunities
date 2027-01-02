@@ -173,5 +173,6 @@ func companyProfileProto(p *business.CompanyProfile) *atsv1.CompanyProfile {
 		ProfileId: p.ProfileID, Name: p.Name, LogoUrl: p.LogoURL,
 		Description: p.Description, Website: p.Website, Industry: p.Industry,
 		Country: p.Country, City: p.City,
+		Verified: p.Verified, VerificationStatus: p.VerificationStatus, VerifiedAt: fmtTimePtr(p.VerifiedAt),
 	}
 }

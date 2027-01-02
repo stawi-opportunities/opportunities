@@ -199,6 +199,8 @@ func (s *Service) createWorkspace(ctx context.Context, profileID string, ws *mod
 	if len(verified.Emails) == 0 && len(verified.Phones) == 0 {
 		return nil, false, fmt.Errorf("%w: verify your email address or phone number first", models.ErrForbidden)
 	}
+	contactAt := time.Now().UTC()
+	ws.ContactVerifiedAt = &contactAt
 	perOwner := orDefault(s.WorkspacePerOwnerDaily, WorkspaceCreateLimit)
 	existing, err := s.Workspaces.ReserveWorkspace(ctx, ws, repository.CreateLimits{
 		PerOwnerPerDay: perOwner, OwnedMax: orDefault(s.WorkspaceOwnedMax, WorkspaceOwnedLimit),

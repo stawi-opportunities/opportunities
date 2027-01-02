@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"buf.build/gen/go/antinvestor/profile/connectrpc/go/v2/profile/v1/profilev1connect"
 	profilev1 "buf.build/gen/go/antinvestor/profile/protocolbuffers/go/profile/v1"
@@ -41,9 +42,14 @@ type CompanyProfileInput struct {
 
 // CompanyProfile is a company workspace's service-profile institution
 // profile: one profile per workspace, reused by every job and listing.
+// Verified, VerificationStatus and VerifiedAt are the workspace's employer
+// verification state, not properties of the service-profile institution.
 type CompanyProfile struct {
 	ProfileID string
 	CompanyProfileInput
+	Verified           bool
+	VerificationStatus string
+	VerifiedAt         *time.Time
 }
 
 // CompanyProfiles stores company profiles in service-profile as institution

@@ -114,6 +114,7 @@ func (s *Service) GetCompanyProfile(ctx context.Context) (*CompanyProfile, error
 	if profile.Name == "" {
 		profile.Name = ws.Name
 	}
+	s.applyVerification(&profile, s.verificationOf(ctx, ws.ID))
 	return &profile, nil
 }
 
@@ -176,11 +177,27 @@ func (s *Service) UpdateCompanyProfile(ctx context.Context, in CompanyProfileInp
 			return nil, err
 		}
 	}
+	// Refresh the deterministic employer-verification checks after a profile
+	// change, before refreshing the listings so the badge state in the
+	// listing events is current. A standing lookup failure keeps the profile
+	// save successful and the previous badge state.
+	var verification *models.EmployerVerification
+	if s.Verifications != nil {
+		if v, _, evalErr := s.evaluateWorkspaceVerification(ctx, ws); evalErr != nil {
+			util.Log(ctx).WithError(evalErr).WithField("workspace_id", ws.ID).
+				Warn("ats: employer verification evaluation failed after profile update")
+			verification = s.verificationOf(ctx, ws.ID)
+		} else {
+			verification = v
+		}
+	}
 	if err := s.refreshListedJobs(ctx, ws); err != nil {
 		util.Log(ctx).WithError(err).WithField("workspace_id", ws.ID).
 			Warn("ats: listed jobs not refreshed after company profile update")
 	}
-	return &CompanyProfile{ProfileID: profileID, CompanyProfileInput: normalized}, nil
+	out := &CompanyProfile{ProfileID: profileID, CompanyProfileInput: normalized}
+	s.applyVerification(out, verification)
+	return out, nil
 }
 
 // UploadCompanyLogo validates and stores a logo image in public files media,
@@ -239,11 +256,20 @@ func (s *Service) resolveCompanyLogo(ctx context.Context, in CompanyProfileInput
 }
 
 func (s *Service) refreshListedJobs(ctx context.Context, ws *models.Workspace) error {
+	return s.refreshListedJobsExcept(ctx, ws, "")
+}
+
+// refreshListedJobsExcept refreshes every open, listed job of ws except
+// skipJobID (the job a caller is already publishing in the same request).
+func (s *Service) refreshListedJobsExcept(ctx context.Context, ws *models.Workspace, skipJobID string) error {
 	jobs, err := s.Jobs.ListListed(ctx, ws.DataTenantID, ws.DataPartitionID)
 	if err != nil {
 		return err
 	}
 	for _, j := range jobs {
+		if j.ID == skipJobID {
+			continue
+		}
 		if err := s.saveJob(ctx, j, nil, ""); err != nil {
 			return fmt.Errorf("ats: refresh listed job %s: %w", j.ID, err)
 		}
@@ -283,6 +309,7 @@ func (s *Service) listingCompany(ctx context.Context, j *models.Job) *CompanyPro
 	if profile.Name == "" {
 		profile.Name = ws.Name
 	}
+	s.applyVerification(&profile, s.verificationOf(ctx, ws.ID))
 	return &profile
 }
 

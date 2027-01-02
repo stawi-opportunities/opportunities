@@ -131,9 +131,17 @@ export type CompanyProfile = {
   industry: string;
   country: string;
   city: string;
+  /** True while the workspace passes the Stawi CV employer verification checks. */
+  verified: boolean;
+  /** unverified | verified | revoked */
+  verification_status: "unverified" | "verified" | "revoked";
+  verified_at?: string;
 };
 
-export type CompanyProfileInput = Omit<CompanyProfile, "profile_id">;
+export type CompanyProfileInput = Omit<
+  CompanyProfile,
+  "profile_id" | "verified" | "verification_status" | "verified_at"
+>;
 
 export type Member = { profile_id: string; role: Role; created_at?: string };
 

@@ -1899,9 +1899,12 @@ func main() {
 	mux.Handle("GET /_internal/talent/consent", httpmw.RequireServiceCaller(authenticator, talentCallers,
 		cfg.GetResourceAudience(), httpv1.TalentConsentHandler(sqlDB)))
 	// The ATS (a talent caller) asks whether a free post is live before it
-	// takes an application to it.
+	// takes an application to it, and reads an employer workspace's catalog
+	// moderation standing for the employer verification checks.
 	mux.Handle("GET /_internal/listings/live", httpmw.RequireServiceCaller(authenticator, talentCallers,
 		cfg.GetResourceAudience(), httpv1.ListingLiveHandler(sqlDB)))
+	mux.Handle("GET /_internal/employers/standing", httpmw.RequireServiceCaller(authenticator, talentCallers,
+		cfg.GetResourceAudience(), httpv1.EmployerStandingHandler(sqlDB)))
 
 	// Portfolio ("My work"): seeker photos, past work and links. Photos are
 	// private: served only through signed URLs handed to the owner and,

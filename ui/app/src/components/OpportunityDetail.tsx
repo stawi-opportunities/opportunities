@@ -207,6 +207,24 @@ function attrString(snap: OpportunitySnapshot, key: string): string {
   return typeof v === 'string' ? v.trim() : '';
 }
 
+/** The employer passed the ATS verification checks (public listing flag). */
+function isVerifiedEmployer(snap: OpportunitySnapshot): boolean {
+  return snap.attributes?.employer_verified === true;
+}
+
+/** The verified-employer badge; mirrors functions/_lib/job-page.ts. */
+function VerifiedEmployerBadge() {
+  return (
+    <span
+      className="tag-brand"
+      data-testid="verified-employer-badge"
+      title="Stawi CV verified this employer's contact, company website and listing history."
+    >
+      <span aria-hidden="true">✓</span>Verified employer
+    </span>
+  );
+}
+
 /** The employer's brand block (logo/description/website) under the header. */
 function CompanyAbout({ snap }: { snap: OpportunitySnapshot }) {
   const company = decodeEntities(snap.issuing_entity ?? '').trim();
@@ -295,11 +313,14 @@ function FullDetail({
           <header className="mt-6">
             {/* An informal ad may name no employer: no "?" tile, no empty name. */}
             {decodeEntities(snap.issuing_entity ?? '').trim() && (
-              <div className="flex items-center gap-3 text-lg font-semibold text-main">
-                <IssuingEntityAvatar snap={snap} />
-                <span className="min-w-0 break-words">
-                  {decodeEntities(snap.issuing_entity ?? '')}
-                </span>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-lg font-semibold text-main">
+                <div className="flex items-center gap-3">
+                  <IssuingEntityAvatar snap={snap} />
+                  <span className="min-w-0 break-words">
+                    {decodeEntities(snap.issuing_entity ?? '')}
+                  </span>
+                </div>
+                {isVerifiedEmployer(snap) && <VerifiedEmployerBadge />}
               </div>
             )}
             <h1 className="mt-4 break-words text-4xl [overflow-wrap:anywhere] sm:text-5xl">

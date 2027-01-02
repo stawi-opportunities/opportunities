@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pitabwire/util"
+
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/models"
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/repository"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
@@ -222,8 +224,33 @@ func (s *Service) PublishJob(ctx context.Context, id string) (*models.Job, error
 		j.Status = models.JobStatusOpen
 		fields = append(fields, "status")
 	}
+	// Evaluate the company workspace's verification before the listing event
+	// is built, so a qualifying employer's first listing carries the badge
+	// (and a non-qualifying one never does). A failure leaves the listing
+	// unverified rather than blocking publishing.
+	var ws *models.Workspace
+	verificationChanged := false
+	if s.Workspaces != nil && s.Verifications != nil {
+		if found, werr := s.Workspaces.GetByPartition(ctx, j.TenantID, j.PartitionID); werr != nil {
+			util.Log(ctx).WithError(werr).WithField("job_id", j.ID).Warn("ats: workspace lookup for verification failed")
+		} else if found != nil && !isPersonalWorkspace(found) {
+			ws = found
+			if _, changed, evalErr := s.evaluateWorkspaceVerification(ctx, found); evalErr != nil {
+				util.Log(ctx).WithError(evalErr).WithField("workspace_id", found.ID).
+					Warn("ats: employer verification evaluation failed on publish")
+			} else {
+				verificationChanged = changed
+			}
+		}
+	}
 	if err := s.saveJob(ctx, j, fields, ""); err != nil {
 		return nil, err
+	}
+	if verificationChanged && ws != nil {
+		if err := s.refreshListedJobsExcept(ctx, ws, j.ID); err != nil {
+			util.Log(ctx).WithError(err).WithField("workspace_id", ws.ID).
+				Warn("ats: other listed jobs not refreshed after verification change")
+		}
 	}
 	return j, nil
 }
@@ -285,6 +312,7 @@ func (s *Service) listingMessage(ctx context.Context, j *models.Job, listed bool
 			ProfileID: company.ProfileID, LogoURL: company.LogoURL,
 			Description: company.Description, Website: company.Website,
 			Industry: company.Industry, Country: company.Country, City: company.City,
+			Verified: company.Verified,
 		}
 	}
 	if j.PublishedAt != nil {

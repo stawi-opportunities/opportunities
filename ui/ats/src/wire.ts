@@ -77,6 +77,9 @@ export type WireCompanyProfile = {
   industry?: string;
   country?: string;
   city?: string;
+  verified?: boolean;
+  verificationStatus?: string;
+  verifiedAt?: string;
 };
 
 export type WireDashboard = {
@@ -166,8 +169,13 @@ export function toSlot(w: WireSlot | undefined): Slot {
   return { start: s(w?.start), end: s(w?.end) };
 }
 
+const VERIFICATION_STATUSES: CompanyProfile["verification_status"][] = ["unverified", "verified", "revoked"];
+
 export function toCompanyProfile(w: WireCompanyProfile | undefined): CompanyProfile {
   const c = w ?? {};
+  const status = VERIFICATION_STATUSES.includes(c.verificationStatus as CompanyProfile["verification_status"])
+    ? (c.verificationStatus as CompanyProfile["verification_status"])
+    : "unverified";
   return {
     profile_id: s(c.profileId),
     name: s(c.name),
@@ -177,6 +185,9 @@ export function toCompanyProfile(w: WireCompanyProfile | undefined): CompanyProf
     industry: s(c.industry),
     country: s(c.country),
     city: s(c.city),
+    verified: c.verified === true && status === "verified",
+    verification_status: status,
+    verified_at: opt(c.verifiedAt),
   };
 }
 

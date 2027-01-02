@@ -217,3 +217,36 @@ func TestRequireAdmin_SecretEdgeCases(t *testing.T) {
 		})
 	}
 }
+
+func TestRequireAdmin_ConfiguredRoles(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name  string
+		cfg   httpmw.AdminAuthConfig
+		roles []string
+		want  int
+	}{
+		{"default rejects moderator", httpmw.AdminAuthConfig{}, []string{"moderator"}, http.StatusForbidden},
+		{"configured accepts moderator", httpmw.AdminAuthConfig{Roles: []string{"admin", "moderator"}}, []string{"moderator"}, http.StatusOK},
+		{"configured still rejects user", httpmw.AdminAuthConfig{Roles: []string{"admin", "moderator"}}, []string{"user"}, http.StatusForbidden},
+		{"configured accepts admin", httpmw.AdminAuthConfig{Roles: []string{"admin", "moderator"}}, []string{"admin"}, http.StatusOK},
+	}
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h := httpmw.RequireAdminFunc(tc.cfg, func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusOK)
+			})
+			req := httptest.NewRequest(http.MethodPost, "/_admin/x", nil)
+			claims := &security.AuthenticationClaims{
+				RegisteredClaims: jwt.RegisteredClaims{Subject: "actor"},
+			}
+			claims.Roles = tc.roles
+			req = req.WithContext(claims.ClaimsToContext(req.Context()))
+			rec := httptest.NewRecorder()
+			h(rec, req)
+			require.Equal(t, tc.want, rec.Code)
+		})
+	}
+}

@@ -126,6 +126,21 @@ func isHTTPURL(raw string) bool {
 	return err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Host != ""
 }
 
+// EmployerStanding reads a workspace's moderation history from matching
+// (GET /_internal/employers/standing): confirmed scam flags and removed
+// listings among its catalog listings.
+func (m MatchingClient) EmployerStanding(ctx context.Context, tenantID, partitionID string) (EmployerStanding, error) {
+	var resp struct {
+		ConfirmedScamFlags int `json:"confirmed_scam_flags"`
+		RemovedListings    int `json:"removed_listings"`
+	}
+	q := url.Values{"tenant_id": {tenantID}, "partition_id": {partitionID}}
+	if err := m.get(ctx, "/_internal/employers/standing", q, &resp); err != nil {
+		return EmployerStanding{}, err
+	}
+	return EmployerStanding{ConfirmedScamFlags: resp.ConfirmedScamFlags, RemovedListings: resp.RemovedListings}, nil
+}
+
 // ListingLive asks matching (which reads the catalog) whether the listing
 // is on the public board now (GET /_internal/listings/live).
 func (m MatchingClient) ListingLive(ctx context.Context, canonicalID string) (bool, error) {

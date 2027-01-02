@@ -26,6 +26,41 @@ function inputOf(p: CompanyProfileData): CompanyProfileInput {
   };
 }
 
+/** The workspace's verification state, as the employer sees it. */
+function VerificationStatus({ profile }: { profile: CompanyProfileData | null }) {
+  if (!profile) return null;
+  const verified = profile.verified && profile.verification_status === "verified";
+  const revoked = profile.verification_status === "revoked";
+  return (
+    <div className="mt-4 rounded-xl border border-muted bg-surface-muted p-4" data-testid="employer-verification">
+      {verified ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="tag-brand" data-testid="verified-employer-badge">
+            <span aria-hidden="true">✓</span>Verified employer
+          </span>
+          <span className="text-sm text-secondary">Applicants see this badge on the jobs you list.</span>
+        </div>
+      ) : revoked ? (
+        <div data-testid="verification-revoked">
+          <p className="font-semibold text-main">Verification revoked</p>
+          <p className="mt-1 text-sm text-secondary">
+            The verified badge is not shown on your jobs. Saving your company profile does not restore it while a
+            revocation is in place.
+          </p>
+        </div>
+      ) : (
+        <div data-testid="verification-unverified">
+          <p className="font-semibold text-main">Not verified yet</p>
+          <p className="mt-1 text-sm text-secondary">
+            To earn the verified badge, keep a verified sign-in email or phone, save a real company name and website,
+            post at least one job, and keep your listings free of moderation removals and confirmed scam reports.
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** The company workspace's public brand: logo, description, website and place. */
 export function CompanyProfilePanel() {
   const { state, reload } = useWorkspace();
@@ -141,6 +176,7 @@ export function CompanyProfilePanel() {
       <p className="mt-1 text-secondary">
         Applicants see this brand beside your jobs and on every job page you list.
       </p>
+      <VerificationStatus profile={profile} />
       {loading && !profile ? (
         <div className="mt-5 flex flex-col gap-3" aria-busy="true" aria-label="Loading company profile">
           <span className="skeleton h-10 w-full" />
