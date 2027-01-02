@@ -516,7 +516,7 @@ Hard rules for every item that touches Go: no ad-hoc goroutines or tickers; peri
 
 ### P2-08 — Hire stories with consent
 
-- **Status:** `[ ] Open`
+- **Status:** `[~] In progress` — PR [#560](https://github.com/stawi-opportunities/opportunities/pull/560)
 - **Phase:** 2
 - **Goal:** Publish hire stories only with written seeker consent.
 - **Acceptance criteria:**
