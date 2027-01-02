@@ -140,7 +140,9 @@ type trackerItem struct {
 	ConfirmedAt         *time.Time `json:"confirmed_at"`
 	Provenance          string     `json:"provenance"`
 	StageProvenance     string     `json:"stage_provenance"`
+	Outcome             string     `json:"outcome"`
 	OutcomeVerification string     `json:"outcome_verification"`
+	OutcomeSource       string     `json:"outcome_source"`
 }
 
 func (s *TrackerSuite) list(candidate string) []trackerItem {

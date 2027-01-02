@@ -342,6 +342,63 @@ func TestOutcomeStoreEvidenceLevelsAndLegacyMapping(t *testing.T) {
 	}
 }
 
+func TestOutcomeStoreCandidateReadsAndStrongerEvidenceIsNotDowngraded(t *testing.T) {
+	ctx := context.Background()
+	db := testhelpers.PostgresContainer(t, ctx)
+	store := applications.NewOutcomeStore(db)
+	t0 := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+
+	// Existing employer/ATS evidence for an interview milestone.
+	record(t, store, applications.OutcomeEventInput{
+		CandidateID: "cand_read", ApplicationID: "app_read",
+		Source: applications.SourceStawiHire, EventType: applications.OutcomeEventEmployer,
+		Outcome: applications.OutcomeInterview, Verification: applications.VerificationATSReported,
+		Actor: applications.ActorSystem, OccurredAt: t0, DedupeKey: "ats:interview:app_read",
+	})
+
+	// A later automated email detection for the same milestone is recorded as
+	// ledger history but must not lower the application's ats_reported level.
+	detected := record(t, store, applications.OutcomeEventInput{
+		CandidateID: "cand_read", ApplicationID: "app_read",
+		Source: applications.SourceStawiHire, EventType: applications.OutcomeEventInterview,
+		Outcome: applications.OutcomeInterview, Verification: applications.VerificationEmailDetected,
+		Actor: applications.ActorSystem, OccurredAt: t0.Add(time.Hour), DedupeKey: "email:detected:app_read",
+		Data: map[string]any{"kind": "interview_invite", "confidence": 0.72, "signal_id": "sig_read"},
+	})
+	require.True(t, detected.Recorded)
+	require.Equal(t, applications.VerificationATSReported, detected.State.Verification,
+		"weaker email evidence must not overwrite stronger ats_reported verification")
+
+	state, err := store.GetStateForCandidate(ctx, "cand_read", "app_read")
+	require.NoError(t, err)
+	require.Equal(t, applications.VerificationATSReported, state.Verification)
+	require.Equal(t, applications.OutcomeInterview, state.CurrentOutcome)
+
+	// Candidate-scoped reads return both ledger rows for the owner only.
+	events, err := store.ListEventsByApplication(ctx, "cand_read", "app_read", 10)
+	require.NoError(t, err)
+	require.Len(t, events, 2)
+	verifications := map[string]bool{}
+	for _, ev := range events {
+		verifications[ev.Verification] = true
+	}
+	require.True(t, verifications[string(applications.VerificationATSReported)])
+	require.True(t, verifications[string(applications.VerificationEmailDetected)])
+
+	_, err = store.GetStateForCandidate(ctx, "cand_other", "app_read")
+	require.ErrorIs(t, err, applications.ErrNotFound)
+	otherEvents, err := store.ListEventsByApplication(ctx, "cand_other", "app_read", 10)
+	require.NoError(t, err)
+	require.Empty(t, otherEvents)
+
+	states, err := store.ListStatesByCandidate(ctx, "cand_read")
+	require.NoError(t, err)
+	require.Contains(t, states, "app_read")
+	otherStates, err := store.ListStatesByCandidate(ctx, "cand_other")
+	require.NoError(t, err)
+	require.Empty(t, otherStates)
+}
+
 func TestOutcomeMetricsBreakdownVerificationAndTime(t *testing.T) {
 	ctx := context.Background()
 	db := testhelpers.PostgresContainer(t, ctx)

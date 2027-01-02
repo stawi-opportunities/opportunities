@@ -35,6 +35,15 @@ import {
   type ApplicationStage,
   type ApplyChannel,
 } from '@/utils/applicationStages';
+import {
+  evidenceHeadline,
+  evidenceSourceLabel,
+  isEmailVerification,
+  normalizeVerification,
+  outcomeLabel,
+  verificationLabel,
+  verificationVariant,
+} from '@/utils/evidence';
 
 /** Moves stages older versions kept in this browser to the server, once. */
 let migration: Promise<void> | null = null;
@@ -388,8 +397,22 @@ export function ApplicationsPanel() {
                               Sent
                             </Badge>
                           )}
-                          {app.outcome_verification === 'platform_confirmed' && (
-                            <Badge variant="info">Confirmed by Stawi Hire</Badge>
+                          {verificationLabel(app.outcome_verification) && (
+                            <Badge
+                              variant={verificationVariant(app.outcome_verification)}
+                              data-testid="outcome-verification"
+                              data-verification={normalizeVerification(app.outcome_verification)}
+                            >
+                              {verificationLabel(app.outcome_verification)}
+                            </Badge>
+                          )}
+                          {isEmailVerification(app.outcome_verification) && app.outcome && (
+                            <span className="text-xs text-secondary" data-testid="outcome-detected">
+                              {outcomeLabel(app.outcome)}{' '}
+                              {normalizeVerification(app.outcome_verification) === 'email_confirmed'
+                                ? 'confirmed from email'
+                                : 'detected from email'}
+                            </span>
                           )}
                         </div>
                         <h3 className="mt-2 break-words text-base font-semibold text-main">
@@ -829,6 +852,51 @@ function ApplicationDetail({
           <dd className="text-main">{formatDate(current.last_update_at)}</dd>
         </div>
       </dl>
+
+      <div data-testid="tracker-evidence">
+        <h4 className="text-sm font-semibold text-main">Verification &amp; evidence</h4>
+        {verificationLabel(current.outcome_verification) && (
+          <p className="mt-1 text-xs text-secondary" data-testid="tracker-verification">
+            Current verification:{' '}
+            <Badge
+              variant={verificationVariant(current.outcome_verification)}
+              data-testid="detail-outcome-verification"
+              data-verification={normalizeVerification(current.outcome_verification)}
+            >
+              {verificationLabel(current.outcome_verification)}
+            </Badge>
+            {current.outcome ? ` · ${outcomeLabel(current.outcome)}` : ''}
+          </p>
+        )}
+        {loading ? (
+          <p className="mt-2 text-xs text-secondary">Loading evidence…</p>
+        ) : detail?.evidence?.length ? (
+          <ul className="mt-2 space-y-1 text-xs text-secondary">
+            {detail.evidence.map((ev) => (
+              <li
+                key={ev.evidence_id}
+                data-testid="tracker-evidence-row"
+                data-verification={normalizeVerification(ev.verification)}
+              >
+                {formatDate(ev.occurred_at)} · {evidenceHeadline(ev)}
+                {verificationLabel(ev.verification)
+                  ? ` · ${verificationLabel(ev.verification)}`
+                  : ''}
+                {ev.source ? ` · ${evidenceSourceLabel(ev.source)}` : ''}
+                {typeof ev.confidence === 'number'
+                  ? ` · ${Math.round(ev.confidence * 100)}% confidence`
+                  : ''}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="mt-2 text-xs text-secondary">No verification evidence recorded yet.</p>
+        )}
+        <p className="mt-2 text-xs text-secondary">
+          Evidence is read-only here and shows only structured details, never mailbox content or
+          sender addresses. Review or confirm detected email updates in Settings → Connected email.
+        </p>
+      </div>
 
       <div>
         <h4 className="text-sm font-semibold text-main">Timeline</h4>
