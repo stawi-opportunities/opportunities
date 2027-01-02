@@ -511,6 +511,7 @@ export interface Strings {
   'settings.sectionProfile': string;
   'settings.sectionNotifications': string;
   'settings.sectionEmail': string;
+  'settings.sectionPrivacy': string;
   'settings.sectionSecurity': string;
   'settings.sectionAccount': string;
   'settings.sectionLanguage': string;
@@ -589,6 +590,7 @@ export interface Strings {
   'settings.account': string;
   'settings.deleteAccount': string;
   'settings.dataExport': string;
+  'settings.dataControls': string;
   'settings.language': string;
   'settings.uiLanguage': string;
   'settings.workingLanguages': string;
@@ -1198,6 +1200,7 @@ const en: Strings = {
   'settings.sectionProfile': 'Profile',
   'settings.sectionNotifications': 'Notifications',
   'settings.sectionEmail': 'Email',
+  'settings.sectionPrivacy': 'Privacy & data',
   'settings.sectionSecurity': 'Security',
   'settings.sectionAccount': 'Account',
   'settings.sectionLanguage': 'Language',
@@ -1289,6 +1292,7 @@ const en: Strings = {
   'settings.account': 'Account',
   'settings.deleteAccount': 'Delete account',
   'settings.dataExport': 'Your data',
+  'settings.dataControls': 'Connected mailboxes and access',
   'settings.language': 'Language',
   'settings.uiLanguage': 'UI language',
   'settings.workingLanguages': 'Working languages',

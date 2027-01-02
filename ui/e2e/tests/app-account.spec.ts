@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { expect as baseExpect, test, type Page } from "@playwright/test";
 import { candidateState, signIn } from "../support/session";
 
-// Settings, Account: download my data and delete my account, on a phone.
+// Settings, Privacy & data: download my data and delete my account, on a phone.
 // The matching API (DELETE /matching/me, POST /matching/me/export-data) is
 // mocked in support/session.ts.
 const expect = baseExpect.configure({ timeout: 20_000 });
@@ -10,7 +10,7 @@ test.describe.configure({ timeout: 60_000 });
 test.use({ viewport: { width: 390, height: 844 } });
 
 async function openAccount(page: Page) {
-  await page.getByRole("tab", { name: "Account" }).click();
+  await page.getByRole("tab", { name: "Privacy & data" }).click();
   await expect(
     page.getByRole("button", { name: "Download my data" }),
   ).toBeVisible();

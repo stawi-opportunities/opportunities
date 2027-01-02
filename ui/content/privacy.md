@@ -87,10 +87,10 @@ You can, at any time:
 
 - View and edit your profile from your dashboard.
 - Delete your account and all associated data from your dashboard
-  (Settings, Account), or by emailing
+  (Settings, Privacy & data), or by emailing
   [hello@stawicv.com](mailto:hello@stawicv.com). This includes the
   applications you made on {{< brand >}}, as described under Retention.
-- Download a copy of your data from your dashboard (Settings, Account),
+- Download a copy of your data from your dashboard (Settings, Privacy & data),
   including every application you made on {{< brand >}}: the job, the
   employer, your message and where it stands.
 - Object to processing or withdraw consent (where processing is based on

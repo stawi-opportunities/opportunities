@@ -53,10 +53,25 @@ func TestDelete_CallsMailboxEraseAndFailsClosed(t *testing.T) {
 
 func TestExport_IncludesMailboxMetadataAndEmailSignals(t *testing.T) {
 	store := &fakeStore{rows: []domain.CandidateProfile{{BaseModel: domain.BaseModel{ID: "c1"}, ProfileID: "p1"}}}
-	mb := &fakeMailboxData{export: &emailinsight.AccountExport{Connections: []emailinsight.ConnectionView{{ID: "conn-1", Address: "a@example.com"}}}}
+	mb := &fakeMailboxData{export: &emailinsight.AccountExport{
+		Connections: []emailinsight.ConnectionView{{ID: "conn-1", Address: "a@example.com", Provider: "imap"}},
+		Grants: []emailinsight.GrantView{{
+			ID: "grant-1", ConnectionID: "conn-1", Consumer: "stawi-cv",
+			Scopes: []string{"mailbox.messages.read"}, Status: "active",
+		}},
+	}}
 	b, err := (&Service{Store: store, OnSite: &fakeOnSite{}, Mailbox: mb}).Export(context.Background(), "p1")
 	require.NoError(t, err)
 	require.NotNil(t, b.Mailbox)
 	require.Len(t, b.Mailbox.Connections, 1)
+	require.Len(t, b.Mailbox.Grants, 1)
 	require.NotNil(t, b.EmailSignals)
+}
+
+func TestExport_FailsRatherThanOmitConnectedMailboxData(t *testing.T) {
+	store := &fakeStore{rows: []domain.CandidateProfile{{BaseModel: domain.BaseModel{ID: "c1"}, ProfileID: "p1"}}}
+	mb := &fakeMailboxData{exportErr: errors.New("mailbox down")}
+	_, err := (&Service{Store: store, OnSite: &fakeOnSite{}, Mailbox: mb}).Export(context.Background(), "p1")
+	require.ErrorContains(t, err, "account export: mailbox")
+	require.ErrorContains(t, err, "mailbox down")
 }
