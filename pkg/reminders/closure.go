@@ -22,11 +22,12 @@ type PendingRecommendationReleaser interface {
 }
 
 // ClosureSweep finds tracked active applications whose linked opportunity
-// closed, expired or was withdrawn. Each row is claimed with FOR UPDATE SKIP
-// LOCKED in a bounded transaction that updates tracker metadata, emits one
-// job_closed timeline event, cancels pending reminders, suppresses their
-// queued deliveries and enqueues one closure notification. Terminal stages
-// and opportunities that are not linked/live stay quiet.
+// closed, expired or was withdrawn. In a bounded transaction, each row is
+// claimed by the conditional application update (job_closed_at still empty),
+// which updates tracker metadata, emits one job_closed timeline event, cancels
+// pending reminders, suppresses their queued deliveries and enqueues one
+// closure notification. Terminal stages and opportunities that are not
+// linked/live stay quiet.
 type ClosureSweep struct {
 	DB       *sql.DB
 	Outbox   *applications.OutboxStore
@@ -150,7 +151,6 @@ WHERE a.status NOT IN ('dismissed', 'accepted', 'rejected', 'withdrawn')
   AND COALESCE(a.metadata->>'job_closed_at', '') = ''
   AND ` + closedWhereSQL + `
 ORDER BY a.updated_at ASC, a.application_id ASC
-FOR UPDATE OF a SKIP LOCKED
 LIMIT $1`
 	rows, err := tx.QueryContext(ctx, query, s.batch())
 	if err != nil {
