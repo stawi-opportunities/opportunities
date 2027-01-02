@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/pitabwire/util"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/httpx"
 	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
@@ -210,19 +211,15 @@ func DiscoverATS(ctx context.Context, cfg ATSConfig, p Platform) ([]Candidate, P
 	var (
 		mu  sync.Mutex
 		out []Candidate
-		wg  sync.WaitGroup
-		sem = make(chan struct{}, cfg.Concurrency)
 	)
+	g := errgroup.Group{}
+	g.SetLimit(cfg.Concurrency)
 	for _, t := range todo {
 		if ctx.Err() != nil {
 			break
 		}
-		sem <- struct{}{}
-		wg.Add(1)
-		go func(tenant string) {
-			defer wg.Done()
-			defer func() { <-sem }()
-			c, outcome := sampleTenant(ctx, cfg, p, tenant, "commoncrawl:"+indexID)
+		g.Go(func() error {
+			c, outcome := sampleTenant(ctx, cfg, p, t, "commoncrawl:"+indexID)
 			recordSampled(p.Name, outcome)
 			mu.Lock()
 			defer mu.Unlock()
@@ -240,9 +237,10 @@ func DiscoverATS(ctx context.Context, cfg ATSConfig, p Platform) ([]Candidate, P
 			if outcome == outcomeQualified || outcome == outcomeElsewhere {
 				rep.Sampled++ // the board's feed was read
 			}
-		}(t)
+			return nil
+		})
 	}
-	wg.Wait()
+	_ = g.Wait()
 	eastAfricaFirst(out)
 	return out, rep, ctx.Err()
 }

@@ -1,7 +1,7 @@
 # Engineering baseline inventory
 
-**Recorded:** 2 Jan 2027, after P1-12 and P1-13 lock removal, P0-03/P0-04 managed background work and the first P1-14 Trustage slice.
-**Recorded on:** `6862cadd` (working tree of the P0-02 guard PR).
+**Recorded:** 2 Jan 2027, after P1-14 bare-goroutine removal and the first P1-14 Trustage slice, P1-12 and P1-13 lock removal, and P0-03/P0-04 managed background work.
+**Recorded on:** `0bce3c5a` plus the P1-14 bare-goroutine slice.
 **Source:** exact non-test scan by `tests/engineering/guards_test.go`; comments stripped, string literals retained so SQL clauses are counted. The machine-readable allowlist is [engineering-guard-allowlist.json](engineering-guard-allowlist.json).
 
 ## Counts
@@ -9,10 +9,10 @@
 | Category | Constructs | Files |
 |---|---:|---:|
 | Database locks (`pg_advisory*`, `FOR UPDATE`, `SKIP LOCKED`, `clause.Locking`) | 0 | 0 |
-| Bare goroutines (`go` statements) | 8 | 5 |
-| In-process tickers (`time.NewTicker` / `time.Tick`) | 25 | 21 |
+| Bare goroutines (`go` statements) | 0 | 0 |
+| In-process tickers (`time.NewTicker` / `time.Tick`) | 16 | 16 |
 
-The audit recorded about 63 lock uses (16 advisory calls), about 12 bare goroutines and 26 periodic tickers. The scanner totals here are construct occurrences, so a `FOR UPDATE SKIP LOCKED` pair counts as two. P1-13 replaced the 58 legacy lock constructs in the 23 previously listed files with portable conditional updates, compare-and-set row versions, unique constraints, optimistic data guards (`pkg/dataguard`, table `data_guards`) and committed sweep leases (`source_sweep_leases`); the guard allowlist now has an empty `locks` map. Bare goroutines (8) and in-process tickers (25) remain for P0-03/P0-04 and P1-14.
+The audit recorded about 63 lock uses (16 advisory calls), about 12 bare goroutines and 26 periodic tickers. The scanner totals here are construct occurrences, so a `FOR UPDATE SKIP LOCKED` pair counts as two. P1-13 replaced the 58 legacy lock constructs in the 23 previously listed files with portable conditional updates, compare-and-set row versions, unique constraints, optimistic data guards (`pkg/dataguard`, table `data_guards`) and committed sweep leases (`source_sweep_leases`); the guard allowlist now has an empty `locks` map. P1-14 replaced the remaining eight bare goroutines in five files with structured bounded `errgroup` groups or the existing Frame workerpool; the guard allowlist now has an empty `goroutines` map. In-process tickers (16) remain for P1-14; the two CLI backfill heartbeat tickers are operator-command output loops outside service periodic sweeps.
 
 ## Database locks by file
 
@@ -20,28 +20,18 @@ None. The allowlist [`engineering-guard-allowlist.json`](engineering-guard-allow
 
 ## Bare goroutines by file
 
-| File | Count |
-|---|---:|
-| `cmd/embed-backfill/main.go` | 3 |
-| `cmd/how-to-apply-backfill/main.go` | 2 |
-| `pkg/sourcediscovery/ats.go` | 1 |
-| `pkg/sourcediscovery/employer.go` | 1 |
-| `pkg/sourceverify/dispatcher.go` | 1 |
+None. The allowlist [`engineering-guard-allowlist.json`](engineering-guard-allowlist.json) records `"goroutines": {}`.
 
 ## In-process tickers by file
 
 | File | Count |
 |---|---:|
-| `apps/ats/cmd/main.go` | 4 |
-| `apps/ats/service/business/worker.go` | 1 |
 | `apps/calendar/service/business/sync.go` | 1 |
 | `apps/crawler/service/internal_overdue.go` | 1 |
 | `apps/frontier-worker/cmd/main.go` | 1 |
 | `apps/matching/cmd/whatsapp.go` | 1 |
-| `apps/matching/service/alerts/alerts.go` | 1 |
-| `apps/matching/service/business/cvupload/structure.go` | 2 |
+| `apps/matching/service/business/cvupload/structure.go` | 1 |
 | `apps/matching/service/http/v1/session_store.go` | 1 |
-| `apps/matching/service/matching/v1/candidate_reembed.go` | 1 |
 | `apps/worker/service/catalog_commands.go` | 1 |
 | `apps/worker/service/employer_listing.go` | 1 |
 | `apps/worker/service/postgres_processor.go` | 1 |
@@ -52,7 +42,6 @@ None. The allowlist [`engineering-guard-allowlist.json`](engineering-guard-allow
 | `pkg/crawlsettings/provider.go` | 1 |
 | `pkg/definitions/r2.go` | 1 |
 | `pkg/howtoapply/backfill.go` | 1 |
-| `pkg/placement/reembed.go` | 1 |
 
 ## Matching eval baseline
 
