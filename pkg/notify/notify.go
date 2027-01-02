@@ -69,6 +69,12 @@ const (
 	DefaultTemplateInterviewReminder = "template.opportunities.interview.reminder"
 	// DefaultTemplateJobClosed tells a candidate a tracked active job closed.
 	DefaultTemplateJobClosed = "template.opportunities.job.closed"
+	// DefaultTemplateDeadlineReminder reminds a candidate about a real
+	// application deadline they opted into hearing about.
+	DefaultTemplateDeadlineReminder = "template.opportunities.deadline.reminder"
+	// DefaultTemplateHearBackPrompt is the one-time "did you hear back?"
+	// prompt when neither an ATS event nor an email signal arrived.
+	DefaultTemplateHearBackPrompt = "template.opportunities.application.hear_back"
 )
 
 // Message is one templated outbound notification — same fields profile uses

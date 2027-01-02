@@ -31,6 +31,7 @@ const (
 	EventKindReminderCancelled   EventKind = "reminder_cancelled"
 	EventKindDraftGenerated      EventKind = "draft_generated"
 	EventKindDraftEdited         EventKind = "draft_edited"
+	EventKindApplyPackPrepared   EventKind = "apply_pack_prepared"
 	EventKindInterviewRecorded   EventKind = "interview_recorded"
 	EventKindInterviewPrepMade   EventKind = "interview_prep_generated"
 	EventKindInterviewPrepEdited EventKind = "interview_prep_feedback"

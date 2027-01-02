@@ -24,7 +24,12 @@ type ReminderKind string
 const (
 	ReminderKindFollowup  ReminderKind = "followup"
 	ReminderKindInterview ReminderKind = "interview"
+	ReminderKindDeadline  ReminderKind = "deadline"
 )
+
+// DeadlineReminderLead is how long before a real application deadline the
+// deadline reminder is scheduled.
+const DeadlineReminderLead = 24 * time.Hour
 
 // MaxInterviewReminders is the maximum number of active reminders per interview.
 const MaxInterviewReminders = 2
@@ -351,6 +356,12 @@ func (s *RemindersStore) CancelPendingFollowups(ctx context.Context, application
 		`application_id = $1 AND kind = 'followup'`, []any{applicationID}, reason)
 }
 
+// CancelPendingByKind stops pending reminders of one kind for an application.
+func (s *RemindersStore) CancelPendingByKind(ctx context.Context, applicationID string, kind ReminderKind, reason string) (int, error) {
+	return s.cancelPending(ctx,
+		`application_id = $1 AND kind = $2`, []any{applicationID, string(kind)}, reason)
+}
+
 // CancelPendingInterviewReminders stops every pending reminder for an interview.
 func (s *RemindersStore) CancelPendingInterviewReminders(ctx context.Context, interviewID, reason string) (int, error) {
 	return s.cancelPending(ctx,
@@ -432,10 +443,10 @@ func DefaultReminderSettings(candidateID string) ReminderSettingsRecord {
 // candidate never chose. It never writes.
 func (s *RemindersStore) GetSettings(ctx context.Context, candidateID string) (*ReminderSettingsRecord, error) {
 	row := s.db.QueryRowContext(ctx,
-		`SELECT candidate_id, followup_opt_in, interview_opt_in, followup_delay_days, created_at, updated_at
+		`SELECT candidate_id, followup_opt_in, interview_opt_in, deadline_opt_in, followup_delay_days, created_at, updated_at
 		   FROM candidate_reminder_settings WHERE candidate_id = $1`, candidateID)
 	var r ReminderSettingsRecord
-	err := row.Scan(&r.CandidateID, &r.FollowupOptIn, &r.InterviewOptIn, &r.FollowupDelayDays, &r.CreatedAt, &r.UpdatedAt)
+	err := row.Scan(&r.CandidateID, &r.FollowupOptIn, &r.InterviewOptIn, &r.DeadlineOptIn, &r.FollowupDelayDays, &r.CreatedAt, &r.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		d := DefaultReminderSettings(candidateID)
 		return &d, nil
@@ -456,16 +467,88 @@ func (s *RemindersStore) UpsertSettings(ctx context.Context, r ReminderSettingsR
 	}
 	_, err := s.db.ExecContext(ctx,
 		`INSERT INTO candidate_reminder_settings
-		   (candidate_id, followup_opt_in, interview_opt_in, followup_delay_days)
-		 VALUES ($1, $2, $3, $4)
+		   (candidate_id, followup_opt_in, interview_opt_in, deadline_opt_in, followup_delay_days)
+		 VALUES ($1, $2, $3, $4, $5)
 		 ON CONFLICT (candidate_id) DO UPDATE SET
 		   followup_opt_in = EXCLUDED.followup_opt_in,
 		   interview_opt_in = EXCLUDED.interview_opt_in,
+		   deadline_opt_in = EXCLUDED.deadline_opt_in,
 		   followup_delay_days = EXCLUDED.followup_delay_days,
 		   updated_at = now()`,
-		r.CandidateID, r.FollowupOptIn, r.InterviewOptIn, r.FollowupDelayDays)
+		r.CandidateID, r.FollowupOptIn, r.InterviewOptIn, r.DeadlineOptIn, r.FollowupDelayDays)
 	if err != nil {
 		return nil, fmt.Errorf("applications: upsert reminder settings: %w", err)
 	}
 	return s.GetSettings(ctx, r.CandidateID)
+}
+
+// DeadlineReminderID is the deterministic id for one application deadline's
+// reminder, so scheduling the same real deadline again is idempotent.
+func DeadlineReminderID(applicationID string, deadline time.Time) string {
+	return fmt.Sprintf("deadline:%s:%d", applicationID, deadline.UTC().Unix())
+}
+
+// DeadlineReminderDue returns when a real future deadline should be reminded
+// about. Deadlines that already passed are not eligible.
+func DeadlineReminderDue(deadline, now time.Time) (time.Time, bool) {
+	if deadline.IsZero() || !deadline.After(now) {
+		return time.Time{}, false
+	}
+	due := deadline.UTC().Add(-DeadlineReminderLead)
+	if !due.After(now.UTC()) {
+		due = now.UTC()
+	}
+	return due, true
+}
+
+// EnsureDeadlineReminder schedules at most one deadline reminder for an
+// application/deadline pair through the existing reminder + outbox path.
+// inserted is false when the deterministic reminder already existed.
+func (s *RemindersStore) EnsureDeadlineReminder(ctx context.Context, applicationID string, deadline, now time.Time) (*Reminder, bool, error) {
+	due, ok := DeadlineReminderDue(deadline, now)
+	if !ok {
+		return nil, false, nil
+	}
+	reminderID := DeadlineReminderID(applicationID, deadline)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, false, fmt.Errorf("applications: ensure deadline reminder begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	res, err := tx.ExecContext(ctx,
+		`INSERT INTO application_reminders
+		   (reminder_id, application_id, due_at, status, kind, interview_id, note,
+		    snoozed_until, last_notified_at, stop_reason, opt_in_source)
+		 VALUES ($1, $2, $3, 'pending', $4, '', $5, NULL, NULL, '', $6)
+		 ON CONFLICT (reminder_id) DO NOTHING`,
+		reminderID, applicationID, due, string(ReminderKindDeadline),
+		"Application deadline: "+deadline.UTC().Format("Mon, 2 Jan 2006 15:04 MST"), "deadline_reminder")
+	if err != nil {
+		return nil, false, fmt.Errorf("applications: ensure deadline reminder: %w", err)
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return nil, false, fmt.Errorf("applications: ensure deadline reminder rows: %w", err)
+	}
+	if affected == 0 {
+		existing, getErr := getReminderWith(ctx, tx, reminderID)
+		if getErr != nil {
+			return nil, false, getErr
+		}
+		if err := tx.Commit(); err != nil {
+			return nil, false, fmt.Errorf("applications: ensure deadline reminder commit: %w", err)
+		}
+		return existing, false, nil
+	}
+	if _, err := insertOutbox(ctx, tx, reminderOutboxItem(applicationID, reminderID, string(ReminderKindDeadline), "", due)); err != nil {
+		return nil, false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, false, fmt.Errorf("applications: ensure deadline reminder commit: %w", err)
+	}
+	rem, err := s.Get(ctx, reminderID)
+	if err != nil {
+		return nil, false, err
+	}
+	return rem, true, nil
 }

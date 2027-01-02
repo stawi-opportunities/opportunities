@@ -181,6 +181,7 @@ func TrackerReminderSettingsHandler(deps *TrackerDeps) http.HandlerFunc {
 		resp := struct {
 			FollowupOptIn     bool       `json:"followup_opt_in"`
 			InterviewOptIn    bool       `json:"interview_opt_in"`
+			DeadlineOptIn     bool       `json:"deadline_opt_in"`
 			FollowupDelayDays int        `json:"followup_delay_days"`
 			UpdatedAt         *time.Time `json:"updated_at,omitempty"`
 			ScheduledCount    int        `json:"scheduled_count"`
@@ -189,6 +190,7 @@ func TrackerReminderSettingsHandler(deps *TrackerDeps) http.HandlerFunc {
 		if r.Method == http.MethodGet {
 			resp.FollowupOptIn = settings.FollowupOptIn
 			resp.InterviewOptIn = settings.InterviewOptIn
+			resp.DeadlineOptIn = settings.DeadlineOptIn
 			resp.FollowupDelayDays = settings.FollowupDelayDays
 			if !settings.UpdatedAt.IsZero() && settings.CreatedAt != settings.UpdatedAt {
 				t := settings.UpdatedAt
@@ -201,6 +203,7 @@ func TrackerReminderSettingsHandler(deps *TrackerDeps) http.HandlerFunc {
 		var in struct {
 			FollowupOptIn     *bool `json:"followup_opt_in"`
 			InterviewOptIn    *bool `json:"interview_opt_in"`
+			DeadlineOptIn     *bool `json:"deadline_opt_in"`
 			FollowupDelayDays *int  `json:"followup_delay_days"`
 		}
 		if err := json.NewDecoder(io.LimitReader(r.Body, 4*1024)).Decode(&in); err != nil {
@@ -208,11 +211,15 @@ func TrackerReminderSettingsHandler(deps *TrackerDeps) http.HandlerFunc {
 			return
 		}
 		wasFollowup := settings.FollowupOptIn
+		wasDeadline := settings.DeadlineOptIn
 		if in.FollowupOptIn != nil {
 			settings.FollowupOptIn = *in.FollowupOptIn
 		}
 		if in.InterviewOptIn != nil {
 			settings.InterviewOptIn = *in.InterviewOptIn
+		}
+		if in.DeadlineOptIn != nil {
+			settings.DeadlineOptIn = *in.DeadlineOptIn
 		}
 		if in.FollowupDelayDays != nil {
 			if *in.FollowupDelayDays < 1 || *in.FollowupDelayDays > 90 {
@@ -229,6 +236,37 @@ func TrackerReminderSettingsHandler(deps *TrackerDeps) http.HandlerFunc {
 		now := deps.now()
 		apps, appsErr := deps.Store.ListTrackerByCandidate(ctx, candidateID)
 		if appsErr == nil && deps.RemindersStore != nil {
+			if updated.DeadlineOptIn && !wasDeadline {
+				for i := range apps {
+					app := &apps[i]
+					if app.Source != string(applications.SourceExternal) {
+						continue
+					}
+					deadline := deps.deadlineForApplication(ctx, app)
+					if deadline == nil {
+						continue
+					}
+					rr, created, cErr := deps.RemindersStore.EnsureDeadlineReminder(ctx, app.ApplicationID, *deadline, now)
+					if cErr == nil && created {
+						resp.ScheduledCount++
+						deps.writeEvent(ctx, applications.EventKindReminderSet, app, applications.ActorSystem, map[string]any{
+							"reminder_id": rr.ReminderID, "due_at": rr.DueAt,
+							"kind": string(applications.ReminderKindDeadline), "scheduled": true,
+						})
+					}
+				}
+			} else if !updated.DeadlineOptIn && wasDeadline {
+				for i := range apps {
+					app := &apps[i]
+					if n, cErr := deps.RemindersStore.CancelPendingByKind(ctx, app.ApplicationID,
+						applications.ReminderKindDeadline, "opted_out"); cErr == nil && n > 0 {
+						resp.CancelledCount += n
+						deps.writeEvent(ctx, applications.EventKindReminderCancelled, app, applications.ActorUser, map[string]any{
+							"count": n, "reason": "opted_out", "kind": string(applications.ReminderKindDeadline),
+						})
+					}
+				}
+			}
 			if updated.FollowupOptIn {
 				// Only schedule suggestions when opt-in was turned on now (or
 				// delay changed while on), never on every unrelated patch.
@@ -281,6 +319,7 @@ func TrackerReminderSettingsHandler(deps *TrackerDeps) http.HandlerFunc {
 		}
 		resp.FollowupOptIn = updated.FollowupOptIn
 		resp.InterviewOptIn = updated.InterviewOptIn
+		resp.DeadlineOptIn = updated.DeadlineOptIn
 		resp.FollowupDelayDays = updated.FollowupDelayDays
 		if !updated.UpdatedAt.IsZero() {
 			t := updated.UpdatedAt

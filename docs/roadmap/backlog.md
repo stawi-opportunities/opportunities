@@ -287,7 +287,7 @@ Hard rules for every item that touches Go: no ad-hoc goroutines or tickers; peri
 
 ### P1-06 — Assisted apply for external jobs
 
-- **Status:** `[ ] Open`
+- **Status:** `[~] In progress` — PR [#548](https://github.com/stawi-opportunities/opportunities/pull/548)
 - **Phase:** 1
 - **Goal:** External applications get a prepared pack, deadline reminders, and a "did you hear back?" prompt when neither an ATS event nor an email signal arrives.
 - **Acceptance criteria:**

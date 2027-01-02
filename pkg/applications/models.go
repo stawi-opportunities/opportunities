@@ -87,12 +87,14 @@ type ReminderRecord struct {
 
 func (ReminderRecord) TableName() string { return "application_reminders" }
 
-// ReminderSettingsRecord is the candidate's opt-in state for follow-up and
-// interview reminders. Both default off; a candidate enables them explicitly.
+// ReminderSettingsRecord is the candidate's opt-in state for follow-up,
+// interview and external-application deadline reminders. All default off; a
+// candidate enables them explicitly.
 type ReminderSettingsRecord struct {
 	CandidateID       string    `gorm:"primaryKey;type:text"`
 	FollowupOptIn     bool      `gorm:"not null;default:false"`
 	InterviewOptIn    bool      `gorm:"not null;default:false"`
+	DeadlineOptIn     bool      `gorm:"not null;default:false"`
 	FollowupDelayDays int       `gorm:"not null;default:7"`
 	CreatedAt         time.Time `gorm:"not null;default:now()"`
 	UpdatedAt         time.Time `gorm:"not null;default:now()"`

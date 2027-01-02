@@ -14,6 +14,7 @@ import (
 
 	"github.com/stawi-opportunities/opportunities/apps/matching/service/business/account"
 	"github.com/stawi-opportunities/opportunities/pkg/applications"
+	"github.com/stawi-opportunities/opportunities/pkg/applyengine"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
 )
 
@@ -36,6 +37,8 @@ type TrackerDeps struct {
 	OffersStore      *applications.OfferStore
 	Outcomes         *applications.OutcomeStore
 	HireApplications HireApplicationLister
+	// ApplyService powers explicit external application pack preparation.
+	ApplyService *applyengine.Service
 	// FollowupLLM is the in-cluster LLM gateway used only when the candidate
 	// finally requests a follow-up draft; nil falls back to deterministic.
 	FollowupLLM   applications.TextCompleter
@@ -227,6 +230,7 @@ type trackerApplicationDTO struct {
 	LastUpdateAt        time.Time  `json:"last_update_at"`
 	LastEmployerEventAt *time.Time `json:"last_employer_event_at,omitempty"`
 	ConfirmedAt         *time.Time `json:"confirmed_at,omitempty"`
+	Deadline            *time.Time `json:"deadline,omitempty"`
 	Channel             string     `json:"channel,omitempty"`
 	Provenance          string     `json:"provenance"`
 	StageProvenance     string     `json:"stage_provenance,omitempty"`
@@ -381,6 +385,12 @@ func toTrackerApplicationDTO(a *applications.Application, outcome *applications.
 		dto.JobTitle = "(untitled job)"
 	}
 	if a.Metadata != nil {
+		if v, ok := a.Metadata["deadline"].(string); ok {
+			if parsed, pErr := time.Parse(time.RFC3339, strings.TrimSpace(v)); pErr == nil {
+				t := parsed.UTC()
+				dto.Deadline = &t
+			}
+		}
 		if v, ok := a.Metadata["job_closed"].(bool); ok {
 			dto.JobClosed = v
 		}
@@ -713,8 +723,22 @@ type createExternalReq struct {
 	Channel       string `json:"channel"`
 	Stage         string `json:"stage"`
 	AppliedAt     string `json:"applied_at"`
+	Deadline      string `json:"deadline"`
 	Confirmed     *bool  `json:"confirmed"`
 	Submitted     *bool  `json:"submitted"`
+}
+
+func parseOptionalDeadline(raw string) (*time.Time, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil, nil
+	}
+	t, err := time.Parse(time.RFC3339, raw)
+	if err != nil {
+		return nil, errors.New("deadline must be an RFC3339 time")
+	}
+	u := t.UTC()
+	return &u, nil
 }
 
 func validateSnapshot(jobTitle, employer, jobURL, jobSource string) (string, string, string, string, error) {
@@ -827,7 +851,18 @@ func TrackerCreateExternalHandler(deps *TrackerDeps) http.HandlerFunc {
 			httpmw.ProblemJSON(w, http.StatusBadRequest, "invalid_applied_at", err.Error())
 			return
 		}
+		deadline, err := parseOptionalDeadline(in.Deadline)
+		if err != nil {
+			httpmw.ProblemJSON(w, http.StatusBadRequest, "invalid_deadline", err.Error())
+			return
+		}
 		oppID := strings.TrimSpace(in.OpportunityID)
+		if deadline == nil && oppID != "" {
+			if job, jobErr := deps.Store.JobContext(ctx, oppID); jobErr == nil && job != nil && job.Deadline != nil {
+				t := job.Deadline.UTC()
+				deadline = &t
+			}
+		}
 		if oppID != "" {
 			if existing, getErr := deps.Store.GetByPair(ctx, candidateID, oppID); getErr == nil {
 				// One candidate-application record per candidate-job pair.
@@ -851,11 +886,13 @@ func TrackerCreateExternalHandler(deps *TrackerDeps) http.HandlerFunc {
 			Confirmed:     confirmed,
 			Stage:         stage,
 			AppliedAt:     appliedAt,
+			Deadline:      deadline,
 		})
 		if err != nil {
 			trackerProblem(w, err)
 			return
 		}
+		deps.scheduleDeadlineReminder(ctx, app, deadline)
 		deps.writeEvent(ctx, applications.EventKindCreated, app, applications.ActorUser, map[string]any{
 			"source": "external", "submission_state": map[bool]string{true: "confirmed", false: "opened"}[confirmed],
 		})
@@ -965,6 +1002,7 @@ type trackerPatchReq struct {
 	Channel          *string `json:"channel"`
 	ConfirmSubmitted bool    `json:"confirm_submitted"`
 	AppliedAt        *string `json:"applied_at"`
+	Deadline         *string `json:"deadline"`
 	JobTitle         *string `json:"job_title"`
 	Employer         *string `json:"employer"`
 	JobURL           *string `json:"job_url"`
@@ -997,7 +1035,7 @@ func TrackerPatchHandler(deps *TrackerDeps) http.HandlerFunc {
 			return
 		}
 		if app.Source != string(applications.SourceExternal) &&
-			(in.JobTitle != nil || in.Employer != nil || in.JobURL != nil || in.JobSource != nil) {
+			(in.JobTitle != nil || in.Employer != nil || in.JobURL != nil || in.JobSource != nil || in.Deadline != nil) {
 			trackerProblem(w, applications.ErrNotExternal)
 			return
 		}
@@ -1032,6 +1070,20 @@ func TrackerPatchHandler(deps *TrackerDeps) http.HandlerFunc {
 				return
 			}
 			app = updated
+		}
+		if in.Deadline != nil {
+			deadline, dErr := parseOptionalDeadline(*in.Deadline)
+			if dErr != nil {
+				httpmw.ProblemJSON(w, http.StatusBadRequest, "invalid_deadline", dErr.Error())
+				return
+			}
+			updated, uErr := deps.Store.UpdateExternalDeadline(ctx, candidateID, id, deadline)
+			if uErr != nil {
+				trackerProblem(w, uErr)
+				return
+			}
+			app = updated
+			deps.scheduleDeadlineReminder(ctx, app, deadline)
 		}
 		wasConfirmed := app.SubmissionConfirmedAt != nil || app.SubmittedAt != nil
 		if in.ConfirmSubmitted && !wasConfirmed {
