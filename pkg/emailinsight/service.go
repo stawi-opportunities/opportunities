@@ -45,6 +45,7 @@ type Service struct {
 	Store               *Store
 	Mailbox             MailboxClient
 	Applications        *applications.Store
+	Outcomes            *applications.OutcomeStore
 	OAuthProviders      []string
 	PublicSiteURL       string
 	DefaultBackfillDays int
@@ -740,15 +741,19 @@ func (s *Service) ConfirmSignal(ctx context.Context, profileID, signalID, stageO
 	if sig.Status == SignalStatusIgnored {
 		return nil, fmt.Errorf("%w: this email update was ignored", ErrConflict)
 	}
-	stageText := normalizeStage(stageOverride)
+	explicitStage := normalizeStage(stageOverride)
+	stageText := explicitStage
 	if strings.TrimSpace(stageOverride) != "" && stageText == "" {
 		return nil, fmt.Errorf("%w: unknown application stage", ErrInvalid)
 	}
 	if stageText == "" {
 		stageText = normalizeStage(sig.StageSuggestion)
 	}
-	if sig.Status == SignalStatusSuggested && sig.ApplicationID != "" && stageText != "" && s.Applications != nil {
-		app, appErr := s.Store.ApplicationForCandidate(ctx, profileID, sig.ApplicationID)
+	wasSuggested := sig.Status == SignalStatusSuggested
+	var app *CandidateApplication
+	if wasSuggested && sig.ApplicationID != "" && stageText != "" && s.Applications != nil {
+		var appErr error
+		app, appErr = s.Store.ApplicationForCandidate(ctx, profileID, sig.ApplicationID)
 		if appErr != nil {
 			if errors.Is(appErr, ErrNotFound) {
 				return nil, fmt.Errorf("%w: linked application no longer exists", ErrNotFound)
@@ -773,6 +778,29 @@ func (s *Service) ConfirmSignal(ctx context.Context, profileID, signalID, stageO
 			return nil, ErrNotFound
 		}
 		return nil, err
+	}
+	if s.Outcomes != nil && updated.ApplicationID != "" {
+		if app == nil {
+			var appErr error
+			app, appErr = s.Store.ApplicationForCandidate(ctx, profileID, updated.ApplicationID)
+			if appErr != nil {
+				if !errors.Is(appErr, ErrNotFound) {
+					util.Log(ctx).WithError(appErr).WithField("signal_id", updated.ID).
+						Warn("email-insight: load linked application for outcome failed")
+				}
+			}
+		}
+		if app != nil {
+			override := ""
+			if wasSuggested {
+				override = explicitStage
+			}
+			if recErr := recordSignalOutcome(ctx, s.Outcomes, updated, app, override,
+				applications.VerificationEmailConfirmed, s.now()); recErr != nil {
+				util.Log(ctx).WithError(recErr).WithField("signal_id", updated.ID).
+					Warn("email-insight: record confirmed outcome evidence failed")
+			}
+		}
 	}
 	view := signalView(*updated)
 	return &view, nil
