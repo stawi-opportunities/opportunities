@@ -9,7 +9,7 @@ HUGO_BIN     := $(CURDIR)/bin/hugo
 .PHONY: deps build test test-integration run-crawler run-api run-worker run-ats run-calendar test-calendar gen-calendar gen-api \
         crawl-once infra-up infra-down \
         ui-deps ui-build ui-dev ui-ats-dev ui-e2e ui-visual ui-visual-update ui-lighthouse ui-design-check \
-        opportunity-kinds-link eval-matching eval-matching-snapshot
+        opportunity-kinds-link eval-matching eval-matching-snapshot eval-fairness
 
 deps:
 	go mod tidy
@@ -37,6 +37,10 @@ eval-matching:
 
 eval-matching-snapshot:
 	scripts/eval-matching-snapshot.sh $(EVAL_CATALOGUE)
+
+# Deterministic synthetic fairness eval (no production data, runs in CI).
+eval-fairness:
+	go test ./tests/eval/fairness -count=1 -v
 
 run-crawler:
 	go run ./apps/crawler/cmd

@@ -393,6 +393,13 @@ func InCandidateFeedbackScope(ctx context.Context, db *sql.DB, candidateID strin
 	return inCandidateTx(ctx, db, candidateID, true, fn)
 }
 
+// InFeedbackServiceScope runs fn in a read-only transaction with the service
+// scope so aggregate readers outside this package can read every seeker's
+// votes through NotForMeFilter.
+func InFeedbackServiceScope(ctx context.Context, db *sql.DB, fn func(*sql.Tx) error) error {
+	return inServiceTx(ctx, db, fn)
+}
+
 // NotForMeFilter is notForMeFilter for callers outside this package (run
 // the query through InCandidateFeedbackScope).
 func NotForMeFilter(cand, col string) string { return notForMeFilter(cand, col) }

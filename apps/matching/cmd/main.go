@@ -69,6 +69,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/emailinsight"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/extraction"
+	"github.com/stawi-opportunities/opportunities/pkg/fairness"
 	"github.com/stawi-opportunities/opportunities/pkg/freetier"
 	"github.com/stawi-opportunities/opportunities/pkg/fx"
 	"github.com/stawi-opportunities/opportunities/pkg/hirestories"
@@ -1645,6 +1646,15 @@ func main() {
 		httpmw.RequireAdmin(adminAuth, adminv1.MatchFeedbackMetricsHandler(feedbackAdmin)))
 	mux.Handle("GET /_admin/applications/outcomes/metrics",
 		httpmw.RequireAdmin(adminAuth, adminv1.OutcomeMetricsHandler(adminv1.OutcomeMetricsDeps{Store: outcomeStore})))
+	// Fairness audit: aggregate proxy-group match/interview metrics, exposure
+	// across comparable listings, and auditable mitigation candidates. The
+	// public read serves the same suppressed aggregate report; it never
+	// returns candidate or listing identifiers.
+	fairnessStore := fairness.NewStore(sqlDB, matching.ShortlistFloor(cfg.MatchingMinScore))
+	mux.Handle("GET /_admin/fairness/report",
+		httpmw.RequireAdmin(adminAuth, adminv1.FairnessReportHandler(adminv1.FairnessReportDeps{Store: fairnessStore})))
+	mux.Handle("GET /public/fairness-report",
+		httpv1.PublicFairnessReportHandler(httpv1.PublicFairnessDeps{Store: fairnessStore}))
 	// Trustage schedules reminder delivery every minute and the job-closure
 	// sweep every five minutes; each endpoint runs one bounded pass.
 	if sqlDB != nil {

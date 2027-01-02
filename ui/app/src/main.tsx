@@ -25,6 +25,7 @@ const islands: Island[] = [
   { id: 'mount-funding-detail', component: () => import('@/components/OpportunityDetail') },
   { id: 'mount-dashboard', component: () => import('@/pages/Dashboard') },
   { id: 'mount-hire-stories', component: () => import('@/components/HireStoriesPage') },
+  { id: 'mount-fairness-report', component: () => import('@/components/FairnessReportPage') },
   { id: 'mount-onboarding', component: () => import('@/pages/Onboarding') },
   // The one-time WhatsApp step after a payment.
   { id: 'mount-whatsapp-step', component: () => import('@/components/whatsapp/WhatsAppStep') },
