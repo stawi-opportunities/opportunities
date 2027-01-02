@@ -44,7 +44,7 @@ Hard rules for every item that touches Go: no ad-hoc goroutines or tickers; peri
 
 ### P0-03 — Frame-manage crawler boot reconcile
 
-- **Status:** `[ ] Open`
+- **Status:** `[~] In progress` — PR [#529](https://github.com/stawi-opportunities/opportunities/pull/529)
 - **Phase:** 0
 - **Goal:** Remove the detached boot reconcile goroutine in the crawler.
 - **Acceptance criteria:**
