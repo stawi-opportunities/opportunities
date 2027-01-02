@@ -42,11 +42,13 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/frontier"
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
+	"github.com/stawi-opportunities/opportunities/pkg/moderation"
 	"github.com/stawi-opportunities/opportunities/pkg/optout"
 	"github.com/stawi-opportunities/opportunities/pkg/portfolio"
 	"github.com/stawi-opportunities/opportunities/pkg/postreview"
 	"github.com/stawi-opportunities/opportunities/pkg/repository"
 	"github.com/stawi-opportunities/opportunities/pkg/savedjobs"
+	"github.com/stawi-opportunities/opportunities/pkg/scamguarantee"
 	"github.com/stawi-opportunities/opportunities/pkg/whatsappbot"
 )
 
@@ -299,6 +301,8 @@ func applyGreenfield(ctx context.Context, g *gorm.DB, db *sql.DB) error {
 	models = append(models, portfolio.Schema()...)
 	models = append(models, emailinsight.Schema()...)
 	models = append(models, catalogfix.Schema()...)
+	models = append(models, moderation.Schema()...)
+	models = append(models, scamguarantee.Schema()...)
 	if err := g.AutoMigrate(models...); err != nil {
 		return err
 	}

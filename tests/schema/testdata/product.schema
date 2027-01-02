@@ -795,6 +795,36 @@ col post_review_notices.slug text not null default ''::text
 col post_review_notices.status character varying(20) not null default 'pending'::character varying
 col post_review_notices.title text not null default ''::text
 col post_review_notices.version bigint not null default 0
+col scam_guarantee_cases.amount_minor bigint not null default 0
+col scam_guarantee_cases.application_id text not null default ''::text
+col scam_guarantee_cases.attempts bigint not null default 0
+col scam_guarantee_cases.billing_invoice_id text not null default ''::text
+col scam_guarantee_cases.candidate_profile_id text not null default ''::text
+col scam_guarantee_cases.claim_token text not null default ''::text
+col scam_guarantee_cases.completed_at timestamp with time zone
+col scam_guarantee_cases.confirmed_at timestamp with time zone not null
+col scam_guarantee_cases.created_at timestamp with time zone not null default now()
+col scam_guarantee_cases.credit_note_id text not null default ''::text
+col scam_guarantee_cases.credit_note_number text not null default ''::text
+col scam_guarantee_cases.currency text not null default ''::text
+col scam_guarantee_cases.deleted_at timestamp with time zone
+col scam_guarantee_cases.first_reported_at timestamp with time zone
+col scam_guarantee_cases.handling_seconds bigint
+col scam_guarantee_cases.id character varying(20) not null
+col scam_guarantee_cases.idempotency_key text not null
+col scam_guarantee_cases.last_error text not null default ''::text
+col scam_guarantee_cases.lease_until timestamp with time zone
+col scam_guarantee_cases.listing_canonical_id text not null default ''::text
+col scam_guarantee_cases.listing_slug text not null
+col scam_guarantee_cases.next_attempt_at timestamp with time zone
+col scam_guarantee_cases.payment_ref text not null default ''::text
+col scam_guarantee_cases.reason text not null default ''::text
+col scam_guarantee_cases.refund_id text not null default ''::text
+col scam_guarantee_cases.refund_reference text not null default ''::text
+col scam_guarantee_cases.requested_at timestamp with time zone
+col scam_guarantee_cases.seeker_id text not null
+col scam_guarantee_cases.status text not null default 'pending'::text
+col scam_guarantee_cases.updated_at timestamp with time zone not null default now()
 col source_sweep_leases.expires_at timestamp with time zone not null default now()
 col source_sweep_leases.owner text not null default ''::text
 col source_sweep_leases.source_id character varying(20) not null
@@ -876,6 +906,7 @@ con opportunity_sources opportunity_sources_apply_url_required CHECK ((btrim(app
 con opportunity_sources opportunity_sources_pkey PRIMARY KEY (canonical_id, source_id, external_id)
 con placement_reembed_outbox placement_reembed_outbox_pkey PRIMARY KEY (id)
 con post_review_notices post_review_notices_pkey PRIMARY KEY (id)
+con scam_guarantee_cases scam_guarantee_cases_pkey PRIMARY KEY (id)
 con source_sweep_leases source_sweep_leases_pkey PRIMARY KEY (source_id)
 con whatsapp_inbound_messages whatsapp_inbound_messages_pkey PRIMARY KEY (message_id)
 con whatsapp_sessions whatsapp_sessions_pkey PRIMARY KEY (contact_id)
@@ -1043,6 +1074,10 @@ idx idx_placement_reembed_outbox_deleted_at CREATE INDEX idx_placement_reembed_o
 idx idx_post_review_notices_dedupe_key CREATE UNIQUE INDEX idx_post_review_notices_dedupe_key ON public.post_review_notices USING btree (dedupe_key)
 idx idx_post_review_notices_deleted_at CREATE INDEX idx_post_review_notices_deleted_at ON public.post_review_notices USING btree (deleted_at)
 idx idx_post_review_notices_job_id CREATE INDEX idx_post_review_notices_job_id ON public.post_review_notices USING btree (job_id)
+idx idx_scam_guarantee_cases_application_id CREATE INDEX idx_scam_guarantee_cases_application_id ON public.scam_guarantee_cases USING btree (application_id)
+idx idx_scam_guarantee_cases_billing_invoice_id CREATE INDEX idx_scam_guarantee_cases_billing_invoice_id ON public.scam_guarantee_cases USING btree (billing_invoice_id)
+idx idx_scam_guarantee_cases_deleted_at CREATE INDEX idx_scam_guarantee_cases_deleted_at ON public.scam_guarantee_cases USING btree (deleted_at)
+idx idx_scam_guarantee_cases_status CREATE INDEX idx_scam_guarantee_cases_status ON public.scam_guarantee_cases USING btree (status)
 idx idx_whatsapp_inbound_messages_created_at CREATE INDEX idx_whatsapp_inbound_messages_created_at ON public.whatsapp_inbound_messages USING btree (created_at)
 idx idx_whatsapp_sessions_expires_at CREATE INDEX idx_whatsapp_sessions_expires_at ON public.whatsapp_sessions USING btree (expires_at)
 idx interview_preps_pkey CREATE UNIQUE INDEX interview_preps_pkey ON public.interview_preps USING btree (prep_id)
@@ -1087,6 +1122,12 @@ idx placement_reembed_outbox_due_idx CREATE INDEX placement_reembed_outbox_due_i
 idx placement_reembed_outbox_pkey CREATE UNIQUE INDEX placement_reembed_outbox_pkey ON public.placement_reembed_outbox USING btree (id)
 idx post_review_notices_due_idx CREATE INDEX post_review_notices_due_idx ON public.post_review_notices USING btree (status, next_attempt_at)
 idx post_review_notices_pkey CREATE UNIQUE INDEX post_review_notices_pkey ON public.post_review_notices USING btree (id)
+idx scam_guarantee_cases_due_idx CREATE INDEX scam_guarantee_cases_due_idx ON public.scam_guarantee_cases USING btree (status, next_attempt_at)
+idx scam_guarantee_cases_idem_idx CREATE UNIQUE INDEX scam_guarantee_cases_idem_idx ON public.scam_guarantee_cases USING btree (idempotency_key)
+idx scam_guarantee_cases_listing_idx CREATE INDEX scam_guarantee_cases_listing_idx ON public.scam_guarantee_cases USING btree (listing_canonical_id)
+idx scam_guarantee_cases_pkey CREATE UNIQUE INDEX scam_guarantee_cases_pkey ON public.scam_guarantee_cases USING btree (id)
+idx scam_guarantee_cases_seeker_idx CREATE INDEX scam_guarantee_cases_seeker_idx ON public.scam_guarantee_cases USING btree (seeker_id)
+idx scam_guarantee_cases_slug_idx CREATE INDEX scam_guarantee_cases_slug_idx ON public.scam_guarantee_cases USING btree (listing_slug)
 idx source_sweep_leases_pkey CREATE UNIQUE INDEX source_sweep_leases_pkey ON public.source_sweep_leases USING btree (source_id)
 idx uidx_candidate_checkouts_session_ref CREATE UNIQUE INDEX uidx_candidate_checkouts_session_ref ON public.candidate_checkouts USING btree (billing_session_ref) WHERE (billing_session_ref <> ''::text)
 idx uq_application_offers_app CREATE UNIQUE INDEX uq_application_offers_app ON public.application_offers USING btree (application_id)

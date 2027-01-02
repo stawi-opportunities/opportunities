@@ -27,6 +27,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/portfolio"
 	"github.com/stawi-opportunities/opportunities/pkg/postreview"
 	"github.com/stawi-opportunities/opportunities/pkg/savedjobs"
+	"github.com/stawi-opportunities/opportunities/pkg/scamguarantee"
 	"github.com/stawi-opportunities/opportunities/pkg/whatsappbot"
 )
 
@@ -80,6 +81,8 @@ func Models() []any {
 	models = append(models, catalogfix.Schema()...)
 	// Stawi CV moderation settings (alert contacts), written by the api.
 	models = append(models, moderation.Schema()...)
+	// Scam-job guarantee cases (refund cases for confirmed scam listings).
+	models = append(models, scamguarantee.Schema()...)
 	return models
 }
 

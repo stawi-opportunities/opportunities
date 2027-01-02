@@ -78,6 +78,7 @@ failures answer 502 for Trustage retry.
 |------------|--------------------|--------|
 | `posts-review-notices.json` | `*/2 * * * *` | Moderators (matching `POST_REVIEW_MODERATOR_CONTACT_IDS`) told of each free post held for review, through service-notification (matching `POST /_admin/posts/review-notices/drain`; 503 when notification is unconfigured) |
 | `moderation-scam-sweep.json` | `*/5 * * * *` | One bounded pass of the deterministic scam classifier over live listings with unresolved scam flags (matching `POST /_admin/moderation/scam-sweep`): removes confirmed scams and records reasons, scores and handling time from the first report |
+| `moderation-scam-guarantee.json` | `*/5 * * * *` | One bounded pass of the scam-job guarantee (matching `POST /_admin/moderation/scam-guarantee/sweep`): processes due cases, refunds eligible seekers' current monthly plan payment via billing, retries queued/transient cases, revokes retracted decisions and records handling time |
 
 ### Billing
 

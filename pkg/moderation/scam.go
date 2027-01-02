@@ -86,6 +86,21 @@ type ScamMetrics struct {
 type ScamService struct {
 	DB  func(ctx context.Context, readOnly bool) *gorm.DB
 	Now func() time.Time
+	// OnScamConfirmed, when set, is called after a listing is confirmed
+	// removed as a scam (classifier, flag threshold or operator). The call is
+	// best-effort: a failure is logged and the moderation write stands; the
+	// scam guarantee sweep retries from the recorded listing state.
+	OnScamConfirmed func(ctx context.Context, slug string) error
+}
+
+func (s *ScamService) notifyConfirmed(ctx context.Context, slug string) {
+	if s == nil || s.OnScamConfirmed == nil {
+		return
+	}
+	if err := s.OnScamConfirmed(ctx, slug); err != nil {
+		util.Log(ctx).WithError(err).WithField("slug", slug).
+			Warn("moderation: scam confirmation downstream hook failed; guarantee sweep will retry")
+	}
 }
 
 // NewScamService builds the service over the product database handle.
@@ -328,6 +343,7 @@ func (s *ScamService) hideScamListing(ctx context.Context, db *gorm.DB, listing 
 	if res.RowsAffected == 0 {
 		return ScamActionResult{Slug: ev.Slug, Action: ScamActionUnchanged, Evaluation: ev}, nil
 	}
+	s.notifyConfirmed(ctx, ev.Slug)
 	return actionResult(ev, reason, handledBy, now), nil
 }
 
@@ -401,6 +417,7 @@ func (s *ScamService) RecordOperatorRemoval(ctx context.Context, slug, reason, a
 			Slug: slug, Action: ScamActionRemoved, HiddenReason: listing.HiddenReason,
 			HandledBy: existing.HandledBy, HandlingSeconds: existing.HandlingSeconds, Evaluation: ev,
 		}
+		s.notifyConfirmed(ctx, slug)
 		return out, nil
 	}
 	if listing.Hidden {
@@ -414,6 +431,7 @@ func (s *ScamService) RecordOperatorRemoval(ctx context.Context, slug, reason, a
 		if res.Error != nil {
 			return ScamActionResult{}, fmt.Errorf("moderation: record operator removal %s: %w", slug, res.Error)
 		}
+		s.notifyConfirmed(ctx, slug)
 		return actionResult(ev, listing.HiddenReason, ScamHandledByOperator, now), nil
 	}
 	return s.hideScamListing(ctx, db, listing, ev, reason, ScamHandledByOperator, actor, now)
