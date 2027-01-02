@@ -479,7 +479,7 @@ Hard rules for every item that touches Go: no ad-hoc goroutines or tickers; peri
 
 ### P2-05 — Verified-employer badges
 
-- **Status:** `[ ] Open`
+- **Status:** `[~] In progress` — PR [#556](https://github.com/stawi-opportunities/opportunities/pull/556)
 - **Phase:** 2
 - **Goal:** Badge employers that pass verification checks.
 - **Acceptance criteria:**
