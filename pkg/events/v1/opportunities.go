@@ -28,9 +28,9 @@ type VariantIngestedV1 struct {
 	// HowToApply is paywalled application instructions. Carried on the
 	// envelope (not Attributes) so public attribute dumps cannot leak it.
 	HowToApply string `json:"how_to_apply,omitempty"`
-	// HoldReason, when set, keeps the listing off the site as a suspected
-	// scam until a moderator releases it (crawlaccept.HoldReason: "fee",
-	// "mlm", "phone_only").
+	// HoldReason, when set, keeps the listing off the site for review until
+	// a moderator releases it (crawlaccept.HoldReason: "fee", "mlm",
+	// "phone_only", "gender", "age", "tribe", "religion").
 	HoldReason    string `json:"hold_reason,omitempty"`
 	IssuingEntity string `json:"issuing_entity,omitempty"`
 	AnchorCountry string `json:"anchor_country,omitempty"` // ISO 3166-1 alpha-2

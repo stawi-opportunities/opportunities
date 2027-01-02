@@ -180,6 +180,11 @@ func TestApplyEmployerListing_PostVisibility(t *testing.T) {
 			name: "a content hold on an untrusted poster names the scam reason", hold: "mlm",
 			wantHidden: true, wantReason: jobqueue.HeldHiddenReason("mlm"),
 		},
+		{
+			name:    "a discriminatory hold applies even to a trusted poster",
+			arrange: func(t *testing.T, d *postDB, poster string) { d.approvedPost(t, poster) },
+			hold:    "gender", wantHidden: true, wantReason: jobqueue.HeldHiddenReason("gender"),
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

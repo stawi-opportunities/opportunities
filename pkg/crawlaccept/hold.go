@@ -96,7 +96,8 @@ var (
 
 // HoldReason returns why a job ad should be held from publishing, or ""
 // when it may go live. It holds, never rejects: a moderator can release a
-// false positive (unhide), and the listing is not lost.
+// false positive (unhide), and the listing is not lost. Scam checks come
+// first, then discriminatory restrictions (gender, age, tribe, religion).
 func HoldReason(title, description string) string {
 	paras := paragraphs(title + "\n\n" + description)
 	for _, p := range paras {
@@ -112,19 +113,23 @@ func HoldReason(title, description string) string {
 	if onlyPhone(stripTags(description)) {
 		return HoldPhoneOnly
 	}
+	if reason := discriminatoryReason(title, description); reason != "" {
+		return reason
+	}
 	return ""
 }
 
 // holdReasonFor is HoldReason where scams are: job ads that name no
 // employer, or any job ad from a board of informal classifieds
 // (Source.Informal). A named company's ad that handles "processing fees"
-// is a credit officer's job, not a scam.
+// is a credit officer's job, not a scam. Discriminatory restrictions are
+// checked on every job ad, named employer or not.
 func holdReasonFor(kind string, src *domain.Source, company, title, description string) string {
 	if kind != "job" {
 		return "" // a tender's document fee or a scholarship's application fee
 	}
 	if !src.Informal && !domain.PlaceholderEmployer(domain.EmployerKey(company)) {
-		return ""
+		return discriminatoryReason(title, description)
 	}
 	return HoldReason(title, description)
 }

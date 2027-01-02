@@ -54,7 +54,7 @@ func Init() error {
 	}
 
 	HeldListings, err = meter.Int64Counter("pipeline.accepted.held",
-		metric.WithDescription("Accepted listings held from publishing as suspected scams (per kind/reason)"),
+		metric.WithDescription("Accepted listings held from publishing for review (scams or discriminatory ads, per kind/reason)"),
 	)
 	if err != nil {
 		return err
@@ -299,7 +299,8 @@ func RecordAcceptedEmployer(sourceID, kind string, hasEmployer bool) {
 }
 
 // RecordHeld counts one listing held from publishing (crawlaccept hold
-// reasons: "fee", "mlm", "phone_only").
+// reasons: "fee", "mlm", "phone_only", "gender", "age", "tribe",
+// "religion").
 func RecordHeld(kind, reason string) {
 	if HeldListings == nil {
 		return

@@ -37,7 +37,7 @@ func RegisterHeldQueueGauges(read func(ctx context.Context) ([]HeldQueueReading,
 	}
 	count, err := meter.Int64ObservableGauge(MetricHeldListings,
 		metric.WithDescription("Listings hidden waiting for a moderator's review, by queue (posts: free posts in "+
-			"\"Posts to review\"; crawled: crawled listings held as suspected scams)"))
+			"\"Posts to review\"; crawled: crawled listings held as suspected scams or discriminatory ads)"))
 	if err != nil {
 		return nil, fmt.Errorf("telemetry: %s: %w", MetricHeldListings, err)
 	}

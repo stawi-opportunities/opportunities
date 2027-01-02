@@ -88,8 +88,9 @@ type PostListingV1 struct {
 	StartDate string `json:"start_date,omitempty"`
 	// ExpiresAt is RFC3339: the listing's deadline.
 	ExpiresAt string `json:"expires_at"`
-	// HoldReason is the scam hold the poster's text triggered
-	// (crawlaccept.HoldReason: fee, mlm, phone_only), "" for none.
+	// HoldReason is the content hold the poster's text triggered
+	// (crawlaccept.HoldReason: fee, mlm, phone_only, gender, age, tribe,
+	// religion), "" for none.
 	HoldReason string `json:"hold_reason,omitempty"`
 	// ContentHash fingerprints the public text (title, description, pay);
 	// a changed hash is a content edit the catalog re-checks.
