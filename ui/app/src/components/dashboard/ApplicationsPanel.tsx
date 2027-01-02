@@ -29,6 +29,8 @@ import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { Field } from '@/components/ui/Field';
 import { useToast } from '@/hooks/useToast';
+import { fill } from '@/i18n/fill';
+import { useI18n } from '@/i18n/I18nProvider';
 import { safeExternalUrl } from '@/utils/listing';
 import {
   isChannel,
@@ -110,6 +112,7 @@ function replaceItem(
  */
 export function ApplicationsPanel() {
   const { push: toast } = useToast();
+  const { t } = useI18n();
   const [items, setItems] = useState<TrackerApplication[]>([]);
   const [loading, setLoading] = useState(true);
   const [hasError, setHasError] = useState(false);
@@ -256,10 +259,11 @@ export function ApplicationsPanel() {
       data-testid-tracker="applications-tracker"
     >
       <div>
-        <h2 className="text-lg font-semibold text-main">Application pipeline</h2>
+        <h2 className="text-lg font-semibold text-main">{t('applications.title')}</h2>
         <p className="mt-1 text-sm text-secondary">
-          {items.length} application{items.length === 1 ? '' : 's'} in one place. Stawi Hire and
-          external applications are labelled by where they came from.
+          {fill(t(items.length === 1 ? 'applications.subtitleOne' : 'applications.subtitle'), {
+            count: items.length,
+          })}
         </p>
       </div>
 
@@ -269,15 +273,9 @@ export function ApplicationsPanel() {
         aria-labelledby="tracker-reminder-settings-heading"
       >
         <h3 id="tracker-reminder-settings-heading" className="text-base font-semibold text-main">
-          Reminders & follow-ups
+          {t('applications.remindersTitle')}
         </h3>
-        <p className="mt-1 text-sm text-secondary">
-          All are off by default. Follow-up reminders suggest one check-in after you apply and a
-          one-time &ldquo;did you hear back?&rdquo; prompt only if no response is recorded; deadline
-          reminders use a real saved deadline on external applications; interview reminders are
-          scheduled only for interviews you record. Turn any off at any time to stop pending
-          reminders.
-        </p>
+        <p className="mt-1 text-sm text-secondary">{t('applications.remindersHint')}</p>
         <div className="mt-3 flex flex-col gap-2 text-sm">
           <label className="inline-flex items-center gap-2 text-main">
             <input
@@ -286,7 +284,7 @@ export function ApplicationsPanel() {
               disabled={savingSettings}
               onChange={(e) => void saveSettings({ followup_opt_in: e.target.checked })}
             />
-            Follow-up reminders for my applications
+            {t('applications.followupOptIn')}
           </label>
           <label className="inline-flex items-center gap-2 text-main">
             <input
@@ -295,7 +293,7 @@ export function ApplicationsPanel() {
               disabled={savingSettings}
               onChange={(e) => void saveSettings({ interview_opt_in: e.target.checked })}
             />
-            Pre-interview reminders
+            {t('applications.interviewOptIn')}
           </label>
           <label className="inline-flex items-center gap-2 text-main">
             <input
@@ -304,7 +302,7 @@ export function ApplicationsPanel() {
               disabled={savingSettings}
               onChange={(e) => void saveSettings({ deadline_opt_in: e.target.checked })}
             />
-            Deadline reminders for external applications
+            {t('applications.deadlineOptIn')}
           </label>
         </div>
       </section>
@@ -334,23 +332,27 @@ export function ApplicationsPanel() {
           role="alert"
           className="rounded-md border border-warning/30 bg-warning-soft p-4 text-sm text-warning-ink"
         >
-          We could not load your applications just now. Check your connection and try again.
+          {t('applications.loadError')}
           <div className="mt-3">
             <Button size="sm" variant="secondary" onClick={() => void load()}>
-              Try again
+              {t('cta.tryAgain')}
             </Button>
           </div>
         </div>
       ) : (
         <>
-          <div className="flex flex-wrap gap-2" role="tablist" aria-label="Application source">
+          <div
+            className="flex flex-wrap gap-2"
+            role="tablist"
+            aria-label={t('applications.sourceTabs')}
+          >
             {(
               [
-                ['all', 'All'],
-                ['stawi_hire', 'Stawi Hire'],
-                ['external', 'External'],
+                ['all', 'applications.sourceAll'],
+                ['stawi_hire', 'applications.sourceStawiHire'],
+                ['external', 'applications.sourceExternal'],
               ] as const
-            ).map(([id, label]) => (
+            ).map(([id, labelKey]) => (
               <button
                 key={id}
                 type="button"
@@ -363,7 +365,7 @@ export function ApplicationsPanel() {
                     : 'bg-surface-muted text-secondary hover:bg-surface-hover'
                 }`}
               >
-                {label} ({counts[id]})
+                {t(labelKey)} ({counts[id]})
               </button>
             ))}
           </div>
@@ -371,12 +373,14 @@ export function ApplicationsPanel() {
           {visible.length === 0 ? (
             <div className="rounded-lg border border-muted bg-surface p-8 text-center">
               <h3 className="text-base font-semibold text-main">
-                {items.length === 0 ? 'No applications yet' : 'No applications in this source'}
+                {items.length === 0
+                  ? t('applications.emptyTitle')
+                  : t('applications.emptySourceTitle')}
               </h3>
               <p className="mt-2 text-sm text-secondary">
                 {items.length === 0
-                  ? 'Apply on Stawi CV or add an external job you applied to above, and track every step here.'
-                  : 'Try another source filter or add an external application above.'}
+                  ? t('applications.emptyHint')
+                  : t('applications.emptySourceHint')}
               </p>
             </div>
           ) : (
@@ -548,6 +552,7 @@ export function ApplicationsPanel() {
 }
 
 function AddExternalForm({ onCreated }: { onCreated: (app: TrackerApplication) => void }) {
+  const { t } = useI18n();
   const [jobTitle, setJobTitle] = useState('');
   const [employer, setEmployer] = useState('');
   const [jobUrl, setJobUrl] = useState('');
@@ -600,12 +605,9 @@ function AddExternalForm({ onCreated }: { onCreated: (app: TrackerApplication) =
       data-testid="add-external-form"
     >
       <h3 id="add-external-heading" className="text-base font-semibold text-main">
-        Add an external application
+        {t('applications.addExternalTitle')}
       </h3>
-      <p className="mt-1 text-sm text-secondary">
-        Track a job you applied to outside Stawi CV. You can mark it as opened first and confirm
-        after you send it.
-      </p>
+      <p className="mt-1 text-sm text-secondary">{t('applications.addExternalHint')}</p>
       <form
         className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2"
         onSubmit={(e) => void submit(e)}
@@ -708,7 +710,7 @@ function AddExternalForm({ onCreated }: { onCreated: (app: TrackerApplication) =
         )}
         <div className="sm:col-span-2">
           <Button type="submit" loading={adding}>
-            Add external application
+            {t('applications.addExternalButton')}
           </Button>
         </div>
       </form>

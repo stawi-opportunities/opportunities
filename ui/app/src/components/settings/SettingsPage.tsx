@@ -74,15 +74,12 @@ export function SettingsPage({
   return (
     <div className="ds-stack">
       <div>
-        <h2 className="text-2xl font-bold">Settings</h2>
-        <p className="mt-1 text-secondary">
-          Notifications, connected email, privacy and data, job search, payments, language, account
-          and plan.
-        </p>
+        <h2 className="text-2xl font-bold">{t('settings.title')}</h2>
+        <p className="mt-1 text-secondary">{t('settings.pageDescription')}</p>
       </div>
       <div
         role="tablist"
-        aria-label="Settings sections"
+        aria-label={t('settings.sectionsLabel')}
         onKeyDown={onKeyDown}
         className="flex gap-2 overflow-x-auto [scrollbar-width:none]"
       >

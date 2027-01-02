@@ -442,7 +442,7 @@ export default function Onboarding() {
     return (
       <div className="container-narrow flex min-h-[40vh] items-center justify-center" role="status">
         <Spinner size={28} />
-        <span className="sr-only">Loading</span>
+        <span className="sr-only">{t('common.loading', 'Loading…')}</span>
       </div>
     );
   }
@@ -451,13 +451,10 @@ export default function Onboarding() {
     return (
       <div className="container-narrow py-16 sm:py-24">
         <div className="well mx-auto max-w-md text-center">
-          <h1 className="text-3xl">Create your free profile</h1>
-          <p className="mt-3 text-secondary">
-            Sign in and tell us the job you want, so we can email you very strong matches. It takes
-            about a minute.
-          </p>
+          <h1 className="text-3xl">{t('onboard.createProfile')}</h1>
+          <p className="mt-3 text-secondary">{t('onboard.createProfileHint')}</p>
           <Button className="mt-6" size="lg" loading={loginBusy} onClick={() => void onSignIn()}>
-            {loginBusy ? 'Signing in…' : 'Sign in to start'}
+            {loginBusy ? t('onboard.signingIn') : t('onboard.signInToStart')}
           </Button>
           {loginError && (
             <p className="field-error" role="alert">
@@ -466,7 +463,7 @@ export default function Onboarding() {
           )}
           <p className="mt-5 text-sm">
             <a href="/jobs/" className="link">
-              Browse jobs instead
+              {t('onboard.browseInstead')}
             </a>
           </p>
         </div>
@@ -493,14 +490,15 @@ export default function Onboarding() {
           {path === 'start' && (
             <header>
               <h1 className="text-3xl sm:text-4xl">
-                <span className="tone-light">Let&apos;s find</span> your next job.
+                <span className="tone-light">{t('onboard.startTitleLead')}</span>{' '}
+                {t('onboard.startTitleRest')}
               </h1>
-              <p className="mt-2 text-secondary">A few quick answers and we start looking.</p>
+              <p className="mt-2 text-secondary">{t('onboard.startSubtitle')}</p>
             </header>
           )}
           {!draftLoaded ? (
             <div className="flex items-center gap-3 text-secondary" role="status">
-              <Spinner size={18} /> Loading your answers…
+              <Spinner size={18} /> {t('onboard.loadingAnswers')}
             </div>
           ) : path === 'start' ? (
             <section className="flex flex-col gap-4" aria-labelledby="cv-question">
@@ -510,23 +508,23 @@ export default function Onboarding() {
                 tabIndex={-1}
                 className="text-2xl font-bold text-main outline-none sm:text-3xl"
               >
-                Do you have a CV?
+                {t('onboard.haveCvQuestion')}
               </h2>
               <BigChoice
-                label="Do you have a CV?"
+                label={t('onboard.haveCvQuestion')}
                 testId="cv-choice"
                 value=""
                 options={[
                   {
                     value: 'cv',
-                    label: 'Yes, I have a CV',
-                    sub: 'Upload it and we fill in your answers.',
+                    label: t('onboard.haveCvYes'),
+                    sub: t('onboard.haveCvYesSub'),
                     icon: '📄',
                   },
                   {
                     value: 'simple',
-                    label: 'No, I don’t have a CV',
-                    sub: 'Answer a few quick questions instead.',
+                    label: t('onboard.haveCvNo'),
+                    sub: t('onboard.haveCvNoSub'),
                     icon: '💬',
                   },
                 ]}
@@ -537,7 +535,7 @@ export default function Onboarding() {
                 className="link min-h-[2.75rem] self-center text-sm"
                 onClick={openChat}
               >
-                Prefer to answer in a chat?
+                {t('onboard.preferChat')}
               </button>
             </section>
           ) : path === 'cv' ? (
@@ -578,9 +576,9 @@ export default function Onboarding() {
             </p>
           )}
           <header className="flex flex-wrap items-end justify-between gap-2">
-            <h1 className="text-2xl">Tell us what you want next</h1>
+            <h1 className="text-2xl">{t('onboard.tellUsNext')}</h1>
             <button type="button" className="link text-sm" onClick={() => setPhase('profile')}>
-              Use the quick form instead
+              {t('onboard.useQuickForm')}
             </button>
           </header>
         </div>
@@ -593,7 +591,7 @@ export default function Onboarding() {
             plan={plan}
             cvOnFile={cvOnFile}
             showCompleteAction
-            completeLabel="Continue"
+            completeLabel={t('onboard.continue')}
             className="flex min-h-0 flex-1 flex-col"
             onFieldsChange={(f, meta) => {
               setFields(f);
@@ -617,7 +615,7 @@ export default function Onboarding() {
             className="flex flex-1 items-center justify-center gap-3 text-secondary"
             role="status"
           >
-            <Spinner size={18} /> Loading your answers…
+            <Spinner size={18} /> {t('onboard.loadingAnswers')}
           </div>
         )}
       </div>
@@ -631,18 +629,17 @@ export default function Onboarding() {
         {loadErrorNote}
         <header>
           <h1 className="text-3xl sm:text-4xl">
-            <span className="tone-light">Your profile</span> is ready.
+            <span className="tone-light">{t('onboard.profileReadyLead')}</span>{' '}
+            {t('onboard.profileReadyRest')}
           </h1>
           <p className="lead mt-3">
-            {freeTier
-              ? 'Look for jobs yourself for free, or subscribe and we find the jobs that fit you and tell you the moment they appear.'
-              : 'Subscribe to start matching.'}
+            {freeTier ? t('onboard.profileReadyFree') : t('onboard.profileReadyPaid')}
           </p>
         </header>
 
         {chips.length > 0 && (
           <div className="well flex flex-col gap-3 py-4">
-            <ul className="flex flex-wrap gap-2" aria-label="Your answers">
+            <ul className="flex flex-wrap gap-2" aria-label={t('onboard.yourAnswers')}>
               {chips.map((c) => (
                 <li key={c.key} className="tag max-w-full bg-surface">
                   <span className="font-normal text-secondary">{c.label}</span>
@@ -659,7 +656,7 @@ export default function Onboarding() {
               }}
               className="link min-h-[2.75rem] self-start text-sm"
             >
-              Change answers
+              {t('onboard.changeAnswers')}
             </button>
           </div>
         )}
@@ -683,7 +680,7 @@ export default function Onboarding() {
             onClick={() => void saveAndExit()}
             className="link min-h-[2.75rem] text-sm"
           >
-            Save my answers and exit
+            {t('onboard.saveAndExit')}
           </button>
         </div>
       </div>

@@ -56,7 +56,7 @@ function render(
   const html = renderToString(
     <QueryClientProvider client={client}>
       <ServerAuthProvider>
-        <I18nProvider>
+        <I18nProvider initialLang="en">
           <IslandProvider value={env}>
             <ServerIslandFrame>{node}</ServerIslandFrame>
           </IslandProvider>

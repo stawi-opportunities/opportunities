@@ -1,5 +1,7 @@
 import { useRef, type KeyboardEvent, type ReactElement } from 'react';
 import clsx from 'clsx';
+import { useI18n } from '@/i18n/I18nProvider';
+import type { StringKey } from '@/i18n/strings';
 
 export type SectionId =
   | 'matches'
@@ -63,6 +65,14 @@ export const SECTIONS: { id: CanonicalSection; label: string; icon: ReactElement
   },
 ];
 
+const SECTION_KEYS: Record<CanonicalSection, StringKey> = {
+  matches: 'nav.shortlist',
+  saved: 'nav.saved',
+  applications: 'nav.applications',
+  cv: 'nav.cvPreferences',
+  settings: 'nav.settings',
+};
+
 export const tabId = (id: CanonicalSection) => `dash-tab-${id}`;
 export const PANEL_ID = 'dash-panel';
 
@@ -82,6 +92,7 @@ export function DashboardNav({
   orientation: 'horizontal' | 'vertical';
   badges?: Partial<Record<CanonicalSection, number | null | undefined>>;
 }) {
+  const { t } = useI18n();
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
   const vertical = orientation === 'vertical';
 
@@ -105,7 +116,7 @@ export function DashboardNav({
   return (
     <div
       role="tablist"
-      aria-label="Dashboard"
+      aria-label={t('nav.dashboard')}
       aria-orientation={orientation}
       onKeyDown={onKeyDown}
       className={clsx(
@@ -145,7 +156,7 @@ export function DashboardNav({
             )}
           >
             {vertical && s.icon}
-            <span className="whitespace-nowrap">{s.label}</span>
+            <span className="whitespace-nowrap">{t(SECTION_KEYS[s.id])}</span>
             {badge != null && badge > 0 && (
               <span
                 className={clsx(

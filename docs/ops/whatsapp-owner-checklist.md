@@ -19,6 +19,58 @@ What users get once it is on:
   unchanged, so they still get alerts on another contact, e.g. email); `START` / `ENDELEA`
   turns WhatsApp back on.
 
+## Code readiness vs operator blockers (P1-09, 2026-01-02)
+
+The WhatsApp and Swahili-assistant code is built and tested, and stays **off by
+default**. P1-09 shipped the first Swahili UI strings and language switch
+independently. No production WhatsApp/Meta flag was turned on and no safety gate
+was removed; the steps below remain the go-live gate.
+
+Ready in code (default off, nothing switched on):
+
+- **Swahili assistant:** `pkg/whatsappbot` detects Swahili from the first message
+  (`habari`, `mambo`, `jambo`, `kazi`, …) or the `Lugha` / `Language` menu item,
+  keeps the language on the session, and has Swahili copy for the menu, job
+  search, matches, post-a-job, alerts, help, `ACHA`/`STOP` and
+  `ENDELEA`/`START`. It is a deterministic menu, not an LLM chat; there is no
+  model prompt to configure. Covered by `go test ./pkg/whatsappbot`.
+- **Assistant flags:** `WHATSAPP_ASSISTANT_ENABLED=false` and
+  `WHATSAPP_ASSISTANT_POSTS_ENABLED=false` by default. `setupWhatsApp` leaves the
+  assistant off with a warning if its queue URL, search API URL, notification
+  client or database are missing.
+- **Channels and templates:** `WHATSAPP_ENABLED`, `NOTIFY_WHATSAPP_LIVE`,
+  `AUTH_PHONE_LOGIN_ENABLED`, `POSTS_INTAKE_ENABLED` and every
+  `WHATSAPP_TEMPLATE_*` stay off/empty in code unless an operator sets them;
+  P1-09 changed none of them.
+- **Swahili UI:** `ui/app/src/i18n` supports `en` and `sw` with English fallback.
+  The UI language selector is in Settings → Payments & language, persists in the
+  browser (`stawi-lang`), and works with WhatsApp off.
+
+Still operator-only before go-live:
+
+1. **Meta Business verification** (section 1) — only the business owner can
+   complete it; without it only test recipients can be messaged.
+2. **Meta app, WhatsApp Business Account and payment method** (section 2).
+3. **Real phone numbers and ids** (section 3) — a real `Stawi CV` number,
+   display name, two-step PIN and the ids used in deployment (current ids are
+   Meta test numbers).
+4. **Credentials** (sections 4, 5, 6, 9) — permanent system-user access token,
+   app secret, verify token and the `whatsapp-meta` Secret in the deployment
+   repo. Never paste secrets into chat or tickets.
+5. **Webhook** (section 7) — set the callback URL and verify token in Meta, then
+   subscribe to `messages` after the integration runs.
+6. **Meta template approval** (section 8) — approve `stawi_login_code`,
+   `stawi_new_applicant` and `stawi_job_matches` in English before turning on
+   routes (section 10.5); approve later templates before setting their
+   `WHATSAPP_TEMPLATE_*` variables. Templates stay English (`en`) only for now;
+   the assistant's free-form Swahili replies inside the 24-hour window need no
+   template.
+7. **Deployment switches and smoke test** (sections 10–11) — release the bumped
+   images, remove the 0-replicas patch, set `WHATSAPP_ASSISTANT_ENABLED=true` on
+   matching, set `WHATSAPP_ENABLED=true` and its matching/ATS/auth companions
+   only after approval and routes are ready, save the Meta webhook, and run the
+   smoke test including `habari` → Swahili menu. Keep all flags off until then.
+
 ## 1. Meta Business verification
 
 1. Go to <https://business.facebook.com> → **Settings** → **Business info**. Make sure

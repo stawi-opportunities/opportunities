@@ -140,13 +140,13 @@ export default function Dashboard() {
   const userCtx = useUserContext({ loadProfile: subscriptionGate.allowed });
 
   const sectionLabels: Record<string, string> = {
-    matches: 'Shortlist',
-    cv: 'CV and preferences',
-    saved: 'Saved',
-    applications: 'Applications',
-    settings: 'Settings',
+    matches: t('nav.shortlist'),
+    cv: t('nav.cvPreferences'),
+    saved: t('nav.saved'),
+    applications: t('nav.applications'),
+    settings: t('nav.settings'),
   };
-  useDocumentTitle(`${sectionLabels[activeSection] ?? 'Dashboard'} · ${BRAND.name}`);
+  useDocumentTitle(`${sectionLabels[activeSection] ?? t('nav.dashboard')} · ${BRAND.name}`);
 
   useEffect(() => {
     const onHashChange = () => {
@@ -295,9 +295,9 @@ export default function Dashboard() {
         )}
         {onboardingIncomplete && (
           <p className="callout-warn mt-4" role="status" data-testid="finish-onboarding">
-            Tell us the job you want and where, so we can start matching you.{' '}
+            {t('dash.finishOnboarding')}{' '}
             <a href="/onboarding/" className="link font-semibold">
-              Finish setting up
+              {t('dash.finishOnboardingLink')}
             </a>
           </p>
         )}
@@ -308,7 +308,7 @@ export default function Dashboard() {
             is not shown to them, so say what is happening here. */}
         {!isActive && renewal.state.kind === 'starting' && (
           <p className="callout mt-4" role="status" data-testid="renew-status">
-            Opening checkout for another month…
+            {t('dash.renewOpeningCheckout')}
           </p>
         )}
         {!isActive && renewal.state.kind === 'error' && (
@@ -321,7 +321,7 @@ export default function Dashboard() {
                 if (renewal.state.kind === 'error') void renewal.renew(renewal.state.plan);
               }}
             >
-              Try again
+              {t('cta.tryAgain')}
             </button>
           </p>
         )}
@@ -414,15 +414,14 @@ export default function Dashboard() {
 }
 
 function SignedOut({ onSignIn }: { onSignIn: () => Promise<void> }) {
+  const { t } = useI18n();
   return (
     <div className="container-narrow py-16 sm:py-24">
       <div className="well mx-auto max-w-md text-center">
-        <h1 className="text-3xl">Sign in to see your shortlist</h1>
-        <p className="mt-3 text-secondary">
-          Your matches, saved jobs and applications are waiting.
-        </p>
+        <h1 className="text-3xl">{t('dash.signInShortlistTitle')}</h1>
+        <p className="mt-3 text-secondary">{t('dash.signInShortlistHint')}</p>
         <Button className="mt-6" size="lg" onClick={() => void onSignIn()}>
-          Sign in
+          {t('nav.signIn')}
         </Button>
       </div>
     </div>
@@ -430,8 +429,9 @@ function SignedOut({ onSignIn }: { onSignIn: () => Promise<void> }) {
 }
 
 function Skeleton() {
+  const { t } = useI18n();
   return (
-    <div className="container-page py-10" aria-busy="true" aria-label="Loading your dashboard">
+    <div className="container-page py-10" aria-busy="true" aria-label={t('dash.loadingDashboard')}>
       <div className="skeleton h-9 w-56" />
       <div className="mt-8 grid gap-6 lg:grid-cols-[15rem_1fr]">
         <div className="skeleton h-12 lg:h-64" />
@@ -442,31 +442,31 @@ function Skeleton() {
 }
 
 function ProfileGateSkeleton() {
+  const { t } = useI18n();
   return (
     <div className="container-narrow flex flex-col items-center py-20 text-center" role="status">
       <Spinner size={28} />
-      <p className="mt-4 font-semibold">Opening your dashboard…</p>
+      <p className="mt-4 font-semibold">{t('dash.openingDashboard')}</p>
     </div>
   );
 }
 
 /** Checkout return only: polls billing until /me/subscription is active. */
 function PaymentConfirmingShell() {
+  const { t } = useI18n();
   return (
     <div className="container-narrow py-16 text-center" data-user-stage="confirming_payment">
       <div className="mx-auto max-w-md">
         <Spinner size={36} className="mx-auto" />
-        <h1 className="mt-6 text-3xl">Confirming your payment</h1>
-        <p className="mt-3 text-secondary">
-          This usually takes under a minute. Your dashboard opens as soon as your plan is active.
-        </p>
+        <h1 className="mt-6 text-3xl">{t('dash.confirmPaymentTitle')}</h1>
+        <p className="mt-3 text-secondary">{t('dash.confirmPaymentBody')}</p>
         <div className="mt-6 text-left">
           <PendingCheckoutPoller />
           <ReportPurchaseNotice />
         </div>
         <p className="mt-8 text-sm">
           <a href="/onboarding/" className="link">
-            Back to setup
+            {t('dash.backToSetup')}
           </a>
         </p>
       </div>
@@ -475,21 +475,22 @@ function PaymentConfirmingShell() {
 }
 
 function SubscriptionVerifyError({ onRetry }: { onRetry: () => void }) {
+  const { t } = useI18n();
   return (
     <div className="container-narrow py-16">
       <ErrorState
         className="mx-auto max-w-md"
-        title="We couldn't check your plan"
+        title={t('dash.planCheckFailed')}
         action={
           <>
-            <Button onClick={onRetry}>Try again</Button>
+            <Button onClick={onRetry}>{t('cta.tryAgain')}</Button>
             <Button as="a" href="/jobs/" variant="secondary">
-              Browse jobs
+              {t('dash.browseJobs')}
             </Button>
           </>
         }
       >
-        This is usually a connection problem. Your account and saved jobs are safe.
+        {t('dash.planCheckFailedBody')}
       </ErrorState>
     </div>
   );
