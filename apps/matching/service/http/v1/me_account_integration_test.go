@@ -22,6 +22,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/billing"
 	"github.com/stawi-opportunities/opportunities/pkg/candidatestore"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
+	"github.com/stawi-opportunities/opportunities/pkg/hirestories"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
 	"github.com/stawi-opportunities/opportunities/pkg/portfolio"
@@ -130,6 +131,8 @@ var ownedTables = []struct {
 	{"cv_upload_attempts", "candidate_id", false},
 	{"candidate_cv_fixes", "candidate_id", false},
 	{"candidate_portfolio_items", "profile_id", false},
+	{"hire_story_consents", "candidate_id", false},
+	{"hire_stories", "candidate_id", false},
 }
 
 func (s *AccountSuite) SetupTest() {
@@ -276,6 +279,21 @@ func (s *AccountSuite) seed(f seekerFixture, mutate func(*domain.CandidateProfil
 	must(&billing.CheckoutRecord{PromptID: "chk_" + f.candidateID, CandidateID: f.candidateID, PlanID: "starter", Status: "paid",
 		AmountCents: 50000, Currency: "KES", Country: "KE", PaidAt: &paid, ActivatedAt: &paid, CreatedAt: paid})
 	must(&billing.LifecycleReceipt{Key: "rcpt_" + f.candidateID, Event: "activated", CandidateID: f.candidateID})
+	consentID := "consent_" + f.profileID
+	must(&hirestories.ConsentRecord{
+		BaseModel: domain.BaseModel{ID: consentID, CreatedAt: now, UpdatedAt: now},
+		ProfileID: f.profileID, CandidateID: f.profileID, ApplicationID: "app_" + f.profileID,
+		Version: 1, Outcome: "hired", ConsentVersion: hirestories.ConsentVersion,
+		ConsentText: hirestories.ConsentText, ConsentAt: now,
+		DisplayMode: hirestories.DisplayAnonymous, AllowedFields: []string{"job_title"}, Actor: f.profileID,
+	})
+	must(&hirestories.StoryRecord{
+		BaseModel: domain.BaseModel{ID: "story_" + f.profileID, CreatedAt: now, UpdatedAt: now},
+		ConsentID: consentID, ProfileID: f.profileID, CandidateID: f.profileID,
+		ApplicationID: "app_" + f.profileID, Outcome: "hired",
+		DisplayName: "A Stawi CV seeker", DisplayMode: hirestories.DisplayAnonymous,
+		AllowedFields: []string{"job_title"}, JobTitle: "Cook", PublishedAt: now, PublishedBy: "admin",
+	})
 }
 
 var (
@@ -456,7 +474,7 @@ func (s *AccountSuite) TestExport_ReturnsOnlyTheSeekersOwnData() {
 		"application_outcome_states", "application_outcome_milestones",
 		"application_outcome_evidence", "application_submit_preferences",
 		"application_submission_attempts", "application_submission_events",
-		"application_notification_outbox"} {
+		"application_notification_outbox", "hire_story_consents", "hire_stories"} {
 		s.Contains(bundle, section)
 	}
 	for _, want := range []string{"I cook for prof_amina", "opp_amina", "summary of prof_amina", "my kitchen",
@@ -470,7 +488,9 @@ func (s *AccountSuite) TestExport_ReturnsOnlyTheSeekersOwnData() {
 		`"application_outcome_events"`, `"application_outcome_states"`, `"oe_prof_amina"`,
 		`"application_outcome_milestones"`, `"application_outcome_evidence"`, `"om_prof_amina"`, `"oev_prof_amina"`,
 		`"application_submit_preferences"`, `"application_submission_attempts"`, `"application_submission_events"`,
-		`"att_prof_amina"`, `"se_prof_amina"`} {
+		`"att_prof_amina"`, `"se_prof_amina"`, `"hire_story_consents"`, `"hire_stories"`,
+		`"consent_prof_amina"`, `"display_mode": "anonymous"`, `"A Stawi CV seeker"`,
+		`"consent_text": "I agree that Stawi CV may publish a short, factual hire story`, `Privacy \u0026 data`} {
 		s.Contains(body, want)
 	}
 	s.NotContains(body, "baraka", "another seeker's data leaked into the export")
@@ -486,6 +506,8 @@ func (s *AccountSuite) TestExport_UnknownSeekerGetsAnEmptyBundle() {
 	s.Require().NoError(json.Unmarshal([]byte(body), &bundle))
 	s.JSONEq(`null`, string(bundle["profile"]))
 	s.JSONEq(`[]`, string(bundle["matches"]))
+	s.JSONEq(`[]`, string(bundle["hire_story_consents"]))
+	s.JSONEq(`[]`, string(bundle["hire_stories"]))
 }
 
 func (s *AccountSuite) TestDelete_RemovesALegacyRowKeyedByTheProfileID() {

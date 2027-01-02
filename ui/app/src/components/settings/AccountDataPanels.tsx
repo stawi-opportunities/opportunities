@@ -16,6 +16,7 @@ export const ACCOUNT_DELETED_ITEMS = [
   'Your tracked applications, notes, reminders, generated follow-up/offer drafts, interview details, interview prep briefs and offer details',
   'Your connected mailbox credentials, mailbox access, and application updates detected from email',
   'Your work photos, past work and links',
+  'Your hire story consent records and any published hire story',
   'Your name, message and CV on every job you applied to here. The employer only sees "Applicant deleted their account".',
 ];
 
@@ -88,9 +89,10 @@ export function ExportDataPanel({ t }: { t: Translate }) {
         Get a copy of everything we keep about you for finding jobs: your profile, preferences, CV
         details, saved jobs, applications, notes, reminders, generated follow-up/offer drafts,
         interview details and prep briefs, offer details, your application timeline, matches and
-        work photos, every job you applied to here with the message the employer received, and your
-        connected-mailbox metadata and email application updates (never your mailbox password or
-        full emails). It downloads as one file you can keep.
+        work photos, your hire story consent records and published hire stories, every job you
+        applied to here with the message the employer received, and your connected-mailbox metadata
+        and email application updates (never your mailbox password or full emails). It downloads as
+        one file you can keep.
       </p>
       <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center">
         <Button

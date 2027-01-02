@@ -1,0 +1,18 @@
+{{ define "main" }}
+<article class="container-narrow py-10 sm:py-16">
+  <h1 class="text-4xl sm:text-5xl">{{ .Title }}</h1>
+  {{ with .Description }}<p class="lead mt-3">{{ partial "brandify.html" . }}</p>{{ end }}
+  <div class="prose mt-6 max-w-measure">
+    {{ .Content }}
+  </div>
+  <div id="mount-hire-stories">
+    <p role="status" class="mt-8 text-secondary">Loading hire stories…</p>
+    <noscript>
+      <p class="callout mt-8">
+        Hire stories need JavaScript to load. No story is shown here until a seeker gives written
+        consent to share it.
+      </p>
+    </noscript>
+  </div>
+</article>
+{{ end }}
