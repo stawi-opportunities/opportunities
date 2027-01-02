@@ -299,7 +299,7 @@ Hard rules for every item that touches Go: no ad-hoc goroutines or tickers; peri
 
 ### P1-07 — Managed-plan workbench
 
-- **Status:** `[ ] Open`
+- **Status:** `[~] In progress` — [#539](https://github.com/stawi-opportunities/opportunities/pull/539)
 - **Phase:** 1
 - **Goal:** Record Managed-plan fulfilment in the system.
 - **Acceptance criteria:**
