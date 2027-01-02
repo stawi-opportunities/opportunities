@@ -3,6 +3,13 @@
 **Status:** proposed delivery sequencing for the [roadmap to 5/5](roadmap-to-5.md) and [agent backlog](backlog.md). No product claims or thresholds change here; proposed targets remain proposed until Peter confirms them.
 **Baseline:** `main` at `23f4510d` (the roadmap commit). The backlog contains **45 items** (`P0-01`…`P0-15`, `P1-01`…`P1-15`, `P2-01`…`P2-08`, `P3-01`…`P3-07`).
 
+## Single aligned view
+
+- **Work items and status:** [backlog.md](backlog.md) only (45 roadmap items). Status links live there.
+- **Sequencing, owner gates, deferred work:** this file (all 45 items are placed in Trains 0–3 below).
+- **Applicant audit detail and non-overlapping extensions:** [the AU-01…AU-15 audit](../superpowers/specs/2027-01-01-applicant-usefulness-audit.md), reconciled item-by-item in section 4 below.
+- No second queue: every AU item either maps to roadmap items or is an explicit extension scheduled in a train here.
+
 ## 1. What the roadmap says, in one paragraph
 
 Stawi CV already discovers, deduplicates and explains jobs well, and the applicant product now has a tracker, follow-up/interview/offer workflow, reminders, mailbox insights and consent-first apply foundations. The new audit says the limiting problem is no longer the tracker surface: it is **supply/coverage** (29 of 41 eval CVs get no match), **outcome evidence that only syncs on tracker reads**, **free seekers seeing no matches/reasons**, and **engineering debt** (locks, bare goroutines, in-process periodic tickers). The 45-item backlog fixes those across four phases, but doing items in numeric order or starting Phase 2/3 monetisation before the outcome loop and coverage exist would produce claims we cannot verify.
