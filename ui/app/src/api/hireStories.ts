@@ -56,11 +56,27 @@ export interface PublicHireStories {
   stories: PublicHireStory[];
 }
 
+function isHireStoryConsentState(value: unknown): value is HireStoryConsentState {
+  if (!value || typeof value !== 'object') return false;
+  const state = value as Partial<HireStoryConsentState>;
+  return (
+    typeof state.consent_version === 'string' &&
+    typeof state.consent_text === 'string' &&
+    Array.isArray(state.allowed_fields) &&
+    Array.isArray(state.display_modes) &&
+    Array.isArray(state.outcomes)
+  );
+}
+
 /** GET /matching/me/hire-story-consent — the seeker's own eligible outcomes. */
-export function fetchHireStoryConsent(): Promise<HireStoryConsentState> {
-  return authRuntime().fetch<HireStoryConsentState>('/matching/me/hire-story-consent', {
+export async function fetchHireStoryConsent(): Promise<HireStoryConsentState> {
+  const state = await authRuntime().fetch<unknown>('/matching/me/hire-story-consent', {
     method: 'GET',
   });
+  if (!isHireStoryConsentState(state)) {
+    throw new Error('invalid hire story consent response');
+  }
+  return state;
 }
 
 /** PUT /matching/me/hire-story-consent/{application_id} — record explicit consent. */

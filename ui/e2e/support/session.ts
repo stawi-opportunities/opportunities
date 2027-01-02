@@ -606,6 +606,15 @@ async function candidateApi(route: Route, s: CandidateState) {
     });
   }
   if (path === '/me/profile-fields') return json(200, s.profileFields ?? {});
+  if (path === '/me/hire-story-consent') {
+    return json(200, {
+      consent_version: 'hire-story-v1',
+      consent_text: 'I agree that Stawi CV may publish a short factual hire story using only the details I chose.',
+      allowed_fields: ['job_title', 'employer'],
+      display_modes: ['anonymous', 'initials', 'first_name'],
+      outcomes: [],
+    });
+  }
   if (path === '/me/notifications') {
     if (method === 'PUT') {
       const b = (s.posts[path]?.at(-1) ?? {}) as Record<string, unknown>;
