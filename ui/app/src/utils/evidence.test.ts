@@ -9,8 +9,8 @@ import {
 
 describe('evidence labels', () => {
   it.each([
-    ['ats_reported', 'Employer/platform verified'],
-    ['platform_confirmed', 'Employer/platform verified'],
+    ['ats_reported', 'Employer verified'],
+    ['platform_confirmed', 'Employer verified'],
     ['email_detected', 'Detected from email'],
     ['email_confirmed', 'Confirmed from email'],
     ['corroborated', 'Verified by employer and email'],
