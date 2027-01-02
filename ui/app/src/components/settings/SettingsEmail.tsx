@@ -6,6 +6,7 @@ import { useToast } from '@/hooks/useToast';
 import {
   confirmSignal,
   connectImap,
+  correctSignal,
   disconnectConnection,
   emailProblem,
   fetchEmailStatus,
@@ -47,6 +48,7 @@ const KIND_LABELS: Record<string, string> = {
 const STATUS_LABELS: Record<string, string> = {
   suggested: 'Needs your review',
   confirmed: 'Confirmed',
+  corrected: 'Corrected',
   ignored: 'Ignored',
   superseded: 'Superseded',
 };
@@ -922,10 +924,16 @@ function SignalRow({
 }) {
   const { push } = useToast();
   const [stage, setStage] = useState(signal.stage_suggestion ?? '');
+  const suggestion = signal.stage_suggestion ?? '';
+  const isCorrection = stage !== '' && stage !== suggestion;
   const confirmMutation = useMutation({
-    mutationFn: () => confirmSignal(signal.id, stage || undefined),
+    mutationFn: () =>
+      isCorrection ? correctSignal(signal.id, stage) : confirmSignal(signal.id, stage || undefined),
     onSuccess: async () => {
-      push('Application update confirmed.', 'success');
+      push(
+        isCorrection ? 'Correction saved to your tracker.' : 'Application update confirmed.',
+        'success'
+      );
       await onChanged();
     },
     onError: (err) => push(emailProblem(err), 'error'),

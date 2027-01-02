@@ -37,6 +37,7 @@ func (r Routes) Register(mux *http.ServeMux, svc *Service) {
 	register("DELETE /me/email/connections/{id}", ConnectionActionHandler(svc, "disconnect"))
 	register("DELETE /me/email/grants/{id}", RevokeGrantHandler(svc))
 	register("POST /me/email/signals/{id}/confirm", ConfirmSignalHandler(svc))
+	register("POST /me/email/signals/{id}/correct", CorrectSignalHandler(svc))
 	register("POST /me/email/signals/{id}/ignore", IgnoreSignalHandler(svc))
 }
 
@@ -288,6 +289,32 @@ func ConfirmSignalHandler(svc *Service) http.HandlerFunc {
 		}
 		profileID := httpmw.ProfileIDFromContext(r.Context())
 		sig, err := svc.ConfirmSignal(r.Context(), profileID, r.PathValue("id"), body.Stage)
+		if err != nil {
+			writeEmailError(w, r, err)
+			return
+		}
+		writeEmailJSON(w, http.StatusOK, map[string]any{"signal": sig})
+	}
+}
+
+// CorrectSignalHandler serves POST /me/email/signals/{id}/correct.
+func CorrectSignalHandler(svc *Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", "POST")
+			httpmw.ProblemJSON(w, http.StatusMethodNotAllowed, "method_not_allowed", "use POST")
+			return
+		}
+		var body confirmSignalBody
+		if !decodeEmailJSON(w, r, &body, false) {
+			return
+		}
+		if strings.TrimSpace(body.Stage) == "" {
+			httpmw.ProblemJSON(w, http.StatusBadRequest, "invalid_stage", "stage is required")
+			return
+		}
+		profileID := httpmw.ProfileIDFromContext(r.Context())
+		sig, err := svc.CorrectSignal(r.Context(), profileID, r.PathValue("id"), body.Stage)
 		if err != nil {
 			writeEmailError(w, r, err)
 			return

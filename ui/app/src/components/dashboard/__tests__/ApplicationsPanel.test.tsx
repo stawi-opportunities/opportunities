@@ -2,9 +2,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { ApplicationsPanel } from '../ApplicationsPanel';
 import * as api from '@/api/applications';
+import * as emailInsightsApi from '@/api/emailInsights';
 
 vi.mock('@/api/candidates', () => ({
   setApplicationStage: vi.fn(),
+}));
+vi.mock('@/api/emailInsights', () => ({
+  confirmSignal: vi.fn(),
+  correctSignal: vi.fn(),
 }));
 vi.mock('@/api/applications', async (orig) => {
   const actual = await orig<typeof import('@/api/applications')>();
@@ -49,6 +54,8 @@ const updatePrep = api.updateInterviewPrep as ReturnType<typeof vi.fn>;
 const saveOffer = api.saveTrackerOffer as ReturnType<typeof vi.fn>;
 const offerGuidance = api.generateOfferGuidance as ReturnType<typeof vi.fn>;
 const offerDraft = api.generateOfferDraft as ReturnType<typeof vi.fn>;
+const confirmEmailSignal = emailInsightsApi.confirmSignal as ReturnType<typeof vi.fn>;
+const correctEmailSignal = emailInsightsApi.correctSignal as ReturnType<typeof vi.fn>;
 
 const base = {
   opened_at: '2026-12-01T10:00:00Z',
@@ -93,6 +100,8 @@ const openedExternal: api.TrackerApplication = {
 beforeEach(() => {
   vi.clearAllMocks();
   fetchApps.mockResolvedValue([]);
+  confirmEmailSignal.mockResolvedValue({ signal: { id: 'sig_1', status: 'confirmed' } });
+  correctEmailSignal.mockResolvedValue({ signal: { id: 'sig_1', status: 'corrected' } });
   patchApp.mockImplementation(async (id: string, patch: Record<string, unknown>) => ({
     ...(id === 'ext_open' ? openedExternal : hireApp),
     ...patch,
@@ -723,5 +732,170 @@ describe('ApplicationsPanel unified tracker', () => {
     expect(document.body.textContent).not.toContain('secret@acme.test');
     expect(document.body.textContent).not.toContain('SECRET_BODY');
     expect(document.body.textContent).not.toContain('SECRET_TOKEN');
+  });
+
+  it('confirms a detected email outcome in one tap from tracker evidence', async () => {
+    const emailApp: api.TrackerApplication = {
+      ...base,
+      application_id: 'email_prompt',
+      opportunity_id: 'external:email_prompt',
+      job_title: 'Backend Engineer',
+      employer: 'Acme Ltd',
+      stage: 'applied',
+      provenance: 'candidate',
+      outcome: 'interview',
+      outcome_verification: 'email_detected',
+      outcome_source: 'external',
+    };
+    const detail = {
+      application: emailApp,
+      events: [],
+      evidence: [
+        {
+          evidence_id: 'ev_prompt',
+          event_type: 'interview_recorded',
+          outcome: 'interview',
+          verification: 'email_detected',
+          source: 'external',
+          occurred_at: '2026-12-21T10:30:00Z',
+          recorded_at: '2026-12-21T10:31:00Z',
+          signal_id: 'sig_prompt',
+          signal_kind: 'interview_invite',
+          confidence: 0.72,
+        },
+      ],
+      notes: [],
+      reminders: [],
+      interviews: [],
+      drafts: [],
+    };
+    fetchApps.mockResolvedValue([emailApp]);
+    (api.fetchTrackerDetail as ReturnType<typeof vi.fn>).mockResolvedValue(detail);
+    render(<ApplicationsPanel />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Details' }));
+    const row = await screen.findByTestId('tracker-evidence-row');
+    fireEvent.click(within(row).getByRole('button', { name: 'Confirm' }));
+    await waitFor(() => expect(confirmEmailSignal).toHaveBeenCalledWith('sig_prompt'));
+    await waitFor(() => expect(api.fetchTrackerDetail).toHaveBeenCalledTimes(2));
+  });
+
+  it('corrects a detected email outcome to the real tracker stage', async () => {
+    const emailApp: api.TrackerApplication = {
+      ...base,
+      application_id: 'email_correct',
+      opportunity_id: 'external:email_correct',
+      job_title: 'Data Analyst',
+      employer: 'Beta Corp',
+      stage: 'applied',
+      provenance: 'candidate',
+      outcome: 'offer',
+      outcome_verification: 'email_detected',
+      outcome_source: 'external',
+    };
+    const detail = {
+      application: emailApp,
+      events: [],
+      evidence: [
+        {
+          evidence_id: 'ev_correct',
+          event_type: 'offer_recorded',
+          outcome: 'offer',
+          verification: 'email_detected',
+          source: 'external',
+          occurred_at: '2026-12-21T10:30:00Z',
+          recorded_at: '2026-12-21T10:31:00Z',
+          signal_id: 'sig_correct',
+          signal_kind: 'offer',
+          confidence: 0.75,
+        },
+      ],
+      notes: [],
+      reminders: [],
+      interviews: [],
+      drafts: [],
+    };
+    fetchApps.mockResolvedValue([emailApp]);
+    (api.fetchTrackerDetail as ReturnType<typeof vi.fn>).mockResolvedValue(detail);
+    render(<ApplicationsPanel />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Details' }));
+    const row = await screen.findByTestId('tracker-evidence-row');
+    fireEvent.click(within(row).getByRole('button', { name: 'Correct' }));
+    const select = within(row).getByLabelText('Corrected stage for Offer');
+    fireEvent.change(select, { target: { value: 'not_selected' } });
+    fireEvent.click(within(row).getByRole('button', { name: 'Save correction' }));
+    await waitFor(() =>
+      expect(correctEmailSignal).toHaveBeenCalledWith('sig_correct', 'not_selected')
+    );
+    await waitFor(() => expect(api.fetchTrackerDetail).toHaveBeenCalledTimes(2));
+  });
+
+  it('does not show confirm/correct controls for non-email or already handled evidence', async () => {
+    const emailApp: api.TrackerApplication = {
+      ...base,
+      application_id: 'email_handled',
+      opportunity_id: 'external:email_handled',
+      job_title: 'Ops Lead',
+      employer: 'Gamma Co',
+      stage: 'offer',
+      provenance: 'candidate',
+      outcome: 'offer',
+      outcome_verification: 'email_confirmed',
+      outcome_source: 'external',
+    };
+    fetchApps.mockResolvedValue([emailApp]);
+    (api.fetchTrackerDetail as ReturnType<typeof vi.fn>).mockResolvedValue({
+      application: emailApp,
+      events: [],
+      evidence: [
+        {
+          evidence_id: 'ev_detected',
+          event_type: 'offer_recorded',
+          outcome: 'offer',
+          verification: 'email_detected',
+          source: 'external',
+          occurred_at: '2026-12-21T10:30:00Z',
+          recorded_at: '2026-12-21T10:31:00Z',
+          signal_id: 'sig_done',
+          signal_kind: 'offer',
+        },
+        {
+          evidence_id: 'ev_confirmed',
+          event_type: 'offer_recorded',
+          outcome: 'offer',
+          verification: 'email_confirmed',
+          source: 'external',
+          occurred_at: '2026-12-21T10:30:00Z',
+          recorded_at: '2026-12-21T10:32:00Z',
+          signal_id: 'sig_done',
+          signal_kind: 'offer',
+        },
+        {
+          evidence_id: 'ev_ats',
+          event_type: 'employer_milestone',
+          outcome: 'interview',
+          verification: 'ats_reported',
+          source: 'stawi_hire',
+          occurred_at: '2026-12-20T09:00:00Z',
+          recorded_at: '2026-12-20T09:01:00Z',
+        },
+        {
+          evidence_id: 'ev_unlinked',
+          event_type: 'offer_recorded',
+          outcome: 'offer',
+          verification: 'email_detected',
+          source: 'external',
+          occurred_at: '2026-12-21T09:00:00Z',
+          recorded_at: '2026-12-21T09:01:00Z',
+        },
+      ],
+      notes: [],
+      reminders: [],
+      interviews: [],
+      drafts: [],
+    });
+    render(<ApplicationsPanel />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Details' }));
+    await waitFor(() => expect(screen.getAllByTestId('tracker-evidence-row')).toHaveLength(4));
+    expect(screen.queryAllByTestId('tracker-evidence-actions')).toHaveLength(0);
   });
 });

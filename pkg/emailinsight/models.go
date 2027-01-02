@@ -15,11 +15,13 @@ const (
 
 	SignalStatusSuggested  = "suggested"
 	SignalStatusConfirmed  = "confirmed"
+	SignalStatusCorrected  = "corrected"
 	SignalStatusIgnored    = "ignored"
 	SignalStatusSuperseded = "superseded"
 
-	ConfirmationCandidate = "candidate"
-	ConfirmationAuto      = "email_auto"
+	ConfirmationCandidate           = "candidate"
+	ConfirmationCandidateCorrection = "candidate_correction"
+	ConfirmationAuto                = "email_auto"
 
 	KindAcknowledgement = "acknowledgement"
 	KindScreening       = "screening"
