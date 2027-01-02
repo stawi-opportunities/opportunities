@@ -126,6 +126,7 @@ type BillingAPI interface {
 	SearchInvoices(ctx context.Context, req *commonv1.SearchRequest) (billingv1connect.BillingServiceSearchInvoicesClientStream, error)
 	SearchReceipts(ctx context.Context, req *commonv1.SearchRequest) (billingv1connect.BillingServiceSearchReceiptsClientStream, error)
 	VoidInvoice(ctx context.Context, req *billingv1.VoidInvoiceRequest) (*billingv1.VoidInvoiceResponse, error)
+	RefundInvoicePayment(ctx context.Context, req *billingv1.RefundInvoicePaymentRequest) (*billingv1.RefundInvoicePaymentResponse, error)
 }
 
 var (

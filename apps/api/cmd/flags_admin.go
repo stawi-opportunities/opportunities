@@ -28,6 +28,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
 	"github.com/stawi-opportunities/opportunities/pkg/moderation"
 	"github.com/stawi-opportunities/opportunities/pkg/repository"
+	"github.com/stawi-opportunities/opportunities/pkg/scamguarantee"
 )
 
 // flagAdminRepo is the narrow slice of repository.FlagRepository the
@@ -120,7 +121,13 @@ func registerFlagsAdmin(
 		hider:      postgresOpportunityHider{db: db},
 	}
 	if db != nil && db(ctx, true) != nil {
-		a.scam = moderation.NewScamService(db)
+		scamSvc := moderation.NewScamService(db)
+		recorder := scamguarantee.NewService(db, nil, nil)
+		scamSvc.OnScamConfirmed = func(hookCtx context.Context, slug string) error {
+			_, err := recorder.RecordConfirmed(hookCtx, slug)
+			return err
+		}
+		a.scam = scamSvc
 	}
 
 	// A verified JWT is required. The edge gateway does not verify tokens,
@@ -451,7 +458,7 @@ func (a *flagsAdmin) handleResolve(w http.ResponseWriter, r *http.Request) {
 			resp["hide_error"] = err.Error()
 		} else {
 			resp["hidden"] = true
-			if a.scam != nil && a.scam.Available() {
+			if a.scam != nil && a.scam.Available() && flag.Reason == domain.FlagScam {
 				if res, serr := a.scam.RecordOperatorRemoval(r.Context(), flag.OpportunitySlug, reason, operator); serr != nil {
 					util.Log(r.Context()).WithError(serr).
 						WithField("slug", flag.OpportunitySlug).

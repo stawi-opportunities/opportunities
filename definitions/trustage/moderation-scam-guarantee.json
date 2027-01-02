@@ -1,0 +1,44 @@
+{
+  "version": "1.0",
+  "name": "opportunities.moderation.scam-guarantee",
+  "description": "Every 5 minutes: process due scam-job guarantee cases and recently confirmed scam listings. Refunds qualifying seekers' current monthly plan payment through service-billing's idempotent invoice refund contract; retries queued or transient cases, revokes pending cases when the scam decision is retracted, and records handling time. Bounded and idempotent; safe to fire.",
+  "input": {},
+  "config": {},
+  "timeout": "2m",
+  "on_error": {
+    "action": "abort"
+  },
+  "steps": [
+    {
+      "id": "scam_guarantee_sweep",
+      "type": "call",
+      "name": "Run scam-job guarantee sweep",
+      "timeout": "90s",
+      "retry": {
+        "max_attempts": 2,
+        "backoff_strategy": "exponential",
+        "initial_backoff": "30s"
+      },
+      "call": {
+        "action": "http.request",
+        "input": {
+          "url": "http://opportunities-matching.${NAMESPACE}.svc/_admin/moderation/scam-guarantee/sweep",
+          "method": "POST",
+          "auth": {"mode": "service"},
+          "headers": {
+            "Content-Type": "application/json"
+          },
+          "body": {"limit": 100}
+        },
+        "output_var": "scam_guarantee_sweep_result"
+      }
+    }
+  ],
+  "schedules": [
+    {
+      "name": "opportunities.moderation.scam-guarantee.every-5m",
+      "cron_expr": "*/5 * * * *",
+      "timezone": "UTC"
+    }
+  ]
+}

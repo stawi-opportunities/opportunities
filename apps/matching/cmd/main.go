@@ -88,6 +88,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/reminders"
 	"github.com/stawi-opportunities/opportunities/pkg/repository"
 	"github.com/stawi-opportunities/opportunities/pkg/savedjobs"
+	"github.com/stawi-opportunities/opportunities/pkg/scamguarantee"
 	"github.com/stawi-opportunities/opportunities/pkg/seekerdata"
 	"github.com/stawi-opportunities/opportunities/pkg/services"
 	"github.com/stawi-opportunities/opportunities/pkg/setupmode"
@@ -1740,9 +1741,28 @@ func main() {
 	// moderation-scam-sweep.json): evaluates live listings with unresolved
 	// scam flags and removes confirmed scams, recording reasons and handling
 	// time from the first report. One bounded pass per fire; no ticker.
+	var guaranteeRefunder billing.InvoiceRefunder
+	var guaranteeInvoiceHistory billing.InvoiceHistory
+	if billingSubs != nil {
+		guaranteeRefunder = billingSubs
+		guaranteeInvoiceHistory = billingSubs
+	}
+	guaranteeSvc := scamguarantee.NewService(dbFn, guaranteeRefunder, guaranteeInvoiceHistory)
 	scamSvc := moderation.NewScamService(dbFn)
+	scamSvc.OnScamConfirmed = func(hookCtx context.Context, slug string) error {
+		_, err := guaranteeSvc.ProcessListing(hookCtx, slug)
+		return err
+	}
 	mux.Handle("POST /_admin/moderation/scam-sweep",
 		httpmw.RequireAdmin(adminAuth, adminv1.ScamSweepHandler(adminv1.ScamSweepDeps{Runner: scamSvc})))
+	// Scam-job guarantee: pending case retries and recently confirmed scam
+	// listings (Trustage, definitions/trustage/moderation-scam-guarantee.json).
+	mux.Handle("POST /_admin/moderation/scam-guarantee/sweep",
+		httpmw.RequireAdmin(adminAuth, adminv1.ScamGuaranteeSweepHandler(adminv1.ScamGuaranteeSweepDeps{Runner: guaranteeSvc})))
+	mux.Handle("GET /_admin/moderation/scam-guarantee/metrics",
+		httpmw.RequireAdmin(adminAuth, adminv1.ScamGuaranteeMetricsHandler(adminv1.ScamGuaranteeMetricsDeps{Runner: guaranteeSvc})))
+	mux.Handle("GET /_admin/moderation/scam-guarantee/cases",
+		httpmw.RequireAdmin(adminAuth, adminv1.ScamGuaranteeCasesHandler(adminv1.ScamGuaranteeCasesDeps{Lister: guaranteeSvc})))
 	mux.Handle("GET /_admin/moderation/scam/metrics",
 		httpmw.RequireAdmin(adminAuth, adminv1.ScamMetricsHandler(adminv1.ScamMetricsDeps{Runner: scamSvc})))
 	mux.Handle("GET /_admin/matches/supply-gaps",

@@ -189,6 +189,22 @@ func TestHandleResolve_HideRecordsHandlingTimeAndAuditVisibility(t *testing.T) {
 	require.Contains(t, string(b), `"hidden":true`)
 }
 
+func TestHandleResolve_NonScamHideDoesNotRecordScamRemoval(t *testing.T) {
+	flag := &domain.OpportunityFlag{OpportunitySlug: "spam-slug", Reason: domain.FlagSpam}
+	repo := &scamFlagRepo{fakeFlagRepo: &fakeFlagRepo{}, flag: flag}
+	hider := &countingHider{}
+	scam := &fakeScamModeration{available: true}
+	a := &flagsAdmin{repo: repo, hider: hider, scam: scam}
+	req := withClaims(httptest.NewRequest(http.MethodPost, "/admin/flags/f1/resolve",
+		strings.NewReader(`{"action":"hide","note":"spam"}`)), "admin")
+	req.SetPathValue("id", "f1")
+	rec := httptest.NewRecorder()
+	a.handleResolve(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Equal(t, 1, hider.calls)
+	require.Empty(t, scam.opSlug, "a non-scam hide is not a confirmed scam removal")
+}
+
 func TestModerationVisibility_PublicStripsAdminShows(t *testing.T) {
 	attrs := map[string]any{
 		"categories": []any{"cleaning"},

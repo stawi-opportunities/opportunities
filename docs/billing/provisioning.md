@@ -260,6 +260,22 @@ A partial refund is recorded on the checkout (`refund_state = partial`) and
 changes nothing. A refunded subscription also gets no renewal pay-link
 email (`payment_failed` is skipped when its refund receipt exists).
 
+### Scam-job guarantee refunds
+
+The scam-job guarantee (`pkg/scamguarantee`, P2-06) issues refunds through
+service-billing's `BillingService.RefundInvoicePayment` RPC (wrapped as
+`pkg/billing.ConnectBilling.RefundInvoice`). It uses the idempotency
+reference `scam_guarantee:refund:<hash(seeker, invoice)>`, omitting the amount
+so billing refunds everything still refundable on the payment. Billing
+reports `QUEUED`/`IN_PROCESS` until the provider settles, then `SUCCESSFUL`
+or `FAILED`; only `SUCCESSFUL` completes a guarantee case
+(`refund_queued` remains pending until rechecked with the same reference).
+Billing adds the refund credit note to the invoice once confirmed, which the
+guarantee case records when present. The guarantee runs on matching with the
+same billing client; if it is not configured, cases stay pending and no
+completed refund is claimed. Legacy paid checkouts without a billing invoice
+are marked `manual_required` for support to refund through the original rail.
+
 ### Duplicate subscriptions (runbook)
 
 Subscribe reopens the candidate's open checkout of the same plan for 20
