@@ -451,7 +451,7 @@ Hard rules for every item that touches Go: no ad-hoc goroutines or tickers; peri
 
 ### P2-03 — Fairness audit and report
 
-- **Status:** `[ ] Open`
+- **Status:** `[~] In progress` — PR [#565](https://github.com/stawi-opportunities/opportunities/pull/565): aggregate metrics by graduation year band/occupation, exposure across comparable listings, k>=5 suppression, >5pp mitigation candidates and deterministic CI fixture landed; first report is truthfully **insufficient data / no gaps measurable yet** for live production (school tier is not stored and no live production measurement was run), so live gaps are not yet claimed.
 - **Phase:** 2
 - **Goal:** Measure match and interview rates by proxy groups, and exposure across comparable listings.
 - **Acceptance criteria:**
