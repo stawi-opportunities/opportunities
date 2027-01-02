@@ -18,6 +18,7 @@ vi.mock('@/api/emailInsights', () => ({
   disconnectConnection: vi.fn(),
   revokeEmailGrant: vi.fn(),
   confirmSignal: vi.fn(),
+  correctSignal: vi.fn(),
   ignoreSignal: vi.fn(),
   emailProblem: (e: unknown) => (e instanceof Error ? e.message : 'request failed'),
 }));
@@ -225,6 +226,39 @@ describe('SettingsEmail', () => {
 
     fireEvent.click(screen.getAllByRole('button', { name: 'Not relevant' })[1]!);
     await waitFor(() => expect(api.ignoreSignal).toHaveBeenCalledWith('sig-2'));
+  });
+
+  it('routes a changed stage from the email prompt through the correction endpoint', async () => {
+    const signal = {
+      id: 'sig-correct',
+      connection_id: 'conn-1',
+      mailbox_message_id: 'm1',
+      signal_kind: 'interview_invite',
+      confidence: 0.75,
+      stage_suggestion: 'interview',
+      employer: 'Acme Ltd',
+      role: 'Backend Engineer',
+      application_id: 'app-1',
+      sender: 'jobs@acme.test',
+      sender_verified: true,
+      received_at: '2026-12-30T10:00:00Z',
+      excerpt: 'We would like to invite you to an interview',
+      status: 'suggested',
+    };
+    vi.mocked(api.fetchEmailStatus).mockResolvedValue(
+      status({ signals: [signal], suggested_count: 1 })
+    );
+    vi.mocked(api.correctSignal).mockResolvedValue({
+      signal: { ...signal, status: 'corrected' },
+    });
+    renderEmail();
+
+    fireEvent.change(await screen.findByLabelText('Stage for sig-correct'), {
+      target: { value: 'offer' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm update' }));
+    await waitFor(() => expect(api.correctSignal).toHaveBeenCalledWith('sig-correct', 'offer'));
+    expect(api.confirmSignal).not.toHaveBeenCalled();
   });
 
   it('has an Email tab on Settings', async () => {

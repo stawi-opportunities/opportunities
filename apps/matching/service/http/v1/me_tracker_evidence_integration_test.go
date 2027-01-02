@@ -109,6 +109,74 @@ func (s *TrackerSuite) TestTrackerShowsEmailDetectedInterviewEvidenceSafely() {
 	s.Empty(otherEvents)
 }
 
+func (s *TrackerSuite) TestTrackerShowsEmailCorrectionEvidenceWithoutLeakingMailboxData() {
+	app := s.addExternal("cand_corr", map[string]any{
+		"job_title": "Data Analyst", "employer": "Beta Corp", "confirmed": true,
+		"applied_at": "2026-12-20T09:00:00Z",
+	})
+	occurred := time.Date(2026, 12, 21, 10, 30, 0, 0, time.UTC)
+	_, err := s.deps.Outcomes.Record(s.ctx, applications.OutcomeEventInput{
+		CandidateID:   "cand_corr",
+		ApplicationID: app.ApplicationID,
+		EventType:     applications.OutcomeEventOffer,
+		Outcome:       applications.OutcomeOffer,
+		Verification:  applications.VerificationEmailDetected,
+		Source:        applications.SourceExternal,
+		Actor:         applications.ActorSystem,
+		OccurredAt:    occurred,
+		DedupeKey:     "email_signal:conn-c:msg-c:detected",
+		Data: map[string]any{
+			"kind": "offer", "confidence": 0.72, "signal_id": "sig_corr",
+			"application_id": app.ApplicationID,
+		},
+	})
+	s.Require().NoError(err)
+	_, err = s.deps.Outcomes.Record(s.ctx, applications.OutcomeEventInput{
+		CandidateID:   "cand_corr",
+		ApplicationID: app.ApplicationID,
+		EventType:     applications.OutcomeEventCorrection,
+		Outcome:       applications.OutcomeNotSelected,
+		Verification:  applications.VerificationCandidateReported,
+		Source:        applications.SourceExternal,
+		Actor:         applications.ActorUser,
+		OccurredAt:    occurred,
+		DedupeKey:     "email_signal:conn-c:msg-c:corrected:not_selected",
+		Data: map[string]any{
+			"kind": "offer", "confidence": 0.72, "signal_id": "sig_corr",
+			"application_id": app.ApplicationID, "corrected_stage": "not_selected",
+			"sender": "secret@beta.test", "body": "SECRET_BODY_MARKER", "token": "SECRET_TOKEN_MARKER",
+		},
+	})
+	s.Require().NoError(err)
+
+	w := s.do("GET", "/me/applications/"+app.ApplicationID, "cand_corr", nil)
+	s.Require().Equal(http.StatusOK, w.Code, w.Body.String())
+	raw := w.Body.String()
+	s.NotContains(raw, "secret@beta.test")
+	s.NotContains(raw, "SECRET_BODY_MARKER")
+	s.NotContains(raw, "SECRET_TOKEN_MARKER")
+	var detail struct {
+		Application trackerItem           `json:"application"`
+		Evidence    []trackerEvidenceItem `json:"evidence"`
+	}
+	s.Require().NoError(json.Unmarshal(w.Body.Bytes(), &detail))
+	s.Equal("not_selected", detail.Application.Outcome)
+	s.Equal(string(applications.VerificationCandidateReported), detail.Application.OutcomeVerification)
+	var sawCorrection bool
+	for _, ev := range detail.Evidence {
+		if ev.EventType == string(applications.OutcomeEventCorrection) {
+			sawCorrection = true
+			s.Equal("not_selected", ev.Outcome)
+			s.Equal(string(applications.VerificationCandidateReported), ev.Verification)
+			s.Equal("sig_corr", ev.SignalID)
+			s.Equal("offer", ev.SignalKind)
+			s.Require().NotNil(ev.Confidence)
+			s.InDelta(0.72, *ev.Confidence, 0.0001)
+		}
+	}
+	s.True(sawCorrection, "expected the correction row in tracker evidence")
+}
+
 func (s *TrackerSuite) TestTrackerPreservesATSReportedAndNormalizesLegacyVerification() {
 	// External confirmed application: candidate_reported.
 	s.addExternal("cand_ver", map[string]any{

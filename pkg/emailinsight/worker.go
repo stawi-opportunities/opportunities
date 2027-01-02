@@ -33,7 +33,11 @@ type Worker struct {
 	MaxPages           int
 	AutoApplyThreshold float64
 	MinConfidence      float64
-	Now                func() time.Time
+	// Prompts / PromptsEnabled are the gated outbound prompt channel. They
+	// stay zero/nil by default: WhatsApp prompts remain off until P1-09.
+	Prompts        PromptSender
+	PromptsEnabled bool
+	Now            func() time.Time
 }
 
 // Summary is one worker pass's outcome (for logs/health).
@@ -403,6 +407,7 @@ func (w *Worker) processMessage(ctx context.Context, watch *MailboxWatch, messag
 	if w.maybeAutoApply(ctx, signal, apps, now) {
 		return 1, 1, nil
 	}
+	w.maybeSendPrompt(ctx, signal)
 	return 1, 0, nil
 }
 

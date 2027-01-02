@@ -381,6 +381,39 @@ WHERE candidate_id = $1 AND id = $2 AND status = 'suggested'`,
 	return s.SignalByID(ctx, candidateID, id)
 }
 
+// CorrectSignalStatus marks a suggested or confirmed signal as corrected by
+// the candidate. Repeating the correction keeps the same state and returns the
+// existing row; ignored or superseded signals cannot be corrected.
+func (s *Store) CorrectSignalStatus(ctx context.Context, candidateID, id, source string, now time.Time) (*Signal, error) {
+	if s == nil || s.db == nil {
+		return nil, errors.New("emailinsight: database not configured")
+	}
+	res, err := s.db.ExecContext(ctx, `
+UPDATE email_application_signals
+SET status = 'corrected', confirmation_source = $3,
+    confirmed_at = COALESCE(confirmed_at, $4), updated_at = $4
+WHERE candidate_id = $1 AND id = $2 AND status IN ('suggested', 'confirmed')`,
+		candidateID, id, source, now)
+	if err != nil {
+		return nil, fmt.Errorf("emailinsight: correct signal status: %w", err)
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return nil, err
+	}
+	if affected == 0 {
+		sig, findErr := s.SignalByID(ctx, candidateID, id)
+		if findErr != nil {
+			return nil, findErr
+		}
+		if sig.Status == SignalStatusCorrected {
+			return sig, nil
+		}
+		return nil, ErrAlreadyRecorded
+	}
+	return s.SignalByID(ctx, candidateID, id)
+}
+
 // SupersedeMessageSignals marks suggested signals for a deleted/changed
 // mailbox message as superseded while keeping confirmed history.
 func (s *Store) SupersedeMessageSignals(ctx context.Context, candidateID, connectionID, messageID string, now time.Time) error {

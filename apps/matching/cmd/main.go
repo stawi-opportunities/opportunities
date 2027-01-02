@@ -1954,6 +1954,7 @@ func main() {
 					MaxPages:           cfg.EmailInsightMaxPages,
 					AutoApplyThreshold: cfg.EmailInsightAutoApply,
 					MinConfidence:      cfg.EmailInsightMinConfidence,
+					// Prompts stay off (WhatsApp path waits for P1-09).
 				}
 				emailLoops = append(emailLoops, worker.Loop())
 				log.WithField("interval", cfg.EmailInsightInterval.String()).Info("email-insight: mailbox event worker enabled")

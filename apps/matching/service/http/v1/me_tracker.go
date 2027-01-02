@@ -266,11 +266,13 @@ func toTrackerEvidenceDTO(r applications.OutcomeEventRecord) trackerEvidenceDTO 
 		OccurredAt:   r.OccurredAt,
 		RecordedAt:   r.RecordedAt,
 	}
-	// Email evidence carries only these derived metadata fields. Parse them
+	// Email evidence (including seeker corrections of email-detected
+	// outcomes) carries only these derived metadata fields. Parse them
 	// explicitly instead of passing through the ledger Data blob so future
 	// additions cannot accidentally leak into the candidate tracker.
 	if verification == string(applications.VerificationEmailDetected) ||
-		verification == string(applications.VerificationEmailConfirmed) {
+		verification == string(applications.VerificationEmailConfirmed) ||
+		r.EventType == string(applications.OutcomeEventCorrection) {
 		var data struct {
 			Kind       string   `json:"kind"`
 			SignalID   string   `json:"signal_id"`

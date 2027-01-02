@@ -262,7 +262,7 @@ Hard rules for every item that touches Go: no ad-hoc goroutines or tickers; peri
 
 ### P1-04 — Seeker confirm and correct prompts
 
-- **Status:** `[ ] Open`
+- **Status:** `[~] In progress` — PR [#543](https://github.com/stawi-opportunities/opportunities/pull/543)
 - **Phase:** 1
 - **Goal:** Seekers can confirm or correct detected outcomes in the app and on WhatsApp.
 - **Acceptance criteria:**

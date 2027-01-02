@@ -28,13 +28,13 @@ Settings → **Email** (`ui/app/src/components/settings/SettingsEmail.tsx`) lets
 - view connected addresses, provider scopes, read-only consumer grants, last sync and connection errors;
 - pause/resume checking, rotate the app password/server settings, revoke Stawi CV's grant, or disconnect (which
   wipes the stored mailbox credentials and revokes access);
-- review, confirm (optionally correcting the application stage) or ignore application updates detected from email.
+- review, confirm (optionally correcting the application stage) or ignore application updates detected from email; detected email outcomes also show one-tap confirm/correct controls on the tracker evidence row, and corrections are recorded in the outcome ledger.
 
 All settings/actions are proxied through `apps/matching` under `/me/email*` with candidate JWT auth:
 `GET /me/email`, `POST /me/email/connect/imap`, `POST /me/email/connect/oauth`,
 `PUT /me/email/connections/{id}/credentials`, `POST /me/email/connections/{id}/pause|resume`,
 `DELETE /me/email/connections/{id}`, `DELETE /me/email/grants/{id}`,
-`POST /me/email/signals/{id}/confirm|ignore`.
+`POST /me/email/signals/{id}/confirm|correct|ignore`.
 
 ## Background worker
 
@@ -55,6 +55,10 @@ Trustage definition):
    other signals stay `suggested` for candidate confirmation. `message.deleted` supersedes still-suggested signals.
 6. The cursor advances only after an event is successfully handled. Failures leave the cursor in place, release the
    lease and set a bounded retry backoff (30s–15m) with `last_error_code`.
+7. Confirm/correct prompts in the app come from tracker evidence rows and Settings → Email. A correction sets the
+   real tracker stage, marks the signal corrected and records a `correction` event at `candidate_reported` level;
+   weaker corrections do not overwrite a stronger ATS-reported ledger projection. WhatsApp prompt delivery is wired
+   through a gated `pkg/emailinsight` prompt channel that stays off until P1-09 enables it.
 
 A mailbox connection that is paused, errored, disconnected or has no active grant is not polled. On disconnect or
 grant revoke the local watch stops; `GET /me/email` reconciles local watches with what the Mailbox Service reports.
