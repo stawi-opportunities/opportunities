@@ -23,8 +23,9 @@ type ListingPublisher interface {
 	PublishListing(ctx context.Context, body []byte) error
 }
 
-// OutboxWorker drains the outbox: candidate email to service-notification
-// and listing changes to the catalog queue.
+// OutboxWorker drains the outbox: candidate email to service-notification,
+// listing changes to the catalog queue, and seeker-visible stage changes to
+// the matching outcome consumer.
 type OutboxWorker struct {
 	Outbox   repository.OutboxRepository
 	Notify   notificationv1connect.NotificationServiceClient
@@ -52,6 +53,10 @@ type OutboxWorker struct {
 	Contacts ContactResolver
 	// Listings publishes listing changes; nil leaves them pending.
 	Listings ListingPublisher
+	// StageOutbox claims seeker-visible application stage changes.
+	StageOutbox repository.ApplicationStageOutboxRepository
+	// Stages publishes stage changes; nil leaves the stage outbox rows pending.
+	Stages StagePublisher
 	// Interval between drain cycles.
 	Interval time.Duration
 	// Batch size per cycle.
@@ -71,7 +76,7 @@ const (
 
 // Run loops until ctx is cancelled. Safe to start once per process.
 func (w *OutboxWorker) Run(ctx context.Context) {
-	if w.Outbox == nil {
+	if w.Outbox == nil && w.StageOutbox == nil {
 		return
 	}
 	interval := w.Interval
@@ -106,6 +111,14 @@ func (w *OutboxWorker) drain(ctx context.Context, batch int) {
 	if lease <= 0 {
 		lease = OutboxLease
 	}
+	w.drainNotifications(ctx, batch, lease)
+	w.drainStages(ctx, batch, lease)
+}
+
+func (w *OutboxWorker) drainNotifications(ctx context.Context, batch int, lease time.Duration) {
+	if w.Outbox == nil {
+		return
+	}
 	rows, err := w.Outbox.Claim(ctx, batch, lease)
 	if err != nil {
 		util.Log(ctx).WithError(err).Warn("ats: outbox claim")
@@ -130,6 +143,37 @@ func (w *OutboxWorker) drain(ctx context.Context, batch int) {
 		}
 		if err := w.Outbox.MarkSent(ctx, msg.ID, msg.ClaimToken); err != nil {
 			log.WithError(err).Warn("ats: outbox mark sent")
+		}
+	}
+}
+
+func (w *OutboxWorker) drainStages(ctx context.Context, batch int, lease time.Duration) {
+	if w.StageOutbox == nil || w.Stages == nil {
+		// Leave rows pending until a publisher is configured.
+		return
+	}
+	rows, err := w.StageOutbox.Claim(ctx, batch, lease)
+	if err != nil {
+		util.Log(ctx).WithError(err).Warn("ats: stage outbox claim")
+		return
+	}
+	for _, msg := range rows {
+		log := util.Log(ctx).WithField("stage_outbox_id", msg.ID).WithField("application_id", msg.ApplicationID).
+			WithField("revision", msg.Revision).WithField("attempts", msg.Attempts)
+		if err := w.StageOutbox.Renew(ctx, msg.ID, msg.ClaimToken, lease); err != nil {
+			log.WithError(err).Debug("ats: stage outbox row reclaimed by another sender; skipped")
+			continue
+		}
+		if err := w.Stages.PublishApplicationStage(ctx, []byte(msg.PayloadJSON)); err != nil {
+			log.WithError(err).Warn("ats: stage outbox publish failed")
+			retry := retryDelay(w.RetryBase, msg.Attempts)
+			if markErr := w.StageOutbox.MarkFailed(ctx, msg.ID, msg.ClaimToken, retry); markErr != nil {
+				log.WithError(markErr).Warn("ats: stage outbox mark failed")
+			}
+			continue
+		}
+		if err := w.StageOutbox.MarkSent(ctx, msg.ID, msg.ClaimToken); err != nil {
+			log.WithError(err).Warn("ats: stage outbox mark sent")
 		}
 	}
 }

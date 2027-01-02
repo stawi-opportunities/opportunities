@@ -130,7 +130,7 @@ func (a *outcomeAcc) add(st OutcomeState) {
 	if st.CurrentOutcome == OutcomeHired {
 		a.reachedHired++
 		switch st.Verification {
-		case VerificationPlatformConfirmed:
+		case VerificationPlatformConfirmed, VerificationATSReported, VerificationCorroborated:
 			a.verifiedHired++
 		case VerificationCandidateReported:
 			a.reportedHired++

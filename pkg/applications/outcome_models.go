@@ -60,6 +60,18 @@ type OutcomeVerification string
 const (
 	VerificationPlatformConfirmed OutcomeVerification = "platform_confirmed"
 	VerificationCandidateReported OutcomeVerification = "candidate_reported"
+	// VerificationEmailDetected is a classified mailbox signal linked to the
+	// application that the seeker has not confirmed.
+	VerificationEmailDetected OutcomeVerification = "email_detected"
+	// VerificationEmailConfirmed is a seeker-confirmed or strongly linked
+	// authenticated mailbox signal.
+	VerificationEmailConfirmed OutcomeVerification = "email_confirmed"
+	// VerificationATSReported is an authenticated Stawi Hire or connected
+	// external ATS event.
+	VerificationATSReported OutcomeVerification = "ats_reported"
+	// VerificationCorroborated is independent ATS and email agreement on the
+	// same application and milestone.
+	VerificationCorroborated OutcomeVerification = "corroborated"
 )
 
 // OutcomeEventRecord is the append-only, idempotent outcome event ledger.

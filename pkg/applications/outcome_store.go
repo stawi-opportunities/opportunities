@@ -352,7 +352,11 @@ func validateOutcomeEvent(in OutcomeEventInput) error {
 	if in.Outcome == "" {
 		return fmt.Errorf("%w: outcome required", ErrInvalidStageUpdate)
 	}
-	if in.Verification != VerificationPlatformConfirmed && in.Verification != VerificationCandidateReported {
+	switch in.Verification {
+	case VerificationPlatformConfirmed, VerificationCandidateReported,
+		VerificationEmailDetected, VerificationEmailConfirmed,
+		VerificationATSReported, VerificationCorroborated:
+	default:
 		return fmt.Errorf("%w: unknown verification %q", ErrInvalidStageUpdate, in.Verification)
 	}
 	return nil

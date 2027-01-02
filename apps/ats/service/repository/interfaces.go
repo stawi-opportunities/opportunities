@@ -147,6 +147,23 @@ type OutboxRepository interface {
 	MarkFailed(ctx context.Context, id, claimToken string, retryAfter time.Duration) error
 }
 
+// ApplicationStageOutboxRepository drains seeker-visible application stage
+// changes from the transactional outbox with lease-based claims. Claims use
+// conditional updates only (no row/advisory locks).
+type ApplicationStageOutboxRepository interface {
+	// Claim leases up to limit deliverable rows (pending due, or sending with
+	// an expired lease) to one caller and counts the attempt.
+	Claim(ctx context.Context, limit int, lease time.Duration) ([]*models.ApplicationStageOutbox, error)
+	// Renew extends the caller's lease on one row; call it right before
+	// publishing and skip the row on error (another sender reclaimed it).
+	Renew(ctx context.Context, id, claimToken string, lease time.Duration) error
+	// MarkSent and MarkFailed release a row the caller holds (status sending
+	// and its claim token). A failed row retries after retryAfter and fails
+	// once the attempt ceiling is reached.
+	MarkSent(ctx context.Context, id, claimToken string) error
+	MarkFailed(ctx context.Context, id, claimToken string, retryAfter time.Duration) error
+}
+
 // AiRunRepository stores AI audit rows.
 type AiRunRepository interface {
 	datastore.BaseRepository[*models.AiRun]

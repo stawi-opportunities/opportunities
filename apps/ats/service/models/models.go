@@ -10,6 +10,8 @@ import (
 
 	"github.com/pitabwire/frame/v3/data"
 	"github.com/pitabwire/util"
+
+	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 )
 
 // Job is an employer requisition (ATS source of truth).
@@ -120,22 +122,6 @@ type StageEvent struct {
 
 func (StageEvent) TableName() string { return "ats_stage_events" }
 
-// ApplicationStageChangedV1 is the seeker-visible payload of one ATS stage
-// change. It deliberately omits employer notes, internal scores, summaries,
-// cover notes and actor ids: those stay in the ATS.
-type ApplicationStageChangedV1 struct {
-	EventID       string    `json:"event_id"`
-	TenantID      string    `json:"tenant_id"`
-	PartitionID   string    `json:"partition_id"`
-	ApplicationID string    `json:"application_id"`
-	ProfileID     string    `json:"profile_id"`
-	JobID         string    `json:"job_id"`
-	FromStage     string    `json:"from_stage"`
-	ToStage       string    `json:"to_stage"`
-	Revision      int64     `json:"revision"`
-	OccurredAt    time.Time `json:"occurred_at"`
-}
-
 // ApplicationStageOutbox is the transactional outbox row for the application
 // stage stream. It is written in the same transaction as the application
 // update and stage event, only for applications whose candidate applied or
@@ -167,7 +153,7 @@ func NewApplicationStageOutbox(a *Application, ev *StageEvent, occurredAt time.T
 		return nil, fmt.Errorf("ats: stage outbox needs an application and stage event")
 	}
 	eventID := util.IDString()
-	event := ApplicationStageChangedV1{
+	event := eventsv1.ApplicationStageChangedV1{
 		EventID:       eventID,
 		TenantID:      a.TenantID,
 		PartitionID:   a.PartitionID,
