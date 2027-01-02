@@ -129,8 +129,8 @@ func (a *outcomeAcc) add(st OutcomeState) {
 	}
 	if st.CurrentOutcome == OutcomeHired {
 		a.reachedHired++
-		switch st.Verification {
-		case VerificationPlatformConfirmed:
+		switch NormalizeOutcomeVerification(st.Verification) {
+		case VerificationATSReported, VerificationCorroborated:
 			a.verifiedHired++
 		case VerificationCandidateReported:
 			a.reportedHired++
@@ -223,7 +223,7 @@ WHERE (applied_at IS NOT NULL AND applied_at >= $1 AND applied_at <= $2)
 		st := OutcomeState{
 			ApplicationID: r.ApplicationID, CandidateID: r.CandidateID, Source: r.Source,
 			Channel: r.Channel, JobSource: r.JobSource, CurrentOutcome: Outcome(r.CurrentOutcome),
-			Verification: OutcomeVerification(r.Verification), AppliedAt: nullTimePtr(applied),
+			Verification: NormalizeOutcomeVerification(OutcomeVerification(r.Verification)), AppliedAt: nullTimePtr(applied),
 			FirstResponseAt: nullTimePtr(resp), FirstInterviewAt: nullTimePtr(interview),
 			FirstOfferAt: nullTimePtr(offer), TerminalOutcome: Outcome(r.TerminalOutcome),
 			TerminalAt: nullTimePtr(terminal), JobClosedAt: nullTimePtr(closed),
@@ -273,7 +273,8 @@ WHERE (applied_at IS NOT NULL AND applied_at >= $1 AND applied_at <= $2)
 	brows, err := s.db.QueryContext(ctx, `
 SELECT COALESCE(NULLIF(source,''),'unknown') AS source,
        COALESCE(NULLIF(current_outcome,''),'unknown') AS outcome,
-       COALESCE(NULLIF(verification,''),'unknown') AS verification,
+       CASE WHEN verification = 'platform_confirmed' THEN 'ats_reported'
+            ELSE COALESCE(NULLIF(verification,''),'unknown') END AS verification,
        count(*)
 FROM application_outcome_states
 WHERE (applied_at IS NOT NULL AND applied_at >= $1 AND applied_at <= $2)
