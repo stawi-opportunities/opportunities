@@ -30,7 +30,6 @@ import (
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/handlers"
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/repository"
 	"github.com/stawi-opportunities/opportunities/apps/calendar/gen/calendar/v1/calendarv1connect"
-	"github.com/stawi-opportunities/opportunities/pkg/background"
 	"github.com/stawi-opportunities/opportunities/pkg/billing"
 	"github.com/stawi-opportunities/opportunities/pkg/calendarclient"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
@@ -58,6 +57,9 @@ func main() {
 		cfg.ServiceName = serviceName
 	}
 	applyLocalEnvOverrides(&cfg)
+	if err := httpmw.ValidateSharedSecret("ADMIN_SHARED_SECRET", cfg.AdminSharedSecret); err != nil {
+		log.WithError(err).Fatal("ats: invalid admin shared secret")
+	}
 
 	ctx, svc := frame.NewServiceWithContext(
 		ctx,
@@ -375,11 +377,11 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 		log.Info("ats: job posts by WhatsApp/SMS enabled")
 	}
 
-	// Background outbox drain (email/ICS).
-	poll := time.Duration(cfg.OutboxPollIntervalSeconds) * time.Second
-	if poll <= 0 {
-		poll = 15 * time.Second
-	}
+	// Outbox drain (notification email/ICS, listing changes and
+	// seeker-visible stage changes). It runs as the Trustage-scheduled
+	// POST /_admin/outbox/drain endpoint: one bounded pass per fire, with
+	// leases and dedupe keys keeping overlapping runs safe. Immediate sends
+	// on interview booking still happen inline.
 	worker := &business.OutboxWorker{
 		Outbox:               outbox,
 		StageOutbox:          stageOutbox,
@@ -396,102 +398,7 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 		PostExpiringTemplate: cfg.MessageTemplatePostExpiring,
 		Contacts:             contacts,
 		Listings:             listings,
-		Interval:             poll,
 	}
-	// Frame owns the drain goroutine (one background consumer per service).
-	outboxLoop := background.Loop{Name: "notification-outbox", Run: func(bgCtx context.Context) error {
-		worker.Run(bgCtx)
-		return nil
-	}}
-	// Abandoned workspace creates: remove the partition they left, then the
-	// reservation (every few minutes; each replica may sweep, which is
-	// idempotent: tenancy's NotFound counts as removed).
-	sweepLoop := background.Loop{Name: "workspace-sweeper", Run: func(bgCtx context.Context) error {
-		t := time.NewTicker(5 * time.Minute)
-		defer t.Stop()
-		for {
-			select {
-			case <-bgCtx.Done():
-				return nil
-			case <-t.C:
-				if n, err := biz.SweepAbandonedWorkspaces(bgCtx); err != nil {
-					util.Log(bgCtx).WithError(err).Warn("ats: workspace sweep failed")
-				} else if n > 0 {
-					util.Log(bgCtx).WithField("cleared", n).Info("ats: abandoned workspace creates cleared")
-				}
-			}
-		}
-	}}
-
-	// Expired posts leave the board (every few minutes; replicas racing
-	// on one post conflict on its version and one of them wins).
-	postExpiryLoop := background.Loop{Name: "post-expiry", Run: func(bgCtx context.Context) error {
-		t := time.NewTicker(5 * time.Minute)
-		defer t.Stop()
-		for {
-			select {
-			case <-bgCtx.Done():
-				return nil
-			case <-t.C:
-				if n, err := biz.PurgeDrafts(bgCtx); err != nil {
-					util.Log(bgCtx).WithError(err).Warn("ats: draft purge failed")
-				} else if n > 0 {
-					util.Log(bgCtx).WithField("purged", n).Info("ats: expired message drafts deleted")
-				}
-				if n, err := biz.ExpirePosts(bgCtx, 200); err != nil {
-					util.Log(bgCtx).WithError(err).Warn("ats: post expiry sweep failed")
-				} else if n > 0 {
-					util.Log(bgCtx).WithField("expired", n).Info("ats: expired posts closed")
-				}
-				if n, err := biz.PurgeUnpaidPosts(bgCtx, 200); err != nil {
-					util.Log(bgCtx).WithError(err).Warn("ats: unpaid post purge failed")
-				} else if n > 0 {
-					util.Log(bgCtx).WithField("purged", n).Info("ats: abandoned unpaid posts deleted")
-				}
-				if n, err := biz.RemindExpiringPosts(bgCtx, 200); err != nil {
-					util.Log(bgCtx).WithError(err).Warn("ats: post reminder sweep failed")
-				} else if n > 0 {
-					util.Log(bgCtx).WithField("reminded", n).Info("ats: posters told their posts end soon")
-				}
-			}
-		}
-	}}
-
-	// Posting payments the poster never came back for are confirmed by
-	// polling the checkout (each replica may sweep: activation is claimed).
-	reconcileEvery := time.Duration(cfg.PostPaymentReconcileSeconds) * time.Second
-	if reconcileEvery <= 0 {
-		reconcileEvery = time.Minute
-	}
-	paymentLoop := background.Loop{Name: "post-payments", Run: func(bgCtx context.Context) error {
-		if postLedger == nil {
-			return nil
-		}
-		t := time.NewTicker(reconcileEvery)
-		defer t.Stop()
-		// Refunds the checkout reports are checked less often (each paid
-		// checkout of the last 30 days is asked about).
-		refunds := time.NewTicker(10 * time.Minute)
-		defer refunds.Stop()
-		for {
-			select {
-			case <-bgCtx.Done():
-				return nil
-			case <-t.C:
-				if res, err := biz.ReconcilePostPayments(bgCtx); err != nil {
-					util.Log(bgCtx).WithError(err).Warn("ats: posting payment sweep failed")
-				} else if res.Activated > 0 || res.Failed > 0 {
-					util.Log(bgCtx).WithField("activated", res.Activated).WithField("failed", res.Failed).Info("ats: posting payments resolved")
-				}
-			case <-refunds.C:
-				if n, err := biz.SweepPostRefunds(bgCtx, 500); err != nil {
-					util.Log(bgCtx).WithError(err).Warn("ats: posting refund sweep failed")
-				} else if n > 0 {
-					util.Log(bgCtx).WithField("refunded", n).Info("ats: refunded posting payments applied")
-				}
-			}
-		}
-	}}
 
 	allowDev := !cfg.AuthRequireJWT
 	var authenticator security.Authenticator
@@ -509,12 +416,25 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 		log.Warn("ats: ATS_ENFORCE_PERMISSIONS is ignored; workspace roles authorise employer RPCs")
 	}
 
+	// Admin routes (posting refunds, scheduled sweeps and outbox drain):
+	// shared secret or admin-role JWT for operators, or a verified internal
+	// service token from Trustage (service_name in ADMIN_SERVICE_CALLERS and
+	// this app's audience). Fail closed when none is configured.
+	adminAuth := &httpmw.AdminAuthConfig{
+		Authenticator:   authenticator,
+		SharedSecret:    cfg.AdminSharedSecret,
+		ServiceCallers:  httpmw.ParseServiceCallers(cfg.AdminServiceCallers),
+		ServiceAudience: cfg.GetResourceAudience(),
+	}
+	if authenticator == nil && cfg.AdminSharedSecret == "" {
+		log.Warn("ats: /_admin/* has no authenticator and no ADMIN_SHARED_SECRET — admin routes reject all requests")
+	}
 	mux, err := handlers.NewConnectMux(ctx, biz, handlers.ConnectOptions{
 		Authenticator:   authenticator,
 		AllowDevHeaders: allowDev,
 		Idempotency:     idem,
-		// Operators record posting refunds (admin role on their token).
-		Admin: &httpmw.AdminAuthConfig{Authenticator: authenticator, AllowUnauthenticated: false},
+		Admin:           adminAuth,
+		Outbox:          worker,
 		// Tradeflow imports hired candidates into employee contracts.
 		HireCallers:  httpmw.ParseServiceCallers(cfg.HireServiceCallers),
 		HireAudience: cfg.GetResourceAudience(),
@@ -530,7 +450,6 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 	queueOpts = append(queueOpts, intakeOpts...)
 	return append(queueOpts,
 		frame.WithHTTPHandler(httpmw.CORS(origins, mux)),
-		background.Option(outboxLoop, sweepLoop, postExpiryLoop, paymentLoop),
 	), nil
 }
 

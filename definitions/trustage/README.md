@@ -1,13 +1,16 @@
 # Trustage workflows
 
-These definitions schedule crawler maintenance and candidate notifications.
-They call live PostgreSQL-backed service endpoints; no workflow publishes job
-snapshots or maintains a secondary jobs store.
+These definitions schedule crawler maintenance, ATS maintenance sweeps,
+outbox drains and candidate notifications. They call live PostgreSQL-backed
+service endpoints; no workflow publishes job snapshots or maintains a
+secondary jobs store.
 
 Crawler workflows cover overdue-source recovery, per-source schedule
 reconciliation, crawl-run/watchdog recovery, source health and quality, and
 recipe backfill (for deterministic extraction recipes — not crawl-time AI
-stubs). Candidate workflows cover CV freshness and **configurable** match/job digests.
+stubs). ATS workflows cover workspace cleanup, post expiry/reminders, posting
+payment reconciliation/refunds and the bounded outbox/stage-outbox drain.
+Candidate workflows cover CV freshness and **configurable** match/job digests.
 
 **Matching is invoke-only** — match generation runs via explicit `MatchInvoke`
 (user refresh and digest paths), not continuous fan-out. Paid digests send at
@@ -127,6 +130,21 @@ Dunning renew: `BILLING_RENEWAL_RETRY_DELAYS_HOURS` / `BILLING_RENEWAL_MAX_ATTEM
 Settle polls: `BILLING_SETTLEMENT_RETRY_DELAYS_MINUTES` / `BILLING_SETTLEMENT_MAX_ATTEMPTS`.  
 Saved-card (COF) renewals need a card rail that charges saved cards; none is configured (Flutterwave is retired), so renewals send the payer to the hosted checkout page.
 
+### ATS sweeps and outbox drain
+
+The ATS (`opportunities-ats`) has no in-process periodic tickers. These
+definitions call bounded admin endpoints that return JSON summaries and answer
+502 on failure so Trustage retries; overlapping runs are idempotent through
+outbox leases, optimistic versions and claimed activations.
+
+| Static definition | Schedule (UTC) | Target |
+|-------------------|----------------|--------|
+| `ats-workspace-sweep.json` | `*/5 * * * *` | Remove abandoned workspace-create partitions and reservations (`POST /_admin/workspaces/sweep`) |
+| `ats-post-expiry-sweep.json` | `*/5 * * * *` | Purge expired drafts, close expired posts, purge abandoned unpaid posts and queue expiring-post reminders (`POST /_admin/posts/expiry-sweep`) |
+| `ats-post-payments-reconcile.json` | `* * * * *` | Confirm pending and paid-unapplied posting checkouts and apply credits (`POST /_admin/posts/payments/reconcile`) |
+| `ats-post-refunds-sweep.json` | `*/10 * * * *` | Complete recorded posting refunds and apply full checkout refunds (`POST /_admin/posts/refunds/sweep`) |
+| `ats-outbox-drain.json` | `* * * * *` | Drain notification outbox and application stage-outbox rows in bounded batches (`POST /_admin/outbox/drain`) |
+
 The crawler migration job renders and synchronizes every top-level JSON
 definition in this directory through Trustage. Definitions and their schedules
 are idempotent: an unchanged definition is skipped, a changed one becomes the
@@ -157,21 +175,22 @@ archived and recreated by the next reconcile.
 service token. Nothing secret is stored in Trustage. Requirements:
 
 - Trustage: `TRUSTAGE_SERVICE_AUTH_HOSTS` lists
-  `opportunities-matching.<namespace>.svc` and
-  `opportunities-crawler.<namespace>.svc`, and Trustage's OAuth2 client
-  requests audiences that include the matching (`/matching`) and crawler
-  (`/opportunities-crawler`) resource audiences.
+  `opportunities-matching.<namespace>.svc`,
+  `opportunities-crawler.<namespace>.svc` and
+  `opportunities-ats.<namespace>.svc`, and Trustage's OAuth2 client requests
+  audiences that include the matching (`/matching`), crawler
+  (`/opportunities-crawler`) and ATS (`/ats`) resource audiences.
 - Trustage v0.6.4 attaches its token only to steps that declare
   `auth: {mode: service}` (rendering adds it to every step) **and** whose host
   is in `TRUSTAGE_SERVICE_AUTH_HOSTS`; any other step fails with
   `SERVICE_AUTH_HOST_NOT_ALLOWED`.
-- matching and crawler: OAuth2/JWT verification enabled. `/_admin/*` (matching)
-  and `/admin/*` (crawler) accept a verified token only when it carries the
-  `internal` role, a `service_name` listed in `ADMIN_SERVICE_CALLERS` (default
-  `service_trustage`, the name of Trustage's tenancy service account, which
-  the token hook emits as `service_name`), and the app's
-  own `OAUTH2_RESOURCE_AUDIENCE` in `aud`. An empty `ADMIN_SERVICE_CALLERS`
-  accepts no service tokens.
+- matching, crawler and ATS: OAuth2/JWT verification enabled. `/_admin/*`
+  (matching and ATS) and `/admin/*` (crawler) accept a verified token only when
+  it carries the `internal` role, a `service_name` listed in
+  `ADMIN_SERVICE_CALLERS` (default `service_trustage`, the name of Trustage's
+  tenancy service account, which the token hook emits as `service_name`), and
+  the app's own `OAUTH2_RESOURCE_AUDIENCE` in `aud`. An empty
+  `ADMIN_SERVICE_CALLERS` accepts no service tokens.
 
 **Confused deputy.** In service mode, Trustage's token is what authorises
 the call, not the workflow's author. Anyone who can create or activate a
@@ -184,20 +203,22 @@ Required mitigations:
   permissions (`workflow_manage` on `service_trustage`); no end user or
   partner account may.
 - `TRUSTAGE_SERVICE_AUTH_HOSTS` lists exactly
-  `opportunities-matching.<namespace>.svc` and
-  `opportunities-crawler.<namespace>.svc` for opportunities, never a wildcard
+  `opportunities-matching.<namespace>.svc`,
+  `opportunities-crawler.<namespace>.svc` and
+  `opportunities-ats.<namespace>.svc` for opportunities, never a wildcard
   or a broader host.
 - `ADMIN_SERVICE_CALLERS` stays `service_trustage` (no other service), and the admin
   routes stay unrouted at the edge.
 
 `TRUSTAGE_WORKFLOW_AUTH=admin_token` (fallback). Each step sends
-`X-Admin-Token: <ADMIN_TOKEN>` (crawler env). Matching's `ADMIN_SHARED_SECRET`
-must hold the same value. Trustage stores the token in plain text in its
-workflow rows, so rotating it means changing the secret and re-running the
-crawler migration Job (definitions change, so new versions are synced).
+`X-Admin-Token: <ADMIN_TOKEN>` (crawler env). Matching's and ATS's
+`ADMIN_SHARED_SECRET` must hold the same value. Trustage stores the token in
+plain text in its workflow rows, so rotating it means changing the secret and
+re-running the crawler migration Job (definitions change, so new versions are
+synced).
 
 In admin_token mode the token must be at least 16 bytes (after trimming);
-the crawler and matching refuse to start with a blank or shorter
+the crawler, matching and ATS refuse to start with a blank or shorter
 `ADMIN_TOKEN` / `ADMIN_SHARED_SECRET`. The same confused-deputy property
 applies: any Trustage workflow author can read the stored token.
 

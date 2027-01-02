@@ -66,8 +66,8 @@ func (s *OutboxSuite) TestOutboxWorkerDrainsAllTenantsInHybridMode() {
 
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	w := &business.OutboxWorker{Outbox: deps.Outbox, Notify: cli, Interval: 5 * time.Millisecond, RetryBase: time.Millisecond}
-	go w.Run(runCtx)
+	w := &business.OutboxWorker{Outbox: deps.Outbox, Notify: cli, RetryBase: time.Millisecond}
+	go runOutboxLoop(runCtx, w, 5*time.Millisecond)
 
 	// The drain marks a row sent right after the send: both conditions are
 	// awaited together (counting at the moment of the send raced MarkSent).

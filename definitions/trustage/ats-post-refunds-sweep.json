@@ -1,0 +1,46 @@
+{
+  "version": "1.0",
+  "name": "opportunities.ats.post-refunds-sweep",
+  "description": "Every ten minutes: complete recorded posting refunds whose withdrawal failed part way and apply full refunds reported by the checkout (bounded batch over the last 30 days). Idempotent; partial refunds are left for an operator.",
+  "input": {},
+  "config": {},
+  "timeout": "3m",
+  "on_error": {
+    "action": "abort"
+  },
+  "steps": [
+    {
+      "id": "post_refunds_sweep",
+      "type": "call",
+      "name": "Sweep posting refunds",
+      "timeout": "2m",
+      "retry": {
+        "max_attempts": 2,
+        "backoff_strategy": "exponential",
+        "initial_backoff": "30s"
+      },
+      "call": {
+        "action": "http.request",
+        "input": {
+          "url": "http://opportunities-ats.${NAMESPACE}.svc/_admin/posts/refunds/sweep",
+          "method": "POST",
+          "auth": {
+            "mode": "service"
+          },
+          "headers": {
+            "Content-Type": "application/json"
+          },
+          "body": {}
+        },
+        "output_var": "post_refunds_sweep_result"
+      }
+    }
+  ],
+  "schedules": [
+    {
+      "name": "opportunities.ats.post-refunds-sweep.every-ten-minutes",
+      "cron_expr": "*/10 * * * *",
+      "timezone": "UTC"
+    }
+  ]
+}

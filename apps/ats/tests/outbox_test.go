@@ -166,11 +166,11 @@ func runWorkers(t *testing.T, deps *Deps, cli notificationv1connect.Notification
 	ctx, cancel := context.WithCancel(context.Background())
 	var wg sync.WaitGroup
 	for range n {
-		w := &business.OutboxWorker{Outbox: deps.Outbox, Notify: cli, Interval: 5 * time.Millisecond, RetryBase: time.Millisecond}
+		w := &business.OutboxWorker{Outbox: deps.Outbox, Notify: cli, RetryBase: time.Millisecond}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			w.Run(ctx)
+			runOutboxLoop(ctx, w, 5*time.Millisecond)
 		}()
 	}
 	t.Cleanup(func() {
@@ -444,16 +444,16 @@ func (s *OutboxSuite) TestDrain_LeaseExpiredMidBatch_EachRowSentOnce() {
 		s.bookInterview(ctx, deps, cand)
 	}
 
-	slow := &business.OutboxWorker{Outbox: deps.Outbox, Notify: cli, Interval: time.Hour, Batch: 200, Lease: 100 * time.Millisecond}
-	other := &business.OutboxWorker{Outbox: deps.Outbox, Notify: cli, Interval: time.Hour, Batch: 200, Lease: time.Minute}
+	slow := &business.OutboxWorker{Outbox: deps.Outbox, Notify: cli, Batch: 200, Lease: 100 * time.Millisecond}
+	other := &business.OutboxWorker{Outbox: deps.Outbox, Notify: cli, Batch: 200, Lease: time.Minute}
 	runCtx, cancel := context.WithCancel(context.Background())
 	var wg sync.WaitGroup
 	wg.Add(2)
-	go func() { defer wg.Done(); slow.Run(runCtx) }()
+	go func() { defer wg.Done(); runOutboxLoop(runCtx, slow, time.Hour) }()
 	go func() {
 		defer wg.Done()
 		time.Sleep(120 * time.Millisecond) // after the slow drain's lease lapsed
-		other.Run(runCtx)
+		runOutboxLoop(runCtx, other, time.Hour)
 	}()
 	require.Eventually(t, func() bool {
 		for _, c := range cands {

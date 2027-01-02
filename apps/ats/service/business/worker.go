@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -57,8 +58,6 @@ type OutboxWorker struct {
 	StageOutbox repository.ApplicationStageOutboxRepository
 	// Stages publishes stage changes; nil leaves the stage outbox rows pending.
 	Stages StagePublisher
-	// Interval between drain cycles.
-	Interval time.Duration
 	// Batch size per cycle.
 	Batch int
 	// Lease is how long a claimed row is held; zero uses OutboxLease.
@@ -74,56 +73,92 @@ const (
 	outboxRetryCap  = 30 * time.Minute
 )
 
-// Run loops until ctx is cancelled. Safe to start once per process.
-func (w *OutboxWorker) Run(ctx context.Context) {
-	if w.Outbox == nil && w.StageOutbox == nil {
-		return
-	}
-	interval := w.Interval
-	if interval <= 0 {
-		interval = 15 * time.Second
+// OutboxDrainSummary is the bounded result of one outbox drain pass. The
+// Trustage-scheduled POST /_admin/outbox/drain endpoint returns it as JSON;
+// claiming a row counts it in Claimed whether it was sent, failed or skipped
+// because another drain reclaimed its lease first.
+type OutboxDrainSummary struct {
+	NotificationsClaimed int `json:"notifications_claimed"`
+	NotificationsSent    int `json:"notifications_sent"`
+	NotificationsFailed  int `json:"notifications_failed"`
+	NotificationsSkipped int `json:"notifications_skipped"`
+	StagesClaimed        int `json:"stages_claimed"`
+	StagesSent           int `json:"stages_sent"`
+	StagesFailed         int `json:"stages_failed"`
+	StagesSkipped        int `json:"stages_skipped"`
+}
+
+// RunOnce runs one bounded drain pass: up to Batch notification outbox rows
+// and Batch seeker-visible stage-outbox rows. It is called by the
+// Trustage-scheduled admin endpoint, so overlapping or retried runs are safe
+// through the outbox leases and dedupe keys. A claim failure is returned so
+// the endpoint answers 502 for Trustage to retry; per-row delivery failures
+// are recorded (retried after backoff) and counted in the summary without
+// failing the whole pass.
+func (w *OutboxWorker) RunOnce(ctx context.Context) (OutboxDrainSummary, error) {
+	var sum OutboxDrainSummary
+	if w == nil || (w.Outbox == nil && w.StageOutbox == nil) {
+		return sum, nil
 	}
 	batch := w.Batch
 	if batch <= 0 {
 		batch = outboxBatch
 	}
-	// The outbox holds every tenant's rows; the drain runs without claims.
-	ctx = repository.SystemScope(ctx, "notification outbox drain")
-	log := util.Log(ctx)
-	log.Info("ats: outbox worker started")
-	t := time.NewTicker(interval)
-	defer t.Stop()
-	// Drain once immediately so book→email is fast without waiting a full tick.
-	w.drain(ctx, batch)
-	for {
-		select {
-		case <-ctx.Done():
-			log.Info("ats: outbox worker stopped")
-			return
-		case <-t.C:
-			w.drain(ctx, batch)
-		}
-	}
-}
-
-func (w *OutboxWorker) drain(ctx context.Context, batch int) {
 	lease := w.Lease
 	if lease <= 0 {
 		lease = OutboxLease
 	}
-	w.drainNotifications(ctx, batch, lease)
-	w.drainStages(ctx, batch, lease)
+	// The outbox holds every tenant's rows; the drain runs without claims.
+	ctx = repository.SystemScope(ctx, "notification outbox drain")
+	var errs []error
+	notifications, err := w.drainNotifications(ctx, batch, lease)
+	sum.applyNotifications(notifications)
+	if err != nil {
+		errs = append(errs, err)
+	}
+	stages, err := w.drainStages(ctx, batch, lease)
+	sum.applyStages(stages)
+	if err != nil {
+		errs = append(errs, err)
+	}
+	if len(errs) > 0 {
+		return sum, errors.Join(errs...)
+	}
+	return sum, nil
 }
 
-func (w *OutboxWorker) drainNotifications(ctx context.Context, batch int, lease time.Duration) {
+type outboxPassSummary struct {
+	claimed int
+	sent    int
+	failed  int
+	skipped int
+}
+
+func (s *OutboxDrainSummary) applyNotifications(p outboxPassSummary) {
+	s.NotificationsClaimed = p.claimed
+	s.NotificationsSent = p.sent
+	s.NotificationsFailed = p.failed
+	s.NotificationsSkipped = p.skipped
+}
+
+func (s *OutboxDrainSummary) applyStages(p outboxPassSummary) {
+	s.StagesClaimed = p.claimed
+	s.StagesSent = p.sent
+	s.StagesFailed = p.failed
+	s.StagesSkipped = p.skipped
+}
+
+func (w *OutboxWorker) drainNotifications(ctx context.Context, batch int, lease time.Duration) (outboxPassSummary, error) {
+	var sum outboxPassSummary
 	if w.Outbox == nil {
-		return
+		return sum, nil
 	}
 	rows, err := w.Outbox.Claim(ctx, batch, lease)
 	if err != nil {
 		util.Log(ctx).WithError(err).Warn("ats: outbox claim")
-		return
+		return sum, fmt.Errorf("ats: claim notification outbox: %w", err)
 	}
+	sum.claimed = len(rows)
 	for _, msg := range rows {
 		log := util.Log(ctx).WithField("outbox_id", msg.ID).WithField("attempts", msg.Attempts)
 		// The claim covers the batch, delivery is per row: renew this row's
@@ -131,6 +166,7 @@ func (w *OutboxWorker) drainNotifications(ctx context.Context, batch int, lease 
 		// reclaimed the row, that drain sends it, not this one.
 		if err := w.Outbox.Renew(ctx, msg.ID, msg.ClaimToken, lease); err != nil {
 			log.WithError(err).Debug("ats: outbox row reclaimed by another sender; skipped")
+			sum.skipped++
 			continue
 		}
 		if err := w.deliver(ctx, msg); err != nil {
@@ -139,29 +175,37 @@ func (w *OutboxWorker) drainNotifications(ctx context.Context, batch int, lease 
 			if markErr := w.Outbox.MarkFailed(ctx, msg.ID, msg.ClaimToken, retry); markErr != nil {
 				log.WithError(markErr).Warn("ats: outbox mark failed")
 			}
+			sum.failed++
 			continue
 		}
 		if err := w.Outbox.MarkSent(ctx, msg.ID, msg.ClaimToken); err != nil {
 			log.WithError(err).Warn("ats: outbox mark sent")
+			sum.failed++
+			continue
 		}
+		sum.sent++
 	}
+	return sum, nil
 }
 
-func (w *OutboxWorker) drainStages(ctx context.Context, batch int, lease time.Duration) {
+func (w *OutboxWorker) drainStages(ctx context.Context, batch int, lease time.Duration) (outboxPassSummary, error) {
+	var sum outboxPassSummary
 	if w.StageOutbox == nil || w.Stages == nil {
 		// Leave rows pending until a publisher is configured.
-		return
+		return sum, nil
 	}
 	rows, err := w.StageOutbox.Claim(ctx, batch, lease)
 	if err != nil {
 		util.Log(ctx).WithError(err).Warn("ats: stage outbox claim")
-		return
+		return sum, fmt.Errorf("ats: claim stage outbox: %w", err)
 	}
+	sum.claimed = len(rows)
 	for _, msg := range rows {
 		log := util.Log(ctx).WithField("stage_outbox_id", msg.ID).WithField("application_id", msg.ApplicationID).
 			WithField("revision", msg.Revision).WithField("attempts", msg.Attempts)
 		if err := w.StageOutbox.Renew(ctx, msg.ID, msg.ClaimToken, lease); err != nil {
 			log.WithError(err).Debug("ats: stage outbox row reclaimed by another sender; skipped")
+			sum.skipped++
 			continue
 		}
 		if err := w.Stages.PublishApplicationStage(ctx, []byte(msg.PayloadJSON)); err != nil {
@@ -170,12 +214,17 @@ func (w *OutboxWorker) drainStages(ctx context.Context, batch int, lease time.Du
 			if markErr := w.StageOutbox.MarkFailed(ctx, msg.ID, msg.ClaimToken, retry); markErr != nil {
 				log.WithError(markErr).Warn("ats: stage outbox mark failed")
 			}
+			sum.failed++
 			continue
 		}
 		if err := w.StageOutbox.MarkSent(ctx, msg.ID, msg.ClaimToken); err != nil {
 			log.WithError(err).Warn("ats: stage outbox mark sent")
+			sum.failed++
+			continue
 		}
+		sum.sent++
 	}
+	return sum, nil
 }
 
 // retryDelay is the backoff before the next attempt of a failed delivery.

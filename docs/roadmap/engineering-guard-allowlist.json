@@ -32,8 +32,6 @@
     "pkg/sourceverify/dispatcher.go": 1
   },
   "tickers": {
-    "apps/ats/cmd/main.go": 4,
-    "apps/ats/service/business/worker.go": 1,
     "apps/calendar/service/business/sync.go": 1,
     "apps/crawler/service/internal_overdue.go": 1,
     "apps/frontier-worker/cmd/main.go": 1,

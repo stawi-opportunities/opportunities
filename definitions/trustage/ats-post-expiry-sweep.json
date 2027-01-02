@@ -1,0 +1,46 @@
+{
+  "version": "1.0",
+  "name": "opportunities.ats.post-expiry-sweep",
+  "description": "Every five minutes: purge expired message drafts, close expired posts, purge abandoned unpaid posts and queue expiring-post reminders in bounded batches. Idempotent across overlapping runs (optimistic versions, once-per-end-time reminders).",
+  "input": {},
+  "config": {},
+  "timeout": "3m",
+  "on_error": {
+    "action": "abort"
+  },
+  "steps": [
+    {
+      "id": "post_expiry_sweep",
+      "type": "call",
+      "name": "Run post expiry and reminder sweep",
+      "timeout": "2m",
+      "retry": {
+        "max_attempts": 2,
+        "backoff_strategy": "exponential",
+        "initial_backoff": "30s"
+      },
+      "call": {
+        "action": "http.request",
+        "input": {
+          "url": "http://opportunities-ats.${NAMESPACE}.svc/_admin/posts/expiry-sweep",
+          "method": "POST",
+          "auth": {
+            "mode": "service"
+          },
+          "headers": {
+            "Content-Type": "application/json"
+          },
+          "body": {}
+        },
+        "output_var": "post_expiry_sweep_result"
+      }
+    }
+  ],
+  "schedules": [
+    {
+      "name": "opportunities.ats.post-expiry-sweep.every-five-minutes",
+      "cron_expr": "*/5 * * * *",
+      "timezone": "UTC"
+    }
+  ]
+}

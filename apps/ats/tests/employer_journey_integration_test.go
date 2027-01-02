@@ -171,10 +171,10 @@ func (s *EmployerJourneySuite) TestEmployerJourney() {
 	drainCtx, stop := context.WithCancel(ctx)
 	t.Cleanup(stop)
 	worker := &business.OutboxWorker{
-		Outbox: deps.Outbox, Notify: notifyCli, Interval: 50 * time.Millisecond, RetryBase: time.Millisecond,
+		Outbox: deps.Outbox, Notify: notifyCli, RetryBase: time.Millisecond,
 		Listings: queueToCatalog{h: workersvc.NewEmployerListingHandler(cat.store, nil)},
 	}
-	go worker.Run(drainCtx)
+	go runOutboxLoop(drainCtx, worker, 50*time.Millisecond)
 
 	word := "zzjourney" + strings.ToLower(util.IDString())
 	// 0. A signed-in Stawi CV user (their token is for the Stawi CV

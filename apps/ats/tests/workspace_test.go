@@ -690,10 +690,11 @@ func (s *WorkspaceSuite) TestInvite_SentToTheInviteesContactAndLinkRedacted() {
 
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	go (&business.OutboxWorker{
-		Outbox: deps.Outbox, Notify: cli, Interval: 5 * time.Millisecond, RetryBase: time.Millisecond,
+	worker := &business.OutboxWorker{
+		Outbox: deps.Outbox, Notify: cli, RetryBase: time.Millisecond,
 		Contacts: business.ProfileContacts{Client: profile.Client(t, ATSServiceToken())},
-	}).Run(runCtx)
+	}
+	go runOutboxLoop(runCtx, worker, 5*time.Millisecond)
 	pool := deps.Frame.DatastoreManager().GetPool(ctx, datastore.DefaultPoolName)
 	var row models.OutboxMessage
 	require.Eventually(t, func() bool {
@@ -761,12 +762,13 @@ func (s *WorkspaceSuite) TestInvite_WaitsUntilTheContactResolves() {
 
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	go (&business.OutboxWorker{
+	worker := &business.OutboxWorker{
 		// A retry base well above the poll keeps the row short of the
 		// attempt limit while the test watches it.
-		Outbox: deps.Outbox, Notify: cli, Interval: 5 * time.Millisecond, RetryBase: 50 * time.Millisecond,
+		Outbox: deps.Outbox, Notify: cli, RetryBase: 50 * time.Millisecond,
 		Contacts: business.ProfileContacts{Client: profile.Client(t, ATSServiceToken())},
-	}).Run(runCtx)
+	}
+	go runOutboxLoop(runCtx, worker, 5*time.Millisecond)
 	require.Eventually(t, func() bool { return read().Attempts >= 2 }, 10*time.Second, 10*time.Millisecond,
 		"the failed lookup is retried")
 	row := read()

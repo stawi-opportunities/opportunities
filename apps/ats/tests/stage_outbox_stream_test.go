@@ -88,7 +88,7 @@ func (s *StageOutboxStreamSuite) stageRows(ctx context.Context, deps *Deps, appl
 func (s *StageOutboxStreamSuite) runWorker(worker *business.OutboxWorker) {
 	ctx, cancel := context.WithCancel(context.Background())
 	s.T().Cleanup(cancel)
-	go worker.Run(ctx)
+	go runOutboxLoop(ctx, worker, 5*time.Millisecond)
 }
 
 func (s *StageOutboxStreamSuite) TestOutboxWorker_PublishesEachStageRevisionOnce() {
@@ -107,7 +107,7 @@ func (s *StageOutboxStreamSuite) TestOutboxWorker_PublishesEachStageRevisionOnce
 	pub := &stageCapturePublisher{}
 	worker := &business.OutboxWorker{
 		StageOutbox: repo, Stages: pub,
-		Interval: 5 * time.Millisecond, RetryBase: time.Millisecond, Batch: 10,
+		RetryBase: time.Millisecond, Batch: 10,
 	}
 	s.runWorker(worker)
 
@@ -175,7 +175,7 @@ func (s *StageOutboxStreamSuite) TestOutboxWorker_RetriesFailedPublishThenSuccee
 	pub := &stageCapturePublisher{failRemaining: 2, failErr: errors.New("queue down")}
 	worker := &business.OutboxWorker{
 		StageOutbox: repo, Stages: pub,
-		Interval: 5 * time.Millisecond, RetryBase: time.Millisecond, Batch: 10,
+		RetryBase: time.Millisecond, Batch: 10,
 	}
 	s.runWorker(worker)
 
