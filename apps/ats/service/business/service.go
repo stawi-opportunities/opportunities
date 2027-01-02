@@ -109,6 +109,9 @@ type Deps struct {
 	AI      AIAssistant
 	// Calendar is required: all availability, slots, and bookings go through service_calendar.
 	Calendar InterviewCalendar
+	// HireProfiles resolves hired candidates' profile display details for
+	// the internal hire import endpoint (nil: name/contact omitted).
+	HireProfiles HireProfileReader
 
 	SlotWindowDays int
 	// SiteBaseURL is the public site origin (listing apply links).

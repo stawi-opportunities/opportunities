@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
@@ -73,6 +74,9 @@ type ConnectOptions struct {
 	// Admin gates the operator routes (POST /_admin/posts/refund); nil
 	// mounts none.
 	Admin *httpmw.AdminAuthConfig
+	// HireCallers / HireAudience gate GET /_internal/hires (service-to-service).
+	HireCallers  []string
+	HireAudience string
 }
 
 // NewConnectMux mounts AtsService (Connect) + /healthz.
@@ -94,6 +98,12 @@ func NewConnectMux(
 	connecthttp.Mount(mux, server)
 	if opts.Admin != nil {
 		mux.Handle("POST /_admin/posts/refund", httpmw.RequireAdmin(*opts.Admin, PostRefundHandler(biz)))
+	}
+	if opts.Authenticator != nil && len(opts.HireCallers) > 0 && strings.TrimSpace(opts.HireAudience) != "" {
+		mux.Handle("GET /_internal/hires", httpmw.RequireServiceCaller(
+			opts.Authenticator, opts.HireCallers, opts.HireAudience,
+			InternalHiresHandler{Service: biz},
+		))
 	}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

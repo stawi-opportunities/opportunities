@@ -208,6 +208,29 @@ func (r *hireOutcomeRepository) GetByApplication(ctx context.Context, applicatio
 	return &h, nil
 }
 
+func (r *hireOutcomeRepository) ListHiresForPartitions(ctx context.Context, partitions []string) ([]HiredCandidateRow, error) {
+	if len(partitions) == 0 {
+		return []HiredCandidateRow{}, nil
+	}
+	var rows []HiredCandidateRow
+	err := r.Pool().DB(SystemScope(ctx, "tradeflow hire import"), true).
+		Table(models.HireOutcome{}.TableName()+" AS h").
+		Select("h.id AS hire_id, h.partition_id AS partition_id, "+
+			"h.application_id AS application_id, h.job_id AS job_id, "+
+			"h.profile_id AS profile_id, h.billing_ref AS billing_ref, "+
+			"h.created_at AS hired_at, j.title AS job_title, "+
+			"j.employer_name AS employer_name").
+		Joins("JOIN "+models.Job{}.TableName()+" AS j ON j.id = h.job_id AND j.partition_id = h.partition_id").
+		Where("h.partition_id IN ? AND h.profile_id NOT LIKE ?", partitions, models.DeletedApplicantPrefix+"%").
+		Order("h.created_at DESC").
+		Limit(200).
+		Scan(&rows).Error
+	if err != nil {
+		return nil, fmt.Errorf("ats: list hires: %w", err)
+	}
+	return rows, nil
+}
+
 type outboxRepository struct {
 	datastore.BaseRepository[*models.OutboxMessage]
 }

@@ -69,6 +69,60 @@ func (p ProfileEmails) VerifiedContacts(ctx context.Context, profileID string) (
 	return verifiedContacts(resp.GetData().GetContacts(), claims.GetContactID()), nil
 }
 
+// CandidateInfo resolves the public display name, phone and email of a
+// profile for the internal hire import endpoint. Errors are treated as an
+// unavailable detail (the hire row still imports by profile id).
+func (p ProfileEmails) CandidateInfo(ctx context.Context, profileID string) (name, phone, email string) {
+	profileID = strings.TrimSpace(profileID)
+	if p.Client == nil || profileID == "" {
+		return "", "", ""
+	}
+	resp, err := p.Client.GetById(atHomePartition(ctx), &profilev1.GetByIdRequest{Id: profileID})
+	if err != nil || resp.GetData() == nil {
+		return "", "", ""
+	}
+	profile := resp.GetData()
+	if props := profile.GetProperties(); props != nil {
+		for _, key := range []string{"name", "display_name", "full_name"} {
+			if value, ok := props.AsMap()[key].(string); ok && strings.TrimSpace(value) != "" {
+				name = strings.TrimSpace(value)
+				break
+			}
+		}
+	}
+	if name == "" {
+		name = strings.TrimPrefix(strings.TrimSpace(profile.GetHandle()), "@")
+	}
+	var fallbackPhone, fallbackEmail string
+	for _, contact := range profile.GetContacts() {
+		detail := strings.TrimSpace(contact.GetDetail())
+		if detail == "" {
+			continue
+		}
+		switch contact.GetType() {
+		case profilev1.ContactType_MSISDN:
+			if contact.GetVerified() && phone == "" {
+				phone = detail
+			} else if fallbackPhone == "" {
+				fallbackPhone = detail
+			}
+		case profilev1.ContactType_EMAIL:
+			if contact.GetVerified() && email == "" {
+				email = detail
+			} else if fallbackEmail == "" {
+				fallbackEmail = detail
+			}
+		}
+	}
+	if phone == "" {
+		phone = fallbackPhone
+	}
+	if email == "" {
+		email = fallbackEmail
+	}
+	return name, phone, email
+}
+
 // atHomePartition is ctx without a bound partition, so a service-profile
 // call goes out in this service account's home partition (the platform
 // root): profiles are homed there, and the ATS's profile grant is there. A

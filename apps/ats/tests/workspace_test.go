@@ -1108,3 +1108,57 @@ func (s *WorkspaceSuite) TestCompanyProfile_UploadLogo() {
 	require.Contains(t, err.Error(), "512 KB")
 	require.Len(t, deps.Logos.Stored, 1, "rejected uploads store nothing")
 }
+
+func (s *WorkspaceSuite) TestInternalHires_ListsOnlyOwnedHiredCandidates() {
+	t := s.T()
+	ctx, deps, srv := s.start(t)
+	alice, bob := "alice-"+util.IDString(), "bob-"+util.IDString()
+	hire := func(owner, name, candidate string) (string, string) {
+		ws, err := srv.as(owner, "").CreateWorkspace(ctx, &atsv1.CreateWorkspaceRequest{Name: name})
+		require.NoError(t, err)
+		cli := srv.as(owner, ws.GetWorkspace().GetId())
+		job, err := cli.CreateJob(ctx, &atsv1.CreateJobRequest{Title: "Supervisor " + name})
+		require.NoError(t, err)
+		app, err := cli.CreateApplication(ctx, &atsv1.CreateApplicationRequest{
+			JobId: job.GetJob().GetId(), ProfileId: candidate,
+		})
+		require.NoError(t, err)
+		for _, stage := range []string{models.StageScreen, models.StageInterview} {
+			_, err = cli.AdvanceApplication(ctx, &atsv1.AdvanceApplicationRequest{
+				Id: app.GetApplication().GetId(), ToStage: stage,
+			})
+			require.NoError(t, err)
+		}
+		_, err = cli.HireApplication(ctx, &atsv1.HireApplicationRequest{Id: app.GetApplication().GetId()})
+		require.NoError(t, err)
+		return ws.GetWorkspace().GetId(), job.GetJob().GetId()
+	}
+	aliceWS, aliceJob := hire(alice, "Alice Co", "cand-alice")
+	hire(bob, "Bob Co", "cand-bob")
+
+	rows, err := deps.Svc.HiresForOwner(ctx, alice)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, aliceWS, rows[0].WorkspaceID)
+	require.Equal(t, "Alice Co", rows[0].WorkspaceName)
+	require.Equal(t, "cand-alice", rows[0].ProfileID)
+	require.Equal(t, aliceJob, rows[0].JobID)
+	require.Equal(t, "Supervisor Alice Co", rows[0].JobTitle)
+
+	// The internal handler returns the same rows and validates profile_id.
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/_internal/hires?profile_id="+alice, nil)
+	handlers.InternalHiresHandler{Service: deps.Svc}.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
+	var body struct {
+		Hires []models.HiredCandidateDTO `json:"hires"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	require.Len(t, body.Hires, 1)
+	require.Equal(t, aliceWS, body.Hires[0].WorkspaceID)
+
+	rec = httptest.NewRecorder()
+	handlers.InternalHiresHandler{Service: deps.Svc}.ServeHTTP(
+		rec, httptest.NewRequest(http.MethodGet, "/_internal/hires", nil))
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+}
