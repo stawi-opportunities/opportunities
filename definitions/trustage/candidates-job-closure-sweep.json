@@ -1,0 +1,44 @@
+{
+  "version": "1.0",
+  "name": "opportunities.candidates.job-closure-sweep",
+  "description": "Every five minutes: sweep a bounded batch of active tracked applications whose linked job closed, expired or was withdrawn; mark the tracker, cancel pending reminders, suppress their queued deliveries, write one timeline event, enqueue one closure notice and record the outcome. Idempotent across overlapping runs.",
+  "input": {},
+  "config": {},
+  "timeout": "3m",
+  "on_error": {
+    "action": "abort"
+  },
+  "steps": [
+    {
+      "id": "job_closure_sweep",
+      "type": "call",
+      "name": "Sweep closed tracked jobs",
+      "timeout": "2m",
+      "retry": {
+        "max_attempts": 2,
+        "backoff_strategy": "exponential",
+        "initial_backoff": "30s"
+      },
+      "call": {
+        "action": "http.request",
+        "input": {
+          "url": "http://opportunities-matching.${NAMESPACE}.svc/_admin/applications/job-closure-sweep",
+          "method": "POST",
+          "auth": {"mode": "service"},
+          "headers": {
+            "Content-Type": "application/json"
+          },
+          "body": {}
+        },
+        "output_var": "job_closure_sweep_result"
+      }
+    }
+  ],
+  "schedules": [
+    {
+      "name": "opportunities.candidates.job-closure-sweep.every-five-minutes",
+      "cron_expr": "*/5 * * * *",
+      "timezone": "UTC"
+    }
+  ]
+}

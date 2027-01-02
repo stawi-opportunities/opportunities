@@ -1616,6 +1616,46 @@ func main() {
 		httpmw.RequireAdmin(adminAuth, adminv1.MatchFeedbackMetricsHandler(feedbackAdmin)))
 	mux.Handle("GET /_admin/applications/outcomes/metrics",
 		httpmw.RequireAdmin(adminAuth, adminv1.OutcomeMetricsHandler(adminv1.OutcomeMetricsDeps{Store: outcomeStore})))
+	// Trustage schedules reminder delivery every minute and the job-closure
+	// sweep every five minutes; each endpoint runs one bounded pass.
+	if sqlDB != nil {
+		outbox := applications.NewOutboxStore(sqlDB)
+		if cfg.JobClosureSweepEnabled {
+			sweep := &reminders.ClosureSweep{
+				DB: sqlDB, Outbox: outbox, Outcomes: outcomeStore, Release: matching.NewStore(sqlDB),
+				Batch: cfg.JobClosureSweepBatch, Interval: cfg.JobClosureSweepInterval,
+			}
+			mux.Handle("POST /_admin/applications/job-closure-sweep",
+				httpmw.RequireAdmin(adminAuth, adminv1.JobClosureSweepHandler(adminv1.JobClosureSweepDeps{Runner: sweep})))
+			log.WithField("batch", cfg.JobClosureSweepBatch).
+				Info("job-closure-sweep: Trustage endpoint enabled")
+		}
+		if cfg.ReminderDeliveryEnabled {
+			if notificationCli == nil {
+				log.Warn("reminder-delivery: NOTIFICATION_SERVICE_URI unset — delivery endpoint disabled; queued reminders stay pending")
+			} else {
+				worker := &reminders.Worker{
+					Outbox: outbox, Applications: applications.NewStore(sqlDB),
+					Reminders:  applications.NewRemindersStore(sqlDB),
+					Interviews: applications.NewInterviewStore(sqlDB),
+					Notify:     notificationCli, Templates: notifyTemplates,
+					ProfileID: profileIDForCandidate, SiteURL: cfg.PublicSiteURL,
+					Interval: cfg.ReminderDeliveryInterval, Lease: cfg.ReminderDeliveryLease,
+					Batch: cfg.ReminderDeliveryBatch, MaxAttempts: cfg.ReminderDeliveryMaxAttempts,
+					RetryBase: cfg.ReminderDeliveryRetryBase, RetryCap: cfg.ReminderDeliveryRetryCap,
+					Retention:      cfg.ReminderDeliveryRetention,
+					QuietStartHour: cfg.ReminderQuietStartHour, QuietEndHour: cfg.ReminderQuietEndHour,
+					QuietLocation: matching.LoadLocationOrUTC(cfg.ReminderQuietTimezone),
+				}
+				mux.Handle("POST /_admin/applications/reminders/deliver",
+					httpmw.RequireAdmin(adminAuth, adminv1.ReminderDeliveryHandler(adminv1.ReminderDeliveryDeps{Runner: worker})))
+				log.WithField("batch", cfg.ReminderDeliveryBatch).
+					Info("reminder-delivery: Trustage endpoint enabled")
+			}
+		}
+	} else {
+		log.Warn("reminder-delivery/job-closure-sweep: DB unavailable; Trustage endpoints not registered")
+	}
 	mux.Handle("GET /_admin/matches/feedback/export",
 		httpmw.RequireAdmin(adminAuth, adminv1.MatchFeedbackExportHandler(feedbackAdmin)))
 	mux.Handle("POST /_admin/matches/feedback/sweep",
@@ -1953,40 +1993,6 @@ func main() {
 	}
 	loops := append(backgroundLoops, waWiring.loops...)
 	loops = append(loops, emailLoops...)
-	if sqlDB != nil {
-		outbox := applications.NewOutboxStore(sqlDB)
-		if cfg.JobClosureSweepEnabled {
-			sweep := &reminders.ClosureSweep{
-				DB: sqlDB, Outbox: outbox, Outcomes: outcomeStore, Release: matching.NewStore(sqlDB),
-				Batch: cfg.JobClosureSweepBatch, Interval: cfg.JobClosureSweepInterval,
-			}
-			loops = append(loops, sweep.Loop())
-			log.WithField("interval", cfg.JobClosureSweepInterval.String()).
-				WithField("batch", cfg.JobClosureSweepBatch).Info("job-closure-sweep: worker enabled")
-		}
-		if cfg.ReminderDeliveryEnabled {
-			if notificationCli == nil {
-				log.Warn("reminder-delivery: NOTIFICATION_SERVICE_URI unset — delivery worker disabled; queued reminders stay pending")
-			} else {
-				worker := &reminders.Worker{
-					Outbox: outbox, Applications: applications.NewStore(sqlDB),
-					Reminders:  applications.NewRemindersStore(sqlDB),
-					Interviews: applications.NewInterviewStore(sqlDB),
-					Notify:     notificationCli, Templates: notifyTemplates,
-					ProfileID: profileIDForCandidate, SiteURL: cfg.PublicSiteURL,
-					Interval: cfg.ReminderDeliveryInterval, Lease: cfg.ReminderDeliveryLease,
-					Batch: cfg.ReminderDeliveryBatch, MaxAttempts: cfg.ReminderDeliveryMaxAttempts,
-					RetryBase: cfg.ReminderDeliveryRetryBase, RetryCap: cfg.ReminderDeliveryRetryCap,
-					Retention:      cfg.ReminderDeliveryRetention,
-					QuietStartHour: cfg.ReminderQuietStartHour, QuietEndHour: cfg.ReminderQuietEndHour,
-					QuietLocation: matching.LoadLocationOrUTC(cfg.ReminderQuietTimezone),
-				}
-				loops = append(loops, worker.Loop())
-				log.WithField("interval", cfg.ReminderDeliveryInterval.String()).
-					WithField("batch", cfg.ReminderDeliveryBatch).Info("reminder-delivery: worker enabled")
-			}
-		}
-	}
 	loops = append(loops,
 		matchAlerts.Loop(time.Minute),
 		placementReembed.Loop(time.Minute),

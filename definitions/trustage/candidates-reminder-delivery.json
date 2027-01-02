@@ -1,0 +1,44 @@
+{
+  "version": "1.0",
+  "name": "opportunities.candidates.reminder-delivery",
+  "description": "Every minute: enqueue due candidate reminders, claim one bounded batch of application_notification_outbox rows, deliver through the Notification Service with retries/dedupe/quiet hours, and clean up old settled rows. Overlapping runs are safe through leases and unique dedupe keys.",
+  "input": {},
+  "config": {},
+  "timeout": "2m",
+  "on_error": {
+    "action": "abort"
+  },
+  "steps": [
+    {
+      "id": "reminder_delivery",
+      "type": "call",
+      "name": "Deliver due reminder notifications",
+      "timeout": "90s",
+      "retry": {
+        "max_attempts": 2,
+        "backoff_strategy": "exponential",
+        "initial_backoff": "30s"
+      },
+      "call": {
+        "action": "http.request",
+        "input": {
+          "url": "http://opportunities-matching.${NAMESPACE}.svc/_admin/applications/reminders/deliver",
+          "method": "POST",
+          "auth": {"mode": "service"},
+          "headers": {
+            "Content-Type": "application/json"
+          },
+          "body": {}
+        },
+        "output_var": "reminder_delivery_result"
+      }
+    }
+  ],
+  "schedules": [
+    {
+      "name": "opportunities.candidates.reminder-delivery.every-minute",
+      "cron_expr": "* * * * *",
+      "timezone": "UTC"
+    }
+  ]
+}
