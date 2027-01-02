@@ -115,6 +115,8 @@ export function MatchesPanel({
   const [shortlistFilled, setShortlistFilled] = useState(false);
   const onEmptyChange = useCallback((empty: boolean) => setShortlistFilled(!empty), []);
   const [autoKickDone, setAutoKickDone] = useState(false);
+  const limited = Boolean(tier && !tier.paid);
+  const freeMatchCount = tier?.limits.visibleMatches ?? 0;
 
   // Only treat as “need CV” when we truly lack a CV — not incomplete preferences.
   const needsCvUpload = !cvPresent || lastReason === 'need_cv';
@@ -157,6 +159,12 @@ export function MatchesPanel({
   useEffect(() => {
     if (subLoading) return;
     if (autoKickDone) return;
+    // Free seekers get no on-demand match run (server answers
+    // subscription_required); their shortlist comes from background matching.
+    if (limited) {
+      setAutoKickDone(true);
+      return;
+    }
     if (queued > 0) {
       setAutoKickDone(true);
       return;
@@ -166,9 +174,8 @@ export function MatchesPanel({
     setAutoKickDone(true);
     if (!cvPresent) return;
     void runRefresh(true);
-  }, [subLoading, queued, runRefresh, autoKickDone, cvPresent]);
+  }, [subLoading, queued, runRefresh, autoKickDone, cvPresent, limited]);
 
-  const limited = tier && !tier.paid;
   const freePageSize = tier ? tier.limits.visibleMatches + tier.limits.lockedPreview + 1 : 15;
 
   if (subLoading && queuedProp === null && deliveredProp === null) {
@@ -202,20 +209,23 @@ export function MatchesPanel({
       )}
       <div className="flex flex-wrap items-end justify-between gap-3">
         <PanelHeading />
-        <Button
-          type="button"
-          variant="primary"
-          loading={refreshing}
-          onClick={() => void runRefresh(false)}
-        >
-          {refreshing ? 'Searching…' : 'Find new matches'}
-        </Button>
+        {!limited && (
+          <Button
+            type="button"
+            variant="primary"
+            loading={refreshing}
+            onClick={() => void runRefresh(false)}
+          >
+            {refreshing ? 'Searching…' : 'Find new matches'}
+          </Button>
+        )}
       </div>
 
-      <p className="meta -mt-3">
-        {queued} ready · {delivered} sent to you
-        {!limited && <> · {minFitPercent}%+ fit</>}
-      </p>
+      {!limited && (
+        <p className="meta -mt-3">
+          {queued} ready · {delivered} sent to you · {minFitPercent}%+ fit
+        </p>
+      )}
 
       {limited && tier && (
         <div
@@ -224,7 +234,8 @@ export function MatchesPanel({
         >
           <div>
             <p className="font-semibold text-main">
-              You&apos;re on the free plan: your top {tier.limits.visibleMatches} matches.
+              You&apos;re on the free plan: your top {freeMatchCount}{' '}
+              {freeMatchCount === 1 ? 'match' : 'matches'}.
             </p>
             <p className="mt-0.5 text-sm text-main">{alertTimingText(tier)}</p>
           </div>
@@ -280,14 +291,20 @@ export function MatchesPanel({
         <EmptyState
           title="No matches yet"
           action={
-            <Button
-              type="button"
-              size="sm"
-              loading={refreshing}
-              onClick={() => void runRefresh(false)}
-            >
-              {refreshing ? 'Searching…' : 'Find new matches'}
-            </Button>
+            limited ? (
+              <Button as="a" href="/jobs/" size="sm">
+                Search jobs
+              </Button>
+            ) : (
+              <Button
+                type="button"
+                size="sm"
+                loading={refreshing}
+                onClick={() => void runRefresh(false)}
+              >
+                {refreshing ? 'Searching…' : 'Find new matches'}
+              </Button>
+            )
           }
         >
           {lastReason === 'error'

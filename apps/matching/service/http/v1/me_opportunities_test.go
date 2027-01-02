@@ -140,6 +140,34 @@ func TestOpportunitiesHandler_ExposesStructuredFitExplanation(t *testing.T) {
 	require.Equal(t, matching.WhyNowActiveRecommendation, exp.WhyNow.Reason)
 }
 
+func TestOpportunitiesHandler_VisibleMatchesAlwaysHaveReason(t *testing.T) {
+	t.Parallel()
+	store := &fakeFeedStore{page: matching.ListOpportunitiesPage{
+		Items: []matching.OpportunityFeedItem{
+			{MatchID: "m_1", OpportunityID: "opp_1", Score: 0.86, CreatedAt: time.Unix(1, 0)},
+			{OpportunityID: "saved_1", Title: "Saved only", CreatedAt: time.Unix(2, 0)},
+		},
+	}}
+	h := httpmw.NewCandidateAuth(nil)(v1.OpportunitiesHandler(v1.OpportunitiesDeps{Store: store, FreeTier: freetier.AllPaid()}))
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/me/opportunities", nil)
+	req.Header.Set("X-Candidate-ID", "cand_y")
+	h.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	var body struct {
+		Items []struct {
+			OpportunityID string `json:"opportunity_id"`
+			Reason        string `json:"reason"`
+		} `json:"items"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	require.Len(t, body.Items, 2)
+	require.Equal(t, matching.FallbackFitReason, body.Items[0].Reason,
+		"a visible match without persisted fit metadata gets the explicit grounded fallback")
+	require.Empty(t, body.Items[1].Reason, "a non-match saved row has no fit reason")
+}
+
 func TestOpportunitiesHandler_FilterPropagates(t *testing.T) {
 	t.Parallel()
 	store := &fakeFeedStore{}

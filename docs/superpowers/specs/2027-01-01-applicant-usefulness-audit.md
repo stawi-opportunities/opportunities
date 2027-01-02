@@ -325,7 +325,7 @@ Every closed item must include in its update:
 
 ### AU-13 — Fit explanations: legacy recompute, evaluation set and optional LLM wording
 
-- **Status:** `[ ] Open`.
+- **Status:** `[ ] Open` (partial: P0-11/P1-15 in PR [#541](https://github.com/stawi-opportunities/opportunities/pull/541) guarantee a grounded reason/fallback on every visible match; legacy recompute, eval set and optional LLM wording remain).
 - **Priority:** P2.
 - **Applicant impact:** Legacy matches keep one-line reason fallback until recomputed; deterministic explanation wording may feel mechanical, and there is no offline evaluation set to guard hallucination/quality regressions when wording changes.
 - **Acceptance criteria:** background/idempotent recompute for legacy matches; offline eval set of job/candidate pairs with expected strengths/hard vs soft gaps; optional LLM wording pass only over structured facts with grounding checks; feedback capture on explanation usefulness.

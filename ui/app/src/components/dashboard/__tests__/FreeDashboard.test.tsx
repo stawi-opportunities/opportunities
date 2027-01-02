@@ -2,6 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { tierAccess } from '@/utils/freeTier';
+import { FREE_TIER } from '@design/brand';
+
+// FreeDashboard is the search-first fallback when free_tier.json has
+// visibleMatches 0; with the shipped shortlist the dashboard shows
+// MatchesPanel instead.
+const zeroShortlist = () => tierAccess('none', { ...FREE_TIER, visibleMatches: 0 });
 
 let summary: unknown = null;
 let profile: unknown = null;
@@ -34,7 +40,7 @@ function wrap(welcome = false) {
     <QueryClientProvider
       client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
     >
-      <FreeDashboard tier={tierAccess('none')} welcome={welcome} />
+      <FreeDashboard tier={zeroShortlist()} welcome={welcome} />
     </QueryClientProvider>
   );
 }
@@ -123,7 +129,7 @@ describe('FreeDashboard', () => {
       <QueryClientProvider
         client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
       >
-        <FreeDashboard tier={tierAccess('paused')} />
+        <FreeDashboard tier={{ ...zeroShortlist(), paused: true }} />
       </QueryClientProvider>
     );
     expect(await screen.findByText(/Renew your plan to see them/)).toBeInTheDocument();

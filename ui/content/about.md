@@ -26,7 +26,8 @@ CV you send is filtered out by software before anyone reads it.
 - **Explains your CV**: the ATS report shows how screening software reads
   your CV and what to fix first.
 
-Browsing, searching and applying are free, and a free account gets one very
+Browsing, searching and applying are free. A free account shows your top
+matches on your dashboard, each with the reason it fits, and gets one sample
 strong match every 2 days. Starter sends your best match the moment it
 appears and shows every match above 70% fit on your dashboard, each with its
 fit score and how-to-apply details; see [pricing](/pricing/).

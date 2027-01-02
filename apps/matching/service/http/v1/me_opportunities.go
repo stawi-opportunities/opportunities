@@ -259,6 +259,10 @@ func LoadFeed(ctx context.Context, deps OpportunitiesDeps, req FeedRequest) (Fee
 			dto.MatchID, dto.Reason, dto.Score = "", "", 0
 			dto.FitExplanation = nil
 			dto.ApplyURL, dto.HasHowToApply = "", false
+		} else if it.MatchID != "" {
+			// Every visible match shows why it fits; locked saved/applied
+			// rows had their match link (and reason) cleared above.
+			dto.Reason = matching.MatchReason(dto.Reason, dto.FitExplanation)
 		}
 		if !view.ShowFitScore() {
 			dto.Score = 0

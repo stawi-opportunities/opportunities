@@ -43,11 +43,11 @@ export function savedJobsRemaining(savedCount: number, access: TierAccess): numb
   return Math.max(0, access.limits.savedJobsLimit - savedCount);
 }
 
-/** Plain-language alert timing for the dashboard. */
+/** Plain-language sample-match alert timing for the dashboard. */
 export function alertTimingText(access: TierAccess): string {
   if (access.paid) return 'New matches reach you as soon as we find them.';
   const h = access.limits.alertDelayHours;
   if (h <= 0) return 'New matches reach you as soon as we find them.';
   const when = h % 24 === 0 ? `${h / 24} day${h === 24 ? '' : 's'}` : `${h} hours`;
-  return `On the free plan, new-match alerts arrive ${when} after paid members get them.`;
+  return `On the free plan, we send at most one sample match every ${when}, ${when} after subscribers get it.`;
 }

@@ -117,8 +117,19 @@ func (e *tierEnv) candidate(id, subscription string, withMatches bool) {
 	for i := 1; i <= tierMatches; i++ {
 		opp := fmt.Sprintf("%s-o%02d", id, i)
 		e.listing(opp)
-		e.exec(`INSERT INTO candidate_matches (match_id, candidate_id, opportunity_id, status, score)
-			VALUES ('m-'||$2::text, $1, $2, 'new', $3)`, id, opp, 0.99-float64(i)*0.01)
+		metadata := `{}`
+		switch i {
+		case 1:
+			metadata = `{"fit":{"why":"Matches your 3 years as Nurse · Nairobi, Kenya · Senior",` +
+				`"explanation":{"summary":"1 requirement matched from your CV/profile.",` +
+				`"requirements_met":[{"requirement":"nursing","evidence":"Your profile lists nursing","source":"profile"}],` +
+				`"why_now":{"reason":"profile_preferences","explanation":"Shown because this role matches your CV and job preferences."},` +
+				`"model_version":"deterministic-1"}}}`
+		case tierMatches:
+			metadata = `{"fit":{"why":"Locked reason must never leak"}}`
+		}
+		e.exec(`INSERT INTO candidate_matches (match_id, candidate_id, opportunity_id, status, score, metadata)
+			VALUES ('m-'||$2::text, $1, $2, 'new', $3, $4::jsonb)`, id, opp, 0.99-float64(i)*0.01, metadata)
 	}
 }
 
@@ -228,14 +239,12 @@ func requireNothingOf(t *testing.T, what, body string, ids []string) {
 	}
 }
 
-// shortlistLimits are the shipped free limits with a free shortlist of 3
-// configured. The shipped tier shows none (visibleMatches 0, owner decision
-// 2026-12-09); the shortlist stays configurable, and these tests keep its
-// paywall (no leak of a locked match) proven.
+// shortlistLimits are the shipped free limits (visibleMatches 1, within the
+// roadmap P0-11 1 to 3 range). These tests prove the shipped gate on every
+// route: the visible shortlist with fit reasons, then only an opaque locked
+// count, never a locked match or its reason.
 func shortlistLimits() freetier.Limits {
-	l := freetier.Default()
-	l.VisibleMatches = 3
-	return l
+	return freetier.Default()
 }
 
 // An unpaid candidate gets the free shortlist from every API route that
@@ -271,10 +280,15 @@ func TestFreeTier_EnforcedOnEveryRoute(t *testing.T) {
 				require.EqualValues(t, preview, page["locked_count"], path)
 			}
 			requireNothingOf(t, path, raw.String(), locked)
+			require.NotContains(t, raw.String(), "Locked reason must never leak", path)
 			require.Equal(t, unlocked, oppIDs(rows), path)
+			require.NotEmpty(t, rows[0]["reason"], "each visible match shows its fit reason")
+			require.Equal(t, "Matches your 3 years as Nurse · Nairobi, Kenya · Senior", rows[0]["reason"])
+			require.Contains(t, rows[0], "fit_explanation")
 			for _, r := range rows {
 				require.NotContains(t, r, "score", path)
 				require.NotContains(t, r, "apply_url", path)
+				require.NotEmpty(t, r["reason"], "every visible match has a reason")
 			}
 		}
 	})
@@ -289,6 +303,7 @@ func TestFreeTier_EnforcedOnEveryRoute(t *testing.T) {
 			rows = append(rows, items(page)...)
 		}
 		requireNothingOf(t, "filter=all", raw.String(), locked)
+		require.NotContains(t, raw.String(), "Locked reason must never leak")
 		require.ElementsMatch(t, unlocked, oppIDs(rows))
 	})
 
@@ -308,11 +323,13 @@ func TestFreeTier_EnforcedOnEveryRoute(t *testing.T) {
 				require.EqualValues(t, preview, page["locked_count"], path)
 			}
 			requireNothingOf(t, path, raw.String(), locked)
+			require.NotContains(t, raw.String(), "Locked reason must never leak", path)
 			require.ElementsMatch(t, unlocked, oppIDs(rows), path)
 			for _, r := range rows {
 				require.NotContains(t, r, "score", path)
 				require.NotContains(t, r, "rerank_score", path)
 				require.NotContains(t, r, "apply_url", path)
+				require.NotEmpty(t, r["reason"], "every visible match has a reason")
 			}
 		}
 	})
@@ -329,6 +346,7 @@ func TestFreeTier_EnforcedOnEveryRoute(t *testing.T) {
 			code, body := e.do(c.method, c.path, "free-1", nil)
 			require.Equal(t, http.StatusNotFound, code, "%s %s: %s", c.method, c.path, body)
 			requireNothingOf(t, c.path, body, locked)
+			require.NotContains(t, body, "Locked reason must never leak")
 		}
 		var status string
 		require.NoError(t, e.db.QueryRowContext(e.ctx, `SELECT status FROM candidate_matches WHERE match_id = $1`, id).Scan(&status))
@@ -338,6 +356,8 @@ func TestFreeTier_EnforcedOnEveryRoute(t *testing.T) {
 		require.Equal(t, unlocked[0], m["opportunity_id"])
 		require.NotContains(t, m, "score")
 		require.NotContains(t, m, "apply_url")
+		require.Equal(t, "Matches your 3 years as Nurse · Nairobi, Kenya · Senior", m["reason"])
+		require.Contains(t, m, "fit_explanation")
 	})
 
 	t.Run("dismissing an unlocked match reveals no locked one", func(t *testing.T) {
@@ -348,6 +368,7 @@ func TestFreeTier_EnforcedOnEveryRoute(t *testing.T) {
 		page := e.get("/me/opportunities?filter=matches&limit=100", "free-1")
 		require.Equal(t, unlocked[1:], oppIDs(items(page)))
 		requireNothingOf(t, "after dismiss", fmt.Sprint(page), locked)
+		require.NotContains(t, fmt.Sprint(page), "Locked reason must never leak")
 		require.EqualValues(t, preview, page["locked_count"])
 	})
 
@@ -359,6 +380,8 @@ func TestFreeTier_EnforcedOnEveryRoute(t *testing.T) {
 		rows := items(page)
 		require.Equal(t, []string{locked[0]}, oppIDs(rows))
 		require.NotContains(t, rows[0], "match_id", "the saved row loses its link to the locked match")
+		require.NotContains(t, rows[0], "reason", "the saved row loses the locked match's reason")
+		require.NotContains(t, rows[0], "fit_explanation")
 		require.NotContains(t, rows[0], "score")
 		require.NotContains(t, rows[0], "apply_url")
 		requireNothingOf(t, "matches after saving a locked one", fmt.Sprint(e.get("/me/opportunities?filter=matches&limit=100", "free-1")), locked)
@@ -459,13 +482,18 @@ func TestFreeTier_EnforcedOnEveryRoute(t *testing.T) {
 		for _, r := range items(page) {
 			require.Contains(t, r, "score")
 			require.Contains(t, r, "apply_url")
+			require.NotEmpty(t, r["reason"], "every paid match also has a reason")
 		}
 		page = e.get("/api/me/matches?limit=100", "paid-1")
 		require.ElementsMatch(t, all, oppIDs(items(page)))
 		require.NotContains(t, page, "locked_count")
+		for _, r := range items(page) {
+			require.NotEmpty(t, r["reason"], "every paid match also has a reason")
+		}
 		m := e.get("/api/me/matches/m-paid-1-o12", "paid-1")
 		require.Contains(t, m, "score")
 		require.Contains(t, m, "apply_url")
+		require.NotEmpty(t, m["reason"])
 	})
 }
 

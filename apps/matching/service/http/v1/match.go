@@ -17,6 +17,7 @@ import (
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/freetier"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
+	"github.com/stawi-opportunities/opportunities/pkg/matching"
 	"github.com/stawi-opportunities/opportunities/pkg/notify"
 	"github.com/stawi-opportunities/opportunities/pkg/telemetry"
 )
@@ -106,19 +107,21 @@ type matchResponse struct {
 	// LockedCount is set for an unpaid candidate: how many further matches
 	// exist, never which.
 	LockedCount *int `json:"locked_count,omitempty"`
-	// SubscriptionRequired is set for an unpaid candidate: free seekers are
-	// not matched on request (they search jobs themselves).
+	// SubscriptionRequired is set for an unpaid candidate: no match runs on
+	// request for them; they still see their stored free shortlist.
 	SubscriptionRequired bool `json:"subscription_required,omitempty"`
 }
 
 type matchResponseRow struct {
-	CanonicalID string   `json:"canonical_id"`
-	Slug        string   `json:"slug,omitempty"`
-	Title       string   `json:"title,omitempty"`
-	ApplyURL    string   `json:"apply_url,omitempty"`
-	Company     string   `json:"company,omitempty"`
-	Score       *float64 `json:"score,omitempty"`
-	Reasons     []string `json:"reasons,omitempty"`
+	CanonicalID    string                   `json:"canonical_id"`
+	Slug           string                   `json:"slug,omitempty"`
+	Title          string                   `json:"title,omitempty"`
+	ApplyURL       string                   `json:"apply_url,omitempty"`
+	Company        string                   `json:"company,omitempty"`
+	Score          *float64                 `json:"score,omitempty"`
+	Reasons        []string                 `json:"reasons,omitempty"`
+	Reason         string                   `json:"reason,omitempty"`
+	FitExplanation *matching.FitExplanation `json:"fit_explanation,omitempty"`
 }
 
 // MatchHandler returns an http.HandlerFunc for:
@@ -157,19 +160,39 @@ func MatchHandler(deps MatchDeps) http.HandlerFunc {
 			return
 		}
 
-		// Free seekers get no automatic matching (owner decision
-		// 2026-12-09): no search runs for them; they learn how many matches
-		// they are missing, never which.
-		if view, vErr := deps.FreeTier.View(ctx, candidateID, candidateID); vErr != nil || !view.Paid {
-			if vErr != nil {
-				log.WithError(vErr).Error("match: free tier lookup failed")
-				http.Error(w, `{"error":"could not load your plan"}`, http.StatusBadGateway)
-				return
+		view, err := deps.FreeTier.View(ctx, candidateID, candidateID)
+		if err != nil {
+			log.WithError(err).Error("match: free tier lookup failed")
+			http.Error(w, `{"error":"could not load your plan"}`, http.StatusBadGateway)
+			return
+		}
+		// Free seekers get no on-demand match run: no search runs and nothing
+		// is stored. They still see the stored free shortlist in full (with
+		// its fit reason), plus the locked count, never a locked match.
+		if !view.Paid {
+			rows := make([]matchResponseRow, 0, len(view.Rows))
+			for _, sr := range view.Rows {
+				row := matchResponseRow{
+					CanonicalID:    sr.OpportunityID,
+					Slug:           sr.Slug,
+					Title:          sr.Title,
+					Company:        sr.Company,
+					Reason:         matching.MatchReason(sr.Reason, sr.FitExplanation),
+					FitExplanation: sr.FitExplanation,
+				}
+				if view.ShowFitScore() {
+					score := sr.Score
+					row.Score = &score
+				}
+				if view.ShowDirectApply() {
+					row.ApplyURL = sr.ApplyURL
+				}
+				rows = append(rows, row)
 			}
 			locked := view.LockedCount
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(matchResponse{OK: true, CandidateID: candidateID,
-				Matches: []matchResponseRow{}, LockedCount: &locked, SubscriptionRequired: true})
+				Matches: rows, LockedCount: &locked, SubscriptionRequired: true})
 			return
 		}
 
@@ -196,47 +219,18 @@ func MatchHandler(deps MatchDeps) http.HandlerFunc {
 			log.WithError(err).Warn("match: persist candidate_matches failed")
 		}
 
-		// The free shortlist is read after the persist above, so this run's
-		// matches rank in it.
-		view, err := deps.FreeTier.View(ctx, candidateID, res.CandidateID)
-		if err != nil {
-			log.WithError(err).Error("match: free tier lookup failed")
-			http.Error(w, `{"error":"could not load your plan"}`, http.StatusBadGateway)
-			return
-		}
 		rows := make([]matchResponseRow, 0, len(res.Matches))
 		eventRows := make([]eventsv1.MatchRow, 0, len(res.Matches))
 		for _, h := range res.Matches {
 			eventRows = append(eventRows, eventsv1.MatchRow{CanonicalID: h.CanonicalID, ApplyURL: h.ApplyURL, Score: h.Score})
-			if !view.Paid {
-				continue
-			}
 			score := h.Score
 			rows = append(rows, matchResponseRow{CanonicalID: h.CanonicalID, Slug: h.Slug, Title: h.Title,
-				Company: h.Company, Reasons: h.Reasons, Score: &score, ApplyURL: h.ApplyURL})
-		}
-		if !view.Paid {
-			// The free tier shows its shortlist — the stored matches it
-			// unlocks — not this run's hits filtered by it: a run whose hits
-			// all rank below the shortlist would otherwise show nothing.
-			for _, sr := range view.Rows {
-				row := matchResponseRow{CanonicalID: sr.OpportunityID, Slug: sr.Slug, Title: sr.Title, Company: sr.Company}
-				if view.ShowFitScore() {
-					score := sr.Score
-					row.Score = &score
-				}
-				if view.ShowDirectApply() {
-					row.ApplyURL = sr.ApplyURL
-				}
-				rows = append(rows, row)
-			}
+				Company: h.Company, Reasons: h.Reasons,
+				Reason: matching.MatchReason(strings.Join(h.Reasons, " · "), nil),
+				Score:  &score, ApplyURL: h.ApplyURL})
 		}
 		resp := matchResponse{
 			OK: true, CandidateID: res.CandidateID, MatchBatchID: res.MatchBatchID, Matches: rows,
-		}
-		if !view.Paid {
-			locked := view.LockedCount
-			resp.LockedCount = &locked
 		}
 		// Side effects are owned by the service, not the request: the
 		// domain event goes to the durable events queue and the alert to

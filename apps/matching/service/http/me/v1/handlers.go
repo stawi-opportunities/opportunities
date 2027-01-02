@@ -141,17 +141,19 @@ func meHandler(d *Deps) http.HandlerFunc {
 // ---- GET /api/me/matches ----
 
 type matchResp struct {
-	MatchID       string         `json:"match_id"`
-	OpportunityID string         `json:"opportunity_id"`
-	ApplyURL      string         `json:"apply_url,omitempty"`
-	Status        string         `json:"status"`
-	Score         *float64       `json:"score,omitempty"`
-	RerankScore   *float64       `json:"rerank_score,omitempty"`
-	ViewedAt      *time.Time     `json:"viewed_at,omitempty"`
-	DismissedAt   *time.Time     `json:"dismissed_at,omitempty"`
-	AppliedAt     *time.Time     `json:"applied_at,omitempty"`
-	Metadata      map[string]any `json:"metadata,omitempty"`
-	CreatedAt     time.Time      `json:"created_at"`
+	MatchID        string                   `json:"match_id"`
+	OpportunityID  string                   `json:"opportunity_id"`
+	ApplyURL       string                   `json:"apply_url,omitempty"`
+	Status         string                   `json:"status"`
+	Score          *float64                 `json:"score,omitempty"`
+	RerankScore    *float64                 `json:"rerank_score,omitempty"`
+	Reason         string                   `json:"reason,omitempty"`
+	FitExplanation *matching.FitExplanation `json:"fit_explanation,omitempty"`
+	ViewedAt       *time.Time               `json:"viewed_at,omitempty"`
+	DismissedAt    *time.Time               `json:"dismissed_at,omitempty"`
+	AppliedAt      *time.Time               `json:"applied_at,omitempty"`
+	Metadata       map[string]any           `json:"metadata,omitempty"`
+	CreatedAt      time.Time                `json:"created_at"`
 
 	// Ended: the job has closed; there is nothing left to apply to.
 	Ended bool `json:"ended,omitempty"`
@@ -159,13 +161,19 @@ type matchResp struct {
 
 // toMatchResp renders a match the view may see: without the fit score or
 // the apply URL when the free tier withholds them, and without the apply URL
-// once the job has ended.
+// once the job has ended. Every visible, open match carries a grounded
+// reason (persisted fit.why/explanation, else the explicit fallback).
 func toMatchResp(m matching.Match, view freetier.View) matchResp {
 	out := matchResp{
 		MatchID: m.MatchID, OpportunityID: m.OpportunityID,
 		Status: string(m.Status), Ended: m.Ended,
 		ViewedAt: m.ViewedAt, DismissedAt: m.DismissedAt, AppliedAt: m.AppliedAt,
 		Metadata: m.Metadata, CreatedAt: m.CreatedAt,
+	}
+	if !m.Ended {
+		why, exp := matching.FitFromMetadata(m.Metadata)
+		out.FitExplanation = exp
+		out.Reason = matching.MatchReason(why, exp)
 	}
 	if view.ShowFitScore() {
 		score := m.Score

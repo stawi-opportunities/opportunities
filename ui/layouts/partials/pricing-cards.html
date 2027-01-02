@@ -42,7 +42,8 @@
 
   </div>
 
-  <p class="text-center text-sm text-secondary" data-testid="pricing-free"><strong class="text-main">Free, always:</strong> browse, search and apply to every listing, save up to {{ int $free.savedJobsLimit }} jobs, and get one strong match every {{ div (int $free.alertDelayHours) 24 }} days at most. <a class="link" href="/login/?next=/onboarding/">Create my free account</a></p>
+  {{- $fm := int $free.visibleMatches -}}
+  <p class="text-center text-sm text-secondary" data-testid="pricing-free"><strong class="text-main">Free, always:</strong> browse, search and apply to every listing; your dashboard shows your top {{ $fm }} {{ if eq $fm 1 }}match{{ else }}matches{{ end }} and the reason each fits, save up to {{ int $free.savedJobsLimit }} jobs, and get one sample strong match every {{ div (int $free.alertDelayHours) 24 }} days at most. <a class="link" href="/login/?next=/onboarding/">Create my free account</a></p>
 </div>
 
 <p id="pricing-provider-hint" class="mt-6 text-center text-sm text-secondary">Pay by card, in US dollars, on a secure hosted checkout. Renews every month until you cancel.</p>

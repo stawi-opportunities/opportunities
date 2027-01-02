@@ -100,8 +100,8 @@ test('320 px: every onboarding screen fits a small phone', async ({ page }) => {
 
 test('onboarded user: sign-in lands on the app', async ({ page }) => {
   await signIn(page, candidateState({ onboarding: { ...DONE } }), '/dashboard/');
-  // Free seekers land on the search-first dashboard.
-  await expect(page.getByRole('heading', { name: 'Find jobs' })).toBeVisible();
+  // Free seekers land on their shortlist with fit reasons.
+  await expect(page.getByRole('heading', { name: 'Your shortlist' })).toBeVisible();
 });
 
 test('returning user who abandoned onboarding is sent back, answers kept', async ({ page }) => {
@@ -135,16 +135,16 @@ test('the check failing shows a retry, never a redirect loop or lock-out', async
   await expect(page).toHaveURL(/\/dashboard\/$/);
   state.subscriptionFailures = 0;
   await page.getByRole('button', { name: 'Try again' }).click();
-  // Free seekers land on the search-first dashboard.
-  await expect(page.getByRole('heading', { name: 'Find jobs' })).toBeVisible();
+  // Free seekers land on their shortlist.
+  await expect(page.getByRole('heading', { name: 'Your shortlist' })).toBeVisible();
 });
 
 test('a backend without the onboarding verdict never forces onboarding', async ({ page }) => {
   const state = newSeeker();
   state.onboarding = undefined;
   await signIn(page, state, '/dashboard/');
-  // Free seekers land on the search-first dashboard.
-  await expect(page.getByRole('heading', { name: 'Find jobs' })).toBeVisible();
+  // Free seekers land on their shortlist.
+  await expect(page.getByRole('heading', { name: 'Your shortlist' })).toBeVisible();
 });
 
 test('without a CV: simple questions → the two plans side by side → subscribe', async ({ page }) => {

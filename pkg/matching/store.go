@@ -628,7 +628,8 @@ type OpportunityFeedItem struct {
 	Currency      string
 	HasHowToApply bool
 	// Reason is the match's one-line "why this matches"
-	// (candidate_matches.metadata.fit.why); empty without a seeker fit.
+	// (candidate_matches.metadata.fit.why, else the explanation summary,
+	// else the explicit generic fallback); empty only on a non-match row.
 	Reason string
 	// FitExplanation is the structured qualification explanation persisted
 	// with the match (candidate_matches.metadata.fit.explanation) and
@@ -868,17 +869,17 @@ LIMIT $` + fmt.Sprint(len(args))
 				return fmt.Errorf("matching: scan opportunity feed: %w", err)
 			}
 			item.activeRecommendation = activeRec
-			if len(explanation) > 0 && string(explanation) != "{}" && string(explanation) != "null" {
-				var exp FitExplanation
-				if err := json.Unmarshal(explanation, &exp); err == nil {
-					exp.WhyNow = FitWhyNowFor(p.Filter, activeRec)
-					item.FitExplanation = &exp
-				}
+			if exp := DecodeFitExplanation(explanation); exp != nil {
+				exp.WhyNow = FitWhyNowFor(p.Filter, activeRec)
+				item.FitExplanation = exp
 			}
 			// Display form: a subdivision name, never a bucket or a bare code.
 			item.Region = geocode.RegionName(item.Country, item.City, item.Region)
 			if matchID.Valid {
 				item.MatchID = matchID.String
+				// Every visible match carries a grounded reason, even an
+				// older row persisted without fit metadata.
+				item.Reason = MatchReason(item.Reason, item.FitExplanation)
 			}
 			if postedAt.Valid {
 				t := postedAt.Time

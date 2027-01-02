@@ -36,6 +36,8 @@ describe('tierAccess', () => {
 
   it('defaults to the shipped config (ui/data/free_tier.json)', () => {
     expect(tierAccess('none').limits).toEqual(FREE_TIER);
+    expect(FREE_TIER.visibleMatches).toBeGreaterThanOrEqual(1);
+    expect(FREE_TIER.visibleMatches).toBeLessThanOrEqual(3);
   });
 });
 
@@ -56,13 +58,13 @@ describe('per-feature gates', () => {
     expect(savedJobsRemaining(500, paid)).toBeNull();
   });
 
-  it('alert timing names the delay in days or hours', () => {
-    expect(alertTimingText(free)).toMatch(/2 days after paid members/);
+  it('alert timing names the free sample match delay in days or hours', () => {
+    expect(alertTimingText(free)).toMatch(/one sample match every 2 days, 2 days after/);
     expect(alertTimingText(tierAccess('none', { ...limits, alertDelayHours: 24 }))).toMatch(
-      /1 day after/
+      /one sample match every 1 day, 1 day after/
     );
     expect(alertTimingText(tierAccess('none', { ...limits, alertDelayHours: 6 }))).toMatch(
-      /6 hours after/
+      /one sample match every 6 hours, 6 hours after/
     );
     expect(alertTimingText(paid)).toMatch(/as soon as/);
   });

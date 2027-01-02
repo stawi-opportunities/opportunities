@@ -49,7 +49,9 @@ export function LockedMatches({
             {label} more {one ? 'job matches' : 'jobs match'} your CV
           </h3>
           <p className="mt-2 text-sm text-secondary">
-            Upgrade to see every match, get alerts the day they land, and apply in one tap.
+            Free shows your top matches and why they fit. Starter unlocks every match, with a fit
+            score and the steps to apply, and alerts you the day new matches appear instead of 2
+            days later.
           </p>
           {onUpgrade ? (
             <Button className="mt-4" onClick={onUpgrade}>

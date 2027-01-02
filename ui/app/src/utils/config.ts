@@ -29,10 +29,11 @@ export interface SiteConfig {
 
   /**
    * Free tier: may a signed-in user without a paid subscription use the
-   * dashboard (capped free shortlist, saved jobs, CV, settings)? The FAQ
-   * promises a free shortlist, so this defaults to true. OWNER DECISION
-   * PENDING; flip with HUGO_PARAMS_freeTierDashboard=false at build time
-   * to restore the hard paywall (unpaid users are sent to /onboarding/).
+   * dashboard (capped free shortlist with fit reasons, saved jobs, CV,
+   * settings)? The pricing/FAQ promise a free shortlist (owner reversed the
+   * 2026-12-09 visibleMatches=0 decision via roadmap P0-11), so this defaults
+   * to true. Flip with HUGO_PARAMS_freeTierDashboard=false at build time to
+   * restore the hard paywall (unpaid users are sent to /onboarding/).
    */
   freeTierDashboard: boolean;
 

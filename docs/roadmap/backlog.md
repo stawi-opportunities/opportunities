@@ -150,7 +150,7 @@ Hard rules for every item that touches Go: no ad-hoc goroutines or tickers; peri
 
 ### P0-11 — Show free seekers their top matches with reasons
 
-- **Status:** `[ ] Open`
+- **Status:** `[~] In progress` — PR [#541](https://github.com/stawi-opportunities/opportunities/pull/541)
 - **Phase:** 0
 - **Goal:** Free seekers can see their top 1 to 3 matches and the fit reason.
 - **Acceptance criteria:**
@@ -403,7 +403,7 @@ Hard rules for every item that touches Go: no ad-hoc goroutines or tickers; peri
 
 ### P1-15 — Why-you-matched on every visible match
 
-- **Status:** `[ ] Open`
+- **Status:** `[~] In progress` — PR [#541](https://github.com/stawi-opportunities/opportunities/pull/541)
 - **Phase:** 1
 - **Goal:** Every visible match, including free ones, shows why the seeker matched.
 - **Acceptance criteria:**
