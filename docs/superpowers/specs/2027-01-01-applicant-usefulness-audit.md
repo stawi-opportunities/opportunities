@@ -125,26 +125,26 @@ Every closed item must include in its update:
 | ID | Status | Priority | Area | Summary |
 |---|---|---|---|---|
 | AU-01 | `[!] Blocked` | P0 | Connected email | Enable Gmail/Microsoft OAuth in production |
-| AU-02 | `[ ] Open` | P0 | Email insight | Notify candidates about actionable email signals |
-| AU-03 | `[ ] Open` | P0 | Stawi Hire | Live milestone/interview projection + candidate booking |
-| AU-04 | `[ ] Open` | P0 | Applications | Tailored application pack + document versioning |
+| AU-02 | `[~] In progress` | P0 | Email insight | Notify candidates about actionable email signals |
+| AU-03 | `[~] In progress` | P0 | Stawi Hire | Live milestone/interview projection + candidate booking |
+| AU-04 | `[~] In progress` | P0 | Applications | Tailored application pack + document versioning |
 | AU-05 | `[ ] Open` | P1 | Auto-apply | External ATS submission connectors beyond assisted links |
 | AU-06 | `[ ] Open` | P1 | Discovery UX | Dedicated Active Jobs list and prepare-progress hook |
-| AU-07 | `[ ] Open` | P1 | Follow-up | Richer event-grounded follow-up quality/thread context |
+| AU-07 | `[~] In progress` | P1 | Follow-up | Richer event-grounded follow-up quality/thread context |
 | AU-08 | `[ ] Open` | P1 | Interview/offer | LLM-assisted interview prep and employer research cache |
-| AU-09 | `[ ] Open` | P1 | Notifications | WhatsApp templates + candidate timezone quiet hours |
+| AU-09 | `[~] In progress` | P1 | Notifications | WhatsApp templates + candidate timezone quiet hours |
 | AU-10 | `[ ] Open` | P1 | Closure sweep | Live ATS closure checks and catalog freshness |
-| AU-11 | `[ ] Open` | P1 | Outcomes | Feed outcomes back into matching/eligibility; verify external outcomes |
-| AU-12 | `[ ] Open` | P1 | Auto-apply UX | Finish reviewable auto-apply flow and answer/document checklist |
-| AU-13 | `[ ] Open` | P2 | Fit evidence | Recompute legacy explanations; evaluation set + optional LLM wording |
+| AU-11 | `[~] In progress` | P1 | Outcomes | Feed outcomes back into matching/eligibility; verify external outcomes |
+| AU-12 | `[~] In progress` | P1 | Auto-apply UX | Finish reviewable auto-apply flow and answer/document checklist |
+| AU-13 | `[~] In progress` | P2 | Fit evidence | Recompute legacy explanations; evaluation set + optional LLM wording |
 | AU-14 | `[ ] Open` | P2 | Operations | Alerts/dashboards for outbox, workers, mailbox sync and email insight |
-| AU-15 | `[ ] Open` | P2 | Metrics scale | Scheduled outcome rollups / materialized aggregates |
+| AU-15 | `[~] In progress` | P2 | Metrics scale | Scheduled outcome rollups / materialized aggregates |
 
 ## P0 — adoption and core usefulness blockers
 
 ### AU-01 — Enable Gmail/Microsoft OAuth in production
 
-- **Status:** `[!] Blocked` on operator-supplied OAuth client secrets.
+- **Status:** `[!] Blocked` on operator-supplied OAuth client secrets; P0-10 production state is recorded (IMAP/SMTP only, forwarding off).
 - **Priority:** P0.
 - **Applicant impact:** Most applicants use Gmail or Outlook. Today only IMAP/SMTP app-password connections are exposed, which is high-friction and impossible for some accounts. Without provider OAuth, the connected-email feature cannot become mainstream.
 - **Current evidence:**
@@ -167,7 +167,7 @@ Every closed item must include in its update:
 
 ### AU-02 — Notify candidates about actionable email signals
 
-- **Status:** `[ ] Open`.
+- **Status:** `[~] In progress` — P0-09/P0-15/P1-04/P1-05 released in v8.3.57; actionable email signals are in the ledger, tracker and interview notices, remaining signal-kind routing is follow-up.
 - **Priority:** P0.
 - **Applicant impact:** Interview invites, assessments, offers, recruiter requests and rejections arriving by email are classified and shown in Settings/email UI, but the candidate is not proactively notified. Unless they keep opening the email settings screen, they can miss time-sensitive messages.
 - **Current evidence:**
@@ -186,7 +186,7 @@ Every closed item must include in its update:
 
 ### AU-03 — Live Stawi Hire milestone/interview projection and candidate interview booking
 
-- **Status:** `[ ] Open`.
+- **Status:** `[~] In progress` — P0-06/P0-07/P0-08/P0-14 released in v8.3.57 (stage outbox/stream, fallback dedupe and employer-verified labels live); candidate interview booking/reschedule remains an extension.
 - **Priority:** P0.
 - **Applicant impact:** Stawi Hire employer pipeline is still not a real-time event source for Stawi CV. Candidate tracker milestone sync is pull/read-path based, and Stawi Hire interview scheduling is not projected into candidate interview reminders/prep. Applicants can have stale status or must manually record interviews for Stawi Hire jobs, while candidate interview booking remains disconnected from the candidate product.
 - **Current evidence:**
@@ -203,7 +203,7 @@ Every closed item must include in its update:
 
 ### AU-04 — Tailored application pack with document versioning
 
-- **Status:** `[ ] Open`.
+- **Status:** `[~] In progress` — P1-06 assisted apply pack released in v8.3.57; document versioning/tailored CV variants remain an extension.
 - **Priority:** P0.
 - **Applicant impact:** Candidates still must write a job-specific CV/cover letter themselves. Auto-apply currently uses stored profile/CV data and does not generate/track job-specific documents; this is the biggest remaining effort reduction gap in the placement funnel.
 - **Current evidence:**
@@ -222,7 +222,7 @@ Every closed item must include in its update:
 
 ### AU-05 — External ATS submission connectors beyond assisted links
 
-- **Status:** `[ ] Open`.
+- **Status:** `[ ] Open` — extension deferred; assisted/explicit apply only, official provider APIs required for any future connector.
 - **Priority:** P1 (depends on AU-04 for document pack and legal/provider review).
 - **Applicant impact:** External Greenhouse/Lever/Workable/Ashby/SmartRecruiters/Workday jobs currently end in assisted-prepare/deeplink plans; the applicant still fills every external form manually. “Automatic application” is only true for internal Stawi CV/Hire jobs today.
 - **Current evidence:** `pkg/applyengine` supports `assisted_prepare` and `external_deeplink` for external ATS, explicitly no server-side submit, credentials, scraping or browser automation.
@@ -235,7 +235,7 @@ Every closed item must include in its update:
 
 ### AU-06 — Dedicated Active Jobs list and prepare-progress hook
 
-- **Status:** `[ ] Open`.
+- **Status:** `[ ] Open` — extension; active-job limit and single pending recommendation are live, dedicated Active Jobs list UX is not built.
 - **Priority:** P1.
 - **Applicant impact:** Candidate can see `active_jobs_in_use` and limit in Settings → Job search, but there is no prominent Active Jobs list on the main dashboard showing each active job, next action, and one-click free-slot action. Saving/preparing a job can fill the limit without a clear path to manage it. Roadmap A3a asks for active-jobs list and explanation; prepare-application release hook is missing because no prepare endpoint exists.
 - **Current evidence:** Active-job preference/API and settings UI exist; tracker/application create exists; no dedicated dashboard list found in audit grep; limitations note “No prepare-application endpoint exists yet; release hooks cover save/apply/stage/feedback/dismiss now.”
@@ -248,7 +248,7 @@ Every closed item must include in its update:
 
 ### AU-07 — Follow-up quality: thread context and event-grounded personalization
 
-- **Status:** `[ ] Open`.
+- **Status:** `[~] In progress` — grounded event follow-up drafts baseline is live; richer thread context remains an extension.
 - **Priority:** P1.
 - **Applicant impact:** Follow-up drafts are LLM-grounded now and safe, but do not quote/reference the matched mailbox thread automatically; conservative grounding may reject unusual wording and fall back to deterministic text. Applicants may still edit heavily for context-rich follow-ups.
 - **Current evidence:** `pkg/applications` / `apps/matching/service/http/v1` follow-up path and `docs/ops/candidate-reminders.md`; implementation limitation states no automatic matched mailbox thread quoting, candidate context supported.
@@ -261,7 +261,7 @@ Every closed item must include in its update:
 
 ### AU-08 — LLM-assisted interview prep and employer research cache
 
-- **Status:** `[ ] Open`.
+- **Status:** `[ ] Open` — extension; grounded interview briefs baseline is live, LLM prep/employer research cache is not built.
 - **Priority:** P1.
 - **Applicant impact:** Interview briefs and offer guidance are deterministic/template-based and limited to stored job/application/profile data. They are grounded and useful, but less tailored and less employer-aware than the rest of the product; no external website research cache exists.
 - **Current evidence:** Follow-up/interview implementation docs: deterministic generation, no LLM dependency; employer research limited to stored job posting/application snapshot.
@@ -274,7 +274,7 @@ Every closed item must include in its update:
 
 ### AU-09 — Notification channel coverage: WhatsApp templates and candidate timezone quiet hours
 
-- **Status:** `[ ] Open`.
+- **Status:** `[~] In progress` — Swahili UI and language switch released in v8.3.57; WhatsApp templates and delivery remain operator-blocked under P1-09.
 - **Priority:** P1.
 - **Applicant impact:** New reminder/interview/job-closed notifications use email/text paths; no approved WhatsApp Meta templates for these notices, so WhatsApp-first candidates may miss them. Follow-up quiet hours default to configured UTC rather than candidate-local timezone, risking odd-hour messages.
 - **Current evidence:** `docs/ops/candidate-reminders.md` limitations: email/text template parts, no new WhatsApp Meta approval; quiet-hour timezone default `UTC` for follow-ups, interview timezone only for interview reminders.
@@ -287,7 +287,7 @@ Every closed item must include in its update:
 
 ### AU-10 — Job-closure sweep: live ATS checks and catalog freshness
 
-- **Status:** `[ ] Open`.
+- **Status:** `[ ] Open` — extension; P0-06/P0-07 stream and P1-14 closure sweep are live, direct live ATS closure queries are not built.
 - **Priority:** P1.
 - **Applicant impact:** Job-closure sweep relies on the `opportunities` catalog; Stawi Hire jobs resolve via catalog and are not queried live from ATS. If catalog stale, candidate may keep an application/reminder active for a closed role or miss a closure notice.
 - **Current evidence:** `pkg/reminders.ClosureSweep` uses catalog `opportunities` row/status/deadline/ended semantics; limitation notes no live ATS query.
@@ -299,7 +299,7 @@ Every closed item must include in its update:
 
 ### AU-11 — Close the outcome loop and verify external outcomes
 
-- **Status:** `[ ] Open`.
+- **Status:** `[~] In progress` — P1-02 fusion and P2-07 feedback-derived eval cases released in v8.3.57; feeding outcomes into ranking/external verification remains an extension.
 - **Priority:** P1.
 - **Applicant impact:** Outcome events/metrics are recorded/reportable, but do not yet influence match quality, alert eligibility or coaching/fit ranking. External outcomes are candidate-reported only; there is no verification workflow, so placement analytics and future personalization can be noisy.
 - **Current evidence:** `pkg/applications` outcome ledger/projection and internal admin metrics endpoint; admin aggregate queries in application code; external outcome verification limited to candidate reports.
@@ -311,7 +311,7 @@ Every closed item must include in its update:
 
 ### AU-12 — Auto-apply UX completion
 
-- **Status:** `[ ] Open`.
+- **Status:** `[~] In progress` — P1-06 assisted apply flow released in v8.3.57; full review/consent UX and external connectors remain partial.
 - **Priority:** P1.
 - **Applicant impact:** Existing `AutoApplyAssist` is minimal and collapsed by default; candidates cannot yet review a full application pack, answer missing application questions, choose documents/versions, or compare submission outcomes in a polished flow. External posts stop at deeplink.
 - **Current evidence:** `pkg/applyengine` foundation and minimal UI; limitations: no background loop, explicit confirmation every time, tailored document versioning deferred.
@@ -325,7 +325,7 @@ Every closed item must include in its update:
 
 ### AU-13 — Fit explanations: legacy recompute, evaluation set and optional LLM wording
 
-- **Status:** `[ ] Open` (partial: P0-11/P1-15 in PR [#541](https://github.com/stawi-opportunities/opportunities/pull/541) guarantee a grounded reason/fallback on every visible match; legacy recompute, eval set and optional LLM wording remain).
+- **Status:** `[~] In progress` — P1-15 grounded reasons and P2-07 eval released in v8.3.57; legacy recompute/optional LLM wording remains an extension.
 - **Priority:** P2.
 - **Applicant impact:** Legacy matches keep one-line reason fallback until recomputed; deterministic explanation wording may feel mechanical, and there is no offline evaluation set to guard hallucination/quality regressions when wording changes.
 - **Acceptance criteria:** background/idempotent recompute for legacy matches; offline eval set of job/candidate pairs with expected strengths/hard vs soft gaps; optional LLM wording pass only over structured facts with grounding checks; feedback capture on explanation usefulness.
@@ -333,7 +333,7 @@ Every closed item must include in its update:
 
 ### AU-14 — Operations observability and alerts
 
-- **Status:** `[ ] Open`.
+- **Status:** `[ ] Open` — extension; P0-01 inventory and outcome metrics are live, full alerting/dashboard rollups are not built.
 - **Priority:** P2.
 - **Applicant impact:** Silent failure modes (outbox backlog, repeated delivery errors, email insight worker stuck, mailbox sync failure, closure sweep lag) can degrade usefulness without operators noticing.
 - **Acceptance criteria:** metrics/logs/alerts for reminder outbox pending/oldest/failed, notification send failures, closure sweep last success/lag, mailbox sync failures, email insight cursor/classification failures; dashboards/runbook links; no PII/secrets in logs.
@@ -341,7 +341,7 @@ Every closed item must include in its update:
 
 ### AU-15 — Outcome metrics scale and rollups
 
-- **Status:** `[ ] Open`.
+- **Status:** `[~] In progress` — P2-02 daily transparent snapshot released in v8.3.57 and P2-03 fairness report released in matching v8.3.58 (live report shows insufficient_data/no exposure cells yet); materialized rollups remain deferred until volume justifies them.
 - **Priority:** P2.
 - **Applicant impact:** Application-code aggregation over `application_outcome_states` may slow as candidate/application volume grows; slow/failed metrics can hide placement progress.
 - **Acceptance criteria:** scheduled or materialized aggregate projections by day/source/outcome/verification with incremental refresh; bounded admin query latency; backfill/reconcile tests.
