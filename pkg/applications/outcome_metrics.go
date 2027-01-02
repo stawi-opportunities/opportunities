@@ -61,6 +61,7 @@ type OutcomeSourceSummary struct {
 	Verification    map[string]int64       `json:"verification"`
 	HiredPlatform   int64                  `json:"hired_platform_confirmed"`
 	HiredReported   int64                  `json:"hired_candidate_reported"`
+	Disputed        int64                  `json:"disputed"`
 	JobClosures     int64                  `json:"job_closures"`
 	ConversionRates OutcomeConversionRates `json:"conversion_rates"`
 	TimeToResponse  OutcomeTimeMetric      `json:"time_to_response"`
@@ -74,6 +75,7 @@ type OutcomeMetrics struct {
 	Funnel             OutcomeFunnel          `json:"funnel"`
 	CurrentOutcomes    map[string]int64       `json:"current_outcomes"`
 	VerifiedVsReported map[string]int64       `json:"verified_vs_reported"`
+	Disputed           int64                  `json:"disputed"`
 	Breakdowns         []OutcomeBreakdown     `json:"breakdowns"`
 	BySource           []OutcomeSourceSummary `json:"by_source"`
 	ConversionRates    OutcomeConversionRates `json:"conversion_rates"`
@@ -92,6 +94,7 @@ type outcomeAcc struct {
 	reachedHired       int64
 	verifiedHired      int64
 	reportedHired      int64
+	disputed           int64
 	jobClosed          int64
 	responseDurations  []float64
 	interviewDurations []float64
@@ -103,6 +106,9 @@ func newOutcomeAcc() *outcomeAcc {
 
 func (a *outcomeAcc) add(st OutcomeState) {
 	a.apps++
+	if st.Disputed {
+		a.disputed++
+	}
 	if st.CurrentOutcome != "" {
 		a.outcomes[string(st.CurrentOutcome)]++
 	}
@@ -131,7 +137,9 @@ func (a *outcomeAcc) add(st OutcomeState) {
 		a.reachedHired++
 		switch NormalizeOutcomeVerification(st.Verification) {
 		case VerificationATSReported, VerificationCorroborated:
-			a.verifiedHired++
+			if !st.Disputed {
+				a.verifiedHired++
+			}
 		case VerificationCandidateReported:
 			a.reportedHired++
 		}
@@ -195,10 +203,7 @@ func (s *OutcomeStore) Metrics(ctx context.Context, since, until time.Time) (Out
 	}
 
 	rows, err := s.db.QueryContext(ctx, `
-SELECT application_id, candidate_id, source, channel, job_source,
-       current_outcome, verification, applied_at, first_response_at,
-       first_interview_at, first_offer_at, terminal_outcome, terminal_at,
-       job_closed_at, last_event_id, last_event_at, created_at, updated_at
+SELECT `+outcomeStateCols+`
 FROM application_outcome_states
 WHERE (applied_at IS NOT NULL AND applied_at >= $1 AND applied_at <= $2)
    OR (last_event_at >= $1 AND last_event_at <= $2)`, since.UTC(), until.UTC())
@@ -217,6 +222,7 @@ WHERE (applied_at IS NOT NULL AND applied_at >= $1 AND applied_at <= $2)
 		if err := rows.Scan(&r.ApplicationID, &r.CandidateID, &r.Source, &r.Channel, &r.JobSource,
 			&r.CurrentOutcome, &r.Verification, &applied, &resp, &interview, &offer,
 			&r.TerminalOutcome, &terminal, &closed, &r.LastEventID, &r.LastEventAt,
+			&r.LastRevision, &r.Disputed, &r.ConflictReason, &r.Provisional,
 			&r.CreatedAt, &r.UpdatedAt); err != nil {
 			return out, fmt.Errorf("applications: outcome metrics scan: %w", err)
 		}
@@ -227,8 +233,9 @@ WHERE (applied_at IS NOT NULL AND applied_at >= $1 AND applied_at <= $2)
 			FirstResponseAt: nullTimePtr(resp), FirstInterviewAt: nullTimePtr(interview),
 			FirstOfferAt: nullTimePtr(offer), TerminalOutcome: Outcome(r.TerminalOutcome),
 			TerminalAt: nullTimePtr(terminal), JobClosedAt: nullTimePtr(closed),
-			LastEventID: r.LastEventID, LastEventAt: r.LastEventAt, CreatedAt: r.CreatedAt,
-			UpdatedAt: r.UpdatedAt,
+			LastEventID: r.LastEventID, LastEventAt: r.LastEventAt,
+			LastRevision: r.LastRevision, Disputed: r.Disputed, ConflictReason: r.ConflictReason,
+			Provisional: r.Provisional, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
 		}
 		all.add(st)
 		src := st.Source
@@ -244,7 +251,11 @@ WHERE (applied_at IS NOT NULL AND applied_at >= $1 AND applied_at <= $2)
 		if st.CurrentOutcome != "" {
 			out.CurrentOutcomes[string(st.CurrentOutcome)]++
 			if st.Verification != "" {
-				out.VerifiedVsReported[string(st.Verification)]++
+				if st.Disputed {
+					out.VerifiedVsReported["disputed"]++
+				} else {
+					out.VerifiedVsReported[string(st.Verification)]++
+				}
 			}
 		}
 	}
@@ -253,6 +264,7 @@ WHERE (applied_at IS NOT NULL AND applied_at >= $1 AND applied_at <= $2)
 	}
 
 	out.Funnel, out.ConversionRates, out.TimeToResponse, out.TimeToInterview = all.funnelAndRates()
+	out.Disputed = all.disputed
 
 	sources := make([]string, 0, len(bySource))
 	for src := range bySource {
@@ -265,7 +277,7 @@ WHERE (applied_at IS NOT NULL AND applied_at >= $1 AND applied_at <= $2)
 		out.BySource = append(out.BySource, OutcomeSourceSummary{
 			Source: src, Applications: a.apps, Outcomes: cloneCounts(a.outcomes),
 			Verification: cloneCounts(a.verification), HiredPlatform: a.verifiedHired,
-			HiredReported: a.reportedHired, JobClosures: a.jobClosed,
+			HiredReported: a.reportedHired, Disputed: a.disputed, JobClosures: a.jobClosed,
 			ConversionRates: sc, TimeToResponse: str, TimeToInterview: sti,
 		})
 	}

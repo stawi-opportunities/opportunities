@@ -238,6 +238,9 @@ type trackerApplicationDTO struct {
 	Outcome             string     `json:"outcome,omitempty"`
 	OutcomeVerification string     `json:"outcome_verification,omitempty"`
 	OutcomeSource       string     `json:"outcome_source,omitempty"`
+	OutcomeDisputed     bool       `json:"outcome_disputed,omitempty"`
+	OutcomeConflict     string     `json:"outcome_conflict,omitempty"`
+	OutcomeProvisional  bool       `json:"outcome_provisional,omitempty"`
 	JobClosed           bool       `json:"job_closed,omitempty"`
 	JobClosedAt         string     `json:"job_closed_at,omitempty"`
 	JobClosedReason     string     `json:"job_closed_reason,omitempty"`
@@ -248,28 +251,66 @@ type trackerApplicationDTO struct {
 // structured evidence is exposed: never a raw mailbox body, sender address,
 // provider token or employer-private field.
 type trackerEvidenceDTO struct {
-	EvidenceID   string    `json:"evidence_id"`
-	EventType    string    `json:"event_type"`
-	Outcome      string    `json:"outcome,omitempty"`
-	Verification string    `json:"verification,omitempty"`
-	Source       string    `json:"source,omitempty"`
-	OccurredAt   time.Time `json:"occurred_at"`
-	RecordedAt   time.Time `json:"recorded_at"`
-	SignalID     string    `json:"signal_id,omitempty"`
-	SignalKind   string    `json:"signal_kind,omitempty"`
-	Confidence   *float64  `json:"confidence,omitempty"`
+	EvidenceID        string    `json:"evidence_id"`
+	EventType         string    `json:"event_type"`
+	Outcome           string    `json:"outcome,omitempty"`
+	Verification      string    `json:"verification,omitempty"`
+	FusedVerification string    `json:"fused_verification,omitempty"`
+	Disputed          bool      `json:"disputed,omitempty"`
+	Source            string    `json:"source,omitempty"`
+	OccurredAt        time.Time `json:"occurred_at"`
+	RecordedAt        time.Time `json:"recorded_at"`
+	SignalID          string    `json:"signal_id,omitempty"`
+	SignalKind        string    `json:"signal_kind,omitempty"`
+	Confidence        *float64  `json:"confidence,omitempty"`
 }
 
-func toTrackerEvidenceDTO(r applications.OutcomeEventRecord) trackerEvidenceDTO {
+// trackerMilestoneDTO is one milestone's fused evidence level, candidate-safe
+// state and conflict visibility.
+type trackerMilestoneDTO struct {
+	Outcome           string     `json:"outcome"`
+	FusedVerification string     `json:"fused_verification"`
+	Status            string     `json:"status,omitempty"`
+	Counted           bool       `json:"counted"`
+	Disputed          bool       `json:"disputed,omitempty"`
+	DisputeReason     string     `json:"dispute_reason,omitempty"`
+	CancelledAt       *time.Time `json:"cancelled_at,omitempty"`
+	FirstOccurredAt   time.Time  `json:"first_occurred_at"`
+	LatestOccurredAt  time.Time  `json:"latest_occurred_at"`
+}
+
+func toTrackerMilestoneDTO(m applications.OutcomeMilestoneRecord) trackerMilestoneDTO {
+	return trackerMilestoneDTO{
+		Outcome:           m.Outcome,
+		FusedVerification: string(applications.NormalizeOutcomeVerification(applications.OutcomeVerification(m.FusedVerification))),
+		Status:            m.Status,
+		Counted:           m.Counted,
+		Disputed:          m.Disputed,
+		DisputeReason:     m.DisputeReason,
+		CancelledAt:       m.CancelledAt,
+		FirstOccurredAt:   m.FirstOccurredAt,
+		LatestOccurredAt:  m.LatestOccurredAt,
+	}
+}
+
+func toTrackerEvidenceDTO(r applications.OutcomeEventRecord, milestone *applications.OutcomeMilestoneRecord) trackerEvidenceDTO {
 	verification := string(applications.NormalizeOutcomeVerification(applications.OutcomeVerification(r.Verification)))
+	fused := verification
 	dto := trackerEvidenceDTO{
-		EvidenceID:   r.EventID,
-		EventType:    r.EventType,
-		Outcome:      r.Outcome,
-		Verification: verification,
-		Source:       r.Source,
-		OccurredAt:   r.OccurredAt,
-		RecordedAt:   r.RecordedAt,
+		EvidenceID:        r.EventID,
+		EventType:         r.EventType,
+		Outcome:           r.Outcome,
+		Verification:      verification,
+		FusedVerification: fused,
+		Source:            r.Source,
+		OccurredAt:        r.OccurredAt,
+		RecordedAt:        r.RecordedAt,
+	}
+	if milestone != nil {
+		if milestone.FusedVerification != "" {
+			dto.FusedVerification = string(applications.NormalizeOutcomeVerification(applications.OutcomeVerification(milestone.FusedVerification)))
+		}
+		dto.Disputed = milestone.Disputed
 	}
 	// Email evidence (including seeker corrections of email-detected
 	// outcomes) carries only these derived metadata fields. Parse them
@@ -375,6 +416,11 @@ func toTrackerApplicationDTO(a *applications.Application, outcome *applications.
 		Outcome:             outcomeValue,
 		OutcomeVerification: outcomeVerified,
 		OutcomeSource:       outcomeSource,
+	}
+	if outcome != nil && outcome.ApplicationID == a.ApplicationID {
+		dto.OutcomeDisputed = outcome.Disputed
+		dto.OutcomeConflict = outcome.ConflictReason
+		dto.OutcomeProvisional = outcome.Provisional
 	}
 	if confirmed {
 		dto.AppliedAt = appliedAt
@@ -656,13 +702,29 @@ func TrackerDetailHandler(deps *TrackerDeps) http.HandlerFunc {
 		}
 		outcomeState := deps.outcomeStateFor(ctx, candidateID, app.ApplicationID)
 		evidence := make([]trackerEvidenceDTO, 0)
+		milestones := make([]trackerMilestoneDTO, 0)
+		milestoneByOutcome := map[string]applications.OutcomeMilestoneRecord{}
 		if deps.Outcomes != nil {
+			if rows, mErr := deps.Outcomes.ListMilestonesByApplication(ctx, candidateID, app.ApplicationID); mErr != nil {
+				util.Log(ctx).WithError(mErr).WithField("application_id", app.ApplicationID).
+					Warn("me/applications: list outcome milestones failed")
+			} else {
+				for _, row := range rows {
+					milestoneByOutcome[row.Outcome] = row
+					milestones = append(milestones, toTrackerMilestoneDTO(row))
+				}
+			}
 			if rows, oErr := deps.Outcomes.ListEventsByApplication(ctx, candidateID, app.ApplicationID, 100); oErr != nil {
 				util.Log(ctx).WithError(oErr).WithField("application_id", app.ApplicationID).
 					Warn("me/applications: list outcome evidence failed")
 			} else {
 				for _, row := range rows {
-					evidence = append(evidence, toTrackerEvidenceDTO(row))
+					var milestone *applications.OutcomeMilestoneRecord
+					if m, ok := milestoneByOutcome[row.Outcome]; ok {
+						copyM := m
+						milestone = &copyM
+					}
+					evidence = append(evidence, toTrackerEvidenceDTO(row, milestone))
 				}
 			}
 		}
@@ -725,6 +787,7 @@ func TrackerDetailHandler(deps *TrackerDeps) http.HandlerFunc {
 			Application   trackerApplicationDTO `json:"application"`
 			Events        []trackerEventDTO     `json:"events"`
 			Evidence      []trackerEvidenceDTO  `json:"evidence"`
+			Milestones    []trackerMilestoneDTO `json:"milestones"`
 			Notes         []trackerNoteDTO      `json:"notes"`
 			Reminders     []trackerReminderDTO  `json:"reminders"`
 			Interviews    []trackerInterviewDTO `json:"interviews"`
@@ -732,8 +795,8 @@ func TrackerDetailHandler(deps *TrackerDeps) http.HandlerFunc {
 			Offer         *trackerOfferDTO      `json:"offer,omitempty"`
 			Drafts        []trackerDraftDTO     `json:"drafts"`
 		}{Application: toTrackerApplicationDTO(app, outcomeState), Events: events, Evidence: evidence,
-			Notes: notes, Reminders: reminders, Interviews: interviews, InterviewPrep: prep,
-			Offer: offer, Drafts: drafts})
+			Milestones: milestones, Notes: notes, Reminders: reminders, Interviews: interviews,
+			InterviewPrep: prep, Offer: offer, Drafts: drafts})
 	}
 }
 

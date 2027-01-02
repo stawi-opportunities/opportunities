@@ -33,6 +33,23 @@ type OutcomeEventInput struct {
 	// deterministic key is derived from the transition.
 	DedupeKey string
 	Data      map[string]any
+	// Source identity for evidence fusion. ATS callers set Provider,
+	// ConnectionID and ExternalEventID; mailbox callers set
+	// MailboxConnectionID and MailboxMessageID. When omitted the recorder
+	// derives a stable key from DedupeKey so existing call sites stay valid.
+	Provider            string
+	ConnectionID        string
+	ExternalEventID     string
+	MailboxConnectionID string
+	MailboxMessageID    string
+	// Revision orders out-of-order ATS events for current-stage changes.
+	Revision int64
+	// RetractsEvidenceKey or RetractsEventID names the active evidence item
+	// an employer/ATS retraction corrects. The event itself is appended as a
+	// correction and the milestone level is recomputed from remaining active
+	// evidence.
+	RetractsEvidenceKey string
+	RetractsEventID     string
 }
 
 // OutcomeState is the current projection of one application's outcome.
@@ -53,6 +70,10 @@ type OutcomeState struct {
 	JobClosedAt      *time.Time
 	LastEventID      string
 	LastEventAt      time.Time
+	LastRevision     int64
+	Disputed         bool
+	ConflictReason   string
+	Provisional      bool
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
 }
@@ -73,7 +94,8 @@ func NewOutcomeStore(db *sql.DB) *OutcomeStore { return &OutcomeStore{db: db} }
 const outcomeStateCols = `application_id, candidate_id, source, channel, job_source,
  current_outcome, verification, applied_at, first_response_at, first_interview_at,
  first_offer_at, terminal_outcome, terminal_at, job_closed_at, last_event_id,
- last_event_at, created_at, updated_at`
+ last_event_at, last_revision, disputed, conflict_reason, provisional,
+ created_at, updated_at`
 
 func scanOutcomeState(row interface{ Scan(...any) error }) (*OutcomeState, error) {
 	var (
@@ -83,6 +105,7 @@ func scanOutcomeState(row interface{ Scan(...any) error }) (*OutcomeState, error
 	if err := row.Scan(&s.ApplicationID, &s.CandidateID, &s.Source, &s.Channel, &s.JobSource,
 		&s.CurrentOutcome, &s.Verification, &applied, &resp, &interview, &offer,
 		&s.TerminalOutcome, &terminal, &closed, &s.LastEventID, &s.LastEventAt,
+		&s.LastRevision, &s.Disputed, &s.ConflictReason, &s.Provisional,
 		&s.CreatedAt, &s.UpdatedAt); err != nil {
 		return nil, err
 	}
@@ -180,6 +203,13 @@ func (s *OutcomeStore) Record(ctx context.Context, in OutcomeEventInput) (Outcom
 	} else {
 		in.OccurredAt = in.OccurredAt.UTC()
 	}
+	applyOutcomeRetractionHints(&in)
+	if in.Outcome == OutcomeInterviewCancelled {
+		in.EventType = OutcomeEventInterviewCancelled
+	}
+	if in.EventType == OutcomeEventInterviewCancelled && in.Outcome == "" {
+		in.Outcome = OutcomeInterviewCancelled
+	}
 	if in.EventType == "" {
 		in.EventType = OutcomeEventStageChanged
 	}
@@ -219,6 +249,47 @@ func (s *OutcomeStore) Record(ctx context.Context, in OutcomeEventInput) (Outcom
 	return OutcomeRecordResult{}, fmt.Errorf("applications: outcome record contention after %d attempts", outcomeRecordMaxAttempts)
 }
 
+func applyOutcomeRetractionHints(in *OutcomeEventInput) {
+	if in.Data != nil {
+		for _, key := range []string{"retracts_evidence_key", "retract_evidence_key"} {
+			if in.RetractsEvidenceKey == "" {
+				if v, ok := in.Data[key].(string); ok {
+					in.RetractsEvidenceKey = strings.TrimSpace(v)
+				}
+			}
+		}
+		for _, key := range []string{"retracts_event_id", "retract_event_id"} {
+			if in.RetractsEventID == "" {
+				if v, ok := in.Data[key].(string); ok {
+					in.RetractsEventID = strings.TrimSpace(v)
+				}
+			}
+		}
+	}
+	if in.RetractsEvidenceKey != "" || in.RetractsEventID != "" {
+		// Retraction is always a correction even when a caller left the
+		// event type at its default.
+		if in.EventType == "" || in.EventType == OutcomeEventStageChanged {
+			in.EventType = OutcomeEventCorrection
+		}
+	}
+}
+
+func isOutcomeRetraction(in OutcomeEventInput) bool {
+	return in.EventType == OutcomeEventCorrection &&
+		(strings.TrimSpace(in.RetractsEvidenceKey) != "" || strings.TrimSpace(in.RetractsEventID) != "")
+}
+
+func isEventHistorical(existing *OutcomeState, ev OutcomeEventInput) bool {
+	if existing == nil {
+		return false
+	}
+	if ev.OccurredAt.Before(existing.LastEventAt) {
+		return true
+	}
+	return ev.OccurredAt.Equal(existing.LastEventAt) && ev.Revision < existing.LastRevision
+}
+
 func (s *OutcomeStore) recordOutcomeAttempt(ctx context.Context, in OutcomeEventInput, now time.Time) (OutcomeRecordResult, bool, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -239,7 +310,7 @@ FROM application_outcome_states WHERE application_id = $1`, in.ApplicationID)
 	noop := false
 	if in.Outcome == OutcomeJobClosed {
 		noop = existing != nil && existing.JobClosedAt != nil
-	} else {
+	} else if in.EventType != OutcomeEventInterviewCancelled && !isOutcomeRetraction(in) {
 		noop = existing != nil && existing.CurrentOutcome == in.Outcome &&
 			existing.Verification == in.Verification && existing.Source == string(in.Source) &&
 			in.EventType != OutcomeEventInterview && in.EventType != OutcomeEventOffer &&
@@ -269,8 +340,16 @@ RETURNING last_event_id`, existing.ApplicationID, existing.LastEventID).Scan(&to
 	}
 
 	ev := in
+	retractionTarget, err := findOutcomeEvidenceForRetractionTxIfNeeded(ctx, tx, ev)
+	if err != nil {
+		return OutcomeRecordResult{}, false, err
+	}
+	if isOutcomeRetraction(ev) && retractionTarget != nil && ev.Outcome == "" {
+		ev.Outcome = Outcome(retractionTarget.Outcome)
+	}
 	if existing != nil && ev.Outcome != "" && ev.Outcome != OutcomeJobClosed &&
-		Outcome(existing.CurrentOutcome).Terminal() && !ev.Outcome.Terminal() {
+		ev.Outcome != OutcomeInterviewCancelled && Outcome(existing.CurrentOutcome).Terminal() &&
+		!ev.Outcome.Terminal() && ev.EventType != OutcomeEventCorrection && !isOutcomeRetraction(ev) {
 		ev.EventType = OutcomeEventCorrection
 	}
 	dedupe := strings.TrimSpace(ev.DedupeKey)
@@ -317,52 +396,255 @@ RETURNING event_id`,
 		return OutcomeRecordResult{}, false, fmt.Errorf("applications: insert outcome event: %w", err)
 	}
 
-	next := buildOutcomeState(existing, ev, now)
-	if preservesStrongerATSCorrection(existing, ev) {
-		// A weaker seeker correction against a stronger ATS-reported outcome
-		// stays in the ledger as history, but must not overwrite the ATS
-		// projection. P1-02 extends this into full evidence fusion.
-		next = *existing
+	isCancellation := ev.Outcome == OutcomeInterviewCancelled || ev.EventType == OutcomeEventInterviewCancelled
+	isRetraction := isOutcomeRetraction(ev)
+	affected := make([]string, 0, 3)
+	if isCancellation {
+		affected = append(affected, string(OutcomeInterview))
+	} else if isRetraction {
+		if retractionTarget != nil {
+			retry, rErr := retractOutcomeEvidenceTx(ctx, tx, retractionTarget, now)
+			if rErr != nil {
+				return OutcomeRecordResult{}, false, rErr
+			}
+			if retry {
+				return OutcomeRecordResult{}, true, nil
+			}
+			affected = append(affected, retractionTarget.Outcome)
+		}
+	} else {
+		oldOutcome, retry, eErr := upsertOutcomeEvidenceTx(ctx, tx, ev, dedupe, insertedID, now)
+		if eErr != nil {
+			return OutcomeRecordResult{}, false, eErr
+		}
+		if retry {
+			return OutcomeRecordResult{}, true, nil
+		}
+		if oldOutcome != "" && oldOutcome != string(ev.Outcome) {
+			affected = append(affected, oldOutcome)
+		}
+		if ev.Outcome != "" && ev.Outcome != OutcomeInterviewCancelled {
+			affected = append(affected, string(ev.Outcome))
+		}
+	}
+	seenOutcome := map[string]bool{}
+	for _, outcome := range affected {
+		if outcome == "" || seenOutcome[outcome] {
+			continue
+		}
+		seenOutcome[outcome] = true
+		retry, rErr := recomputeOutcomeMilestoneTx(ctx, tx, ev.CandidateID, ev.ApplicationID, outcome, now)
+		if rErr != nil {
+			return OutcomeRecordResult{}, false, rErr
+		}
+		if retry {
+			return OutcomeRecordResult{}, true, nil
+		}
+	}
+	conflict, retry, cErr := applyOutcomeConflictsTx(ctx, tx, ev.CandidateID, ev.ApplicationID, now)
+	if cErr != nil {
+		return OutcomeRecordResult{}, false, cErr
+	}
+	if retry {
+		return OutcomeRecordResult{}, true, nil
+	}
+	milestones, mErr := loadOutcomeMilestonesTx(ctx, tx, ev.CandidateID, ev.ApplicationID)
+	if mErr != nil {
+		return OutcomeRecordResult{}, false, mErr
+	}
+	milestoneByOutcome := make(map[string]OutcomeMilestoneRecord, len(milestones))
+	for i := range milestones {
+		milestoneByOutcome[milestones[i].Outcome] = milestones[i]
+	}
+
+	var next OutcomeState
+	switch {
+	case isCancellation:
+		if existing != nil {
+			next = *existing
+		} else {
+			next = OutcomeState{ApplicationID: ev.ApplicationID, CandidateID: ev.CandidateID, CreatedAt: now}
+		}
+		if next.Source == "" {
+			next.Source = string(ev.Source)
+		}
+		if next.Channel == "" {
+			next.Channel = ev.Channel
+		}
+		if next.JobSource == "" {
+			next.JobSource = ev.JobSource
+		}
+		if m, ok := milestoneByOutcome[string(OutcomeInterview)]; ok {
+			if m.Status == MilestoneStatusCancelled || !m.Counted {
+				next.FirstInterviewAt = nil
+			} else if next.FirstInterviewAt == nil {
+				at := m.LatestOccurredAt
+				next.FirstInterviewAt = &at
+			}
+		}
 		next.LastEventID = insertedID
-		next.UpdatedAt = now
-		if ev.OccurredAt.After(next.LastEventAt) {
+		if next.LastEventAt.IsZero() || ev.OccurredAt.After(next.LastEventAt) {
 			next.LastEventAt = ev.OccurredAt
 		}
-	}
-	// Later weaker evidence for the same milestone never lowers the
-	// application's verification level: an existing ats_reported interview
-	// stays ats_reported when an unconfirmed email signal is also detected.
-	// The weaker ledger row is still recorded above as history for P1-02.
-	if existing != nil && ev.Outcome != "" && ev.Outcome != OutcomeJobClosed &&
-		existing.CurrentOutcome == ev.Outcome &&
-		verificationRank(existing.Verification) > verificationRank(ev.Verification) {
-		next.Verification = existing.Verification
-		if existing.Source != "" {
+		if ev.Revision > next.LastRevision {
+			next.LastRevision = ev.Revision
+		}
+		next.UpdatedAt = now
+	case isRetraction:
+		if existing != nil {
+			next = *existing
+		} else {
+			next = OutcomeState{ApplicationID: ev.ApplicationID, CandidateID: ev.CandidateID, CreatedAt: now}
+		}
+		if retractionTarget != nil && next.CurrentOutcome == Outcome(retractionTarget.Outcome) {
+			if m, ok := milestoneByOutcome[retractionTarget.Outcome]; ok && m.Status == MilestoneStatusActive && m.Counted {
+				next.Verification = OutcomeVerification(m.FusedVerification)
+				if next.Verification == "" {
+					next.Verification = VerificationCandidateReported
+				}
+			} else if best := latestActiveMilestone(milestones, retractionTarget.Outcome); best != nil {
+				next.CurrentOutcome = Outcome(best.Outcome)
+				next.Verification = OutcomeVerification(best.FusedVerification)
+				if next.Verification == "" {
+					next.Verification = VerificationCandidateReported
+				}
+				if next.CurrentOutcome.Terminal() {
+					next.TerminalOutcome = next.CurrentOutcome
+					at := best.LatestOccurredAt
+					next.TerminalAt = &at
+				} else {
+					next.TerminalOutcome = ""
+					next.TerminalAt = nil
+				}
+			} else {
+				next.CurrentOutcome = ""
+				next.Verification = ""
+				next.TerminalOutcome = ""
+				next.TerminalAt = nil
+			}
+		}
+		next.LastEventID = insertedID
+		if next.LastEventAt.IsZero() || ev.OccurredAt.After(next.LastEventAt) {
+			next.LastEventAt = ev.OccurredAt
+		}
+		if ev.Revision > next.LastRevision {
+			next.LastRevision = ev.Revision
+		}
+		next.UpdatedAt = now
+	default:
+		historical := isEventHistorical(existing, ev)
+		next = buildOutcomeState(existing, ev, now)
+		if historical {
+			next.CurrentOutcome = existing.CurrentOutcome
+			next.Verification = existing.Verification
 			next.Source = existing.Source
+			next.Channel = existing.Channel
+			next.JobSource = existing.JobSource
+			next.TerminalOutcome = existing.TerminalOutcome
+			next.TerminalAt = existing.TerminalAt
+			next.LastEventAt = existing.LastEventAt
+			next.LastRevision = existing.LastRevision
+		} else {
+			if ev.Outcome != "" && ev.Outcome != OutcomeJobClosed {
+				if m, ok := milestoneByOutcome[string(ev.Outcome)]; ok && m.FusedVerification != "" {
+					next.Verification = OutcomeVerification(m.FusedVerification)
+				} else if ev.Verification != "" {
+					next.Verification = ev.Verification
+				}
+			}
+			if existing == nil {
+				next.LastRevision = ev.Revision
+			} else if ev.OccurredAt.After(existing.LastEventAt) ||
+				(ev.OccurredAt.Equal(existing.LastEventAt) && ev.Revision > existing.LastRevision) {
+				next.LastRevision = ev.Revision
+			} else {
+				next.LastRevision = existing.LastRevision
+			}
+		}
+		if preservesStrongerATSCorrection(existing, ev) {
+			// A weaker seeker correction against a stronger ATS-reported
+			// outcome stays in history, but must not overwrite the ATS
+			// projection.
+			next.CurrentOutcome = existing.CurrentOutcome
+			next.Verification = existing.Verification
+			next.Source = existing.Source
+			next.Channel = existing.Channel
+			next.JobSource = existing.JobSource
+			next.TerminalOutcome = existing.TerminalOutcome
+			next.TerminalAt = existing.TerminalAt
+			if ev.OccurredAt.After(next.LastEventAt) {
+				next.LastEventAt = ev.OccurredAt
+			}
+		}
+		if existing != nil && ev.Outcome != "" && ev.Outcome != OutcomeJobClosed &&
+			existing.CurrentOutcome == ev.Outcome &&
+			verificationRank(existing.Verification) > verificationRank(ev.Verification) {
+			if m, ok := milestoneByOutcome[string(ev.Outcome)]; !ok || m.FusedVerification == "" {
+				next.Verification = existing.Verification
+				if existing.Source != "" {
+					next.Source = existing.Source
+				}
+			}
+		}
+		if conflict.Disputed && conflict.ATSOutcome != "" {
+			if m, ok := milestoneByOutcome[conflict.ATSOutcome]; ok {
+				next.CurrentOutcome = Outcome(conflict.ATSOutcome)
+				if m.FusedVerification != "" {
+					next.Verification = OutcomeVerification(m.FusedVerification)
+				}
+				if next.CurrentOutcome.Terminal() {
+					next.TerminalOutcome = next.CurrentOutcome
+					at := m.LatestOccurredAt
+					next.TerminalAt = &at
+				} else {
+					next.TerminalOutcome = ""
+					next.TerminalAt = nil
+				}
+			}
 		}
 	}
+	if next.CurrentOutcome != "" {
+		if m, ok := milestoneByOutcome[string(next.CurrentOutcome)]; ok && m.FusedVerification != "" {
+			next.Verification = OutcomeVerification(m.FusedVerification)
+		}
+	}
+	if conflict.Disputed && conflict.ATSOutcome != "" {
+		if m, ok := milestoneByOutcome[conflict.ATSOutcome]; ok {
+			next.CurrentOutcome = Outcome(conflict.ATSOutcome)
+			if m.FusedVerification != "" {
+				next.Verification = OutcomeVerification(m.FusedVerification)
+			}
+		}
+	}
+	next.Disputed = conflict.Disputed
+	next.ConflictReason = conflict.Reason
+	next.Provisional = conflict.Disputed
 	next.LastEventID = insertedID
+	next.UpdatedAt = now
+
 	if existing == nil {
 		res, err := tx.ExecContext(ctx, `
 INSERT INTO application_outcome_states
   (application_id, candidate_id, source, channel, job_source, current_outcome, verification,
    applied_at, first_response_at, first_interview_at, first_offer_at, terminal_outcome,
-   terminal_at, job_closed_at, last_event_id, last_event_at, created_at, updated_at)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
+   terminal_at, job_closed_at, last_event_id, last_event_at, last_revision, disputed,
+   conflict_reason, provisional, created_at, updated_at)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)
 ON CONFLICT (application_id) DO NOTHING`,
 			next.ApplicationID, next.CandidateID, next.Source, next.Channel, next.JobSource,
 			string(next.CurrentOutcome), string(next.Verification), nullableTime(next.AppliedAt),
 			nullableTime(next.FirstResponseAt), nullableTime(next.FirstInterviewAt), nullableTime(next.FirstOfferAt),
 			string(next.TerminalOutcome), nullableTime(next.TerminalAt), nullableTime(next.JobClosedAt),
-			next.LastEventID, next.LastEventAt, next.CreatedAt, next.UpdatedAt)
+			next.LastEventID, next.LastEventAt, next.LastRevision, next.Disputed, next.ConflictReason,
+			next.Provisional, next.CreatedAt, next.UpdatedAt)
 		if err != nil {
 			return OutcomeRecordResult{}, false, fmt.Errorf("applications: save outcome state: %w", err)
 		}
-		affected, err := res.RowsAffected()
+		affectedRows, err := res.RowsAffected()
 		if err != nil {
 			return OutcomeRecordResult{}, false, fmt.Errorf("applications: save outcome state: %w", err)
 		}
-		if affected == 0 {
+		if affectedRows == 0 {
 			// Another writer created the state after our read; roll back the
 			// ledger insert and re-evaluate against its state.
 			return OutcomeRecordResult{}, true, nil
@@ -373,21 +655,23 @@ UPDATE application_outcome_states
    SET source = $2, channel = $3, job_source = $4, current_outcome = $5, verification = $6,
        applied_at = $7, first_response_at = $8, first_interview_at = $9, first_offer_at = $10,
        terminal_outcome = $11, terminal_at = $12, job_closed_at = $13, last_event_id = $14,
-       last_event_at = $15, updated_at = $16
- WHERE application_id = $1 AND last_event_id = $17`,
+       last_event_at = $15, last_revision = $16, disputed = $17, conflict_reason = $18,
+       provisional = $19, updated_at = $20
+ WHERE application_id = $1 AND last_event_id = $21`,
 			next.ApplicationID, next.Source, next.Channel, next.JobSource, string(next.CurrentOutcome),
 			string(next.Verification), nullableTime(next.AppliedAt), nullableTime(next.FirstResponseAt),
 			nullableTime(next.FirstInterviewAt), nullableTime(next.FirstOfferAt), string(next.TerminalOutcome),
 			nullableTime(next.TerminalAt), nullableTime(next.JobClosedAt), next.LastEventID,
-			next.LastEventAt, next.UpdatedAt, existing.LastEventID)
+			next.LastEventAt, next.LastRevision, next.Disputed, next.ConflictReason, next.Provisional,
+			next.UpdatedAt, existing.LastEventID)
 		if err != nil {
 			return OutcomeRecordResult{}, false, fmt.Errorf("applications: save outcome state: %w", err)
 		}
-		affected, err := res.RowsAffected()
+		affectedRows, err := res.RowsAffected()
 		if err != nil {
 			return OutcomeRecordResult{}, false, fmt.Errorf("applications: save outcome state: %w", err)
 		}
-		if affected == 0 {
+		if affectedRows == 0 {
 			// Another writer changed the state after our read; roll back the
 			// ledger insert and re-evaluate against its state.
 			return OutcomeRecordResult{}, true, nil
@@ -397,6 +681,28 @@ UPDATE application_outcome_states
 		return OutcomeRecordResult{}, false, fmt.Errorf("applications: outcome commit: %w", err)
 	}
 	return OutcomeRecordResult{State: next, Recorded: true}, false, nil
+}
+
+func findOutcomeEvidenceForRetractionTxIfNeeded(ctx context.Context, tx *sql.Tx, in OutcomeEventInput) (*OutcomeEvidenceRecord, error) {
+	if !isOutcomeRetraction(in) {
+		return nil, nil
+	}
+	return findOutcomeEvidenceForRetractionTx(ctx, tx, in)
+}
+
+func latestActiveMilestone(milestones []OutcomeMilestoneRecord, excludeOutcome string) *OutcomeMilestoneRecord {
+	var best *OutcomeMilestoneRecord
+	for i := range milestones {
+		m := milestones[i]
+		if m.Outcome == excludeOutcome || m.Status != MilestoneStatusActive || !m.Counted {
+			continue
+		}
+		if best == nil || m.LatestOccurredAt.After(best.LatestOccurredAt) ||
+			(m.LatestOccurredAt.Equal(best.LatestOccurredAt) && m.Outcome < best.Outcome) {
+			best = &m
+		}
+	}
+	return best
 }
 
 func previousOutcome(st *OutcomeState) string {
@@ -450,11 +756,18 @@ func verificationRank(v OutcomeVerification) int {
 func validateOutcomeEvent(in OutcomeEventInput) error {
 	switch in.EventType {
 	case OutcomeEventApplied, OutcomeEventStageChanged, OutcomeEventCorrection, OutcomeEventInterview,
-		OutcomeEventOffer, OutcomeEventOutcome, OutcomeEventEmployer, OutcomeEventJobClosed:
+		OutcomeEventOffer, OutcomeEventOutcome, OutcomeEventEmployer, OutcomeEventJobClosed,
+		OutcomeEventInterviewCancelled:
 	default:
 		return fmt.Errorf("%w: unknown outcome event type %q", ErrInvalidStageUpdate, in.EventType)
 	}
 	if in.EventType == OutcomeEventJobClosed || in.Outcome == OutcomeJobClosed {
+		return nil
+	}
+	if in.EventType == OutcomeEventInterviewCancelled || in.Outcome == OutcomeInterviewCancelled {
+		return nil
+	}
+	if isOutcomeRetraction(in) {
 		return nil
 	}
 	if in.Outcome == "" {
@@ -500,6 +813,9 @@ func buildOutcomeState(existing *OutcomeState, in OutcomeEventInput, now time.Ti
 			at := in.OccurredAt
 			st.JobClosedAt = &at
 		}
+		return st
+	}
+	if in.Outcome == OutcomeInterviewCancelled {
 		return st
 	}
 

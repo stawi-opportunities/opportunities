@@ -4,6 +4,8 @@ package applications_test
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -357,7 +359,8 @@ func TestOutcomeStoreCandidateReadsAndStrongerEvidenceIsNotDowngraded(t *testing
 	})
 
 	// A later automated email detection for the same milestone is recorded as
-	// ledger history but must not lower the application's ats_reported level.
+	// independent history and fuses the milestone to corroborated; it must
+	// never lower the application's evidence level.
 	detected := record(t, store, applications.OutcomeEventInput{
 		CandidateID: "cand_read", ApplicationID: "app_read",
 		Source: applications.SourceStawiHire, EventType: applications.OutcomeEventInterview,
@@ -366,24 +369,48 @@ func TestOutcomeStoreCandidateReadsAndStrongerEvidenceIsNotDowngraded(t *testing
 		Data: map[string]any{"kind": "interview_invite", "confidence": 0.72, "signal_id": "sig_read"},
 	})
 	require.True(t, detected.Recorded)
-	require.Equal(t, applications.VerificationATSReported, detected.State.Verification,
-		"weaker email evidence must not overwrite stronger ats_reported verification")
+	require.Equal(t, applications.VerificationCorroborated, detected.State.Verification,
+		"independent ATS and email evidence fuse to corroborated")
+
+	// A later weaker candidate report for the same milestone cannot downgrade
+	// the fused corroborated level.
+	weaker := record(t, store, applications.OutcomeEventInput{
+		CandidateID: "cand_read", ApplicationID: "app_read",
+		Source: applications.SourceExternal, EventType: applications.OutcomeEventInterview,
+		Outcome: applications.OutcomeInterview, Verification: applications.VerificationCandidateReported,
+		Actor: applications.ActorUser, OccurredAt: t0.Add(2 * time.Hour), DedupeKey: "candidate:interview:app_read",
+	})
+	require.True(t, weaker.Recorded)
+	require.Equal(t, applications.VerificationCorroborated, weaker.State.Verification,
+		"weaker evidence must not lower the fused level")
 
 	state, err := store.GetStateForCandidate(ctx, "cand_read", "app_read")
 	require.NoError(t, err)
-	require.Equal(t, applications.VerificationATSReported, state.Verification)
+	require.Equal(t, applications.VerificationCorroborated, state.Verification)
 	require.Equal(t, applications.OutcomeInterview, state.CurrentOutcome)
 
-	// Candidate-scoped reads return both ledger rows for the owner only.
+	// Candidate-scoped reads return all ledger rows for the owner only.
 	events, err := store.ListEventsByApplication(ctx, "cand_read", "app_read", 10)
 	require.NoError(t, err)
-	require.Len(t, events, 2)
+	require.Len(t, events, 3)
 	verifications := map[string]bool{}
 	for _, ev := range events {
 		verifications[ev.Verification] = true
 	}
 	require.True(t, verifications[string(applications.VerificationATSReported)])
 	require.True(t, verifications[string(applications.VerificationEmailDetected)])
+	require.True(t, verifications[string(applications.VerificationCandidateReported)])
+
+	milestones, err := store.ListMilestonesByApplication(ctx, "cand_read", "app_read")
+	require.NoError(t, err)
+	require.Len(t, milestones, 1)
+	require.Equal(t, string(applications.VerificationCorroborated), milestones[0].FusedVerification)
+	otherMilestones, err := store.ListMilestonesByApplication(ctx, "cand_other", "app_read")
+	require.NoError(t, err)
+	require.Empty(t, otherMilestones)
+	otherEvidence, err := store.ListEvidenceByApplication(ctx, "cand_other", "app_read")
+	require.NoError(t, err)
+	require.Empty(t, otherEvidence)
 
 	_, err = store.GetStateForCandidate(ctx, "cand_other", "app_read")
 	require.ErrorIs(t, err, applications.ErrNotFound)
@@ -510,4 +537,519 @@ func TestOutcomeMetricsBreakdownVerificationAndTime(t *testing.T) {
 		}
 	}
 	require.True(t, found)
+}
+
+func milestoneByOutcome(t *testing.T, store *applications.OutcomeStore, candidateID, applicationID string) map[string]applications.OutcomeMilestoneRecord {
+	t.Helper()
+	rows, err := store.ListMilestonesByApplication(context.Background(), candidateID, applicationID)
+	require.NoError(t, err)
+	out := make(map[string]applications.OutcomeMilestoneRecord, len(rows))
+	for _, row := range rows {
+		out[row.Outcome] = row
+	}
+	return out
+}
+
+func TestOutcomeStoreFusesAtsAndEmailEvidenceIdempotently(t *testing.T) {
+	ctx := context.Background()
+	db := testhelpers.PostgresContainer(t, ctx)
+	store := applications.NewOutcomeStore(db)
+	t0 := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+
+	ats := applications.OutcomeEventInput{
+		CandidateID: "cand_fuse", ApplicationID: "app_fuse",
+		Source: applications.SourceStawiHire, EventType: applications.OutcomeEventEmployer,
+		Outcome: applications.OutcomeInterview, Verification: applications.VerificationATSReported,
+		Actor: applications.ActorSystem, OccurredAt: t0, DedupeKey: "ats_stage:evt-fuse:1",
+		Provider: "stawi_hire", ConnectionID: "tenant:partition", ExternalEventID: "evt-fuse", Revision: 1,
+	}
+	res := record(t, store, ats)
+	require.True(t, res.Recorded)
+	require.Equal(t, applications.VerificationATSReported, res.State.Verification)
+
+	email := applications.OutcomeEventInput{
+		CandidateID: "cand_fuse", ApplicationID: "app_fuse",
+		Source: applications.SourceExternal, EventType: applications.OutcomeEventInterview,
+		Outcome: applications.OutcomeInterview, Verification: applications.VerificationEmailDetected,
+		Actor: applications.ActorSystem, OccurredAt: t0.Add(time.Hour),
+		DedupeKey:           "email_signal:conn-fuse:msg-fuse:detected",
+		MailboxConnectionID: "conn-fuse", MailboxMessageID: "msg-fuse",
+		Data: map[string]any{"kind": "interview_invite", "confidence": 0.72, "signal_id": "sig-fuse"},
+	}
+	res = record(t, store, email)
+	require.True(t, res.Recorded)
+	require.Equal(t, applications.VerificationCorroborated, res.State.Verification)
+
+	// Replaying the same mailbox item writes neither a second event nor a
+	// second evidence row or milestone.
+	res = record(t, store, email)
+	require.False(t, res.Recorded)
+	n, err := store.CountEvents(ctx, "app_fuse")
+	require.NoError(t, err)
+	require.Equal(t, 2, n)
+	evidence, err := store.ListEvidenceByApplication(ctx, "cand_fuse", "app_fuse")
+	require.NoError(t, err)
+	require.Len(t, evidence, 2)
+	foundMailbox := false
+	for _, ev := range evidence {
+		if ev.EvidenceKey == "email:conn-fuse:msg-fuse" {
+			foundMailbox = true
+			require.Equal(t, applications.EvidenceKindEmail, ev.SourceKind)
+			require.Equal(t, "msg-fuse", ev.MailboxMessageID)
+		}
+	}
+	require.True(t, foundMailbox)
+	milestones := milestoneByOutcome(t, store, "cand_fuse", "app_fuse")
+	require.Len(t, milestones, 1)
+	require.Equal(t, string(applications.VerificationCorroborated), milestones["interview"].FusedVerification)
+	require.Equal(t, applications.MilestoneStatusActive, milestones["interview"].Status)
+	require.True(t, milestones["interview"].Counted)
+
+	// A later weaker candidate report for the same milestone cannot lower
+	// the fused corroborated level.
+	weaker := record(t, store, applications.OutcomeEventInput{
+		CandidateID: "cand_fuse", ApplicationID: "app_fuse",
+		Source: applications.SourceExternal, EventType: applications.OutcomeEventStageChanged,
+		Outcome: applications.OutcomeInterview, Verification: applications.VerificationCandidateReported,
+		Actor: applications.ActorUser, OccurredAt: t0.Add(2 * time.Hour), DedupeKey: "candidate:fuse:weaker",
+	})
+	require.True(t, weaker.Recorded)
+	require.Equal(t, applications.VerificationCorroborated, weaker.State.Verification)
+	state, err := store.GetStateForCandidate(ctx, "cand_fuse", "app_fuse")
+	require.NoError(t, err)
+	require.Equal(t, applications.VerificationCorroborated, state.Verification)
+
+	// Ownership/privacy: another candidate sees no milestones or evidence.
+	otherMilestones, err := store.ListMilestonesByApplication(ctx, "cand_other", "app_fuse")
+	require.NoError(t, err)
+	require.Empty(t, otherMilestones)
+	otherEvidence, err := store.ListEvidenceByApplication(ctx, "cand_other", "app_fuse")
+	require.NoError(t, err)
+	require.Empty(t, otherEvidence)
+}
+
+func TestOutcomeStoreFusionOutOfOrderKeepsHistoryAndLatestStage(t *testing.T) {
+	ctx := context.Background()
+	db := testhelpers.PostgresContainer(t, ctx)
+	store := applications.NewOutcomeStore(db)
+	t0 := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+
+	// Newer offer arrives before the older interview.
+	record(t, store, applications.OutcomeEventInput{
+		CandidateID: "cand_ooo", ApplicationID: "app_ooo",
+		Source: applications.SourceStawiHire, EventType: applications.OutcomeEventEmployer,
+		Outcome: applications.OutcomeOffer, Verification: applications.VerificationATSReported,
+		OccurredAt: t0.Add(3 * time.Hour), DedupeKey: "ats_stage:evt-offer:3",
+		Provider: "stawi_hire", ConnectionID: "conn-ooo", ExternalEventID: "evt-offer", Revision: 3,
+	})
+	res := record(t, store, applications.OutcomeEventInput{
+		CandidateID: "cand_ooo", ApplicationID: "app_ooo",
+		Source: applications.SourceStawiHire, EventType: applications.OutcomeEventEmployer,
+		Outcome: applications.OutcomeInterview, Verification: applications.VerificationATSReported,
+		OccurredAt: t0.Add(2 * time.Hour), DedupeKey: "ats_stage:evt-interview:2",
+		Provider: "stawi_hire", ConnectionID: "conn-ooo", ExternalEventID: "evt-interview", Revision: 2,
+	})
+	require.True(t, res.Recorded)
+	require.Equal(t, applications.OutcomeOffer, res.State.CurrentOutcome, "older stage stays history, not current")
+	require.Equal(t, applications.VerificationATSReported, res.State.Verification)
+	n, err := store.CountEvents(ctx, "app_ooo")
+	require.NoError(t, err)
+	require.Equal(t, 2, n)
+	milestones := milestoneByOutcome(t, store, "cand_ooo", "app_ooo")
+	require.Contains(t, milestones, "interview")
+	require.Contains(t, milestones, "offer")
+	require.Equal(t, string(applications.VerificationATSReported), milestones["interview"].FusedVerification)
+	require.Equal(t, string(applications.VerificationATSReported), milestones["offer"].FusedVerification)
+
+	// Email agreeing on the older milestone still fuses that milestone
+	// without regressing the current offer stage.
+	record(t, store, applications.OutcomeEventInput{
+		CandidateID: "cand_ooo", ApplicationID: "app_ooo",
+		Source: applications.SourceExternal, EventType: applications.OutcomeEventInterview,
+		Outcome: applications.OutcomeInterview, Verification: applications.VerificationEmailConfirmed,
+		OccurredAt: t0.Add(150 * time.Minute), DedupeKey: "email_signal:conn-ooo:msg-int:confirmed",
+		MailboxConnectionID: "conn-ooo", MailboxMessageID: "msg-int",
+	})
+	state, err := store.GetState(ctx, "app_ooo")
+	require.NoError(t, err)
+	require.Equal(t, applications.OutcomeOffer, state.CurrentOutcome)
+	require.Equal(t, applications.VerificationATSReported, state.Verification)
+	milestones = milestoneByOutcome(t, store, "cand_ooo", "app_ooo")
+	require.Equal(t, string(applications.VerificationCorroborated), milestones["interview"].FusedVerification)
+
+	// At equal occurrence time a lower revision cannot replace a newer one.
+	record(t, store, applications.OutcomeEventInput{
+		CandidateID: "cand_ooo", ApplicationID: "app_ooo_rev",
+		Source: applications.SourceStawiHire, EventType: applications.OutcomeEventEmployer,
+		Outcome: applications.OutcomeInterview, Verification: applications.VerificationATSReported,
+		OccurredAt: t0, DedupeKey: "ats_stage:evt-rev:2", Revision: 2,
+		Provider: "stawi_hire", ConnectionID: "conn-rev", ExternalEventID: "evt-rev-2",
+	})
+	record(t, store, applications.OutcomeEventInput{
+		CandidateID: "cand_ooo", ApplicationID: "app_ooo_rev",
+		Source: applications.SourceStawiHire, EventType: applications.OutcomeEventEmployer,
+		Outcome: applications.OutcomeOffer, Verification: applications.VerificationATSReported,
+		OccurredAt: t0, DedupeKey: "ats_stage:evt-rev:1", Revision: 1,
+		Provider: "stawi_hire", ConnectionID: "conn-rev", ExternalEventID: "evt-rev-1",
+	})
+	state, err = store.GetState(ctx, "app_ooo_rev")
+	require.NoError(t, err)
+	require.Equal(t, applications.OutcomeInterview, state.CurrentOutcome)
+}
+
+func TestOutcomeStoreFusionConflictDisputedAndATSProvisional(t *testing.T) {
+	ctx := context.Background()
+	db := testhelpers.PostgresContainer(t, ctx)
+	store := applications.NewOutcomeStore(db)
+	t0 := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+
+	record(t, store, applications.OutcomeEventInput{
+		CandidateID: "cand_conflict", ApplicationID: "app_conflict",
+		Source: applications.SourceStawiHire, EventType: applications.OutcomeEventEmployer,
+		Outcome: applications.OutcomeInterview, Verification: applications.VerificationATSReported,
+		OccurredAt: t0, DedupeKey: "ats_stage:evt-conflict-int:1",
+		Provider: "stawi_hire", ConnectionID: "conn-conflict", ExternalEventID: "evt-conflict-int",
+	})
+	res := record(t, store, applications.OutcomeEventInput{
+		CandidateID: "cand_conflict", ApplicationID: "app_conflict",
+		Source: applications.SourceExternal, EventType: applications.OutcomeEventOutcome,
+		Outcome: applications.OutcomeNotSelected, Verification: applications.VerificationEmailDetected,
+		OccurredAt: t0, DedupeKey: "email_signal:conn-conflict:msg-reject:detected",
+		MailboxConnectionID: "conn-conflict", MailboxMessageID: "msg-reject",
+	})
+	require.True(t, res.Recorded)
+	require.Equal(t, applications.OutcomeInterview, res.State.CurrentOutcome,
+		"ATS event sets the provisional seeker-facing stage on conflict")
+	require.Equal(t, applications.VerificationATSReported, res.State.Verification)
+	require.True(t, res.State.Disputed)
+	require.True(t, res.State.Provisional)
+	require.Equal(t, applications.ConflictReasonEmailATSDisagreement, res.State.ConflictReason)
+
+	milestones := milestoneByOutcome(t, store, "cand_conflict", "app_conflict")
+	require.True(t, milestones["interview"].Disputed)
+	require.True(t, milestones["not_selected"].Disputed)
+
+	// Verified/public counts pause for the disputed milestone.
+	metrics, err := store.Metrics(ctx, t0.Add(-time.Hour), t0.Add(24*time.Hour))
+	require.NoError(t, err)
+	require.Equal(t, int64(1), metrics.Disputed)
+	require.Equal(t, int64(0), metrics.VerifiedVsReported["ats_reported"])
+	require.Equal(t, int64(1), metrics.VerifiedVsReported["disputed"])
+
+	// A later email agreeing with the ATS milestone resolves the conflict and
+	// corroborates the interview.
+	res = record(t, store, applications.OutcomeEventInput{
+		CandidateID: "cand_conflict", ApplicationID: "app_conflict",
+		Source: applications.SourceExternal, EventType: applications.OutcomeEventInterview,
+		Outcome: applications.OutcomeInterview, Verification: applications.VerificationEmailConfirmed,
+		OccurredAt: t0.Add(time.Hour), DedupeKey: "email_signal:conn-conflict:msg-int:confirmed",
+		MailboxConnectionID: "conn-conflict", MailboxMessageID: "msg-int",
+	})
+	require.True(t, res.Recorded)
+	require.False(t, res.State.Disputed)
+	require.False(t, res.State.Provisional)
+	require.Equal(t, applications.OutcomeInterview, res.State.CurrentOutcome)
+	require.Equal(t, applications.VerificationCorroborated, res.State.Verification)
+	milestones = milestoneByOutcome(t, store, "cand_conflict", "app_conflict")
+	require.False(t, milestones["interview"].Disputed)
+	require.Equal(t, string(applications.VerificationCorroborated), milestones["interview"].FusedVerification)
+
+	// Different stages at different times are normal progression, not a
+	// conflict: the later email rejection becomes current and nothing is
+	// disputed.
+	record(t, store, applications.OutcomeEventInput{
+		CandidateID: "cand_prog", ApplicationID: "app_prog",
+		Source: applications.SourceStawiHire, EventType: applications.OutcomeEventEmployer,
+		Outcome: applications.OutcomeInterview, Verification: applications.VerificationATSReported,
+		OccurredAt: t0, DedupeKey: "ats_stage:evt-prog-int:1",
+		Provider: "stawi_hire", ConnectionID: "conn-prog", ExternalEventID: "evt-prog-int",
+	})
+	res = record(t, store, applications.OutcomeEventInput{
+		CandidateID: "cand_prog", ApplicationID: "app_prog",
+		Source: applications.SourceExternal, EventType: applications.OutcomeEventOutcome,
+		Outcome: applications.OutcomeNotSelected, Verification: applications.VerificationEmailDetected,
+		OccurredAt: t0.Add(time.Hour), DedupeKey: "email_signal:conn-prog:msg-reject:detected",
+		MailboxConnectionID: "conn-prog", MailboxMessageID: "msg-reject",
+	})
+	require.Equal(t, applications.OutcomeNotSelected, res.State.CurrentOutcome)
+	require.Equal(t, applications.VerificationEmailDetected, res.State.Verification)
+	require.False(t, res.State.Disputed)
+}
+
+func TestOutcomeStoreFusionEmailOnlyNotVerifiedAndDisputedNotMoney(t *testing.T) {
+	ctx := context.Background()
+	db := testhelpers.PostgresContainer(t, ctx)
+	store := applications.NewOutcomeStore(db)
+	t0 := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	windowStart, windowEnd := t0.Add(-time.Hour), t0.Add(48*time.Hour)
+
+	// Email-only hire is tracked for the seeker but never counts as a
+	// verified hire.
+	record(t, store, applications.OutcomeEventInput{
+		CandidateID: "cand_email_only", ApplicationID: "app_email_only",
+		Source: applications.SourceExternal, EventType: applications.OutcomeEventOutcome,
+		Outcome: applications.OutcomeHired, Verification: applications.VerificationEmailConfirmed,
+		OccurredAt: t0, DedupeKey: "email_signal:conn-e:msg-hire:confirmed",
+		MailboxConnectionID: "conn-e", MailboxMessageID: "msg-hire",
+	})
+	// ATS hire counts as verified.
+	record(t, store, applications.OutcomeEventInput{
+		CandidateID: "cand_ats", ApplicationID: "app_ats",
+		Source: applications.SourceStawiHire, EventType: applications.OutcomeEventEmployer,
+		Outcome: applications.OutcomeHired, Verification: applications.VerificationATSReported,
+		OccurredAt: t0, DedupeKey: "ats_stage:evt-hire:1",
+		Provider: "stawi_hire", ConnectionID: "conn-a", ExternalEventID: "evt-hire",
+	})
+	// A disputed ATS hire is paused from verified counts.
+	record(t, store, applications.OutcomeEventInput{
+		CandidateID: "cand_disputed", ApplicationID: "app_disputed",
+		Source: applications.SourceStawiHire, EventType: applications.OutcomeEventEmployer,
+		Outcome: applications.OutcomeHired, Verification: applications.VerificationATSReported,
+		OccurredAt: t0, DedupeKey: "ats_stage:evt-disputed-hire:1",
+		Provider: "stawi_hire", ConnectionID: "conn-d", ExternalEventID: "evt-disputed-hire",
+	})
+	record(t, store, applications.OutcomeEventInput{
+		CandidateID: "cand_disputed", ApplicationID: "app_disputed",
+		Source: applications.SourceExternal, EventType: applications.OutcomeEventOutcome,
+		Outcome: applications.OutcomeNotSelected, Verification: applications.VerificationEmailDetected,
+		OccurredAt: t0, DedupeKey: "email_signal:conn-d:msg-rej:detected",
+		MailboxConnectionID: "conn-d", MailboxMessageID: "msg-rej",
+	})
+
+	metrics, err := store.Metrics(ctx, windowStart, windowEnd)
+	require.NoError(t, err)
+	require.Equal(t, int64(3), metrics.Funnel.Hired)
+	require.Equal(t, int64(1), metrics.VerifiedVsReported["email_confirmed"])
+	require.Equal(t, int64(1), metrics.VerifiedVsReported["ats_reported"])
+	require.Equal(t, int64(1), metrics.VerifiedVsReported["disputed"])
+	require.Equal(t, int64(1), metrics.Disputed)
+	source := map[string]applications.OutcomeSourceSummary{}
+	for _, s := range metrics.BySource {
+		source[s.Source] = s
+	}
+	require.Equal(t, int64(1), source["stawi_hire"].HiredPlatform, "disputed ATS hire is not counted as verified")
+}
+
+func TestOutcomeStoreFusionCancellationAndRetractionCorrections(t *testing.T) {
+	ctx := context.Background()
+	db := testhelpers.PostgresContainer(t, ctx)
+	store := applications.NewOutcomeStore(db)
+	t0 := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+
+	// Interview cancellation removes the milestone from counted funnels; a
+	// later rescheduled interview restores it. Both stay in ledger history.
+	record(t, store, applications.OutcomeEventInput{
+		CandidateID: "cand_cancel", ApplicationID: "app_cancel",
+		Source: applications.SourceStawiHire, EventType: applications.OutcomeEventEmployer,
+		Outcome: applications.OutcomeInterview, Verification: applications.VerificationATSReported,
+		OccurredAt: t0, DedupeKey: "ats_stage:evt-cancel-int:1",
+		Provider: "stawi_hire", ConnectionID: "conn-cancel", ExternalEventID: "evt-cancel-int",
+	})
+	res := record(t, store, applications.OutcomeEventInput{
+		CandidateID: "cand_cancel", ApplicationID: "app_cancel",
+		Source: applications.SourceExternal, EventType: applications.OutcomeEventInterviewCancelled,
+		Outcome: applications.OutcomeInterviewCancelled, Verification: applications.VerificationEmailDetected,
+		OccurredAt: t0.Add(time.Hour), DedupeKey: "email_signal:conn-cancel:msg-cancel:detected",
+		MailboxConnectionID: "conn-cancel", MailboxMessageID: "msg-cancel",
+	})
+	require.True(t, res.Recorded)
+	require.Nil(t, res.State.FirstInterviewAt)
+	milestones := milestoneByOutcome(t, store, "cand_cancel", "app_cancel")
+	require.Equal(t, applications.MilestoneStatusCancelled, milestones["interview"].Status)
+	require.False(t, milestones["interview"].Counted)
+	require.NotNil(t, milestones["interview"].CancelledAt)
+	metrics, err := store.Metrics(ctx, t0.Add(-time.Hour), t0.Add(24*time.Hour))
+	require.NoError(t, err)
+	require.Equal(t, int64(0), metrics.Funnel.Interview)
+
+	res = record(t, store, applications.OutcomeEventInput{
+		CandidateID: "cand_cancel", ApplicationID: "app_cancel",
+		Source: applications.SourceExternal, EventType: applications.OutcomeEventInterview,
+		Outcome: applications.OutcomeInterview, Verification: applications.VerificationEmailConfirmed,
+		OccurredAt: t0.Add(2 * time.Hour), DedupeKey: "email_signal:conn-cancel:msg-resched:confirmed",
+		MailboxConnectionID: "conn-cancel", MailboxMessageID: "msg-resched",
+	})
+	require.NotNil(t, res.State.FirstInterviewAt)
+	milestones = milestoneByOutcome(t, store, "cand_cancel", "app_cancel")
+	require.Equal(t, applications.MilestoneStatusActive, milestones["interview"].Status)
+	require.True(t, milestones["interview"].Counted)
+	require.Equal(t, string(applications.VerificationCorroborated), milestones["interview"].FusedVerification)
+	metrics, err = store.Metrics(ctx, t0.Add(-time.Hour), t0.Add(24*time.Hour))
+	require.NoError(t, err)
+	require.Equal(t, int64(1), metrics.Funnel.Interview)
+
+	// ATS retraction appends a correction, recomputes the milestone from
+	// remaining evidence, and never lets a weaker level survive without it.
+	atsKey := "ats:stawi_hire:conn-ret:evt-ret"
+	record(t, store, applications.OutcomeEventInput{
+		CandidateID: "cand_retract", ApplicationID: "app_retract",
+		Source: applications.SourceStawiHire, EventType: applications.OutcomeEventEmployer,
+		Outcome: applications.OutcomeInterview, Verification: applications.VerificationATSReported,
+		OccurredAt: t0, DedupeKey: "ats_stage:evt-ret:1",
+		Provider: "stawi_hire", ConnectionID: "conn-ret", ExternalEventID: "evt-ret",
+	})
+	record(t, store, applications.OutcomeEventInput{
+		CandidateID: "cand_retract", ApplicationID: "app_retract",
+		Source: applications.SourceExternal, EventType: applications.OutcomeEventInterview,
+		Outcome: applications.OutcomeInterview, Verification: applications.VerificationEmailDetected,
+		OccurredAt: t0.Add(time.Hour), DedupeKey: "email_signal:conn-ret:msg-ret:detected",
+		MailboxConnectionID: "conn-ret", MailboxMessageID: "msg-ret",
+	})
+	state, err := store.GetState(ctx, "app_retract")
+	require.NoError(t, err)
+	require.Equal(t, applications.VerificationCorroborated, state.Verification)
+
+	retract := applications.OutcomeEventInput{
+		CandidateID: "cand_retract", ApplicationID: "app_retract",
+		EventType: applications.OutcomeEventCorrection, Source: applications.SourceStawiHire,
+		Verification: applications.VerificationATSReported, Actor: applications.ActorSystem,
+		OccurredAt: t0.Add(2 * time.Hour), DedupeKey: "retract:ats:evt-ret",
+		RetractsEvidenceKey: atsKey,
+	}
+	res = record(t, store, retract)
+	require.True(t, res.Recorded)
+	require.Equal(t, applications.OutcomeInterview, res.State.CurrentOutcome)
+	require.Equal(t, applications.VerificationEmailDetected, res.State.Verification)
+	milestones = milestoneByOutcome(t, store, "cand_retract", "app_retract")
+	require.Equal(t, string(applications.VerificationEmailDetected), milestones["interview"].FusedVerification)
+	evidence, err := store.ListEvidenceByApplication(ctx, "cand_retract", "app_retract")
+	require.NoError(t, err)
+	for _, ev := range evidence {
+		if ev.EvidenceKey == atsKey {
+			require.Equal(t, applications.EvidenceStatusRetracted, ev.Status)
+		}
+	}
+	// Replaying the retraction is idempotent.
+	res = record(t, store, retract)
+	require.False(t, res.Recorded)
+	n, err := store.CountEvents(ctx, "app_retract")
+	require.NoError(t, err)
+	require.Equal(t, 3, n)
+
+	// Retracting the final email evidence recomputes the milestone as
+	// retracted with the lowest non-empty fused level and no current outcome.
+	res = record(t, store, applications.OutcomeEventInput{
+		CandidateID: "cand_retract", ApplicationID: "app_retract",
+		EventType: applications.OutcomeEventCorrection, Source: applications.SourceExternal,
+		Verification: applications.VerificationEmailConfirmed, Actor: applications.ActorSystem,
+		OccurredAt: t0.Add(3 * time.Hour), DedupeKey: "retract:email:msg-ret",
+		RetractsEventID: "msg-ret",
+	})
+	require.True(t, res.Recorded)
+	require.Empty(t, res.State.CurrentOutcome)
+	milestones = milestoneByOutcome(t, store, "cand_retract", "app_retract")
+	require.Equal(t, applications.MilestoneStatusRetracted, milestones["interview"].Status)
+	require.False(t, milestones["interview"].Counted)
+	require.Equal(t, string(applications.VerificationCandidateReported), milestones["interview"].FusedVerification)
+}
+
+func TestOutcomeStoreConcurrentATSEmailFusionNoLostEvidence(t *testing.T) {
+	ctx := context.Background()
+	db := testhelpers.PostgresContainer(t, ctx)
+	store := applications.NewOutcomeStore(db)
+	t0 := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+
+	inputs := []applications.OutcomeEventInput{
+		{
+			CandidateID: "cand_race", ApplicationID: "app_race",
+			Source: applications.SourceStawiHire, EventType: applications.OutcomeEventEmployer,
+			Outcome: applications.OutcomeInterview, Verification: applications.VerificationATSReported,
+			Actor: applications.ActorSystem, OccurredAt: t0, DedupeKey: "ats_stage:evt-race:1",
+			Provider: "stawi_hire", ConnectionID: "conn-race", ExternalEventID: "evt-race",
+		},
+		{
+			CandidateID: "cand_race", ApplicationID: "app_race",
+			Source: applications.SourceExternal, EventType: applications.OutcomeEventInterview,
+			Outcome: applications.OutcomeInterview, Verification: applications.VerificationEmailDetected,
+			Actor: applications.ActorSystem, OccurredAt: t0.Add(time.Hour),
+			DedupeKey:           "email_signal:conn-race:msg-race:detected",
+			MailboxConnectionID: "conn-race", MailboxMessageID: "msg-race",
+		},
+	}
+	start := make(chan struct{})
+	errs := make(chan error, len(inputs))
+	recorded := make(chan bool, len(inputs))
+	var wg sync.WaitGroup
+	for _, in := range inputs {
+		wg.Add(1)
+		go func(in applications.OutcomeEventInput) {
+			defer wg.Done()
+			<-start
+			res, err := store.Record(ctx, in)
+			errs <- err
+			recorded <- res.Recorded
+		}(in)
+	}
+	close(start)
+	wg.Wait()
+	close(errs)
+	close(recorded)
+	for err := range errs {
+		require.NoError(t, err)
+	}
+	for ok := range recorded {
+		require.True(t, ok, "each independent source event is recorded")
+	}
+	n, err := store.CountEvents(ctx, "app_race")
+	require.NoError(t, err)
+	require.Equal(t, 2, n)
+	evidence, err := store.ListEvidenceByApplication(ctx, "cand_race", "app_race")
+	require.NoError(t, err)
+	require.Len(t, evidence, 2)
+	state, err := store.GetState(ctx, "app_race")
+	require.NoError(t, err)
+	require.Equal(t, applications.VerificationCorroborated, state.Verification)
+	require.False(t, state.Disputed)
+}
+
+func TestOutcomeFusionBackfillMigrationBuildsMilestonesAndEvidence(t *testing.T) {
+	ctx := context.Background()
+	db := testhelpers.PostgresContainer(t, ctx)
+	t0 := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+
+	// Simulate pre-fusion ledger rows written before the milestone and
+	// evidence tables existed.
+	for _, ev := range []struct {
+		eventID, dedupe, eventType, outcome, verification, source string
+		occurred                                                  time.Time
+	}{
+		{"ev_ats", "ats:interview", "employer_milestone", "interview", "ats_reported", "stawi_hire", t0},
+		{"ev_email", "email_signal:conn:msg:detected", "interview_recorded", "interview", "email_detected", "external", t0.Add(time.Hour)},
+	} {
+		_, err := db.ExecContext(ctx, `
+INSERT INTO application_outcome_events
+  (event_id, dedupe_key, candidate_id, application_id, event_type, outcome, verification,
+   source, actor, occurred_at, recorded_at, data)
+VALUES ($1,$2,'cand_mig','app_mig',$3,$4,$5,$6,'system',$7,$7,'{}'::jsonb)`,
+			ev.eventID, ev.dedupe, ev.eventType, ev.outcome, ev.verification, ev.source, ev.occurred)
+		require.NoError(t, err)
+	}
+	_, err := db.ExecContext(ctx, `
+INSERT INTO application_outcome_states
+  (application_id, candidate_id, source, current_outcome, verification, applied_at,
+   last_event_id, last_event_at, created_at, updated_at)
+VALUES ('app_mig','cand_mig','external','interview','ats_reported',$1,'ev_email',$2,$2,$2)`,
+		t0, t0.Add(time.Hour))
+	require.NoError(t, err)
+
+	body, err := os.ReadFile(filepath.Join("..", "..", "apps", "matching", "migrations", "0001", "20270102_0039_outcome_evidence_fusion.sql"))
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, string(body))
+	require.NoError(t, err)
+	// Re-running the backfill is idempotent.
+	_, err = db.ExecContext(ctx, string(body))
+	require.NoError(t, err)
+
+	store := applications.NewOutcomeStore(db)
+	milestones, err := store.ListMilestonesByApplication(ctx, "cand_mig", "app_mig")
+	require.NoError(t, err)
+	require.Len(t, milestones, 1)
+	require.Equal(t, "interview", milestones[0].Outcome)
+	require.Equal(t, string(applications.VerificationCorroborated), milestones[0].FusedVerification)
+	evidence, err := store.ListEvidenceByApplication(ctx, "cand_mig", "app_mig")
+	require.NoError(t, err)
+	require.Len(t, evidence, 2)
+	state, err := store.GetState(ctx, "app_mig")
+	require.NoError(t, err)
+	require.Equal(t, applications.VerificationCorroborated, state.Verification)
 }

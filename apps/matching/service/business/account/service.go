@@ -288,6 +288,8 @@ type Bundle struct {
 	ApplicationEvents  []seekerdata.TimelineEvent      `json:"application_events"`
 	OutcomeEvents      []seekerdata.OutcomeEvent       `json:"application_outcome_events"`
 	OutcomeStates      []seekerdata.OutcomeState       `json:"application_outcome_states"`
+	OutcomeMilestones  []seekerdata.OutcomeMilestone   `json:"application_outcome_milestones"`
+	OutcomeEvidence    []seekerdata.OutcomeEvidence    `json:"application_outcome_evidence"`
 	SubmitPreferences  *seekerdata.SubmitPreferences   `json:"application_submit_preferences,omitempty"`
 	SubmissionAttempts []seekerdata.SubmissionAttempt  `json:"application_submission_attempts"`
 	SubmissionEvents   []seekerdata.SubmissionEvent    `json:"application_submission_events"`
@@ -406,6 +408,8 @@ func (s *Service) Export(ctx context.Context, profileID string) (*Bundle, error)
 		ApplicationEvents:  data.TimelineEvents,
 		OutcomeEvents:      data.OutcomeEvents,
 		OutcomeStates:      data.OutcomeStates,
+		OutcomeMilestones:  data.OutcomeMilestones,
+		OutcomeEvidence:    data.OutcomeEvidence,
 		SubmitPreferences:  data.SubmitPreferences,
 		SubmissionAttempts: data.SubmissionAttempts,
 		SubmissionEvents:   data.SubmissionEvents,

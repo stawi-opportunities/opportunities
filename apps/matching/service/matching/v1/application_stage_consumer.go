@@ -115,19 +115,27 @@ func (c *ApplicationStageConsumer) handleOnce(ctx context.Context, payload []byt
 		return fmt.Errorf("application_stage: unknown stage %q", ev.ToStage)
 	}
 	dedupeKey := eventsv1.ApplicationStageDedupeKey(ev.ApplicationID, ev.Revision)
+	connectionID := strings.TrimSpace(ev.TenantID) + ":" + strings.TrimSpace(ev.PartitionID)
+	if connectionID == ":" {
+		connectionID = "default"
+	}
 	res, err := c.deps.Outcomes.Record(ctx, applications.OutcomeEventInput{
-		CandidateID:   synced.CandidateID,
-		ApplicationID: synced.ApplicationID,
-		EventType:     applications.OutcomeEventEmployer,
-		Outcome:       outcome,
-		Verification:  applications.VerificationATSReported,
-		Source:        applications.SourceStawiHire,
-		Channel:       synced.Channel,
-		JobSource:     synced.JobSource,
-		Actor:         applications.ActorSystem,
-		OccurredAt:    occurredAt,
-		AppliedAt:     synced.SubmittedAt,
-		DedupeKey:     dedupeKey,
+		CandidateID:     synced.CandidateID,
+		ApplicationID:   synced.ApplicationID,
+		EventType:       applications.OutcomeEventEmployer,
+		Outcome:         outcome,
+		Verification:    applications.VerificationATSReported,
+		Source:          applications.SourceStawiHire,
+		Channel:         synced.Channel,
+		JobSource:       synced.JobSource,
+		Actor:           applications.ActorSystem,
+		OccurredAt:      occurredAt,
+		AppliedAt:       synced.SubmittedAt,
+		DedupeKey:       dedupeKey,
+		Provider:        "stawi_hire",
+		ConnectionID:    connectionID,
+		ExternalEventID: ev.EventID,
+		Revision:        ev.Revision,
 		Data: map[string]any{
 			"source":     "stawi_hire_platform",
 			"from_stage": ev.FromStage,

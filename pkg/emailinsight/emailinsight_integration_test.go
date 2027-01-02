@@ -506,27 +506,30 @@ func TestEmailInsightEmailSignalsWriteOutcomeLedgerIdempotently(t *testing.T) {
 	require.Equal(t, 0, sum.AutoApplied, "medium-confidence signals stay suggested")
 
 	// Unconfirmed linked signals record email_detected with derived data only.
-	for appID, wantOutcome := range map[string]applications.Outcome{
-		"app-interview": applications.OutcomeInterview,
-		"app-offer":     applications.OutcomeOffer,
-		"app-reject":    applications.OutcomeNotSelected,
+	for appID, wantCount := range map[string]int{
+		"app-interview": 2, // detected interview plus its cancellation event
+		"app-offer":     1,
+		"app-reject":    1,
 	} {
 		state, stateErr := e.outcomes.GetState(e.ctx, appID)
 		require.NoError(t, stateErr)
-		require.Equal(t, wantOutcome, state.CurrentOutcome, appID)
 		require.Equal(t, applications.VerificationEmailDetected, state.Verification, appID)
 		count, countErr := e.outcomes.CountEvents(e.ctx, appID)
 		require.NoError(t, countErr)
-		require.Equal(t, 1, count, "one detected event per linked actionable signal")
+		require.Equal(t, wantCount, count, "one detected event per linked actionable signal")
 	}
-	// Non-outcome kinds (screening, interview cancellation) and unlinked
-	// signals do not write outcome events.
+	// Non-outcome kinds (screening) and unlinked signals do not write events;
+	// an interview cancellation is recorded as its own event and removes the
+	// cancelled interview from counted milestones.
 	count, err := e.outcomes.CountEvents(e.ctx, "app-interview")
 	require.NoError(t, err)
-	require.Equal(t, 1, count, "screening and interview_cancel must not add outcome events")
+	require.Equal(t, 2, count, "screening adds nothing; interview_cancel writes its own event")
+	metrics, err := e.outcomes.Metrics(e.ctx, e.now.Add(-time.Hour), e.now.Add(time.Hour))
+	require.NoError(t, err)
+	require.Equal(t, int64(0), metrics.Funnel.Interview, "cancelled interview is not counted")
 	events, err := e.outcomes.ListEventsByCandidate(e.ctx, profile, 50)
 	require.NoError(t, err)
-	require.Len(t, events, 3, "unlinked offer and non-outcome signals write no ledger event")
+	require.Len(t, events, 4, "unlinked offer and non-outcome signals write no ledger event")
 	for _, ev := range events {
 		require.NotEmpty(t, ev.ApplicationID)
 		raw := string(ev.Data)
@@ -556,14 +559,14 @@ func TestEmailInsightEmailSignalsWriteOutcomeLedgerIdempotently(t *testing.T) {
 	require.NotNil(t, state.FirstInterviewAt)
 	count, err = e.outcomes.CountEvents(e.ctx, "app-interview")
 	require.NoError(t, err)
-	require.Equal(t, 2, count, "confirmation records one upgrade event after detection")
+	require.Equal(t, 3, count, "confirmation records one upgrade event after detection and cancellation")
 
 	// Repeat confirmation is idempotent and does not add an event.
 	_, err = e.svc.ConfirmSignal(e.ctx, profile, interviewID, "")
 	require.NoError(t, err)
 	count, err = e.outcomes.CountEvents(e.ctx, "app-interview")
 	require.NoError(t, err)
-	require.Equal(t, 2, count)
+	require.Equal(t, 3, count)
 	app, _ = e.apps.GetByPair(e.ctx, profile, "opp-interview")
 	require.Equal(t, "interview", app.SeekerStage)
 
@@ -601,7 +604,7 @@ func TestEmailInsightEmailSignalsWriteOutcomeLedgerIdempotently(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 0, sum.Signals)
 	require.Equal(t, callsBefore, e.classify.calls)
-	for appID, wantCount := range map[string]int{"app-interview": 2, "app-offer": 1, "app-reject": 2} {
+	for appID, wantCount := range map[string]int{"app-interview": 3, "app-offer": 1, "app-reject": 2} {
 		got, countErr := e.outcomes.CountEvents(e.ctx, appID)
 		require.NoError(t, countErr)
 		require.Equal(t, wantCount, got, appID)

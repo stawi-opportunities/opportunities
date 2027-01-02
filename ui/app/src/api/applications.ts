@@ -54,6 +54,9 @@ export interface TrackerApplication {
   outcome?: string;
   outcome_verification?: string;
   outcome_source?: string;
+  outcome_disputed?: boolean;
+  outcome_conflict?: string;
+  outcome_provisional?: boolean;
 }
 
 export interface TrackerEvidence {
@@ -61,12 +64,26 @@ export interface TrackerEvidence {
   event_type: string;
   outcome?: string;
   verification?: string;
+  fused_verification?: string;
+  disputed?: boolean;
   source?: string;
   occurred_at: string;
   recorded_at: string;
   signal_id?: string;
   signal_kind?: string;
   confidence?: number;
+}
+
+export interface TrackerMilestone {
+  outcome: string;
+  fused_verification: string;
+  status?: string;
+  counted: boolean;
+  disputed?: boolean;
+  dispute_reason?: string;
+  cancelled_at?: string;
+  first_occurred_at: string;
+  latest_occurred_at: string;
 }
 
 export interface TrackerEvent {
@@ -240,6 +257,7 @@ export interface TrackerDetail {
   application: TrackerApplication;
   events: TrackerEvent[];
   evidence?: TrackerEvidence[];
+  milestones?: TrackerMilestone[];
   notes: TrackerNote[];
   reminders: TrackerReminder[];
   interviews: TrackerInterview[];

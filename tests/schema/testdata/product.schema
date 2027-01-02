@@ -103,12 +103,48 @@ col application_outcome_events.previous_outcome text not null default ''::text
 col application_outcome_events.recorded_at timestamp with time zone not null default now()
 col application_outcome_events.source text not null default ''::text
 col application_outcome_events.verification text not null default ''::text
+col application_outcome_evidence.application_id text not null
+col application_outcome_evidence.candidate_id text not null
+col application_outcome_evidence.connection_id text not null default ''::text
+col application_outcome_evidence.evidence_id text not null
+col application_outcome_evidence.evidence_key text not null
+col application_outcome_evidence.external_event_id text not null default ''::text
+col application_outcome_evidence.mailbox_connection_id text not null default ''::text
+col application_outcome_evidence.mailbox_message_id text not null default ''::text
+col application_outcome_evidence.occurred_at timestamp with time zone not null default now()
+col application_outcome_evidence.outcome text not null
+col application_outcome_evidence.provider text not null default ''::text
+col application_outcome_evidence.recorded_at timestamp with time zone not null default now()
+col application_outcome_evidence.source text not null default ''::text
+col application_outcome_evidence.source_event_id text not null default ''::text
+col application_outcome_evidence.source_kind text not null default ''::text
+col application_outcome_evidence.status text not null default 'active'::text
+col application_outcome_evidence.updated_at timestamp with time zone not null default now()
+col application_outcome_evidence.verification text not null default ''::text
+col application_outcome_evidence.version bigint not null default 0
+col application_outcome_milestones.application_id text not null
+col application_outcome_milestones.cancelled_at timestamp with time zone
+col application_outcome_milestones.candidate_id text not null
+col application_outcome_milestones.counted boolean not null default true
+col application_outcome_milestones.created_at timestamp with time zone not null default now()
+col application_outcome_milestones.dispute_reason text not null default ''::text
+col application_outcome_milestones.disputed boolean not null default false
+col application_outcome_milestones.first_occurred_at timestamp with time zone not null default now()
+col application_outcome_milestones.fused_verification text not null default ''::text
+col application_outcome_milestones.latest_occurred_at timestamp with time zone not null default now()
+col application_outcome_milestones.milestone_id text not null
+col application_outcome_milestones.outcome text not null
+col application_outcome_milestones.status text not null default 'active'::text
+col application_outcome_milestones.updated_at timestamp with time zone not null default now()
+col application_outcome_milestones.version bigint not null default 0
 col application_outcome_states.application_id text not null
 col application_outcome_states.applied_at timestamp with time zone
 col application_outcome_states.candidate_id text not null
 col application_outcome_states.channel text not null default ''::text
+col application_outcome_states.conflict_reason text not null default ''::text
 col application_outcome_states.created_at timestamp with time zone not null default now()
 col application_outcome_states.current_outcome text not null default ''::text
+col application_outcome_states.disputed boolean not null default false
 col application_outcome_states.first_interview_at timestamp with time zone
 col application_outcome_states.first_offer_at timestamp with time zone
 col application_outcome_states.first_response_at timestamp with time zone
@@ -116,6 +152,8 @@ col application_outcome_states.job_closed_at timestamp with time zone
 col application_outcome_states.job_source text not null default ''::text
 col application_outcome_states.last_event_at timestamp with time zone not null default now()
 col application_outcome_states.last_event_id text not null default ''::text
+col application_outcome_states.last_revision bigint not null default 0
+col application_outcome_states.provisional boolean not null default false
 col application_outcome_states.source text not null default ''::text
 col application_outcome_states.terminal_at timestamp with time zone
 col application_outcome_states.terminal_outcome text not null default ''::text
@@ -763,6 +801,8 @@ con application_notes application_notes_pkey PRIMARY KEY (note_id)
 con application_notification_outbox application_notification_outbox_pkey PRIMARY KEY (id)
 con application_offers application_offers_pkey PRIMARY KEY (offer_id)
 con application_outcome_events application_outcome_events_pkey PRIMARY KEY (event_id)
+con application_outcome_evidence application_outcome_evidence_pkey PRIMARY KEY (evidence_id)
+con application_outcome_milestones application_outcome_milestones_pkey PRIMARY KEY (milestone_id)
 con application_outcome_states application_outcome_states_pkey PRIMARY KEY (application_id)
 con application_reminders application_reminders_pkey PRIMARY KEY (reminder_id)
 con application_submission_attempts application_submission_attempts_pkey PRIMARY KEY (attempt_id)
@@ -846,6 +886,13 @@ idx application_outcome_events_app_idx CREATE INDEX application_outcome_events_a
 idx application_outcome_events_candidate_idx CREATE INDEX application_outcome_events_candidate_idx ON public.application_outcome_events USING btree (candidate_id, occurred_at DESC)
 idx application_outcome_events_dedupe_idx CREATE UNIQUE INDEX application_outcome_events_dedupe_idx ON public.application_outcome_events USING btree (dedupe_key)
 idx application_outcome_events_pkey CREATE UNIQUE INDEX application_outcome_events_pkey ON public.application_outcome_events USING btree (event_id)
+idx application_outcome_evidence_app_idx CREATE INDEX application_outcome_evidence_app_idx ON public.application_outcome_evidence USING btree (application_id, outcome, status)
+idx application_outcome_evidence_candidate_idx CREATE INDEX application_outcome_evidence_candidate_idx ON public.application_outcome_evidence USING btree (candidate_id)
+idx application_outcome_evidence_key_idx CREATE UNIQUE INDEX application_outcome_evidence_key_idx ON public.application_outcome_evidence USING btree (evidence_key)
+idx application_outcome_evidence_pkey CREATE UNIQUE INDEX application_outcome_evidence_pkey ON public.application_outcome_evidence USING btree (evidence_id)
+idx application_outcome_milestones_app_outcome_idx CREATE UNIQUE INDEX application_outcome_milestones_app_outcome_idx ON public.application_outcome_milestones USING btree (application_id, outcome)
+idx application_outcome_milestones_candidate_idx CREATE INDEX application_outcome_milestones_candidate_idx ON public.application_outcome_milestones USING btree (candidate_id)
+idx application_outcome_milestones_pkey CREATE UNIQUE INDEX application_outcome_milestones_pkey ON public.application_outcome_milestones USING btree (milestone_id)
 idx application_outcome_states_applied_idx CREATE INDEX application_outcome_states_applied_idx ON public.application_outcome_states USING btree (applied_at)
 idx application_outcome_states_candidate_idx CREATE INDEX application_outcome_states_candidate_idx ON public.application_outcome_states USING btree (candidate_id)
 idx application_outcome_states_pkey CREATE UNIQUE INDEX application_outcome_states_pkey ON public.application_outcome_states USING btree (application_id)

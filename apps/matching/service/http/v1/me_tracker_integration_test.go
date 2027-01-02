@@ -143,6 +143,9 @@ type trackerItem struct {
 	Outcome             string     `json:"outcome"`
 	OutcomeVerification string     `json:"outcome_verification"`
 	OutcomeSource       string     `json:"outcome_source"`
+	OutcomeDisputed     bool       `json:"outcome_disputed"`
+	OutcomeConflict     string     `json:"outcome_conflict"`
+	OutcomeProvisional  bool       `json:"outcome_provisional"`
 }
 
 func (s *TrackerSuite) list(candidate string) []trackerItem {
