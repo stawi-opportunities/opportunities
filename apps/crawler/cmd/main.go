@@ -1049,6 +1049,12 @@ func main() {
 	if destinationRunner != nil {
 		loops = append(loops, background.Loop{Name: "destination-enrich", Run: destinationRunner.Run})
 	}
+	if loader != nil {
+		loops = append(loops, loader.Loop())
+	}
+	if analyticsClient != nil {
+		loops = append(loops, analyticsClient.Loop())
+	}
 	log.WithField("background_loops", background.Names(loops...)).
 		WithField("internal_overdue_interval", overdueInterval.String()).
 		WithField("retention_interval", retentionInterval.String()).

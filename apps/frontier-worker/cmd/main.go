@@ -197,24 +197,28 @@ func main() {
 		WithField("idle_tick", idleTick).
 		Info("frontier-worker: heartbeat via Frame BackgroundConsumer")
 
+	loops := []background.Loop{{Name: "heartbeat", Run: func(bgCtx context.Context) error {
+		t := time.NewTicker(idleTick)
+		defer t.Stop()
+		for {
+			select {
+			case <-bgCtx.Done():
+				return nil
+			case <-t.C:
+				handler.Tick(bgCtx)
+			}
+		}
+	}},
+		// Keeps this worker's effective-values report fresh (the admin
+		// surface shows it; its knobs apply at the next start).
+		{Name: "crawl-settings", Run: settings.Run},
+	}
+	if loader != nil {
+		loops = append(loops, loader.Loop())
+	}
 	svc.Init(ctx,
 		frame.WithRegisterEvents(handlers...),
-		background.Option(background.Loop{Name: "heartbeat", Run: func(bgCtx context.Context) error {
-			t := time.NewTicker(idleTick)
-			defer t.Stop()
-			for {
-				select {
-				case <-bgCtx.Done():
-					return nil
-				case <-t.C:
-					handler.Tick(bgCtx)
-				}
-			}
-		}},
-			// Keeps this worker's effective-values report fresh (the admin
-			// surface shows it; its knobs apply at the next start).
-			background.Loop{Name: "crawl-settings", Run: settings.Run},
-		),
+		background.Option(loops...),
 	)
 
 	// Loose mode — the worker subscribes to the catch-all

@@ -17,6 +17,8 @@ import (
 	"time"
 
 	frameclient "github.com/pitabwire/frame/v3/client"
+
+	"github.com/stawi-opportunities/opportunities/pkg/background"
 )
 
 // HTTPDoer is the minimal http.Client surface this package exercises.
@@ -32,14 +34,15 @@ type HTTPDoer interface {
 // handshake, JSON framing), so hitting OpenObserve on every view would
 // waste both CPU and connection churn under even moderate traffic.
 //
-// All network I/O happens on one flusher goroutine whose lifetime is the
-// Client's: New starts it, Close stops it and drains what is left. Send
-// never does I/O and never starts a goroutine; a full batch only wakes the
-// flusher. While OpenObserve is unreachable a batch that fails to ship goes
-// back to the front of its stream's buffer and is retried on the next tick;
-// a stream buffers at most MaxBuffered events and drops the rest (counted by
-// Dropped), so memory stays bounded. A batch the server rejects for good
-// (marshal failure, a 4xx other than 408/429) is dropped, not retried.
+// All network I/O happens on the background loop registered from Loop()
+// through the service's background.Option; Close stops that loop and drains
+// what is left. Send never does I/O and never starts a goroutine; a full
+// batch only wakes the flusher. While OpenObserve is unreachable a batch that
+// fails to ship goes back to the front of its stream's buffer and is retried
+// on the next tick; a stream buffers at most MaxBuffered events and drops the
+// rest (counted by Dropped), so memory stays bounded. A batch the server
+// rejects for good (marshal failure, a 4xx other than 408/429) is dropped, not
+// retried.
 //
 // Zero-value and nil Clients are safe: Send is a no-op, which lets callers
 // run without analytics configured in local dev.
@@ -60,12 +63,14 @@ type Client struct {
 	lifeCancel context.CancelFunc
 	kick       chan struct{} // a stream reached maxBatch
 	stopCh     chan struct{}
-	wg         sync.WaitGroup
+	stopOnce   sync.Once
 
-	mu      sync.Mutex
-	buckets map[string][]map[string]any // stream → pending events
-	stopped bool
-	dropped int64
+	mu          sync.Mutex
+	buckets     map[string][]map[string]any // stream → pending events
+	stopped     bool
+	loopRunning bool
+	loopDone    chan struct{}
+	dropped     int64
 }
 
 // Config carries the fields pulled from env/Vault. An empty BaseURL turns
@@ -88,9 +93,10 @@ type Config struct {
 	HTTPClient HTTPDoer
 }
 
-// New constructs a Client and starts its background flusher. Return nil
-// when cfg.BaseURL is empty so callers can treat it as "no-op" without
-// branching on config. Call Close on shutdown.
+// New constructs a Client. Return nil when cfg.BaseURL is empty so callers
+// can treat it as "no-op" without branching on config. Register Loop() with
+// the service's background.Option to run the periodic flusher, and call
+// Close on shutdown.
 func New(cfg Config) *Client {
 	if strings.TrimSpace(cfg.BaseURL) == "" {
 		return nil
@@ -137,9 +143,17 @@ func New(cfg Config) *Client {
 		stopCh:      make(chan struct{}),
 		buckets:     make(map[string][]map[string]any),
 	}
-	c.wg.Add(1)
-	go c.runFlusher()
 	return c
+}
+
+// Loop returns the periodic flusher loop. Register it through
+// background.Option alongside the service's other loops. A nil Client
+// returns a loop with no Run so background.Option skips it.
+func (c *Client) Loop() background.Loop {
+	if c == nil {
+		return background.Loop{Name: "analytics-flusher"}
+	}
+	return background.Loop{Name: "analytics-flusher", Run: c.runFlusher}
 }
 
 // Send enqueues an event for the named stream. The event is a flat JSON
@@ -211,8 +225,13 @@ func (c *Client) Close(ctx context.Context) error {
 	stopAbort := context.AfterFunc(ctx, c.lifeCancel)
 	defer stopAbort()
 	defer c.lifeCancel()
-	close(c.stopCh)
-	c.wg.Wait()
+	c.stopOnce.Do(func() { close(c.stopCh) })
+	c.mu.Lock()
+	done := c.loopDone
+	c.mu.Unlock()
+	if done != nil {
+		<-done
+	}
 
 	var firstErr error
 	for stream, batch := range c.takeAll() {
@@ -225,15 +244,37 @@ func (c *Client) Close(ctx context.Context) error {
 
 // runFlusher drains the buffers on every tick and whenever a stream fills
 // a batch. Ticks are cheap — if nothing is buffered the loop iteration
-// exits before touching the network.
-func (c *Client) runFlusher() {
-	defer c.wg.Done()
+// exits before touching the network. It runs under Frame's background
+// consumer and returns when ctx is cancelled or Close stops the client.
+func (c *Client) runFlusher(ctx context.Context) error {
+	c.mu.Lock()
+	if c.stopped {
+		c.mu.Unlock()
+		return nil
+	}
+	if c.loopRunning {
+		c.mu.Unlock()
+		return errors.New("analytics: flusher loop already running")
+	}
+	c.loopRunning = true
+	done := make(chan struct{})
+	c.loopDone = done
+	c.mu.Unlock()
+	defer func() {
+		c.mu.Lock()
+		c.loopRunning = false
+		close(done)
+		c.mu.Unlock()
+	}()
+
 	t := time.NewTicker(c.flushInt)
 	defer t.Stop()
 	for {
 		select {
+		case <-ctx.Done():
+			return nil
 		case <-c.stopCh:
-			return
+			return nil
 		case <-t.C:
 		case <-c.kick:
 		}

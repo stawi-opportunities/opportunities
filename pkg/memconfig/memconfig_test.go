@@ -6,7 +6,10 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // writeTempFile creates a temp file with the given content and returns its path.
@@ -196,4 +199,65 @@ func readAvailableBytesFromPaths(v2Path, v1Path string) int64 {
 		return int64(ms.Sys)
 	}
 	return defaultBytes
+}
+
+func TestBytesCache_InitialReadAndLazyRefresh(t *testing.T) {
+	now := time.Date(2027, 1, 2, 12, 0, 0, 0, time.UTC)
+	reads := 0
+	cache := &bytesCache{
+		interval: 30 * time.Second,
+		now:      func() time.Time { return now },
+		read: func() int64 {
+			reads++
+			if reads == 1 {
+				return 100
+			}
+			return 200
+		},
+	}
+
+	if got := cache.get(); got != 100 {
+		t.Fatalf("initial get = %d, want 100", got)
+	}
+	if reads != 1 {
+		t.Fatalf("initial reads = %d, want 1", reads)
+	}
+
+	now = now.Add(29 * time.Second)
+	if got := cache.get(); got != 100 {
+		t.Fatalf("get before interval = %d, want cached 100", got)
+	}
+	if reads != 1 {
+		t.Fatalf("reads before interval = %d, want 1", reads)
+	}
+
+	now = now.Add(time.Second)
+	if got := cache.get(); got != 200 {
+		t.Fatalf("get after interval = %d, want refreshed 200", got)
+	}
+	if reads != 2 {
+		t.Fatalf("reads after interval = %d, want 2", reads)
+	}
+}
+
+func TestBytesCache_ConcurrentGet(t *testing.T) {
+	var reads atomic.Int64
+	cache := newBytesCache(time.Hour, func() int64 { return reads.Add(1) })
+
+	var wg sync.WaitGroup
+	for range 16 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 100 {
+				if got := cache.get(); got <= 0 {
+					t.Errorf("get = %d, want positive", got)
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	if got := reads.Load(); got != 1 {
+		t.Fatalf("reads = %d, want 1 for concurrent warm-cache reads", got)
+	}
 }

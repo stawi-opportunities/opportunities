@@ -1,9 +1,10 @@
 // Package memconfig provides cgroup-aware memory budget allocation.
 //
 // Every resource-sensitive subsystem calls NewBudget at startup to declare
-// which share of pod memory it owns. The underlying limit is re-read from the
-// cgroup hierarchy every 30 s so the system adapts when a pod is vertically
-// scaled in-place.
+// which share of pod memory it owns. The underlying limit is re-read lazily
+// from the cgroup hierarchy when a read finds the cached value older than 30 s,
+// so the system adapts when a pod is vertically scaled in-place without a
+// background goroutine or ticker.
 //
 // Priority order for determining the total available memory:
 //  1. /sys/fs/cgroup/memory.max          (cgroup v2)
@@ -20,7 +21,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 )
 
@@ -32,30 +32,42 @@ const (
 	refreshEvery = 30 * time.Second
 )
 
-// global cache so all Budget instances share one refresh goroutine.
-var (
-	globalOnce  sync.Once
-	globalBytes atomic.Int64 // updated by background refresher
-)
-
-// startRefresher initialises the background refresh goroutine once.
-func startRefresher() {
-	globalOnce.Do(func() {
-		globalBytes.Store(readAvailableBytes())
-		go func() {
-			t := time.NewTicker(refreshEvery)
-			defer t.Stop()
-			for range t.C {
-				globalBytes.Store(readAvailableBytes())
-			}
-		}()
-	})
+// bytesCache holds one lazily-refreshed memory-limit value.
+type bytesCache struct {
+	mu        sync.Mutex
+	bytes     int64
+	refreshed time.Time
+	interval  time.Duration
+	now       func() time.Time
+	read      func() int64
 }
 
-// AvailableBytes returns this pod's current memory limit, refreshed every 30 s.
+func newBytesCache(interval time.Duration, read func() int64) *bytesCache {
+	return &bytesCache{
+		interval: interval,
+		now:      time.Now,
+		read:     read,
+	}
+}
+
+func (c *bytesCache) get() int64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := c.now()
+	if c.refreshed.IsZero() || now.Sub(c.refreshed) >= c.interval {
+		c.bytes = c.read()
+		c.refreshed = now
+	}
+	return c.bytes
+}
+
+// global cache so all Budget instances share one lazily refreshed value.
+var globalCache = newBytesCache(refreshEvery, readAvailableBytes)
+
+// AvailableBytes returns this pod's current memory limit, refreshed lazily
+// when the cached value is older than 30 s.
 func AvailableBytes() int64 {
-	startRefresher()
-	return globalBytes.Load()
+	return globalCache.get()
 }
 
 // readAvailableBytes reads the limit from cgroup files, env, or runtime.
@@ -130,9 +142,9 @@ type Budget struct {
 }
 
 // NewBudget returns a Budget tied to the given share (1–100%) of pod memory.
-// It also ensures the background refresher is running.
+// It also warms the cached memory limit.
 func NewBudget(name string, sharePct int) *Budget {
-	startRefresher()
+	_ = AvailableBytes()
 	if sharePct < 1 {
 		sharePct = 1
 	}
