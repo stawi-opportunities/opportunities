@@ -107,6 +107,13 @@ func TestClosureSweep_ClosesActiveAppsOnceAndSuppressesTerminal(t *testing.T) {
 		Status: applications.ReminderPending, Kind: applications.ReminderKindInterview, InterviewID: iv.InterviewID,
 	})
 	require.NoError(t, err)
+	insertedNotice, err := f.outbox.Enqueue(f.ctx, applications.OutboxItem{
+		ApplicationID: "app_closed", Kind: applications.OutboxKindInterviewInvite,
+		DedupeKey: "interview_invite:app_closed:test", Payload: []byte(`{"signal_id":"sig_closed"}`),
+		Status: applications.OutboxStatusPending,
+	})
+	require.NoError(t, err)
+	require.True(t, insertedNotice)
 
 	release := &recordingRelease{}
 	outcomes := applications.NewOutcomeStore(f.db)
@@ -115,7 +122,7 @@ func TestClosureSweep_ClosesActiveAppsOnceAndSuppressesTerminal(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 5, sum.Closed)
 	require.Equal(t, 2, sum.RemindersCancelled)
-	require.Equal(t, 2, sum.Suppressed)
+	require.Equal(t, 3, sum.Suppressed)
 	require.Equal(t, 5, sum.Notifications)
 	require.Len(t, release.calls, 5)
 	for _, c := range release.calls {
@@ -169,13 +176,15 @@ func TestClosureSweep_ClosesActiveAppsOnceAndSuppressesTerminal(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, applications.ReminderCancelled, rem2.Status)
 
-	var jobClosedOutbox, pendingReminderOutbox, suppressedReminderOutbox int
+	var jobClosedOutbox, pendingReminderOutbox, suppressedReminderOutbox, suppressedNoticeOutbox int
 	require.NoError(t, f.db.QueryRowContext(f.ctx, `SELECT count(*) FROM application_notification_outbox WHERE kind='job_closed' AND status='pending'`).Scan(&jobClosedOutbox))
 	require.NoError(t, f.db.QueryRowContext(f.ctx, `SELECT count(*) FROM application_notification_outbox WHERE kind IN ('reminder_due','interview_reminder') AND status='pending'`).Scan(&pendingReminderOutbox))
 	require.NoError(t, f.db.QueryRowContext(f.ctx, `SELECT count(*) FROM application_notification_outbox WHERE kind IN ('reminder_due','interview_reminder') AND status='suppressed' AND outcome='job_closed'`).Scan(&suppressedReminderOutbox))
+	require.NoError(t, f.db.QueryRowContext(f.ctx, `SELECT count(*) FROM application_notification_outbox WHERE kind='interview_invite' AND status='suppressed' AND outcome='job_closed'`).Scan(&suppressedNoticeOutbox))
 	require.Equal(t, 5, jobClosedOutbox)
 	require.Zero(t, pendingReminderOutbox)
 	require.Equal(t, 2, suppressedReminderOutbox)
+	require.Equal(t, 1, suppressedNoticeOutbox)
 
 	// Idempotent: a second sweep changes nothing and adds no duplicates.
 	sum, err = sweep.RunOnce(f.ctx)

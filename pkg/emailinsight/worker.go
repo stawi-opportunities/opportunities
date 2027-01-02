@@ -21,11 +21,14 @@ import (
 // application-relevant messages and writes derived email_application_signals.
 // Leases in email_mailbox_watches make multiple matching replicas safe.
 type Worker struct {
-	Store              *Store
-	Mailbox            MailboxClient
-	Classifier         Classifier
-	Applications       *applications.Store
-	Outcomes           *applications.OutcomeStore
+	Store        *Store
+	Mailbox      MailboxClient
+	Classifier   Classifier
+	Applications *applications.Store
+	Outcomes     *applications.OutcomeStore
+	// Outbox receives interview invitation notices for delivery through the
+	// shared application notification outbox. Nil disables notice enqueueing.
+	Outbox             *applications.OutboxStore
 	Interval           time.Duration
 	Lease              time.Duration
 	EventsLimit        int32
@@ -302,8 +305,14 @@ func (w *Worker) handleEvent(ctx context.Context, watch *MailboxWatch, ev *mailb
 }
 
 func (w *Worker) processMessage(ctx context.Context, watch *MailboxWatch, messageID string, apps []CandidateApplication, now time.Time) (int, int, error) {
-	// Idempotency before fetching content or calling the model.
-	if _, err := w.Store.SignalByMessage(ctx, watch.CandidateID, watch.ConnectionID, messageID); err == nil {
+	// Idempotency before fetching content or calling the model. A replay may
+	// still need to self-heal a missing interview notice; dedupe makes that
+	// safe.
+	if existing, err := w.Store.SignalByMessage(ctx, watch.CandidateID, watch.ConnectionID, messageID); err == nil {
+		if nErr := w.maybeEnqueueInterviewNotice(ctx, existing, apps, now); nErr != nil {
+			logInterviewNoticeError(ctx, nErr, existing)
+			return 0, 0, nErr
+		}
 		return 0, 0, nil
 	} else if !errors.Is(err, ErrNotFound) {
 		return 0, 0, err
@@ -405,7 +414,15 @@ func (w *Worker) processMessage(ctx context.Context, watch *MailboxWatch, messag
 		return 0, 0, nil
 	}
 	if w.maybeAutoApply(ctx, signal, apps, now) {
+		if nErr := w.maybeEnqueueInterviewNotice(ctx, signal, apps, now); nErr != nil {
+			logInterviewNoticeError(ctx, nErr, signal)
+			return 0, 0, nErr
+		}
 		return 1, 1, nil
+	}
+	if nErr := w.maybeEnqueueInterviewNotice(ctx, signal, apps, now); nErr != nil {
+		logInterviewNoticeError(ctx, nErr, signal)
+		return 0, 0, nErr
 	}
 	w.maybeSendPrompt(ctx, signal)
 	return 1, 0, nil

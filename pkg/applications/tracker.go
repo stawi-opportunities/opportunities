@@ -101,6 +101,18 @@ func IsTerminalSeekerStage(st SeekerStage) bool {
 	return false
 }
 
+// IsTerminalTrackerApplication reports whether a tracker row has ended, either
+// through its stored status or its candidate-visible stage.
+func IsTerminalTrackerApplication(seekerStage string, status Status) bool {
+	if status.IsTerminal() {
+		return true
+	}
+	if st, ok := CanonicalSeekerStage(seekerStage); ok && IsTerminalSeekerStage(st) {
+		return true
+	}
+	return IsTerminalSeekerStage(CanonicalTrackerStage(seekerStage, status))
+}
+
 // ExternalApplicationInput creates one manually tracked external application.
 type ExternalApplicationInput struct {
 	ApplicationID string

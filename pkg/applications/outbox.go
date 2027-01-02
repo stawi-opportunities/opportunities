@@ -6,15 +6,19 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 	"time"
 )
 
 // Outbox kinds. Reminder rows are scheduled at the reminder's due time;
-// job_closed is emitted once by the closure sweep, and hear_back_prompt is a
-// one-time "did you hear back?" prompt for silent external applications.
+// job_closed is emitted once by the closure sweep; interview_invite is the
+// connected-email interview notice; hear_back_prompt is the one-time
+// "did you hear back?" prompt for silent external applications.
 const (
 	OutboxKindReminderDue       = "reminder_due"
 	OutboxKindInterviewReminder = "interview_reminder"
+	OutboxKindInterviewInvite   = "interview_invite"
 	OutboxKindDeadlineReminder  = "deadline_reminder"
 	OutboxKindHearBackPrompt    = "hear_back_prompt"
 	OutboxKindJobClosed         = "job_closed"
@@ -105,6 +109,25 @@ func scanOutbox(row rowScanner) (*OutboxItem, error) {
 // old one is suppressed.
 func ReminderDedupeKey(reminderID string, dueAt time.Time) string {
 	return fmt.Sprintf("reminder:%s:%d", reminderID, dueAt.UTC().Truncate(time.Microsecond).UnixMicro())
+}
+
+// InterviewInviteDedupeKey identifies one interview invitation notice. It is
+// stable per linked application and interview event revision: a rescheduled
+// interview (a new event_time) gets a new key, while duplicate detections of
+// the same event (or messages in the same thread without an event time) share
+// one key and enqueue at most one notice.
+func InterviewInviteDedupeKey(applicationID string, eventTime *time.Time, threadID, signalID string) string {
+	app := strings.TrimSpace(applicationID)
+	var revision string
+	switch {
+	case eventTime != nil && !eventTime.IsZero():
+		revision = "at:" + strconv.FormatInt(eventTime.UTC().Truncate(time.Microsecond).UnixMicro(), 10)
+	case strings.TrimSpace(threadID) != "":
+		revision = "thread:" + strings.TrimSpace(threadID)
+	default:
+		revision = "signal:" + strings.TrimSpace(signalID)
+	}
+	return "interview_invite:" + app + ":" + revision
 }
 
 func insertOutbox(ctx context.Context, exec sqlExecer, item OutboxItem) (bool, error) {

@@ -53,6 +53,13 @@ Trustage definition):
 5. Signals are stored in `email_application_signals` with provenance and confidence, never the full body. High
    confidence (default ≥0.90), linked updates with an empty seeker stage are applied once automatically;
    other signals stay `suggested` for candidate confirmation. `message.deleted` supersedes still-suggested signals.
+   A linked `interview_invite` or `interview_change` signal on an active application also queues one
+   `interview_invite` notice through `application_notification_outbox` (deduped per application and interview
+   event revision/thread/signal). The existing reminder delivery worker renders
+   `template.opportunities.interview.invite` with the signal's `event_time` (UTC), `location` when present, a
+   validated `http`/`https` `meeting_link`, and the tracker deep link; it never includes the raw body, excerpt,
+   sender address or tokens, and suppresses ignored/superseded/corrected signals, terminal or closed applications,
+   paused/disconnected mailboxes, and past interviews.
 6. The cursor advances only after an event is successfully handled. Failures leave the cursor in place, release the
    lease and set a bounded retry backoff (30s–15m) with `last_error_code`.
 7. Confirm/correct prompts in the app come from tracker evidence rows and Settings → Email. A correction sets the
@@ -78,6 +85,7 @@ grant revoke the local watch stops; `GET /me/email` reconciles local watches wit
 | `EMAIL_INSIGHT_MIN_CONFIDENCE` | `0.45` | Signals below this confidence are dropped. |
 | `EMAIL_INSIGHT_AUTO_APPLY_THRESHOLD` | `0.90` | Minimum confidence for automatic application of a linked stage when the seeker has not set one. |
 | `EMAIL_INSIGHT_BACKFILL_DAYS` | `90` | Mailbox backfill window requested on connect. |
+| `MESSAGE_TEMPLATE_INTERVIEW_INVITE` | `template.opportunities.interview.invite` | Connected-email interview invitation notice template (synced by setup). |
 
 ## Authorization and permissions
 

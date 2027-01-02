@@ -274,6 +274,7 @@ type testEnv struct {
 	mailbox  *fakeMailbox
 	apps     *applications.Store
 	outcomes *applications.OutcomeStore
+	outbox   *applications.OutboxStore
 	svc      *Service
 	worker   *Worker
 	classify *fakeClassifier
@@ -288,6 +289,7 @@ func newTestEnv(t *testing.T) *testEnv {
 	mailbox := newFakeMailbox()
 	apps := applications.NewStore(db)
 	outcomes := applications.NewOutcomeStore(db)
+	outbox := applications.NewOutboxStore(db)
 	now := time.Date(2026, 12, 31, 10, 0, 0, 0, time.UTC)
 	svc := &Service{
 		Store: store, Mailbox: mailbox, Applications: apps, Outcomes: outcomes,
@@ -296,11 +298,11 @@ func newTestEnv(t *testing.T) *testEnv {
 	}
 	classify := &fakeClassifier{}
 	worker := &Worker{
-		Store: store, Mailbox: mailbox, Classifier: classify, Applications: apps, Outcomes: outcomes,
+		Store: store, Mailbox: mailbox, Classifier: classify, Applications: apps, Outcomes: outcomes, Outbox: outbox,
 		Interval: time.Minute, Lease: time.Minute, EventsLimit: 50, Batch: 10, MaxPages: 3,
 		AutoApplyThreshold: 0.90, MinConfidence: 0.45,
 	}
-	env := &testEnv{ctx: ctx, db: db, store: store, mailbox: mailbox, apps: apps, outcomes: outcomes, svc: svc, worker: worker, classify: classify, now: now}
+	env := &testEnv{ctx: ctx, db: db, store: store, mailbox: mailbox, apps: apps, outcomes: outcomes, outbox: outbox, svc: svc, worker: worker, classify: classify, now: now}
 	svc.Now = func() time.Time { return env.now }
 	worker.Now = func() time.Time { return env.now }
 	return env
@@ -750,6 +752,157 @@ func TestEmailInsightWorkerClassifiesAppliesAndConfirmsIdempotently(t *testing.T
 	sig, err := e.store.SignalByID(e.ctx, profile, rejectID)
 	require.NoError(t, err)
 	require.Equal(t, SignalStatusSuperseded, sig.Status)
+}
+
+type outboxRow struct {
+	candidateID   string
+	applicationID string
+	kind          string
+	dedupeKey     string
+	status        string
+	payload       string
+}
+
+func outboxRows(t *testing.T, e *testEnv, kind string) []outboxRow {
+	t.Helper()
+	rows, err := e.db.QueryContext(e.ctx, `
+SELECT candidate_id, application_id, kind, dedupe_key, status, payload::text
+FROM application_notification_outbox
+WHERE kind = $1 ORDER BY created_at, id`, kind)
+	require.NoError(t, err)
+	defer func() { _ = rows.Close() }()
+	out := []outboxRow{}
+	for rows.Next() {
+		var r outboxRow
+		require.NoError(t, rows.Scan(&r.candidateID, &r.applicationID, &r.kind, &r.dedupeKey, &r.status, &r.payload))
+		out = append(out, r)
+	}
+	require.NoError(t, rows.Err())
+	return out
+}
+
+func (e *testEnv) rewindWatch(t *testing.T, candidateID string) {
+	t.Helper()
+	_, err := e.db.ExecContext(e.ctx, `
+UPDATE email_mailbox_watches
+SET event_cursor = 0, next_poll_at = $1, lease_until = NULL
+WHERE candidate_id = $2`, e.now.Add(-time.Minute), candidateID)
+	require.NoError(t, err)
+}
+
+func TestEmailInsightInterviewInviteEnqueuesOneDedupedNotice(t *testing.T) {
+	e := newTestEnv(t)
+	profile := "profile-interview-notice"
+	e.insertApplication(t, profile, "app-notice", "opp-notice", "Backend Engineer", "Acme Ltd")
+	view, err := e.svc.ConnectImap(e.ctx, profile, ConnectImapInput{
+		IMAPHost: "imap.fastmail.com", Username: "candidate@example.com", Password: "pw", EmailAddress: "candidate@example.com",
+	})
+	require.NoError(t, err)
+	eventTime := time.Date(2027, 1, 5, 9, 30, 0, 0, time.UTC)
+	e.addMessage(t, profile, view.ID, "msg-invite-1", "Recruiter <jobs@acme.test>",
+		"Interview invitation - Backend Engineer", "Let's schedule your interview",
+		"SECRET_BODY_MARKER We invite you for an interview. Join https://meet.example.com/abc")
+	e.classify.outputs = []*Classification{{
+		Relevant: true, SignalKind: KindInterviewInvite, Confidence: 0.72,
+		ApplicationID: "app-notice", Stage: "interview", Employer: "Acme Ltd", Role: "Backend Engineer",
+		EventTime: &eventTime, Location: "Nairobi office", MeetingLink: "https://meet.example.com/abc",
+		Excerpt: "SECRET_EXCERPT_MARKER",
+	}}
+	sum, err := e.worker.RunOnce(e.ctx)
+	require.NoError(t, err)
+	require.Equal(t, 1, sum.Signals)
+	rows := outboxRows(t, e, applications.OutboxKindInterviewInvite)
+	require.Len(t, rows, 1)
+	require.Equal(t, profile, rows[0].candidateID)
+	require.Equal(t, "app-notice", rows[0].applicationID)
+	require.Equal(t, applications.OutboxStatusPending, rows[0].status)
+	require.Contains(t, rows[0].payload, `"signal_id"`)
+	require.Contains(t, rows[0].payload, `"application_id"`)
+	for _, secret := range []string{"SECRET_BODY_MARKER", "SECRET_EXCERPT_MARKER", "jobs@acme.test", "meet.example.com", "Nairobi office"} {
+		require.NotContains(t, rows[0].payload, secret, "outbox payload carries ids only, never mailbox content or links")
+	}
+
+	// Replaying the same mailbox event creates no second signal or notice.
+	e.rewindWatch(t, profile)
+	callsBefore := e.classify.calls
+	sum, err = e.worker.RunOnce(e.ctx)
+	require.NoError(t, err)
+	require.Zero(t, sum.Signals)
+	require.Equal(t, callsBefore, e.classify.calls)
+	require.Len(t, outboxRows(t, e, applications.OutboxKindInterviewInvite), 1)
+
+	// A duplicate invitation message in the same thread for the same event
+	// time is a separate signal (for review) but does not spam a second notice.
+	e.addMessage(t, profile, view.ID, "msg-invite-2", "Recruiter <jobs@acme.test>",
+		"Interview invitation - Backend Engineer", "Same interview details",
+		"SECRET_BODY_MARKER duplicate invite")
+	e.mailbox.messages["msg-invite-2"].ThreadId = "thread-msg-invite-1"
+	e.classify.outputs = []*Classification{{
+		Relevant: true, SignalKind: KindInterviewInvite, Confidence: 0.72,
+		ApplicationID: "app-notice", Stage: "interview", Employer: "Acme Ltd", Role: "Backend Engineer",
+		EventTime: &eventTime, Location: "Nairobi office", MeetingLink: "https://meet.example.com/abc",
+	}}
+	e.rewindWatch(t, profile)
+	sum, err = e.worker.RunOnce(e.ctx)
+	require.NoError(t, err)
+	require.Equal(t, 1, sum.Signals)
+	require.Len(t, outboxRows(t, e, applications.OutboxKindInterviewInvite), 1)
+
+	// A reschedule with a new event time is a new event revision and queues
+	// exactly one new notice.
+	e.addMessage(t, profile, view.ID, "msg-change", "Recruiter <jobs@acme.test>",
+		"Interview rescheduled - Backend Engineer", "Your interview moved",
+		"SECRET_BODY_MARKER rescheduled invite")
+	rescheduled := eventTime.Add(24 * time.Hour)
+	e.classify.outputs = []*Classification{{
+		Relevant: true, SignalKind: KindInterviewChange, Confidence: 0.72,
+		ApplicationID: "app-notice", Stage: "interview", Employer: "Acme Ltd", Role: "Backend Engineer",
+		EventTime: &rescheduled, Location: "Nairobi office", MeetingLink: "https://meet.example.com/abc",
+	}}
+	e.rewindWatch(t, profile)
+	sum, err = e.worker.RunOnce(e.ctx)
+	require.NoError(t, err)
+	require.Equal(t, 1, sum.Signals)
+	require.Len(t, outboxRows(t, e, applications.OutboxKindInterviewInvite), 2)
+}
+
+func TestEmailInsightInterviewNoticeSkipsUnlinkedTerminalAndIgnoredSignals(t *testing.T) {
+	e := newTestEnv(t)
+	profile := "profile-notice-filters"
+	e.insertApplication(t, profile, "app-active", "opp-active", "Backend Engineer", "Acme Ltd")
+	e.insertApplication(t, profile, "app-terminal", "opp-terminal", "Data Analyst", "Beta Corp")
+	_, err := e.db.ExecContext(e.ctx, `UPDATE applications SET status = 'rejected' WHERE application_id = 'app-terminal'`)
+	require.NoError(t, err)
+	view, err := e.svc.ConnectImap(e.ctx, profile, ConnectImapInput{
+		IMAPHost: "imap.fastmail.com", Username: "candidate@example.com", Password: "pw", EmailAddress: "candidate@example.com",
+	})
+	require.NoError(t, err)
+	eventTime := time.Date(2027, 1, 5, 9, 30, 0, 0, time.UTC)
+	e.addMessage(t, profile, view.ID, "msg-unlinked", "jobs@unknown.test", "Interview invitation", "Let's talk", "body")
+	e.addMessage(t, profile, view.ID, "msg-terminal", "jobs@beta.test", "Interview invitation - Data Analyst", "Let's talk", "body")
+	e.addMessage(t, profile, view.ID, "msg-offer", "jobs@acme.test", "Offer - Backend Engineer", "Offer", "body")
+	e.addMessage(t, profile, view.ID, "msg-ignored", "jobs@acme.test", "Interview invitation - Backend Engineer", "Let's talk", "body")
+	e.classify.outputs = []*Classification{
+		{Relevant: true, SignalKind: KindInterviewInvite, Confidence: 0.9, ApplicationID: "", Stage: "interview", Employer: "Unknown", EventTime: &eventTime},
+		{Relevant: true, SignalKind: KindInterviewInvite, Confidence: 0.9, ApplicationID: "app-terminal", Stage: "interview", Employer: "Beta Corp", EventTime: &eventTime},
+		{Relevant: true, SignalKind: KindOffer, Confidence: 0.9, ApplicationID: "app-active", Stage: "offer", Employer: "Acme Ltd"},
+		{Relevant: true, SignalKind: KindInterviewInvite, Confidence: 0.72, ApplicationID: "app-active", Stage: "interview", Employer: "Acme Ltd", Role: "Backend Engineer", EventTime: &eventTime},
+	}
+	sum, err := e.worker.RunOnce(e.ctx)
+	require.NoError(t, err)
+	require.Equal(t, 4, sum.Signals)
+	require.Len(t, outboxRows(t, e, applications.OutboxKindInterviewInvite), 1,
+		"only the linked, active interview signal queues a notice")
+
+	ignoredID := signalIDForMessage(t, e, profile, "msg-ignored")
+	_, err = e.svc.IgnoreSignal(e.ctx, profile, ignoredID)
+	require.NoError(t, err)
+	e.rewindWatch(t, profile)
+	sum, err = e.worker.RunOnce(e.ctx)
+	require.NoError(t, err)
+	require.Zero(t, sum.Signals)
+	require.Len(t, outboxRows(t, e, applications.OutboxKindInterviewInvite), 1,
+		"a candidate-ignored signal never queues another notice on replay")
 }
 
 func TestEmailInsightWorkerFailureRetriesWithoutAdvancingCursor(t *testing.T) {

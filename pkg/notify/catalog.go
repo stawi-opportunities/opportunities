@@ -434,6 +434,25 @@ func catalog(cfg Templates) []Definition {
 			},
 		},
 		{
+			Name:         cfg.InterviewInviteTemplate(),
+			LanguageCode: "en",
+			Description:  "Candidate notice for an interview invitation detected in connected email (variables job_title, employer, interview_time, location, meeting_link, application_url, application_id, signal_id).",
+			Data: map[string]string{
+				"subject": "Interview invitation{{if .job_title}}: {{.job_title}}{{end}}",
+				"html": `<!DOCTYPE html>
+<html><body style="font-family:system-ui,sans-serif;line-height:1.5;color:#0f172a">
+  <p>We found an interview invitation in your connected email{{if .job_title}} for <strong>{{.job_title}}</strong>{{end}}{{if .employer}} at {{.employer}}{{end}}.</p>
+  {{if .interview_time}}<p><strong>Time:</strong> {{.interview_time}}</p>{{end}}
+  {{if .location}}<p><strong>Where:</strong> {{.location}}</p>{{end}}
+  {{if .meeting_link}}<p><a href="{{.meeting_link}}">Join the interview</a></p>{{end}}
+  <p>Check the details and confirm or correct this update in your tracker before you reply.</p>
+  <p><a href="{{.application_url}}" style="display:inline-block;padding:10px 16px;background:#219c3f;color:#fff;text-decoration:none;border-radius:8px">Open your tracker</a></p>
+  <p style="font-size:12px;color:#94a3b8">` + brand.Name + ` · We only read job-related updates from the mailbox you connected.</p>
+</body></html>`,
+				"text": "We found an interview invitation in your connected email{{if .job_title}} for {{.job_title}}{{end}}{{if .employer}} at {{.employer}}{{end}}.\n{{if .interview_time}}Time: {{.interview_time}}\n{{end}}{{if .location}}Where: {{.location}}\n{{end}}{{if .meeting_link}}Join: {{.meeting_link}}\n{{end}}Check the details and confirm or correct this update in your tracker: {{.application_url}}\n",
+			},
+		},
+		{
 			Name:         cfg.JobClosedTemplate(),
 			LanguageCode: "en",
 			Description:  "A tracked active job closed, expired or was withdrawn (variables job_title, employer, application_url, reason, application_id).",

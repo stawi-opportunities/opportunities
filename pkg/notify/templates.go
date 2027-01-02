@@ -42,11 +42,13 @@ type Templates struct {
 	// subscription whose renewal could not be charged automatically.
 	RenewalDue string
 	// ReminderDue is the follow-up reminder, InterviewReminder the
-	// pre-interview reminder, JobClosed the tracked-job closure notice,
+	// InterviewInvite is the connected-email interview notice,
+	// JobClosed the tracked-job closure notice,
 	// DeadlineReminder the external-application deadline reminder and
 	// HearBackPrompt the one-time "did you hear back?" prompt.
 	ReminderDue       string
 	InterviewReminder string
+	InterviewInvite   string
 	JobClosed         string
 	DeadlineReminder  string
 	HearBackPrompt    string
@@ -85,6 +87,12 @@ func (t Templates) ReminderDueTemplate() string {
 // InterviewReminderTemplate returns the pre-interview reminder template.
 func (t Templates) InterviewReminderTemplate() string {
 	return OrDefault(t.InterviewReminder, DefaultTemplateInterviewReminder)
+}
+
+// InterviewInviteTemplate returns the connected-email interview invitation
+// notice template.
+func (t Templates) InterviewInviteTemplate() string {
+	return OrDefault(t.InterviewInvite, DefaultTemplateInterviewInvite)
 }
 
 // JobClosedTemplate returns the tracked-job closure template.
