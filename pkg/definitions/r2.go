@@ -98,6 +98,14 @@ func (r *R2Loader) refreshLoop(ctx context.Context) error {
 		case <-ctx.Done():
 			return nil
 		case <-t.C:
+			if ctx.Err() != nil {
+				return nil
+			}
+			select {
+			case <-r.stopCh:
+				return nil
+			default:
+			}
 			if err := r.refresh(ctx); err != nil {
 				if ctx.Err() != nil {
 					return nil
