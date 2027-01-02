@@ -591,4 +591,137 @@ describe('ApplicationsPanel unified tracker', () => {
     fireEvent.click(within(section).getByRole('button', { name: 'Draft negotiation' }));
     await waitFor(() => expect(offerDraft).toHaveBeenCalledWith('offer_app', 'negotiate'));
   });
+
+  it('shows verification levels and labels email-detected interviews', async () => {
+    const atsApp: api.TrackerApplication = {
+      ...hireApp,
+      application_id: 'ats_1',
+      outcome: 'interview',
+      outcome_verification: 'ats_reported',
+      outcome_source: 'stawi_hire',
+    };
+    const emailApp: api.TrackerApplication = {
+      ...base,
+      application_id: 'email_1',
+      opportunity_id: 'external:email',
+      job_title: 'Backend Engineer',
+      employer: 'Acme Ltd',
+      stage: 'applied',
+      provenance: 'candidate',
+      outcome: 'interview',
+      outcome_verification: 'email_detected',
+      outcome_source: 'external',
+    };
+    const reportedApp: api.TrackerApplication = {
+      ...base,
+      application_id: 'reported_1',
+      opportunity_id: 'external:reported',
+      job_title: 'Data Clerk',
+      stage: 'not_selected',
+      provenance: 'candidate',
+      outcome: 'not_selected',
+      outcome_verification: 'candidate_reported',
+    };
+    fetchApps.mockResolvedValue([atsApp, emailApp, reportedApp]);
+    render(<ApplicationsPanel />);
+
+    await screen.findByText('Operations Supervisor');
+    const itemFor = (title: string): HTMLElement => {
+      const item = screen.getByText(title).closest('[data-testid="application-item"]');
+      expect(item).not.toBeNull();
+      return item as HTMLElement;
+    };
+
+    const atsItem = itemFor('Operations Supervisor');
+    expect(within(atsItem).getByTestId('outcome-verification')).toHaveTextContent(
+      'Employer/platform verified'
+    );
+    expect(within(atsItem).queryByTestId('outcome-detected')).toBeNull();
+
+    const emailItem = itemFor('Backend Engineer');
+    expect(within(emailItem).getByTestId('outcome-verification')).toHaveTextContent(
+      'Detected from email'
+    );
+    expect(within(emailItem).getByTestId('outcome-detected')).toHaveTextContent(
+      'Interview detected from email'
+    );
+
+    const reportedItem = itemFor('Data Clerk');
+    expect(within(reportedItem).getByTestId('outcome-verification')).toHaveTextContent(/reported/i);
+  });
+
+  it('shows read-only ledger evidence in details without raw mailbox data', async () => {
+    const emailApp: api.TrackerApplication = {
+      ...base,
+      application_id: 'email_ev',
+      opportunity_id: 'external:email_ev',
+      job_title: 'Backend Engineer',
+      employer: 'Acme Ltd',
+      stage: 'applied',
+      provenance: 'candidate',
+      outcome: 'interview',
+      outcome_verification: 'email_detected',
+      outcome_source: 'external',
+    };
+    fetchApps.mockResolvedValue([emailApp]);
+    (api.fetchTrackerDetail as ReturnType<typeof vi.fn>).mockResolvedValue({
+      application: emailApp,
+      events: [],
+      evidence: [
+        {
+          evidence_id: 'ev_1',
+          event_type: 'interview_recorded',
+          outcome: 'interview',
+          verification: 'email_detected',
+          source: 'external',
+          occurred_at: '2026-12-21T10:30:00Z',
+          recorded_at: '2026-12-21T10:31:00Z',
+          signal_id: 'sig_ev_1',
+          signal_kind: 'interview_invite',
+          confidence: 0.72,
+          sender: 'secret@acme.test',
+          body: 'SECRET_BODY',
+          token: 'SECRET_TOKEN',
+        },
+        {
+          evidence_id: 'ev_2',
+          event_type: 'employer_milestone',
+          outcome: 'interview',
+          verification: 'ats_reported',
+          source: 'stawi_hire',
+          occurred_at: '2026-12-20T09:00:00Z',
+          recorded_at: '2026-12-20T09:01:00Z',
+        },
+      ],
+      notes: [],
+      reminders: [],
+      interviews: [],
+      drafts: [],
+    } as unknown as api.TrackerDetail);
+
+    render(<ApplicationsPanel />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Details' }));
+    const evidence = await screen.findByTestId('tracker-evidence');
+    await waitFor(() =>
+      expect(within(evidence).getAllByTestId('tracker-evidence-row')).toHaveLength(2)
+    );
+
+    expect(within(evidence).getByTestId('detail-outcome-verification')).toHaveTextContent(
+      'Detected from email'
+    );
+    const rows = within(evidence).getAllByTestId('tracker-evidence-row');
+    expect(rows[0]).toHaveTextContent('Interview invitation');
+    expect(rows[0]).toHaveTextContent('Detected from email');
+    expect(rows[0]).toHaveTextContent('72% confidence');
+    expect(rows[0]).toHaveTextContent('External');
+    expect(rows[1]).toHaveTextContent('Interview');
+    expect(rows[1]).toHaveTextContent('Employer/platform verified');
+    expect(rows[1]).toHaveTextContent('Stawi Hire');
+    expect(evidence).toHaveTextContent('Evidence is read-only');
+    expect(evidence).toHaveTextContent('never mailbox content or sender addresses');
+
+    expect(document.body.textContent).not.toContain('secret@acme.test');
+    expect(document.body.textContent).not.toContain('SECRET_BODY');
+    expect(document.body.textContent).not.toContain('SECRET_TOKEN');
+  });
 });

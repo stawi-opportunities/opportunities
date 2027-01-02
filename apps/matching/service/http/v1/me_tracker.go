@@ -129,6 +129,26 @@ func (d *TrackerDeps) recordStageOutcome(ctx context.Context, app *applications.
 	d.recordOutcome(ctx, app, eventType, outcome, verification, actor, at, "", map[string]any{"stage": string(outcome)})
 }
 
+func (d *TrackerDeps) outcomeStateFor(ctx context.Context, candidateID, applicationID string) *applications.OutcomeState {
+	if d == nil || d.Outcomes == nil {
+		return nil
+	}
+	state, err := d.Outcomes.GetStateForCandidate(ctx, candidateID, applicationID)
+	if errors.Is(err, applications.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		util.Log(ctx).WithError(err).WithField("application_id", applicationID).
+			Warn("me/applications: load outcome state failed")
+		return nil
+	}
+	return state
+}
+
+func (d *TrackerDeps) trackerAppDTO(ctx context.Context, candidateID string, app *applications.Application) trackerApplicationDTO {
+	return toTrackerApplicationDTO(app, d.outcomeStateFor(ctx, candidateID, app.ApplicationID))
+}
+
 func (d *TrackerDeps) followupContextFor(ctx context.Context, app *applications.Application, extra string) applications.FollowupContext {
 	stage := string(trackerStageOf(app))
 	in := applications.FollowupContext{
@@ -210,14 +230,77 @@ type trackerApplicationDTO struct {
 	Channel             string     `json:"channel,omitempty"`
 	Provenance          string     `json:"provenance"`
 	StageProvenance     string     `json:"stage_provenance,omitempty"`
+	Outcome             string     `json:"outcome,omitempty"`
 	OutcomeVerification string     `json:"outcome_verification,omitempty"`
+	OutcomeSource       string     `json:"outcome_source,omitempty"`
 	JobClosed           bool       `json:"job_closed,omitempty"`
 	JobClosedAt         string     `json:"job_closed_at,omitempty"`
 	JobClosedReason     string     `json:"job_closed_reason,omitempty"`
 	NextStep            string     `json:"next_step,omitempty"`
 }
 
-func toTrackerApplicationDTO(a *applications.Application) trackerApplicationDTO {
+// trackerEvidenceDTO is one candidate-safe row from the outcome ledger. Only
+// structured evidence is exposed: never a raw mailbox body, sender address,
+// provider token or employer-private field.
+type trackerEvidenceDTO struct {
+	EvidenceID   string    `json:"evidence_id"`
+	EventType    string    `json:"event_type"`
+	Outcome      string    `json:"outcome,omitempty"`
+	Verification string    `json:"verification,omitempty"`
+	Source       string    `json:"source,omitempty"`
+	OccurredAt   time.Time `json:"occurred_at"`
+	RecordedAt   time.Time `json:"recorded_at"`
+	SignalID     string    `json:"signal_id,omitempty"`
+	SignalKind   string    `json:"signal_kind,omitempty"`
+	Confidence   *float64  `json:"confidence,omitempty"`
+}
+
+func toTrackerEvidenceDTO(r applications.OutcomeEventRecord) trackerEvidenceDTO {
+	verification := string(applications.NormalizeOutcomeVerification(applications.OutcomeVerification(r.Verification)))
+	dto := trackerEvidenceDTO{
+		EvidenceID:   r.EventID,
+		EventType:    r.EventType,
+		Outcome:      r.Outcome,
+		Verification: verification,
+		Source:       r.Source,
+		OccurredAt:   r.OccurredAt,
+		RecordedAt:   r.RecordedAt,
+	}
+	// Email evidence carries only these derived metadata fields. Parse them
+	// explicitly instead of passing through the ledger Data blob so future
+	// additions cannot accidentally leak into the candidate tracker.
+	if verification == string(applications.VerificationEmailDetected) ||
+		verification == string(applications.VerificationEmailConfirmed) {
+		var data struct {
+			Kind       string   `json:"kind"`
+			SignalID   string   `json:"signal_id"`
+			Confidence *float64 `json:"confidence"`
+		}
+		if len(r.Data) > 0 && json.Unmarshal(r.Data, &data) == nil {
+			dto.SignalID = data.SignalID
+			dto.SignalKind = data.Kind
+			dto.Confidence = data.Confidence
+		}
+	}
+	return dto
+}
+
+// inferredOutcomeVerification is the fallback when no ledger projection exists
+// (for example an older row before the outcome pipeline was wired). It never
+// guesses email evidence.
+func inferredOutcomeVerification(a *applications.Application, source applications.Source, confirmed bool, stage string) string {
+	if source == applications.SourceStawiHire && stage == string(applications.SeekerHired) &&
+		a.Status == applications.StatusAccepted {
+		return string(applications.VerificationATSReported)
+	}
+	if source == applications.SourceExternal && confirmed &&
+		applications.IsTerminalSeekerStage(applications.SeekerStage(stage)) {
+		return string(applications.VerificationCandidateReported)
+	}
+	return ""
+}
+
+func toTrackerApplicationDTO(a *applications.Application, outcome *applications.OutcomeState) trackerApplicationDTO {
 	source := applications.Source(a.Source)
 	if !source.Valid() {
 		source = applications.SourceExternal
@@ -246,15 +329,16 @@ func toTrackerApplicationDTO(a *applications.Application) trackerApplicationDTO 
 			stageProvenance = "candidate"
 		}
 	}
+	outcomeValue := ""
 	outcomeVerified := ""
-	if source == applications.SourceStawiHire && stage == string(applications.SeekerHired) {
-		if a.Status == applications.StatusAccepted {
-			outcomeVerified = "platform_confirmed"
-		} else {
-			outcomeVerified = "self_reported"
-		}
-	} else if source == applications.SourceExternal && confirmed && applications.IsTerminalSeekerStage(applications.SeekerStage(stage)) {
-		outcomeVerified = "self_reported"
+	outcomeSource := ""
+	if outcome != nil && outcome.ApplicationID == a.ApplicationID {
+		outcomeValue = string(outcome.CurrentOutcome)
+		outcomeVerified = string(applications.NormalizeOutcomeVerification(outcome.Verification))
+		outcomeSource = outcome.Source
+	}
+	if outcomeVerified == "" {
+		outcomeVerified = inferredOutcomeVerification(a, source, confirmed, stage)
 	}
 	appliedAt := a.SubmittedAt
 	if confirmed && appliedAt == nil {
@@ -281,7 +365,9 @@ func toTrackerApplicationDTO(a *applications.Application) trackerApplicationDTO 
 		Channel:             a.Channel,
 		Provenance:          provenance,
 		StageProvenance:     stageProvenance,
+		Outcome:             outcomeValue,
 		OutcomeVerification: outcomeVerified,
+		OutcomeSource:       outcomeSource,
 	}
 	if confirmed {
 		dto.AppliedAt = appliedAt
@@ -474,11 +560,24 @@ func TrackerListHandler(deps *TrackerDeps) http.HandlerFunc {
 			httpmw.ProblemJSON(w, http.StatusBadGateway, "list_failed", "could not load your applications")
 			return
 		}
+		states := map[string]applications.OutcomeState{}
+		if deps.Outcomes != nil {
+			if loaded, sErr := deps.Outcomes.ListStatesByCandidate(ctx, candidateID); sErr != nil {
+				util.Log(ctx).WithError(sErr).WithField("candidate_id", candidateID).
+					Warn("me/applications: list outcome states failed")
+			} else {
+				states = loaded
+			}
+		}
 		sourceFilter := strings.TrimSpace(r.URL.Query().Get("source"))
 		stageFilter := strings.TrimSpace(r.URL.Query().Get("stage"))
 		items := make([]trackerApplicationDTO, 0, len(apps))
 		for i := range apps {
-			dto := toTrackerApplicationDTO(&apps[i])
+			var state *applications.OutcomeState
+			if st, ok := states[apps[i].ApplicationID]; ok && st.CandidateID == candidateID {
+				state = &st
+			}
+			dto := toTrackerApplicationDTO(&apps[i], state)
 			if sourceFilter != "" && dto.Source != sourceFilter {
 				continue
 			}
@@ -519,6 +618,18 @@ func TrackerDetailHandler(deps *TrackerDeps) http.HandlerFunc {
 			util.Log(ctx).WithError(err).Error("me/applications: detail failed")
 			httpmw.ProblemJSON(w, http.StatusBadGateway, "lookup_failed", "could not load the application")
 			return
+		}
+		outcomeState := deps.outcomeStateFor(ctx, candidateID, app.ApplicationID)
+		evidence := make([]trackerEvidenceDTO, 0)
+		if deps.Outcomes != nil {
+			if rows, oErr := deps.Outcomes.ListEventsByApplication(ctx, candidateID, app.ApplicationID, 100); oErr != nil {
+				util.Log(ctx).WithError(oErr).WithField("application_id", app.ApplicationID).
+					Warn("me/applications: list outcome evidence failed")
+			} else {
+				for _, row := range rows {
+					evidence = append(evidence, toTrackerEvidenceDTO(row))
+				}
+			}
 		}
 		events := make([]trackerEventDTO, 0)
 		if deps.EventLog != nil {
@@ -578,14 +689,16 @@ func TrackerDetailHandler(deps *TrackerDeps) http.HandlerFunc {
 		_ = json.NewEncoder(w).Encode(struct {
 			Application   trackerApplicationDTO `json:"application"`
 			Events        []trackerEventDTO     `json:"events"`
+			Evidence      []trackerEvidenceDTO  `json:"evidence"`
 			Notes         []trackerNoteDTO      `json:"notes"`
 			Reminders     []trackerReminderDTO  `json:"reminders"`
 			Interviews    []trackerInterviewDTO `json:"interviews"`
 			InterviewPrep *trackerPrepDTO       `json:"interview_prep,omitempty"`
 			Offer         *trackerOfferDTO      `json:"offer,omitempty"`
 			Drafts        []trackerDraftDTO     `json:"drafts"`
-		}{Application: toTrackerApplicationDTO(app), Events: events, Notes: notes, Reminders: reminders,
-			Interviews: interviews, InterviewPrep: prep, Offer: offer, Drafts: drafts})
+		}{Application: toTrackerApplicationDTO(app, outcomeState), Events: events, Evidence: evidence,
+			Notes: notes, Reminders: reminders, Interviews: interviews, InterviewPrep: prep,
+			Offer: offer, Drafts: drafts})
 	}
 }
 
@@ -717,7 +830,7 @@ func TrackerCreateExternalHandler(deps *TrackerDeps) http.HandlerFunc {
 			if existing, getErr := deps.Store.GetByPair(ctx, candidateID, oppID); getErr == nil {
 				// One candidate-application record per candidate-job pair.
 				w.Header().Set("Content-Type", "application/json")
-				_ = json.NewEncoder(w).Encode(toTrackerApplicationDTO(existing))
+				_ = json.NewEncoder(w).Encode(deps.trackerAppDTO(ctx, candidateID, existing))
 				return
 			} else if !errors.Is(getErr, applications.ErrNotFound) {
 				trackerProblem(w, getErr)
@@ -758,7 +871,7 @@ func TrackerCreateExternalHandler(deps *TrackerDeps) http.HandlerFunc {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusCreated)
-		_ = json.NewEncoder(w).Encode(toTrackerApplicationDTO(app))
+		_ = json.NewEncoder(w).Encode(deps.trackerAppDTO(ctx, candidateID, app))
 	}
 }
 
@@ -841,7 +954,7 @@ func TrackerConfirmHandler(deps *TrackerDeps) http.HandlerFunc {
 				"applied:"+updated.ApplicationID, map[string]any{"confirmed_by": "candidate"})
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(toTrackerApplicationDTO(updated))
+		_ = json.NewEncoder(w).Encode(deps.trackerAppDTO(ctx, candidateID, updated))
 	}
 }
 
@@ -988,7 +1101,7 @@ func TrackerPatchHandler(deps *TrackerDeps) http.HandlerFunc {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(toTrackerApplicationDTO(fresh))
+		_ = json.NewEncoder(w).Encode(deps.trackerAppDTO(ctx, candidateID, fresh))
 	}
 }
 

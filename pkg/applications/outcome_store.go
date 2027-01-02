@@ -118,6 +118,47 @@ FROM application_outcome_states WHERE application_id = $1`, applicationID)
 	return st, nil
 }
 
+// GetStateForCandidate returns the current outcome projection for one
+// application only when it belongs to candidateID. A missing row and a row
+// owned by another candidate both return ErrNotFound, so candidate-facing
+// reads cannot leak another seeker's evidence.
+func (s *OutcomeStore) GetStateForCandidate(ctx context.Context, candidateID, applicationID string) (*OutcomeState, error) {
+	row := s.db.QueryRowContext(ctx, `SELECT `+outcomeStateCols+`
+FROM application_outcome_states WHERE candidate_id = $1 AND application_id = $2`,
+		candidateID, applicationID)
+	st, err := scanOutcomeState(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("applications: get candidate outcome state: %w", err)
+	}
+	return st, nil
+}
+
+// ListStatesByCandidate returns the candidate's outcome projections keyed by
+// application id. Only rows owned by candidateID are read.
+func (s *OutcomeStore) ListStatesByCandidate(ctx context.Context, candidateID string) (map[string]OutcomeState, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+outcomeStateCols+`
+FROM application_outcome_states WHERE candidate_id = $1`, candidateID)
+	if err != nil {
+		return nil, fmt.Errorf("applications: list candidate outcome states: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	out := make(map[string]OutcomeState)
+	for rows.Next() {
+		st, scanErr := scanOutcomeState(rows)
+		if scanErr != nil {
+			return nil, fmt.Errorf("applications: scan candidate outcome state: %w", scanErr)
+		}
+		out[st.ApplicationID] = *st
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("applications: iterate candidate outcome states: %w", err)
+	}
+	return out, nil
+}
+
 const outcomeRecordMaxAttempts = 16
 
 // Record appends one idempotent outcome event and updates the application's
@@ -276,6 +317,18 @@ RETURNING event_id`,
 	}
 
 	next := buildOutcomeState(existing, ev, now)
+	// Later weaker evidence for the same milestone never lowers the
+	// application's verification level: an existing ats_reported interview
+	// stays ats_reported when an unconfirmed email signal is also detected.
+	// The weaker ledger row is still recorded above as history for P1-02.
+	if existing != nil && ev.Outcome != "" && ev.Outcome != OutcomeJobClosed &&
+		existing.CurrentOutcome == ev.Outcome &&
+		verificationRank(existing.Verification) > verificationRank(ev.Verification) {
+		next.Verification = existing.Verification
+		if existing.Source != "" {
+			next.Source = existing.Source
+		}
+	}
 	next.LastEventID = insertedID
 	if existing == nil {
 		res, err := tx.ExecContext(ctx, `
@@ -339,6 +392,26 @@ func previousOutcome(st *OutcomeState) string {
 		return ""
 	}
 	return string(st.CurrentOutcome)
+}
+
+// verificationRank orders the evidence ladder from weakest (candidate report)
+// to strongest (corroborated). Unknown levels rank lowest so malformed input
+// can never override a known level.
+func verificationRank(v OutcomeVerification) int {
+	switch NormalizeOutcomeVerification(v) {
+	case VerificationCandidateReported:
+		return 1
+	case VerificationEmailDetected:
+		return 2
+	case VerificationEmailConfirmed:
+		return 3
+	case VerificationATSReported:
+		return 4
+	case VerificationCorroborated:
+		return 5
+	default:
+		return 0
+	}
 }
 
 func validateOutcomeEvent(in OutcomeEventInput) error {
@@ -434,14 +507,34 @@ func buildOutcomeState(existing *OutcomeState, in OutcomeEventInput, now time.Ti
 	return st
 }
 
+const outcomeEventCols = `event_id, dedupe_key, candidate_id, application_id, event_type, outcome, previous_outcome,
+       verification, source, channel, job_source, actor, occurred_at, recorded_at, data`
+
+func scanOutcomeEvent(row rowScanner) (OutcomeEventRecord, error) {
+	var (
+		r    OutcomeEventRecord
+		data []byte
+	)
+	if err := row.Scan(&r.EventID, &r.DedupeKey, &r.CandidateID, &r.ApplicationID, &r.EventType,
+		&r.Outcome, &r.PreviousOutcome, &r.Verification, &r.Source, &r.Channel, &r.JobSource,
+		&r.Actor, &r.OccurredAt, &r.RecordedAt, &data); err != nil {
+		return r, err
+	}
+	r.Verification = string(NormalizeOutcomeVerification(OutcomeVerification(r.Verification)))
+	if len(data) > 0 {
+		r.Data = json.RawMessage(data)
+	} else {
+		r.Data = json.RawMessage(`{}`)
+	}
+	return r, nil
+}
+
 // ListEventsByCandidate returns outcome events for account export/tests.
 func (s *OutcomeStore) ListEventsByCandidate(ctx context.Context, candidateID string, limit int) ([]OutcomeEventRecord, error) {
 	if limit <= 0 || limit > 5000 {
 		limit = 500
 	}
-	rows, err := s.db.QueryContext(ctx, `
-SELECT event_id, dedupe_key, candidate_id, application_id, event_type, outcome, previous_outcome,
-       verification, source, channel, job_source, actor, occurred_at, recorded_at, data
+	rows, err := s.db.QueryContext(ctx, `SELECT `+outcomeEventCols+`
 FROM application_outcome_events
 WHERE candidate_id = $1
 ORDER BY occurred_at DESC, event_id ASC
@@ -452,18 +545,36 @@ LIMIT $2`, candidateID, limit)
 	defer func() { _ = rows.Close() }()
 	var out []OutcomeEventRecord
 	for rows.Next() {
-		var r OutcomeEventRecord
-		var data []byte
-		if err := rows.Scan(&r.EventID, &r.DedupeKey, &r.CandidateID, &r.ApplicationID, &r.EventType,
-			&r.Outcome, &r.PreviousOutcome, &r.Verification, &r.Source, &r.Channel, &r.JobSource,
-			&r.Actor, &r.OccurredAt, &r.RecordedAt, &data); err != nil {
-			return nil, fmt.Errorf("applications: scan outcome event: %w", err)
+		r, scanErr := scanOutcomeEvent(rows)
+		if scanErr != nil {
+			return nil, fmt.Errorf("applications: scan outcome event: %w", scanErr)
 		}
-		r.Verification = string(NormalizeOutcomeVerification(OutcomeVerification(r.Verification)))
-		if len(data) > 0 {
-			r.Data = json.RawMessage(data)
-		} else {
-			r.Data = json.RawMessage(`{}`)
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// ListEventsByApplication returns the outcome ledger rows for one candidate's
+// application. Both candidate and application are in the predicate, so a
+// candidate-facing read can never return another seeker's evidence.
+func (s *OutcomeStore) ListEventsByApplication(ctx context.Context, candidateID, applicationID string, limit int) ([]OutcomeEventRecord, error) {
+	if limit <= 0 || limit > 5000 {
+		limit = 100
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT `+outcomeEventCols+`
+FROM application_outcome_events
+WHERE candidate_id = $1 AND application_id = $2
+ORDER BY occurred_at DESC, recorded_at DESC, event_id ASC
+LIMIT $3`, candidateID, applicationID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("applications: list application outcome events: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []OutcomeEventRecord
+	for rows.Next() {
+		r, scanErr := scanOutcomeEvent(rows)
+		if scanErr != nil {
+			return nil, fmt.Errorf("applications: scan application outcome event: %w", scanErr)
 		}
 		out = append(out, r)
 	}

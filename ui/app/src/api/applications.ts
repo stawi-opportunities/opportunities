@@ -50,7 +50,22 @@ export interface TrackerApplication {
   channel?: string;
   provenance: 'stawi_hire_platform' | 'candidate_update' | 'candidate' | 'opened' | string;
   stage_provenance?: string;
+  outcome?: string;
   outcome_verification?: string;
+  outcome_source?: string;
+}
+
+export interface TrackerEvidence {
+  evidence_id: string;
+  event_type: string;
+  outcome?: string;
+  verification?: string;
+  source?: string;
+  occurred_at: string;
+  recorded_at: string;
+  signal_id?: string;
+  signal_kind?: string;
+  confidence?: number;
 }
 
 export interface TrackerEvent {
@@ -222,6 +237,7 @@ export interface TrackerOffer extends Required<TrackerOfferInput> {
 export interface TrackerDetail {
   application: TrackerApplication;
   events: TrackerEvent[];
+  evidence?: TrackerEvidence[];
   notes: TrackerNote[];
   reminders: TrackerReminder[];
   interviews: TrackerInterview[];

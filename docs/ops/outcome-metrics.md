@@ -49,6 +49,9 @@ Hook points:
   (`pkg/applications`, `me_tracker.go`, legacy `me_applications.go`);
 - Stawi Hire candidate-visible milestones synced during tracker list
   (`syncHireApplications`, `ats_reported`);
+- email insight linked interviews, offers and rejections
+  (`emailinsight/worker.go`, `emailinsight/service.go`, `email_detected` or
+  `email_confirmed`);
 - candidate-recorded interviews and offers (`me_tracker_followup.go`);
 - job closure sweep (`pkg/reminders/closure.go`) records `job_closed` and sets
   `job_closed_at` without changing the current outcome;
