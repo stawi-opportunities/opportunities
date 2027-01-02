@@ -359,8 +359,9 @@ func applyContent(j *models.Job, p *models.Post, c PostContent) {
 	p.Occupation, p.Country = c.Occupation, c.Country
 	p.PayMin, p.PayMax, p.PayCurrency, p.PayPeriod = c.PayMin, c.PayMax, c.PayCurrency, c.PayPeriod
 	p.EmploymentType, p.StartDate = c.EmploymentType, c.StartDate
-	// The scam check reads every public field (a fee demand in the town or
-	// business name is as public as in the description).
+	// The content check reads every public field (a fee demand or a
+	// discriminatory restriction in the town or business name is as public
+	// as in the description).
 	p.HoldReason = crawlaccept.HoldReason(c.Title,
 		strings.Join([]string{c.Description, c.Occupation, c.Town, c.BusinessName}, "\n\n"))
 }

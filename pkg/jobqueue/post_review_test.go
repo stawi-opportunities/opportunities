@@ -53,3 +53,28 @@ func TestPosterDecision_OnlyAModeratorsReleaseOrRejectionOfAHeldPost(t *testing.
 		})
 	}
 }
+
+func TestHeldHiddenReason_LabelsScamAndDiscriminatoryHolds(t *testing.T) {
+	cases := []struct {
+		reason string
+		want   string
+	}{
+		{"", ""},
+		{"fee", "held: suspected scam (fee)"},
+		{"mlm", "held: suspected scam (mlm)"},
+		{"phone_only", "held: suspected scam (phone_only)"},
+		{"gender", "held: discriminatory ad (gender)"},
+		{"age", "held: discriminatory ad (age)"},
+		{"tribe", "held: discriminatory ad (tribe)"},
+		{"religion", "held: discriminatory ad (religion)"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.reason, func(t *testing.T) {
+			got := HeldHiddenReason(tc.reason)
+			require.Equal(t, tc.want, got)
+			if got != "" {
+				require.True(t, IsHeld(true, &got), "%q is a hold reason", got)
+			}
+		})
+	}
+}

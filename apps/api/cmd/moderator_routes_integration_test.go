@@ -10,8 +10,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/rs/xid"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
+
+	"github.com/stawi-opportunities/opportunities/pkg/crawlaccept"
+	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
 )
 
 // moderatorMux serves the jobs admin routes behind a gate whose Keto knows
@@ -118,6 +122,34 @@ func TestModeratorRoutes_HeldPostsOnly(t *testing.T) {
 		// Released, it is a live listing: no longer the moderator's.
 		require.Equal(t, http.StatusForbidden, as(mux, http.MethodDelete, "/admin/opportunities/"+held+"?reason=x", "mod-1", "moderator").Code)
 	})
+}
+
+// A crawled ad held for a discriminatory restriction is visible to a
+// moderator through the same held-listing path, with its hold reason.
+func TestModeratorRoutes_HeldDiscriminatoryListingShowsReason(t *testing.T) {
+	f := newReviewFixture(t)
+	mux := moderatorMux(t, f)
+	id := xid.New().String()
+	reason := jobqueue.HeldHiddenReason(crawlaccept.HoldGender)
+	require.NoError(t, f.g.Exec(`INSERT INTO opportunities (canonical_id, slug, kind, title, apply_url, status, hidden, hidden_reason)
+		VALUES (?, ?, 'job', 'Cook', 'https://x.test/cook', 'active', true, ?)`, id, id, reason).Error)
+
+	list := as(mux, http.MethodGet, "/admin/opportunities", "mod-1", "moderator")
+	require.Equal(t, http.StatusOK, list.Code, list.Body.String())
+	var body struct {
+		Opportunities []struct {
+			Slug         string `json:"slug"`
+			HiddenReason string `json:"hidden_reason"`
+		} `json:"opportunities"`
+	}
+	require.NoError(t, json.Unmarshal(list.Body.Bytes(), &body))
+	require.Len(t, body.Opportunities, 1)
+	require.Equal(t, id, body.Opportunities[0].Slug)
+	require.Equal(t, reason, body.Opportunities[0].HiddenReason)
+
+	got := as(mux, http.MethodGet, "/admin/opportunities/"+id, "mod-1", "moderator")
+	require.Equal(t, http.StatusOK, got.Code, got.Body.String())
+	require.Contains(t, got.Body.String(), `"hidden_reason":"`+reason+`"`)
 }
 
 func TestModeratorRoutes_RejectHeldPost(t *testing.T) {

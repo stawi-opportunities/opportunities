@@ -275,8 +275,9 @@ func (s *Store) employerVisibility(tx *gorm.DB, l eventsv1.EmployerListingV1, pr
 	if l.Post.HoldReason != "" && (isNew || changed || held) {
 		return true, HeldHiddenReason(l.Post.HoldReason), nil
 	}
-	// A scam hold is released by a moderator only: editing the text that
-	// tripped it does not put the post up, whoever the poster is.
+	// A content hold (scam or discriminatory) is released by a moderator
+	// only: editing the text that tripped it does not put the post up,
+	// whoever the poster is.
 	if held && cur.reason() != PostReviewHiddenReason {
 		return true, cur.reason(), nil
 	}

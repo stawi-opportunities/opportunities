@@ -16,6 +16,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/stawi-opportunities/opportunities/pkg/backoff"
+	"github.com/stawi-opportunities/opportunities/pkg/crawlaccept"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/extraction"
 )
@@ -311,13 +312,17 @@ var systemHiddenReasons = []string{"smoke-test source", reconcileHiddenReason, e
 // systemHiddenReasonPrefix: DeactivateSource reasons ("source stopped: ...").
 const systemHiddenReasonPrefix = domain.HiddenSourceStopped
 
-// HeldHiddenReason is the hidden_reason of a listing held as a suspected
-// scam for reason (crawlaccept hold reasons), "" for none. It is not a
-// system reason, so crawls keep the listing hidden and an admin unhide
-// releases it for good.
+// HeldHiddenReason is the hidden_reason of a listing held for review for
+// reason (crawlaccept hold reasons), "" for none. Discriminatory holds
+// (gender, age, tribe, religion) are named as such; other reasons are the
+// suspected scam holds. Either is not a system reason, so crawls keep the
+// listing hidden and a moderator's release ends the hold for good.
 func HeldHiddenReason(reason string) string {
 	if reason == "" {
 		return ""
+	}
+	if crawlaccept.IsDiscriminatoryHoldReason(reason) {
+		return "held: discriminatory ad (" + reason + ")"
 	}
 	return "held: suspected scam (" + reason + ")"
 }
@@ -354,10 +359,11 @@ type Canonical struct {
 	// when this observation carries no deadline, a stored one matching that
 	// default is cleared rather than kept.
 	BoardDefaultDeadline bool
-	// HoldReason, when set, keeps a new listing off the site as a suspected
-	// scam (crawlaccept.HoldReason): it is stored hidden with this as its
-	// hidden_reason, which a crawl never clears, until a moderator unhides
-	// it. A listing already in the catalogue is not held again.
+	// HoldReason, when set, keeps a new listing off the site for review
+	// (crawlaccept.HoldReason: a suspected scam or a discriminatory ad): it
+	// is stored hidden with this as its hidden_reason, which a crawl never
+	// clears, until a moderator unhides it. A listing already in the
+	// catalogue is not held again.
 	HoldReason string
 }
 

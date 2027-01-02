@@ -177,7 +177,8 @@ func (a *jobsAdmin) handleList(w http.ResponseWriter, r *http.Request) {
 	case "false", "0", "no":
 		where = append(where, "hidden = false")
 	}
-	// held=true: listings waiting for review (suspected scam, new poster).
+	// held=true: listings waiting for review (suspected scam, discriminatory
+	// ad, new poster).
 	switch strings.ToLower(strings.TrimSpace(q.Get("held"))) {
 	case "true", "1", "yes":
 		where = append(where, "hidden = true AND hidden_reason LIKE 'held:%'")

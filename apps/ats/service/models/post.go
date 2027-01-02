@@ -52,8 +52,8 @@ type Post struct {
 	// sent for (another one goes out when more days move the expiry).
 	ReminderFor *time.Time `json:"-"`
 	ClosedAt    *time.Time
-	// HoldReason is the scam check's verdict on the current text
-	// (crawlaccept.HoldReason), "" when it passed.
+	// HoldReason is the content check's verdict on the current text
+	// (crawlaccept.HoldReason: scam or discriminatory), "" when it passed.
 	HoldReason string `gorm:"type:varchar(20);not null;default:''" json:"hold_reason"`
 	Renewals   int    `gorm:"not null;default:0" json:"renewals"`
 	// Runs counts the times the post went back up after being off the

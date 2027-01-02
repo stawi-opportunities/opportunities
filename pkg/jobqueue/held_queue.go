@@ -13,7 +13,8 @@ const (
 	// HeldQueuePosts is free posts waiting for a moderator (the admin
 	// "Posts to review" queue).
 	HeldQueuePosts = "posts"
-	// HeldQueueCrawled is crawled listings held as suspected scams.
+	// HeldQueueCrawled is crawled listings held for review (suspected
+	// scams or discriminatory ads).
 	HeldQueueCrawled = "crawled"
 )
 
