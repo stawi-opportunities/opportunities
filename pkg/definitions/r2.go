@@ -13,6 +13,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/pitabwire/util"
+
+	"github.com/stawi-opportunities/opportunities/pkg/background"
 )
 
 // R2Config carries the R2 connection params + the bucket + prefix
@@ -28,14 +30,14 @@ type R2Config struct {
 	// Prefix is the object-key prefix under which definitions live.
 	// Defaults to "definitions".
 	Prefix string
-	// RefreshInterval is how often Start's background loop re-lists
-	// R2 to pick up admin edits. Defaults to 5 minutes.
+	// RefreshInterval is how often Loop re-lists R2 to pick up admin
+	// edits. Defaults to 5 minutes.
 	RefreshInterval time.Duration
 }
 
 // R2Loader is the production Loader. Backs definitions in R2 with a
-// 5-min refresh ticker + NATS-driven instant invalidation. Construct
-// once per process; share across handlers.
+// periodic refresh loop registered through pkg/background + NATS-driven
+// instant invalidation. Construct once per process; share across handlers.
 type R2Loader struct {
 	cfg     R2Config
 	cache   sync.Map // key: "type/name" → r2Entry
@@ -51,7 +53,8 @@ type r2Entry struct {
 }
 
 // NewR2Loader constructs a loader. Call Start(ctx) to populate the
-// initial cache and begin the refresh ticker.
+// initial cache, then register Loop() with the service's background
+// loops (background.Option) for periodic refreshes.
 func NewR2Loader(cfg R2Config) *R2Loader {
 	if cfg.RefreshInterval <= 0 {
 		cfg.RefreshInterval = 5 * time.Minute
@@ -63,14 +66,13 @@ func NewR2Loader(cfg R2Config) *R2Loader {
 	return &R2Loader{cfg: cfg, stopCh: make(chan struct{})}
 }
 
-// Start populates the cache from R2 and kicks off the refresh loop.
-// Blocks until the initial fetch completes; returns the error so the
-// caller can decide whether to keep booting on a broken R2.
+// Start populates the cache from R2. Blocks until the initial fetch
+// completes; returns the error so the caller can decide whether to keep
+// booting on a broken R2. Periodic refreshes are driven by Loop().
 func (r *R2Loader) Start(ctx context.Context) error {
 	if err := r.refresh(ctx); err != nil {
 		return fmt.Errorf("definitions: initial R2 fetch: %w", err)
 	}
-	go r.refreshLoop(ctx)
 	return nil
 }
 
@@ -79,17 +81,27 @@ func (r *R2Loader) Stop() {
 	r.stopped.Do(func() { close(r.stopCh) })
 }
 
-func (r *R2Loader) refreshLoop(ctx context.Context) {
+// Loop returns the periodic R2 refresh loop. Register it through
+// background.Option alongside the service's other loops; it exits on
+// ctx cancellation or Stop.
+func (r *R2Loader) Loop() background.Loop {
+	return background.Loop{Name: "definitions-refresh", Run: r.refreshLoop}
+}
+
+func (r *R2Loader) refreshLoop(ctx context.Context) error {
 	t := time.NewTicker(r.cfg.RefreshInterval)
 	defer t.Stop()
 	for {
 		select {
 		case <-r.stopCh:
-			return
+			return nil
 		case <-ctx.Done():
-			return
+			return nil
 		case <-t.C:
 			if err := r.refresh(ctx); err != nil {
+				if ctx.Err() != nil {
+					return nil
+				}
 				util.Log(ctx).WithError(err).Warn("definitions: refresh tick failed; serving stale cache")
 			}
 		}

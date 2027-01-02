@@ -27,6 +27,7 @@ import (
 
 	"github.com/stawi-opportunities/opportunities/apps/api/moderationapi"
 	"github.com/stawi-opportunities/opportunities/pkg/analytics"
+	"github.com/stawi-opportunities/opportunities/pkg/background"
 	"github.com/stawi-opportunities/opportunities/pkg/counters"
 	"github.com/stawi-opportunities/opportunities/pkg/definitions"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
@@ -204,6 +205,7 @@ func main() {
 		log.WithError(err).Fatal("definitions: env config failed")
 	}
 	var reg *opportunity.Registry
+	var backgroundLoops []background.Loop
 	if loader != nil {
 		if err := loader.Start(ctx); err != nil {
 			log.WithError(err).Fatal("definitions: loader start failed")
@@ -213,6 +215,7 @@ func main() {
 			log.WithError(err).Fatal("definitions: registry load failed")
 		}
 		log.WithField("kinds", reg.Known()).Info("opportunity registry: loaded from R2 definitions")
+		backgroundLoops = append(backgroundLoops, loader.Loop())
 	} else {
 		log.Warn("definitions: R2 not configured; falling back to OpportunityKindsDir")
 		reg, err = opportunity.LoadFromDir(cfg.OpportunityKindsDir)
@@ -276,6 +279,9 @@ func main() {
 	})
 	// Ship what is still buffered when the service stops.
 	svc.AddCleanupMethod(func(ctx context.Context) { closeWithin(ctx, analyticsClient, analyticsCloseBound) })
+	if analyticsClient != nil {
+		backgroundLoops = append(backgroundLoops, analyticsClient.Loop())
+	}
 
 	// Counters (Valkey-backed view + apply counts). nil when ValkeyURL
 	// is empty — every counter call becomes a no-op so the api still
@@ -423,7 +429,7 @@ func main() {
 	// read 30s, idle 90s, no write timeout so long admin handlers finish),
 	// SIGTERM drain (readiness fails first, in-flight requests complete) and
 	// the probe endpoints.
-	svc.Init(ctx, frame.WithHTTPHandler(mux))
+	svc.Init(ctx, frame.WithHTTPHandler(mux), background.Option(backgroundLoops...))
 	log.WithField("port", cfg.ServerPort).Info("API server listening")
 	if err := svc.Run(ctx, cfg.ServerPort); err != nil && !errors.Is(err, context.Canceled) {
 		log.WithError(err).Fatal("api: server exited")

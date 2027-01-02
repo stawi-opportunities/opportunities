@@ -57,7 +57,7 @@ Hard rules for every item that touches Go: no ad-hoc goroutines or tickers; peri
 
 ### P0-04 — Frame-manage definition, memconfig, and analytics refresh
 
-- **Status:** `[ ] Open`
+- **Status:** `[~] In progress` — PR [#530](https://github.com/stawi-opportunities/opportunities/pull/530)
 - **Phase:** 0
 - **Goal:** Move background refresh goroutines and their tickers into frame-managed work.
 - **Acceptance criteria:**

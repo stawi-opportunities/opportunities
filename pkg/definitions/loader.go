@@ -8,7 +8,8 @@
 //
 //  1. Boot — Loader.Start(ctx) populates the in-memory cache from
 //     R2 (List + Get every active object).
-//  2. Tick — every refresh interval, re-list R2; for any object
+//  2. Tick — every refresh interval, Loop (registered as a
+//     frame-managed background.Loop) re-lists R2; for any object
 //     whose ETag changed since last fetch, re-fetch + fire
 //     subscribers.
 //  3. Push — on opportunities.definitions.changed.v1 with type+name,
@@ -54,10 +55,10 @@ type Entry struct {
 // Loader is the read-only public face. Tests construct MemoryLoader;
 // production constructs R2Loader via NewR2Loader.
 type Loader interface {
-	// Start begins the background refresh. Must be called once
-	// before Get / List. Blocks until the initial population
-	// succeeds; returns the start error if the first List fails
-	// (no point booting if R2 is broken).
+	// Start populates the cache. Must be called once before Get /
+	// List. Blocks until the initial population succeeds; returns the
+	// start error if the first List fails (no point booting if R2 is
+	// broken). Periodic refreshes are registered through R2Loader.Loop.
 	Start(ctx context.Context) error
 
 	// Stop ends the background refresh. Safe to call multiple times.
@@ -74,7 +75,7 @@ type Loader interface {
 
 	// Subscribe registers a callback fired whenever a definition
 	// of `t` changes (refresh tick OR NATS push). The callback
-	// runs on the loader's goroutine — keep it non-blocking.
+	// runs on the caller's goroutine — keep it non-blocking.
 	// Returns an unsubscribe func.
 	Subscribe(t Type, fn func(name string, version string)) func()
 }

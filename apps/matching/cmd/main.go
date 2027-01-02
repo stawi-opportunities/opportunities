@@ -2025,6 +2025,9 @@ func main() {
 	}
 	loops := append(backgroundLoops, waWiring.loops...)
 	loops = append(loops, emailLoops...)
+	if loader != nil {
+		loops = append(loops, loader.Loop())
+	}
 	loops = append(loops,
 		matchAlerts.Loop(time.Minute),
 		placementReembed.Loop(time.Minute),

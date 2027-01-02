@@ -9,7 +9,45 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/stawi-opportunities/opportunities/pkg/background"
 )
+
+// startLoop runs the client's background loop under a cancellable context and
+// waits for it to start, so tests exercise the same registration shape as a
+// Frame service. The loop is stopped on test cleanup.
+func startLoop(t *testing.T, c *Client) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- background.Consumer(c.Loop())(ctx) }()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		c.mu.Lock()
+		running := c.loopRunning
+		c.mu.Unlock()
+		if running {
+			break
+		}
+		if time.Now().After(deadline) {
+			cancel()
+			t.Fatal("analytics flusher loop did not start")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Errorf("analytics loop returned error: %v", err)
+			}
+		case <-time.After(3 * time.Second):
+			t.Error("analytics loop did not stop after context cancellation")
+		}
+	})
+}
 
 func TestClient_Send_batchesAndFlushes(t *testing.T) {
 	var (
@@ -33,6 +71,7 @@ func TestClient_Send_batchesAndFlushes(t *testing.T) {
 		MaxBatchSize:  3,
 		FlushInterval: 50 * time.Millisecond,
 	})
+	startLoop(t, c)
 	defer func() { _ = c.Close(context.Background()) }()
 
 	for i := 0; i < 5; i++ {
@@ -222,6 +261,7 @@ func TestClient_Send_streamsIsolated(t *testing.T) {
 	defer srv.Close()
 
 	c := New(Config{BaseURL: srv.URL, MaxBatchSize: 100, FlushInterval: 30 * time.Millisecond})
+	startLoop(t, c)
 	defer func() { _ = c.Close(context.Background()) }()
 
 	c.Send(context.Background(), "stream_a", map[string]any{"x": 1})
@@ -278,6 +318,7 @@ func (c *collector) count() int {
 func TestClient_FullBatchShipsAfterRequestContextIsCancelled(t *testing.T) {
 	col := newCollector(t)
 	c := New(Config{BaseURL: col.srv.URL, MaxBatchSize: 2, FlushInterval: time.Hour})
+	startLoop(t, c)
 	t.Cleanup(func() { _ = c.Close(context.Background()) })
 
 	reqCtx, cancel := context.WithCancel(context.Background())
@@ -308,6 +349,7 @@ func TestClient_SendNeverBlocksAndBufferIsBounded(t *testing.T) {
 	t.Cleanup(func() { close(release) })
 
 	c := New(Config{BaseURL: srv.URL, MaxBatchSize: 5, MaxBuffered: 10, FlushInterval: time.Hour})
+	startLoop(t, c)
 	start := time.Now()
 	for i := range 1000 {
 		c.Send(context.Background(), "s", map[string]any{"i": i})
@@ -345,6 +387,7 @@ func TestClient_SendNeverBlocksAndBufferIsBounded(t *testing.T) {
 func TestClient_SendRacingClose(t *testing.T) {
 	col := newCollector(t)
 	c := New(Config{BaseURL: col.srv.URL, MaxBatchSize: 3, FlushInterval: 5 * time.Millisecond})
+	startLoop(t, c)
 	var wg sync.WaitGroup
 	for g := range 8 {
 		wg.Add(1)
@@ -431,6 +474,7 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 func TestClient_FailedBatchIsRequeuedAndShippedAfterOutage(t *testing.T) {
 	f := newFlakyServer(t, http.StatusServiceUnavailable)
 	c := New(Config{BaseURL: f.srv.URL, MaxBatchSize: 3, FlushInterval: 10 * time.Millisecond})
+	startLoop(t, c)
 	t.Cleanup(func() { _ = c.Close(context.Background()) })
 
 	for i := range 3 {
@@ -484,6 +528,7 @@ func TestClient_RequeueIsBoundedAndCountsDrops(t *testing.T) {
 func TestClient_PermanentRejectionIsDroppedNotRetried(t *testing.T) {
 	f := newFlakyServer(t, http.StatusBadRequest)
 	c := New(Config{BaseURL: f.srv.URL, MaxBatchSize: 2, FlushInterval: 10 * time.Millisecond})
+	startLoop(t, c)
 	t.Cleanup(func() { _ = c.Close(context.Background()) })
 
 	c.Send(context.Background(), "s", map[string]any{"i": 0})
@@ -501,10 +546,84 @@ func TestClient_TransientStatusesAreRetried(t *testing.T) {
 	for _, code := range []int{http.StatusTooManyRequests, http.StatusBadGateway} {
 		f := newFlakyServer(t, code)
 		c := New(Config{BaseURL: f.srv.URL, MaxBatchSize: 1, FlushInterval: 10 * time.Millisecond})
+		startLoop(t, c)
 		c.Send(context.Background(), "s", map[string]any{"i": 7})
 		waitFor(t, "retry", func() bool { return f.attempts() >= 3 })
 		f.setDown(false)
 		waitFor(t, "delivery", func() bool { return len(f.received()) == 1 })
 		_ = c.Close(context.Background())
+	}
+}
+
+func TestClient_NewDoesNotStartFlusherUntilLoopRuns(t *testing.T) {
+	col := newCollector(t)
+	c := New(Config{BaseURL: col.srv.URL, MaxBatchSize: 100, FlushInterval: 10 * time.Millisecond})
+	t.Cleanup(func() { _ = c.Close(context.Background()) })
+
+	c.Send(context.Background(), "s", map[string]any{"i": 1})
+	time.Sleep(40 * time.Millisecond)
+	if got := col.count(); got != 0 {
+		t.Fatalf("delivered %d events before Loop started, want 0", got)
+	}
+	if err := c.Close(context.Background()); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if got := col.count(); got != 1 {
+		t.Fatalf("Close drained %d events, want 1", got)
+	}
+}
+
+func TestClient_LoopFlushesAndStopsOnContextCancel(t *testing.T) {
+	col := newCollector(t)
+	c := New(Config{BaseURL: col.srv.URL, MaxBatchSize: 100, FlushInterval: 15 * time.Millisecond})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- background.Consumer(c.Loop())(ctx) }()
+
+	c.Send(context.Background(), "s", map[string]any{"i": 1})
+	waitFor(t, "periodic flush by loop", func() bool { return col.count() == 1 })
+
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("loop returned error on shutdown: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("loop did not stop after context cancellation")
+	}
+
+	// After the loop stops, events stay buffered until Close drains them.
+	c.Send(context.Background(), "s", map[string]any{"i": 2})
+	time.Sleep(40 * time.Millisecond)
+	if got := col.count(); got != 1 {
+		t.Fatalf("delivered %d events after loop stop, want 1", got)
+	}
+	if err := c.Close(context.Background()); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if got := col.count(); got != 2 {
+		t.Fatalf("Close drained total %d events, want 2", got)
+	}
+}
+
+func TestClient_CloseStopsRunningLoopAndDrains(t *testing.T) {
+	col := newCollector(t)
+	c := New(Config{BaseURL: col.srv.URL, MaxBatchSize: 100, FlushInterval: time.Hour})
+	startLoop(t, c)
+
+	c.Send(context.Background(), "s", map[string]any{"i": 1})
+	if err := c.Close(context.Background()); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	c.mu.Lock()
+	running := c.loopRunning
+	c.mu.Unlock()
+	if running {
+		t.Fatal("loop still marked running after Close")
+	}
+	if got := col.count(); got != 1 {
+		t.Fatalf("Close drained %d events, want 1", got)
 	}
 }
