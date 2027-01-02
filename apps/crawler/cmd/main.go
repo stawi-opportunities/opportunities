@@ -695,21 +695,9 @@ func main() {
 	}
 	ensureSchedule := emitSchedulingChanged
 	removeSchedule := emitSchedulingChanged
-	// Boot reconcile: drive every source's schedule to match its status. Runs
-	// detached so a slow/unavailable Trustage never blocks crawler startup.
-	if scheduleClient != nil {
-		go func() {
-			bgCtx := context.WithoutCancel(ctx)
-			rctx, cancel := context.WithTimeout(bgCtx, 5*time.Minute)
-			defer cancel()
-			all, err := sourceRepo.ListAll(rctx)
-			if err != nil {
-				log.WithError(err).Warn("source-schedules: boot reconcile ListAll failed")
-				return
-			}
-			service.ReconcileSourceSchedules(rctx, scheduleClient, all, scheduleTarget)
-		}()
-	}
+	// Boot reconcile drives every source's schedule to match its status. It is
+	// registered as a frame-managed background loop below, so a slow or
+	// unavailable Trustage never blocks crawler startup.
 
 	// Admin: pause a source  (?id=N)
 	adminMux.HandleFunc("/admin/sources/pause", func(w http.ResponseWriter, r *http.Request) {
@@ -1033,6 +1021,9 @@ func main() {
 			return service.RunRetentionLoop(bgCtx, dbFn, repository.DefaultRetentionPolicy(), retentionInterval)
 		},
 	)
+	if scheduleClient != nil {
+		loops = append(loops, service.BootReconcileLoop(sourceRepo, scheduleClient, scheduleTarget))
+	}
 	// The in-process how-to-apply backfill drains the backlog between the
 	// Trustage ticks (HOW_TO_APPLY_BACKFILL_INTERVAL; needs inference and the
 	// product database).
