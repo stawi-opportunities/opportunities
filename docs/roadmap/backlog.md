@@ -112,7 +112,7 @@ Hard rules for every item that touches Go: no ad-hoc goroutines or tickers; peri
 
 ### P0-08 — Keep tracker pull as idempotent fallback
 
-- **Status:** `[ ] Open`
+- **Status:** `[x] Done` — PR [#549](https://github.com/stawi-opportunities/opportunities/pull/549)
 - **Phase:** 0
 - **Goal:** Keep `syncHireApplications` only as a fallback while the stream is introduced.
 - **Acceptance criteria:**

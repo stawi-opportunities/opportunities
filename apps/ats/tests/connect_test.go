@@ -168,6 +168,17 @@ func (s *ConnectSuite) TestApplyToJob_OverConnect() {
 	require.Equal(t, job.GetJob().GetEmployerName(), mine.GetApplications()[0].GetEmployerName(),
 		"a company job's employer is its workspace/company profile name, not free text on the job")
 	require.NotEqual(t, "Acme", mine.GetApplications()[0].GetEmployerName())
+	require.Zero(t, mine.GetApplications()[0].GetStageRevision(), "new application has no stage transitions yet")
+
+	_, err = emp.AdvanceApplication(t.Context(), &atsv1.AdvanceApplicationRequest{
+		Id: resp.GetApplication().GetId(), ToStage: "screen",
+	})
+	require.NoError(t, err)
+	mine, err = cand.ListMyApplications(t.Context(), &atsv1.ListMyApplicationsRequest{})
+	require.NoError(t, err)
+	require.Len(t, mine.GetApplications(), 1)
+	require.Equal(t, int64(1), mine.GetApplications()[0].GetStageRevision(),
+		"candidate application view exposes the ATS stage revision for fallback dedupe")
 
 	pipeline, err := emp.ListApplications(t.Context(), &atsv1.ListApplicationsRequest{JobId: job.GetJob().GetId()})
 	require.NoError(t, err)

@@ -481,6 +481,10 @@ message Application {
   // application is withdrawn and holds nothing about them any more
   // (profile_id is a placeholder, cover_note and summary are empty).
   bool applicant_deleted = 17;
+  // stage_revision: monotonic count of stage transitions, shared with the
+  // stage-changed stream so the candidate tracker can dedupe milestones
+  // across the stream and tracker list. Zero for older ATS builds.
+  int64 stage_revision = 18;
 }
 
 message Interview {

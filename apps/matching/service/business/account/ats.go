@@ -130,7 +130,7 @@ func onSiteOf(app *atsv1.Application) OnSiteApplication {
 		ID: app.GetId(), JobID: app.GetJobId(), JobTitle: app.GetJobTitle(), Employer: app.GetEmployerName(),
 		Stage: app.GetStage(), Status: app.GetStatus(), CoverNote: app.GetCoverNote(),
 		ConsentAt: parseTime(app.GetConsentAt()), AppliedAt: parseTime(app.GetCreatedAt()),
-		LastChangeAt: parseTime(app.GetUpdatedAt()),
+		LastChangeAt: parseTime(app.GetUpdatedAt()), StageRevision: app.GetStageRevision(),
 	}
 }
 

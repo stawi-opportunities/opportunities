@@ -189,8 +189,12 @@ type Application struct {
 	// application is withdrawn and holds nothing about them any more
 	// (profile_id is a placeholder, cover_note and summary are empty).
 	ApplicantDeleted bool `protobuf:"varint,17,opt,name=applicant_deleted,json=applicantDeleted,proto3" json:"applicant_deleted,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// stage_revision: monotonic count of stage transitions, shared with the
+	// stage-changed stream so the candidate tracker can dedupe milestones
+	// across the stream and tracker list. Zero for older ATS builds.
+	StageRevision int64 `protobuf:"varint,18,opt,name=stage_revision,json=stageRevision,proto3" json:"stage_revision,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Application) Reset() {
@@ -340,6 +344,13 @@ func (x *Application) GetApplicantDeleted() bool {
 		return x.ApplicantDeleted
 	}
 	return false
+}
+
+func (x *Application) GetStageRevision() int64 {
+	if x != nil {
+		return x.StageRevision
+	}
+	return 0
 }
 
 type Interview struct {
@@ -7595,7 +7606,7 @@ const file_ats_v1_ats_proto_rawDesc = "" +
 	"created_at\x18\v \x01(\tR\tcreatedAt\x12\x1d\n" +
 	"\n" +
 	"updated_at\x18\f \x01(\tR\tupdatedAt\x12#\n" +
-	"\remployer_name\x18\r \x01(\tR\femployerName\"\xf6\x03\n" +
+	"\remployer_name\x18\r \x01(\tR\femployerName\"\x9d\x04\n" +
 	"\vApplication\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x15\n" +
 	"\x06job_id\x18\x02 \x01(\tR\x05jobId\x12\x1d\n" +
@@ -7620,7 +7631,8 @@ const file_ats_v1_ats_proto_rawDesc = "" +
 	"cover_note\x18\x0f \x01(\tR\tcoverNote\x12\x1d\n" +
 	"\n" +
 	"consent_at\x18\x10 \x01(\tR\tconsentAt\x12+\n" +
-	"\x11applicant_deleted\x18\x11 \x01(\bR\x10applicantDeleted\"\x99\x03\n" +
+	"\x11applicant_deleted\x18\x11 \x01(\bR\x10applicantDeleted\x12%\n" +
+	"\x0estage_revision\x18\x12 \x01(\x03R\rstageRevision\"\x99\x03\n" +
 	"\tInterview\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12%\n" +
 	"\x0eapplication_id\x18\x02 \x01(\tR\rapplicationId\x12\x12\n" +

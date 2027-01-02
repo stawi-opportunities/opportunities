@@ -117,8 +117,8 @@ func TestApplicationStageConsumer_RecordsAtsReportedOutcome(t *testing.T) {
 	require.Equal(t, applications.ActorSystem, in.Actor)
 	require.Equal(t, ev.OccurredAt, in.OccurredAt)
 	require.Equal(t, &submitted, in.AppliedAt)
-	require.Equal(t, eventsv1.ApplicationStageDedupeKey(ev.EventID, ev.Revision), in.DedupeKey)
-	require.Equal(t, "ats_stage:evt-1:1", in.DedupeKey)
+	require.Equal(t, eventsv1.ApplicationStageDedupeKey(ev.ApplicationID, ev.Revision), in.DedupeKey)
+	require.Equal(t, "ats_stage:ats-app-1:1", in.DedupeKey)
 	require.Equal(t, map[string]any{
 		"source": "stawi_hire_platform", "from_stage": "applied", "to_stage": "screen", "revision": int64(1),
 	}, in.Data)

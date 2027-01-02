@@ -42,7 +42,7 @@ func TestApplicationStageConsumer_RecordsMilestonesOnceAndVisibly(t *testing.T) 
 	require.Len(t, events, 1)
 	require.Equal(t, "ats_reported", events[0].Verification)
 	require.Equal(t, string(applications.OutcomeInReview), events[0].Outcome)
-	require.Equal(t, eventsv1.ApplicationStageDedupeKey("evt-1", 1), events[0].DedupeKey)
+	require.Equal(t, eventsv1.ApplicationStageDedupeKey("ats-app-1", 1), events[0].DedupeKey)
 	require.Equal(t, string(applications.SourceStawiHire), events[0].Source)
 	appID := events[0].ApplicationID
 	require.NotEmpty(t, appID)
