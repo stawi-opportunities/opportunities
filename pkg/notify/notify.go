@@ -67,6 +67,9 @@ const (
 	// DefaultTemplateInterviewReminder is the timezone-aware pre-interview
 	// reminder (at most two per interview).
 	DefaultTemplateInterviewReminder = "template.opportunities.interview.reminder"
+	// DefaultTemplateInterviewInvite tells a candidate an interview invitation
+	// was detected in their connected email.
+	DefaultTemplateInterviewInvite = "template.opportunities.interview.invite"
 	// DefaultTemplateJobClosed tells a candidate a tracked active job closed.
 	DefaultTemplateJobClosed = "template.opportunities.job.closed"
 	// DefaultTemplateDeadlineReminder reminds a candidate about a real

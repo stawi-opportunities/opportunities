@@ -12,11 +12,25 @@ row in `application_notification_outbox` (`pkg/applications/outbox.go`). The
 outbox is also the delivery queue for one job-closure notification per active
 tracked application.
 
-- **Kinds:** `reminder_due`, `interview_reminder`, `job_closed`.
+- **Kinds:** `reminder_due`, `interview_reminder`, `interview_invite`,
+  `job_closed`.
 - **Idempotency:** `dedupe_key` is unique. Reminder keys include the reminder id
   and its due time (`reminder:<id>:<micros>`); snoozing/rescheduling supersedes
   the old row and queues a new occurrence. Job closure uses
-  `job_closed:<application_id>`.
+  `job_closed:<application_id>`. Interview invitation notices use
+  `interview_invite:<application_id>:at:<event_time_micros>` when the signal
+  stores an interview time, falling back to the signal thread or signal id.
+  Duplicate detection replays and the same event time collapse to one row; a
+  rescheduled time is a new revision.
+- **Interview invitation notices:** when `pkg/emailinsight` stores a linked
+  `interview_invite` or `interview_change` signal for an active application, it
+  enqueues one `interview_invite` row with a payload of ids only
+  (`application_id`, `signal_id`). At delivery the worker reloads the signal
+  and renders `template.opportunities.interview.invite` with the stored
+  `event_time` (shown in UTC), `location` when present, a meeting link only when
+  it validates as `http`/`https` without credentials, and the tracker deep
+  link. The raw email body, excerpt, sender address and tokens never enter the
+  payload or notification copy.
 - **Retry/backoff:** a failed Notification Service send returns to `pending`
   with `next_attempt_at = now + jittered exponential backoff` (base 1m, cap 1h)
   and `attempts + 1`. After `REMINDER_DELIVERY_MAX_ATTEMPTS` the row becomes
@@ -24,13 +38,19 @@ tracked application.
 - **Terminal suppression:** `suppressed` rows are never retried. Outcome records
   why: `opted_out`, `done`/`dismissed`/`cancelled`, `application_terminal`,
   `job_closed`, `interview_cancelled`/`interview_completed`, `interview_passed`,
-  `reminder_rescheduled`, `already_notified`, `no_recipient`, etc.
+  `reminder_rescheduled`, `already_notified`, `no_recipient`, and for interview
+  invitation notices `signal_ignored`, `signal_superseded`, `signal_corrected`,
+  `signal_missing`, `signal_mismatch`, `mailbox_paused`, `mailbox_disconnected`,
+  `candidate_mismatch`, etc.
 - **Eligibility re-checked at delivery:** follow-up and interview opt-ins,
-  reminder status/due time, interview status/schedule, application terminal
-  stages, snooze/done/dismiss/response states.
-- **Quiet hours:** reminder/interview deliveries due inside the configured local
-  quiet window are deferred to its end without consuming an attempt. Job-closed
-  status notices are transactional and skip quiet hours.
+  reminder status/due time, interview status/schedule, application terminal and
+  closed states, snooze/done/dismiss/response states, and for interview
+  invitation notices the signal's current status, application ownership, event
+  time not passed, and the mailbox watch still active.
+- **Quiet hours:** reminder, interview and interview-invitation deliveries due
+  inside the configured local quiet window are deferred to its end without
+  consuming an attempt. Job-closed status notices are transactional and skip
+  quiet hours.
 - **Multi-replica safety:** `ClaimDue` leases rows with `FOR UPDATE SKIP LOCKED`
   and a conditional `pending -> sending` transition; workers renew leases and
   only the lease holder can mark a row sent/failed/suppressed.
@@ -68,6 +88,7 @@ carry `application`, `reminder` and `interview` ids as query parameters under
 | `REMINDER_QUIET_TIMEZONE` | `UTC` | Default zone for follow-up reminders; interview reminders use the interview's IANA timezone when set. |
 | `MESSAGE_TEMPLATE_REMINDER_DUE` | `template.opportunities.reminder.due` | Follow-up reminder template. |
 | `MESSAGE_TEMPLATE_INTERVIEW_REMINDER` | `template.opportunities.interview.reminder` | Pre-interview reminder template. |
+| `MESSAGE_TEMPLATE_INTERVIEW_INVITE` | `template.opportunities.interview.invite` | Connected-email interview invitation notice template. |
 | `MESSAGE_TEMPLATE_JOB_CLOSED` | `template.opportunities.job.closed` | Job-closure notice template. |
 
 Templates are in `pkg/notify/catalog.go` and are synced by the matching
@@ -92,7 +113,8 @@ makes replicas and reruns idempotent) each affected application:
 1. gets `job_closed`, `job_closed_at`, `job_closed_reason` and
    `next_step: job_closed` in `applications.metadata` (never deleted);
 2. has pending follow-up and interview reminders cancelled (`stop_reason =
-   job_closed`) and their pending outbox deliveries suppressed;
+   job_closed`) and their pending outbox deliveries (including interview
+   invitation notices) suppressed;
 3. gets one `job_closed` timeline event (`application_events`);
 4. gets one `job_closed` outbox notification (`dedupe_key` tied to the
    application).

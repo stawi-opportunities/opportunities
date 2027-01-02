@@ -215,7 +215,7 @@ UPDATE application_notification_outbox
    SET status = 'suppressed', outcome = 'job_closed', claim_token = '', lease_until = NULL,
        next_attempt_at = NULL, modified_at = now(), version = version + 1
  WHERE application_id = $1 AND status = 'pending' AND deleted_at IS NULL
-   AND kind IN ('`+applications.OutboxKindReminderDue+`', '`+applications.OutboxKindInterviewReminder+`', '`+applications.OutboxKindDeadlineReminder+`', '`+applications.OutboxKindHearBackPrompt+`')`,
+   AND kind IN ('`+applications.OutboxKindReminderDue+`', '`+applications.OutboxKindInterviewReminder+`', '`+applications.OutboxKindInterviewInvite+`', '`+applications.OutboxKindDeadlineReminder+`', '`+applications.OutboxKindHearBackPrompt+`')`,
 			c.ApplicationID)
 		if sErr != nil {
 			return sum, fmt.Errorf("job-closure-sweep: suppress reminders: %w", sErr)

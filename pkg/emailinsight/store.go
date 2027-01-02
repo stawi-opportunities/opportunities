@@ -132,6 +132,25 @@ WHERE id = $2 AND status = 'active' AND (lease_until IS NULL OR lease_until < $1
 	return nil, nil
 }
 
+// WatchStatus returns the candidate's local watch status for one mailbox
+// connection, or ErrNotFound when no watch row exists.
+func (s *Store) WatchStatus(ctx context.Context, candidateID, connectionID string) (string, error) {
+	if s == nil || s.db == nil {
+		return "", errors.New("emailinsight: database not configured")
+	}
+	var status string
+	err := s.db.QueryRowContext(ctx, `
+SELECT status FROM email_mailbox_watches
+WHERE candidate_id = $1 AND connection_id = $2`, candidateID, connectionID).Scan(&status)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", fmt.Errorf("emailinsight: load watch status: %w", err)
+	}
+	return status, nil
+}
+
 // WatchesForCandidate returns local watch rows for status reconciliation.
 func (s *Store) WatchesForCandidate(ctx context.Context, candidateID string) ([]MailboxWatch, error) {
 	if s == nil || s.db == nil {

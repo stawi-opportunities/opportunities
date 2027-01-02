@@ -453,6 +453,7 @@ type CandidatesConfig struct {
 	// Candidate tracker reminder/closure templates (owned by Stawi CV).
 	MessageTemplateReminderDue       string `env:"MESSAGE_TEMPLATE_REMINDER_DUE" envDefault:"template.opportunities.reminder.due"`
 	MessageTemplateInterviewReminder string `env:"MESSAGE_TEMPLATE_INTERVIEW_REMINDER" envDefault:"template.opportunities.interview.reminder"`
+	MessageTemplateInterviewInvite   string `env:"MESSAGE_TEMPLATE_INTERVIEW_INVITE" envDefault:"template.opportunities.interview.invite"`
 	MessageTemplateJobClosed         string `env:"MESSAGE_TEMPLATE_JOB_CLOSED" envDefault:"template.opportunities.job.closed"`
 	MessageTemplateDeadlineReminder  string `env:"MESSAGE_TEMPLATE_DEADLINE_REMINDER" envDefault:"template.opportunities.deadline.reminder"`
 	MessageTemplateHearBackPrompt    string `env:"MESSAGE_TEMPLATE_HEAR_BACK_PROMPT" envDefault:"template.opportunities.application.hear_back"`

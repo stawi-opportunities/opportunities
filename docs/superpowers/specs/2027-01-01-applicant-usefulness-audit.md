@@ -172,7 +172,7 @@ Every closed item must include in its update:
 - **Applicant impact:** Interview invites, assessments, offers, recruiter requests and rejections arriving by email are classified and shown in Settings/email UI, but the candidate is not proactively notified. Unless they keep opening the email settings screen, they can miss time-sensitive messages.
 - **Current evidence:**
   - `pkg/emailinsight/worker.go` stores `email_application_signals`, auto-applies selected high-confidence updates, and exposes confirm/ignore handlers.
-  - Notification outbox currently emits `reminder_due`, `interview_reminder`, and `job_closed`; email signals are not yet routed into it.
+  - Notification outbox emits `reminder_due`, `interview_reminder`, `job_closed`, and (P1-05, PR [#550](https://github.com/stawi-opportunities/opportunities/pull/550)) linked `interview_invite` notices; other actionable email signals are not yet routed into it.
   - Roadmap C18 requires material/actionable email signal notifications with dedupe against platform/thread events.
 - **Already ready:** derived signals with kind/confidence/excerpt/provenance, candidate confirm/ignore API/UI, notification outbox + Notification Service client.
 - **Acceptance criteria:**

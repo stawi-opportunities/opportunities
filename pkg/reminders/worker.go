@@ -4,6 +4,7 @@ package reminders
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/stawi-opportunities/opportunities/pkg/applications"
 	"github.com/stawi-opportunities/opportunities/pkg/background"
+	"github.com/stawi-opportunities/opportunities/pkg/emailinsight"
 	"github.com/stawi-opportunities/opportunities/pkg/leasedoutbox"
 	"github.com/stawi-opportunities/opportunities/pkg/notify"
 )
@@ -30,6 +32,7 @@ type Worker struct {
 	Applications *applications.Store
 	Reminders    *applications.RemindersStore
 	Interviews   *applications.InterviewStore
+	Signals      *emailinsight.Store
 	Notify       notificationv1connect.NotificationServiceClient
 	Templates    notify.Templates
 	ProfileID    func(ctx context.Context, candidateID string) string
@@ -277,6 +280,19 @@ func suppressed(reason string) deliveryResult {
 func failed(err error) deliveryResult { return deliveryResult{kind: outcomeFailed, err: err} }
 
 func (w *Worker) deliver(ctx context.Context, item applications.OutboxItem, now time.Time) deliveryResult {
+	if item.Kind == applications.OutboxKindInterviewInvite {
+		app, err := w.Applications.GetByID(ctx, item.ApplicationID)
+		if errors.Is(err, applications.ErrNotFound) {
+			return suppressed("application_missing")
+		}
+		if err != nil {
+			return failed(fmt.Errorf("load application: %w", err))
+		}
+		if terminalApplication(app) {
+			return suppressed("application_terminal")
+		}
+		return w.deliverInterviewInvite(ctx, app, item, now)
+	}
 	if item.Kind != applications.OutboxKindJobClosed &&
 		item.Kind != applications.OutboxKindHearBackPrompt && item.ReminderID == "" {
 		return suppressed("reminder_missing")
@@ -475,6 +491,141 @@ func (w *Worker) deliverHearBack(ctx context.Context, app *applications.Applicat
 		return failed(err)
 	}
 	return sent()
+}
+
+func (w *Worker) deliverInterviewInvite(ctx context.Context, app *applications.Application, item applications.OutboxItem, now time.Time) deliveryResult {
+	if item.CandidateID != "" && item.CandidateID != app.CandidateID {
+		return suppressed("candidate_mismatch")
+	}
+	if metadataString(app.Metadata, "job_closed_at") != "" {
+		return suppressed("job_closed")
+	}
+	if w.Signals == nil {
+		return suppressed("signal_store_unavailable")
+	}
+	var payload struct {
+		SignalID string `json:"signal_id"`
+	}
+	if len(item.Payload) > 0 {
+		if err := json.Unmarshal(item.Payload, &payload); err != nil {
+			return suppressed("payload_invalid")
+		}
+	}
+	signalID := strings.TrimSpace(payload.SignalID)
+	if signalID == "" {
+		return suppressed("signal_missing")
+	}
+	sig, err := w.Signals.SignalByID(ctx, app.CandidateID, signalID)
+	if errors.Is(err, emailinsight.ErrNotFound) {
+		return suppressed("signal_missing")
+	}
+	if err != nil {
+		return failed(fmt.Errorf("load email signal: %w", err))
+	}
+	if sig.ApplicationID != app.ApplicationID {
+		return suppressed("signal_mismatch")
+	}
+	if sig.SignalKind != emailinsight.KindInterviewInvite && sig.SignalKind != emailinsight.KindInterviewChange {
+		return suppressed("signal_kind_mismatch")
+	}
+	switch sig.Status {
+	case emailinsight.SignalStatusSuggested, emailinsight.SignalStatusConfirmed:
+	case emailinsight.SignalStatusIgnored:
+		return suppressed("signal_ignored")
+	case emailinsight.SignalStatusSuperseded:
+		return suppressed("signal_superseded")
+	case emailinsight.SignalStatusCorrected:
+		return suppressed("signal_corrected")
+	default:
+		return suppressed("signal_" + strings.TrimSpace(sig.Status))
+	}
+	watchStatus, err := w.Signals.WatchStatus(ctx, app.CandidateID, sig.ConnectionID)
+	if errors.Is(err, emailinsight.ErrNotFound) {
+		return suppressed("mailbox_missing")
+	}
+	if err != nil {
+		return failed(fmt.Errorf("load mailbox watch status: %w", err))
+	}
+	switch watchStatus {
+	case emailinsight.WatchStatusActive:
+	case emailinsight.WatchStatusPaused:
+		return suppressed("mailbox_paused")
+	case emailinsight.WatchStatusDisconnected:
+		return suppressed("mailbox_disconnected")
+	default:
+		return suppressed("mailbox_" + strings.TrimSpace(watchStatus))
+	}
+	if sig.EventTime != nil && !sig.EventTime.IsZero() && !sig.EventTime.After(now) {
+		return suppressed("interview_passed")
+	}
+	if until, quiet := w.quietUntil(now, w.quietLocation()); quiet {
+		return deliveryResult{kind: outcomeDeferred, deferUntil: until}
+	}
+	job := w.loadJob(ctx, app)
+	title, employer := interviewNoticeTitleEmployer(app, sig, job)
+	vars := map[string]any{
+		"application_id":  app.ApplicationID,
+		"signal_id":       sig.ID,
+		"job_title":       title,
+		"employer":        employer,
+		"interview_time":  formatInterviewTime(sig.EventTime),
+		"location":        strings.TrimSpace(sig.Location),
+		"meeting_link":    safeMeetingLink(sig.MeetingLink),
+		"application_url": applicationURL(w.SiteURL, app.ApplicationID, "", ""),
+	}
+	if err := w.send(ctx, app, item, w.Templates.InterviewInviteTemplate(), vars, notificationv1.PRIORITY_HIGH); err != nil {
+		if errors.Is(err, notify.ErrNoContact) {
+			return suppressed("no_recipient")
+		}
+		return failed(err)
+	}
+	return sent()
+}
+
+func interviewNoticeTitleEmployer(app *applications.Application, sig *emailinsight.Signal, job *applications.JobContext) (string, string) {
+	title := strings.TrimSpace(app.JobTitle)
+	employer := strings.TrimSpace(app.EmployerName)
+	if title == "" {
+		title = strings.TrimSpace(sig.Role)
+	}
+	if employer == "" {
+		employer = strings.TrimSpace(sig.Employer)
+	}
+	if job != nil {
+		if title == "" {
+			title = strings.TrimSpace(job.Title)
+		}
+		if employer == "" {
+			employer = strings.TrimSpace(job.Employer)
+		}
+	}
+	if title == "" {
+		title = "the role"
+	}
+	return title, employer
+}
+
+func formatInterviewTime(t *time.Time) string {
+	if t == nil || t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format("Mon, 2 Jan 2006 15:04 MST")
+}
+
+func safeMeetingLink(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || len(raw) > 1000 || strings.ContainsAny(raw, " \r\n\t") {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if (scheme != "http" && scheme != "https") || u.Host == "" || u.User != nil {
+		return ""
+	}
+	return u.String()
 }
 
 func (w *Worker) deliverJobClosed(ctx context.Context, app *applications.Application, item applications.OutboxItem, now time.Time) deliveryResult {
