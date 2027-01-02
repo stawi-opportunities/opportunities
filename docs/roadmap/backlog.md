@@ -491,7 +491,7 @@ Hard rules for every item that touches Go: no ad-hoc goroutines or tickers; peri
 
 ### P2-06 — Scam-job guarantee
 
-- **Status:** `[ ] Open`
+- **Status:** `[~] In progress` — PR [#562](https://github.com/stawi-opportunities/opportunities/pull/562)
 - **Phase:** 2
 - **Goal:** Refund the seeker's plan payment for the month if they applied through Stawi CV to a listing later confirmed as a scam.
 - **Acceptance criteria:**
