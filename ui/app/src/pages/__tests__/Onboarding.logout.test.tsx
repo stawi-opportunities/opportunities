@@ -21,16 +21,19 @@ vi.mock('@/providers/AuthProvider', () => ({
   }),
 }));
 
-vi.mock('@/i18n/I18nProvider', () => ({
-  useI18n: () => ({
-    lang: 'en',
-    setLang: vi.fn(),
-    t: (k: string) => k,
-    dir: 'ltr',
-    labelFor: (c: string) => c,
-    languages: ['en'],
-  }),
-}));
+vi.mock('@/i18n/I18nProvider', async () => {
+  const { lookup } = await vi.importActual<typeof import('@/i18n/strings')>('@/i18n/strings');
+  return {
+    useI18n: () => ({
+      lang: 'en',
+      setLang: vi.fn(),
+      t: (k: string, f?: string) => lookup('en', k as never, f),
+      dir: 'ltr',
+      labelFor: (c: string) => c,
+      languages: ['en'],
+    }),
+  };
+});
 
 vi.mock('@/api/candidates', () => ({
   submitOnboarding: vi.fn(),

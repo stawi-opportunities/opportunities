@@ -1,11 +1,17 @@
-// UI string catalog. English is the canonical and only shipped language.
+// UI string catalog. English is the canonical language; Swahili is a
+// partial translation slice, with any missing key falling back to English.
 // Keep this flat so missing-key fallbacks are a single lookup.
 
-export type LangCode = 'en';
+export type LangCode = 'en' | 'sw';
 
-export const SUPPORTED_LANGS: LangCode[] = ['en'];
+export const DEFAULT_LANG: LangCode = 'en';
 
-export const LANG_LABEL: Record<LangCode, string> = { en: 'English' };
+export const SUPPORTED_LANGS: LangCode[] = ['en', 'sw'];
+
+export const LANG_LABEL: Record<LangCode, string> = {
+  en: 'English',
+  sw: 'Kiswahili',
+};
 
 export const RTL_LANGS = new Set<LangCode>();
 
@@ -32,6 +38,8 @@ export interface Strings {
   'nav.preferences': string;
   'nav.billing': string;
   'nav.settings': string;
+  'nav.shortlist': string;
+  'nav.cvPreferences': string;
 
   // ---- Call-to-action buttons ----
   'cta.applyNow': string;
@@ -259,6 +267,49 @@ export interface Strings {
   'feed.loadError': string;
   'feed.opportunities': string;
 
+  // ---- Matches shortlist ----
+  'matches.title': string;
+  'matches.subtitle': string;
+  'matches.findNew': string;
+  'matches.searching': string;
+  'matches.comparePlans': string;
+  'matches.noMatches': string;
+  'matches.searchJobs': string;
+  'matches.freePlanNote': string;
+  'matches.freePlanNoteOne': string;
+  'matches.meta': string;
+  'matches.welcomeTitle': string;
+  'matches.welcomeBody': string;
+  'matches.welcomeBodyLimited': string;
+  'matches.loadingShortlist': string;
+  'matches.needCvTitle': string;
+  'matches.needCvBody': string;
+  'matches.needCvAction': string;
+  'matches.planCheckError': string;
+  'matches.emptyError': string;
+
+  // ---- Applications tracker ----
+  'applications.title': string;
+  'applications.subtitle': string;
+  'applications.subtitleOne': string;
+  'applications.remindersTitle': string;
+  'applications.remindersHint': string;
+  'applications.followupOptIn': string;
+  'applications.interviewOptIn': string;
+  'applications.deadlineOptIn': string;
+  'applications.loadError': string;
+  'applications.sourceTabs': string;
+  'applications.sourceAll': string;
+  'applications.sourceStawiHire': string;
+  'applications.sourceExternal': string;
+  'applications.emptyTitle': string;
+  'applications.emptySourceTitle': string;
+  'applications.emptyHint': string;
+  'applications.emptySourceHint': string;
+  'applications.addExternalTitle': string;
+  'applications.addExternalHint': string;
+  'applications.addExternalButton': string;
+
   // ---- Dashboard ----
   'dash.title': string;
   'dash.setupIncomplete': string;
@@ -343,6 +394,21 @@ export interface Strings {
   'dash.celebrationDismiss': string;
   'onboard.profileSaved': string;
   'dash.breadcrumbDashboard': string;
+  'dash.signInShortlistTitle': string;
+  'dash.signInShortlistHint': string;
+  'dash.loadingDashboard': string;
+  'dash.openingDashboard': string;
+  'dash.confirmPaymentTitle': string;
+  'dash.confirmPaymentBody': string;
+  'dash.backToSetup': string;
+  'dash.planCheckFailed': string;
+  'dash.planCheckFailedBody': string;
+  'dash.freePlan': string;
+  'dash.planBadge': string;
+  'dash.managedSupport': string;
+  'dash.finishOnboarding': string;
+  'dash.finishOnboardingLink': string;
+  'dash.renewOpeningCheckout': string;
 
   // ---- Profile completeness ----
   'dash.compTitle': string;
@@ -484,6 +550,30 @@ export interface Strings {
   'onboard.skipPreferencesHint': string;
   'onboard.features': string;
   'onboard.showLess': string;
+  'onboard.startTitleLead': string;
+  'onboard.startTitleRest': string;
+  'onboard.startSubtitle': string;
+  'onboard.haveCvQuestion': string;
+  'onboard.haveCvYes': string;
+  'onboard.haveCvYesSub': string;
+  'onboard.haveCvNo': string;
+  'onboard.haveCvNoSub': string;
+  'onboard.preferChat': string;
+  'onboard.loadingAnswers': string;
+  'onboard.createProfile': string;
+  'onboard.createProfileHint': string;
+  'onboard.signInToStart': string;
+  'onboard.signingIn': string;
+  'onboard.browseInstead': string;
+  'onboard.tellUsNext': string;
+  'onboard.useQuickForm': string;
+  'onboard.profileReadyLead': string;
+  'onboard.profileReadyRest': string;
+  'onboard.profileReadyFree': string;
+  'onboard.profileReadyPaid': string;
+  'onboard.yourAnswers': string;
+  'onboard.changeAnswers': string;
+  'onboard.saveAndExit': string;
 
   // ---- CTA ----
   'cta.twoMinutes': string;
@@ -508,6 +598,8 @@ export interface Strings {
 
   // ---- Settings ----
   'settings.title': string;
+  'settings.pageDescription': string;
+  'settings.sectionsLabel': string;
   'settings.sectionProfile': string;
   'settings.sectionNotifications': string;
   'settings.sectionEmail': string;
@@ -600,6 +692,20 @@ export interface Strings {
   'settings.themeDark': string;
   'settings.themeSystem': string;
   'settings.themeComingSoon': string;
+  'settings.paymentsDescription': string;
+  'settings.preferencesLoadError': string;
+  'settings.currency': string;
+  'settings.currencyHint': string;
+  'settings.currencyNoPreference': string;
+  'settings.currencyElsewhere': string;
+  'settings.currencyCharged': string;
+  'settings.messageLanguageHint': string;
+  'settings.noPreference': string;
+  'settings.savePreferences': string;
+  'settings.savingPreferences': string;
+  'settings.preferencesSaved': string;
+  'settings.preferencesSaveError': string;
+  'settings.uiLanguageHint': string;
 
   // ---- Footer ----
   'footer.jobSeekers': string;
@@ -737,6 +843,8 @@ const en: Strings = {
   'nav.preferences': 'Preferences',
   'nav.billing': 'Billing',
   'nav.settings': 'Settings',
+  'nav.shortlist': 'Shortlist',
+  'nav.cvPreferences': 'CV and preferences',
 
   'cta.applyNow': 'Apply now',
   // Kept for legacy copy; product CTAs use Apply / Chat and redirect to sign-in.
@@ -965,6 +1073,54 @@ const en: Strings = {
   'feed.loadError': "Couldn't load your opportunities.",
   'feed.opportunities': 'opportunities',
 
+  'matches.title': 'Your shortlist',
+  'matches.subtitle': 'Jobs that fit your CV and preferences, best fit first.',
+  'matches.findNew': 'Find new matches',
+  'matches.searching': 'Searching…',
+  'matches.comparePlans': 'Compare plans',
+  'matches.noMatches': 'No matches yet',
+  'matches.searchJobs': 'Search jobs',
+  'matches.freePlanNote': "You're on the free plan: your top {count} matches.",
+  'matches.freePlanNoteOne': "You're on the free plan: your top 1 match.",
+  'matches.meta': '{queued} ready · {delivered} sent to you · {fit}%+ fit',
+  'matches.welcomeTitle': "You're all set. Here are your first matches.",
+  'matches.welcomeBody': 'New matches appear here as we find them.',
+  'matches.welcomeBodyLimited': 'Look through them, then subscribe below to keep getting matches.',
+  'matches.loadingShortlist': 'Loading your shortlist',
+  'matches.needCvTitle': 'Tell us the work you do',
+  'matches.needCvBody':
+    'Add the job you want under Your work and preferences. A CV or photos of your work help too, but they are optional.',
+  'matches.needCvAction': 'Your work and preferences',
+  'matches.planCheckError': "We couldn't check your plan just now. Your shortlist still works.",
+  'matches.emptyError': 'The match search hit a temporary problem. Try again.',
+
+  'applications.title': 'Application pipeline',
+  'applications.subtitle':
+    '{count} applications in one place. Stawi Hire and external applications are labelled by where they came from.',
+  'applications.subtitleOne':
+    '1 application in one place. Stawi Hire and external applications are labelled by where they came from.',
+  'applications.remindersTitle': 'Reminders & follow-ups',
+  'applications.remindersHint':
+    'All are off by default. Follow-up reminders suggest one check-in after you apply and a one-time “did you hear back?” prompt only if no response is recorded; deadline reminders use a real saved deadline on external applications; interview reminders are scheduled only for interviews you record. Turn any off at any time to stop pending reminders.',
+  'applications.followupOptIn': 'Follow-up reminders for my applications',
+  'applications.interviewOptIn': 'Pre-interview reminders',
+  'applications.deadlineOptIn': 'Deadline reminders for external applications',
+  'applications.loadError':
+    'We could not load your applications just now. Check your connection and try again.',
+  'applications.sourceTabs': 'Application source',
+  'applications.sourceAll': 'All',
+  'applications.sourceStawiHire': 'Stawi Hire',
+  'applications.sourceExternal': 'External',
+  'applications.emptyTitle': 'No applications yet',
+  'applications.emptySourceTitle': 'No applications in this source',
+  'applications.emptyHint':
+    'Apply on Stawi CV or add an external job you applied to above, and track every step here.',
+  'applications.emptySourceHint': 'Try another source filter or add an external application above.',
+  'applications.addExternalTitle': 'Add an external application',
+  'applications.addExternalHint':
+    'Track a job you applied to outside Stawi CV. You can mark it as opened first and confirm after you send it.',
+  'applications.addExternalButton': 'Add external application',
+
   'onboard.step': 'Step',
   'onboard.of': 'of',
   'onboard.aboutYou': 'About you',
@@ -1042,6 +1198,32 @@ const en: Strings = {
   'onboard.skipPreferencesHint': 'You can always configure these later from your dashboard',
   'onboard.features': 'features',
   'onboard.showLess': 'Show less',
+  'onboard.startTitleLead': "Let's find",
+  'onboard.startTitleRest': 'your next job.',
+  'onboard.startSubtitle': 'A few quick answers and we start looking.',
+  'onboard.haveCvQuestion': 'Do you have a CV?',
+  'onboard.haveCvYes': 'Yes, I have a CV',
+  'onboard.haveCvYesSub': 'Upload it and we fill in your answers.',
+  'onboard.haveCvNo': 'No, I don’t have a CV',
+  'onboard.haveCvNoSub': 'Answer a few quick questions instead.',
+  'onboard.preferChat': 'Prefer to answer in a chat?',
+  'onboard.loadingAnswers': 'Loading your answers…',
+  'onboard.createProfile': 'Create your free profile',
+  'onboard.createProfileHint':
+    'Sign in and tell us the job you want, so we can email you very strong matches. It takes about a minute.',
+  'onboard.signInToStart': 'Sign in to start',
+  'onboard.signingIn': 'Signing in…',
+  'onboard.browseInstead': 'Browse jobs instead',
+  'onboard.tellUsNext': 'Tell us what you want next',
+  'onboard.useQuickForm': 'Use the quick form instead',
+  'onboard.profileReadyLead': 'Your profile',
+  'onboard.profileReadyRest': 'is ready.',
+  'onboard.profileReadyFree':
+    'Look for jobs yourself for free, or subscribe and we find the jobs that fit you and tell you the moment they appear.',
+  'onboard.profileReadyPaid': 'Subscribe to start matching.',
+  'onboard.yourAnswers': 'Your answers',
+  'onboard.changeAnswers': 'Change answers',
+  'onboard.saveAndExit': 'Save my answers and exit',
 
   'dash.title': 'Your dashboard',
   'dash.setupIncomplete': 'Setup incomplete',
@@ -1135,6 +1317,23 @@ const en: Strings = {
   'dash.celebrationDismiss': 'Got it, show me my dashboard',
   'onboard.profileSaved': 'Profile saved!',
   'dash.breadcrumbDashboard': 'Dashboard',
+  'dash.signInShortlistTitle': 'Sign in to see your shortlist',
+  'dash.signInShortlistHint': 'Your matches, saved jobs and applications are waiting.',
+  'dash.loadingDashboard': 'Loading your dashboard',
+  'dash.openingDashboard': 'Opening your dashboard…',
+  'dash.confirmPaymentTitle': 'Confirming your payment',
+  'dash.confirmPaymentBody':
+    'This usually takes under a minute. Your dashboard opens as soon as your plan is active.',
+  'dash.backToSetup': 'Back to setup',
+  'dash.planCheckFailed': "We couldn't check your plan",
+  'dash.planCheckFailedBody':
+    'This is usually a connection problem. Your account and saved jobs are safe.',
+  'dash.freePlan': 'Free plan',
+  'dash.planBadge': '{plan} plan',
+  'dash.managedSupport': 'Our team applies for you. Questions? Write to {email}.',
+  'dash.finishOnboarding': 'Tell us the job you want and where, so we can start matching you.',
+  'dash.finishOnboardingLink': 'Finish setting up',
+  'dash.renewOpeningCheckout': 'Opening checkout for another month…',
   'dash.compTitle': 'Add target job title',
   'dash.compCountries': 'Set preferred countries',
   'dash.compLanguages': 'Add languages',
@@ -1197,6 +1396,9 @@ const en: Strings = {
   'invoice.empty': 'No invoices yet.',
 
   'settings.title': 'Settings',
+  'settings.pageDescription':
+    'Notifications, connected email, privacy and data, job search, payments, language, account and plan.',
+  'settings.sectionsLabel': 'Settings sections',
   'settings.sectionProfile': 'Profile',
   'settings.sectionNotifications': 'Notifications',
   'settings.sectionEmail': 'Email',
@@ -1302,6 +1504,24 @@ const en: Strings = {
   'settings.themeDark': 'Dark',
   'settings.themeSystem': 'System',
   'settings.themeComingSoon': 'Theme switching is coming soon.',
+  'settings.paymentsDescription': 'How you pay and the language we write to you in.',
+  'settings.preferencesLoadError': "We couldn't load your preferences. Please try again later.",
+  'settings.currency': 'Currency',
+  'settings.currencyHint':
+    'The currency checkout starts in. You can still choose the other one when you pay.',
+  'settings.currencyNoPreference': 'No preference (local price)',
+  'settings.currencyElsewhere':
+    'Your saved currency, {currency}, is not offered where you are now, so prices here use the local currency.',
+  'settings.currencyCharged': 'Where you are, plans are charged in {currency}.',
+  'settings.messageLanguageHint':
+    'Our emails and messages are in English for now. We keep your choice and use it as messages in your language are added.',
+  'settings.noPreference': 'No preference',
+  'settings.savePreferences': 'Save preferences',
+  'settings.savingPreferences': 'Saving…',
+  'settings.preferencesSaved': 'Payment and language preferences saved.',
+  'settings.preferencesSaveError': 'Could not save your preferences. Please try again.',
+  'settings.uiLanguageHint':
+    'Language used for the site interface. Untranslated parts still appear in English.',
 
   'footer.jobSeekers': 'Job seekers',
   'footer.browseJobs': 'Browse jobs',
@@ -1426,6 +1646,644 @@ const en: Strings = {
   'portfolio.err.generic': 'Something went wrong. Please try again.',
 };
 
-export const CATALOG: Record<LangCode, Strings> = { en };
+// First Swahili slice: navigation, dashboard/shortlist/applications headings,
+// common actions, settings language labels, onboarding/get-started basics,
+// search, deadlines and errors. Anything not listed here falls back to English.
+const sw: Partial<Strings> = {
+  'nav.jobs': 'Kazi',
+  'nav.findJobs': 'Tafuta kazi',
+  'nav.allJobs': 'Kazi zote',
+  'nav.search': 'Utafutaji wa hali ya juu',
+  'nav.about': 'Kuhusu',
+  'nav.faq': 'Maswali',
+  'nav.pricing': 'Bei',
+  'nav.signIn': 'Ingia',
+  'nav.language': 'Lugha',
+  'nav.categoriesHint': 'Makundi yatapakiwa kazi zikishorodheshwa.',
+  'nav.dashboard': 'Dashibodi',
+  'nav.overview': 'Muhtasari',
+  'nav.feed': 'Fursa',
+  'nav.matches': 'Zinazokufaa',
+  'nav.cv': 'CV',
+  'nav.tools': 'Zana',
+  'nav.saved': 'Zilizohifadhiwa',
+  'nav.applications': 'Maombi',
+  'nav.preferences': 'Mapendeleo',
+  'nav.billing': 'Malipo',
+  'nav.settings': 'Mipangilio',
+  'nav.shortlist': 'Orodha fupi',
+  'nav.cvPreferences': 'CV na mapendeleo',
+  'nav.searchShort': 'Tafuta',
+  'nav.menu': 'Menyu',
+  'nav.closeMenu': 'Funga menyu',
+  'nav.mainNavigation': 'Kuu',
+
+  'cta.applyNow': 'Omba sasa',
+  'cta.signInToApply': 'Omba',
+  'cta.saveJob': 'Hifadhi kazi',
+  'cta.loadMore': 'Pakia zaidi',
+  'cta.subscribe': 'Jiandikishe',
+  'cta.redeemNow': 'Tumia sasa',
+  'cta.submitBid': 'Tuma zabuni',
+  'cta.share': 'Shiriki',
+  'cta.copyLink': 'Nakili kiungo',
+  'cta.browseAll': 'Tafuta zote',
+  'cta.tryAgain': 'Jaribu tena',
+  'cta.apply': 'Omba',
+  'cta.save': 'Hifadhi',
+  'cta.saved': 'Imehifadhiwa',
+  'cta.cancel': 'Ghairi',
+  'cta.close': 'Funga',
+  'cta.dismiss': 'Ondoa',
+  'cta.retry': 'Jaribu tena',
+  'cta.twoMinutes': 'Dakika mbili kuanza.',
+  'cta.twoMinutesHint': 'Pakia CV yako, tuambie unachotaka, sisi tutashughulikia.',
+  'cta.getStarted': 'Anza',
+  'card.howToApply': 'Jinsi ya kuomba',
+  'card.apply': 'Omba kwenye tovuti nyingine',
+  'card.new': 'Mpya',
+  'card.ended': 'Imeisha',
+
+  'fit.whyNow': 'Kwa nini unaona kazi hii',
+  'fit.requirementsMet': 'Mahitaji yaliyotimizwa',
+  'fit.hardBlockers': 'Vitu vya lazima visivyotimizwa',
+  'fit.softGaps': 'Mapungufu ya kuangalia',
+
+  'job.postedOn': 'Ilichapishwa',
+  'job.remote': 'Kazi ya mbali',
+  'job.employmentType': 'Aina ya ajira',
+  'job.seniority': 'Kiwango cha uzoefu',
+  'job.salary': 'Mshahara',
+  'job.skillsRequired': 'Ujuzi unaohitajika',
+  'job.skillsNiceToHave': 'Ujuzi wa ziada',
+  'job.translatedNotice': 'Imetafsiriwa kiotomatiki kutoka tangazo la awali.',
+  'job.howToApply': 'Jinsi ya kuomba',
+  'job.howToApplyLocked':
+    'Tangazo hili lina hatua zake za kuomba. Wanachama huziona hapa: hatua za barua pepe, anwani na maelezo ya tovuti, ili ombi lisikataliwe kwa kukosa.',
+  'job.howToApplyEmpty': 'Hakuna hatua za ziada za kuomba — tumia kitufe cha Omba juu.',
+  'howToApply.retry': 'Jaribu tena',
+  'howToApply.ended': 'Hili limeisha na halipokei maombi tena.',
+  'howToApply.fetchError': 'Imeshindikana kupakia maelekezo ya kuomba.',
+
+  'deadline.closes': 'Inafungwa',
+  'deadline.expires': 'Inaisha',
+  'deadline.applyBy': 'Omba kabla ya',
+  'deadline.posted': 'Ilichapishwa',
+  'deadline.closed': 'Imeisha',
+  'deadline.expired': 'Imeisha',
+  'deadline.closingSoon': 'Inakaribia kufungwa',
+  'deadline.none': 'Hakuna tarehe ya mwisho',
+
+  'expired.scholarship': 'Ufadhili huu wa masomo haukubali maombi tena.',
+  'expired.tender': 'Muda wa kuwasilisha zabuni hii umekwisha.',
+  'expired.deal': 'Ofa hii imeisha.',
+  'expired.funding': 'Fursa hii ya ufadhili imefungwa.',
+  'expired.job': 'Kazi hii haikubali maombi tena.',
+
+  'error.notFound': 'haikupatikana',
+  'error.listingRemoved': 'Tangazo hili limeondolewa au muda wake umeisha.',
+  'error.somethingWrong': 'Kuna hitilafu fulani',
+  'error.couldNotLoad': 'Hatukuweza kupakia tangazo hili sasa hivi.',
+  'error.categoryLoad': 'Hatukuweza kupakia kundi hili.',
+  'error.submitFlag': 'Imeshindikana kutuma taarifa:',
+  'error.feedLoad': 'Imeshindikana kupakia fursa.',
+
+  'kind.job': 'Kazi',
+  'kind.scholarship': 'Ufadhili wa masomo',
+  'kind.tender': 'Zabuni',
+  'kind.deal': 'Ofa',
+  'kind.funding': 'Ufadhili',
+
+  'common.home': 'Nyumbani',
+  'common.categories': 'Makundi',
+  'common.jobs': 'kazi',
+  'common.loading': 'Inapakia…',
+  'common.featured': 'Iliyoangaziwa',
+  'common.comingSoon': 'Inakuja hivi karibuni',
+
+  'search.placeholder': 'Tafuta kazi, kampuni, ujuzi…',
+  'search.noResults': 'Hakuna kazi zilizolingana na utafutaji wako.',
+  'search.noResultsFor': 'Hakuna kazi zinazolingana na “{q}”.',
+  'search.noResultsFiltered': 'Hakuna kazi zinazolingana na vichujio hivi.',
+  'search.noResultsHint': 'Jaribu neno lingine au tahajia nyingine, au panua vichujio vyako.',
+  'search.searchAllCountries': 'Tafuta nchi zote',
+  'search.clearFilters': 'Ondoa vichujio',
+  'search.browseAllJobs': 'Tafuta kazi zote',
+  'search.emptyPrompt':
+    'Tafuta kwa jina la kazi, ujuzi au kampuni, au angalia kazi za hivi karibuni hapa chini.',
+  'search.noJobsYet': 'Hakuna kazi zilizoorodheshwa sasa hivi. Rudi baadaye.',
+  'search.resultsFor': 'Matokeo ya “{q}”',
+  'search.resultsIn': 'Kazi nchini {country}',
+  'search.resultsForIn': 'Matokeo ya “{q}” nchini {country}',
+  'search.latestJobs': 'Kazi za hivi karibuni',
+  'search.filters': 'Vichujio',
+  'search.clearAll': 'Ondoa vyote',
+  'search.clear': 'Ondoa',
+  'search.showResults': 'Onyesha matokeo',
+  'search.category': 'Kundi',
+  'search.remote': 'Kazi ya mbali',
+  'search.hybrid': 'Mchanganyiko',
+  'search.onSite': 'Kazini',
+  'search.employmentType': 'Aina ya ajira',
+  'search.seniority': 'Kiwango cha uzoefu',
+  'search.country': 'Nchi',
+  'search.searchPlaceholder': 'Jina la kazi, kampuni, ujuzi, eneo…',
+  'search.whatPlaceholder': 'Jina la kazi, kampuni, ujuzi, eneo…',
+  'search.wherePlaceholder': 'Mji, nchi au kazi ya mbali',
+  'search.findJobs': 'Tafuta kazi',
+  'search.searchButton': 'Tafuta',
+  'search.searchJobs': 'Tafuta kazi',
+  'search.sort': 'Panga',
+  'search.sortRelevance': 'Umuhimu',
+  'search.sortRecent': 'Mpya zaidi',
+  'search.sortClosingSoon': 'Zinazokaribia kufungwa',
+  'search.sortQuality': 'Ubora wa juu',
+  'search.sortSalary': 'Mshahara: juu hadi chini',
+  'search.uncategorised': '(bila kundi)',
+
+  'free.lockedTitle': 'Kazi {n} zaidi zinakusubiri',
+  'free.lockedTitleOne': 'Kazi 1 zaidi inakusubiri',
+  'free.lockedBody':
+    'Bila malipo unaona kazi zinazokufaa zaidi. Starter hufungua zote, pamoja na alama ya kufaa na hatua za kuomba, na hukutaarifu siku kazi mpya zinapotokea badala ya siku 2 baadaye.',
+  'free.upgrade': 'Ona mipango na uboreshe',
+
+  'status.applied': 'Imeombwa',
+  'status.responded': 'Wamejibu',
+  'status.interview': 'Usaili umepangwa',
+  'status.offer': 'Ofa imepokelewa',
+  'status.rejected': 'Hujachaguliwa',
+  'status.hired': 'Umeajiriwa',
+
+  'cascade.yourPreferences': 'Mapendeleo yako',
+  'cascade.outside': 'Nje ya {country}',
+  'cascade.worldwide': 'Ulimwenguni kote',
+  'cascade.loadingMore': 'Inapakia zaidi…',
+
+  'feed.all': 'Zote',
+  'feed.matches': 'Zinazokufaa',
+  'feed.starred': 'Zilizohifadhiwa',
+  'feed.applied': 'Zilizoombwa',
+  'feed.empty': 'Bado hakuna kitu hapa.',
+  'feed.tryAllFilter': "Jaribu kichujio cha 'Zote'.",
+  'feed.loadError': 'Imeshindikana kupakia fursa zako.',
+  'feed.opportunities': 'fursa',
+
+  'matches.title': 'Kazi zinazokufaa',
+  'matches.subtitle': 'Kazi zinazolingana na CV na mapendeleo yako, zinazokufaa zaidi kwanza.',
+  'matches.findNew': 'Tafuta kazi mpya',
+  'matches.searching': 'Inatafuta…',
+  'matches.comparePlans': 'Linganisha mipango',
+  'matches.noMatches': 'Bado hakuna kazi zinazokufaa',
+  'matches.searchJobs': 'Tafuta kazi',
+  'matches.freePlanNote': 'Uko kwenye mpango wa bure: kazi {count} unazokufaa zaidi.',
+  'matches.freePlanNoteOne': 'Uko kwenye mpango wa bure: kazi 1 unayokufaa zaidi.',
+  'matches.meta': '{queued} tayari · {delivered} zilizotumwa kwako · {fit}%+ kufaa',
+  'matches.welcomeTitle': 'Uko tayari. Hizi ni kazi zako za kwanza zinazokufaa.',
+  'matches.welcomeBody': 'Kazi mpya zitaonekana hapa tunapozipata.',
+  'matches.welcomeBodyLimited':
+    'Ziangalie, kisha jiandikishe hapa chini ili kuendelea kupata kazi zinazokufaa.',
+  'matches.loadingShortlist': 'Inapakia orodha yako fupi',
+  'matches.needCvTitle': 'Tuambie kazi unayofanya',
+  'matches.needCvBody':
+    'Ongeza kazi unayotafuta chini ya Kazi yako na mapendeleo. CV au picha za kazi yako husaidia pia, lakini si lazima.',
+  'matches.needCvAction': 'Kazi yako na mapendeleo',
+  'matches.planCheckError':
+    'Hatukuweza kukagua mpango wako sasa hivi. Orodha yako ya kazi bado inafanya kazi.',
+  'matches.emptyError': 'Utafutaji wa kazi umekutana na tatizo la muda. Jaribu tena.',
+
+  'applications.title': 'Mtiririko wa maombi',
+  'applications.subtitle':
+    'Maombi {count} mahali pamoja. Stawi Hire na maombi ya nje yanaonyeshwa kulingana na chanzo.',
+  'applications.subtitleOne':
+    'Ombi 1 mahali pamoja. Stawi Hire na maombi ya nje yanaonyeshwa kulingana na chanzo.',
+  'applications.remindersTitle': 'Kumbusho na ufuatiliaji',
+  'applications.remindersHint':
+    'Zote zimezimwa kwa chaguo-msingi. Kumbusho la ufuatiliaji hupendekeza ukague mara moja baada ya kuomba na swali la mara moja “ulipata jibu?” ikiwa hakuna jibu lililorekodiwa; kumbusho za tarehe ya mwisho hutumia tarehe halisi iliyohifadhiwa kwenye maombi ya nje; kumbusho za usaili hupangwa tu kwa usaili unaorekodi. Zima lolote wakati wowote ili kusitisha kumbusho zilizosubiri.',
+  'applications.followupOptIn': 'Kumbusho za ufuatiliaji kwa maombi yangu',
+  'applications.interviewOptIn': 'Kumbusho kabla ya usaili',
+  'applications.deadlineOptIn': 'Kumbusho za tarehe ya mwisho kwa maombi ya nje',
+  'applications.loadError':
+    'Hatukuweza kupakia maombi yako sasa hivi. Angalia muunganisho wako na ujaribu tena.',
+  'applications.sourceTabs': 'Chanzo cha maombi',
+  'applications.sourceAll': 'Yote',
+  'applications.sourceStawiHire': 'Stawi Hire',
+  'applications.sourceExternal': 'Nje',
+  'applications.emptyTitle': 'Bado hakuna maombi',
+  'applications.emptySourceTitle': 'Hakuna maombi kwenye chanzo hiki',
+  'applications.emptyHint':
+    'Omba kupitia Stawi CV au ongeza kazi ya nje uliyoomba hapo juu, na ufuatilie kila hatua hapa.',
+  'applications.emptySourceHint':
+    'Jaribu kichujio kingine cha chanzo au ongeza ombi la nje hapo juu.',
+  'applications.addExternalTitle': 'Ongeza ombi la nje',
+  'applications.addExternalHint':
+    'Fuatilia kazi uliyoomba nje ya Stawi CV. Unaweza kuiweka kama imefunguliwa kwanza na kuthibitisha baada ya kuituma.',
+  'applications.addExternalButton': 'Ongeza ombi la nje',
+
+  'dash.title': 'Dashibodi yako',
+  'dash.setupIncomplete': 'Usanidi haujakamilika',
+  'dash.finishPayment': 'Kamilisha malipo ili kuanza kupata kazi zinazokufaa.',
+  'dash.browseJobs': 'Tafuta kazi',
+  'dash.viewPlans': 'Angalia mipango',
+  'dash.actionNeeded': 'Hatua inahitajika',
+  'dash.choosePlan': 'Chagua mpango',
+  'dash.editPreferences': 'Hariri mapendeleo',
+  'dash.paymentReceived': 'Malipo yamepokelewa — usajili wako sasa unatumika.',
+  'dash.paymentFailed': 'Malipo hayakukamilika.',
+  'dash.paymentWaiting':
+    'Tunasubiri mtoa huduma wa malipo athibitishe — kawaida huchukua chini ya dakika moja.',
+  'dash.matchPreferences': 'Mapendeleo ya kazi zinazokufaa',
+  'dash.matchPreferencesHint':
+    'Chagua aina za fursa unazotaka tukulinganishe nazo. Tutatumia vilinganishi kwa aina ulizoweka tu.',
+  'dash.saving': 'Inahifadhi…',
+  'dash.preferencesSaved': 'Mapendeleo yamehifadhiwa.',
+  'dash.preferencesFailed': 'Imeshindikana kuhifadhi mapendeleo.',
+  'dash.billing': 'Malipo',
+  'dash.active': 'Inatumika',
+  'dash.renewsOn': 'Inahuishwa tarehe',
+  'dash.accessUntil': 'Upatikanaji hadi',
+  'dash.onePass': 'pasi ya mwezi mmoja',
+  'dash.monthlySubscription': 'Usajili wa kila mwezi',
+  'dash.renewalCancelledUntil': 'Kuhuisha kumesitishwa. Upatikanaji hadi',
+  'dash.planPaused': 'Mpango wako umesimamishwa — huisha ili kuendelea',
+  'dash.planPausedHint':
+    'Mwezi wako uliisha bila kuhuishwa, kwa hiyo uko kwenye mpango wa bure kwa sasa. Huisha na mpango wako unarudi mara moja, kwa mwezi mzima kuanzia siku unayolipa. Kuchagua mpango mwingine, sitisha huu kwanza kwenye Mipangilio → Usajili.',
+  'dash.pausedSince': 'Umesimamishwa tangu',
+  'dash.renewNow': 'Huisha',
+  'dash.renewOpening': 'Inafungua malipo…',
+  'dash.renewInProgress':
+    'Ombi la malipo ya kuhuisha linasubiri. Lithubitishe kwenye simu yako, au ujaribu tena baada ya dakika chache.',
+  'dash.renewNotReady':
+    'Kuhuisha kwako bado hakuko tayari kulipwa. Jaribu tena baada ya dakika chache.',
+  'dash.renewEnded': 'Mpango huu umeisha. Chagua mpango ili kujisajili tena.',
+  'dash.renewFailed':
+    'Hatukuweza kufungua malipo. Angalia simu yako au dashibodi kabla ya kujaribu tena.',
+  'dash.renewConfirming': 'Malipo yako yanathibitishwa. Mpango wako unarudi mara moja.',
+  'dash.renewDone': 'Mpango wako unatumika tena.',
+  'pausedCancel.button': 'Sitisha mpango',
+  'pausedCancel.title': 'Sitisha mpango wako uliosimamishwa?',
+  'pausedCancel.body': 'Unaisha sasa na huttolipishwa. Unaweza kujisajili tena wakati wowote.',
+  'pausedCancel.keep': 'Weka mpango wangu',
+  'pausedCancel.confirm': 'Sitisha mpango',
+  'pausedCancel.success': 'Mpango wako umesitishwa',
+  'pausedCancel.successBody':
+    'Hutolipishwa. Uko kwenye mpango wa bure, na unaweza kujisajili tena wakati wowote.',
+  'pausedCancel.error':
+    'Hatukuweza kuthibitisha kusitisha. Tafadhali jaribu tena baada ya muda mfupi.',
+  'dash.perMonthRenewing': 'kwa mwezi',
+  'dash.buyNextMonth': 'Lipia mwezi ujao',
+  'dash.signInTitle': 'Ingia ili kuendelea',
+  'dash.signInHint':
+    'Dashibodi yako inaonyesha mpango wako, kazi zinazokufaa na kazi ulizohifadhi.',
+  'dash.yourAgent': 'Wakala wako',
+  'dash.agentHint':
+    'Mtafutaji wako wa kibinafsi kwa muda wote wa utafutaji wako. Wasiliana nasi wakati wowote na utarajie jibu siku hiyo hiyo.',
+  'dash.emailAgent': 'Barua pepe',
+  'dash.scheduleCall': 'Panga mazungumzo ya ana kwa ana',
+  'dash.paymentPastDue': 'Malipo yako ya mwisho hayakupita',
+  'dash.updatePayment': 'Sasisha taarifa zako za malipo ili kuendelea kupata kazi zinazokufaa.',
+  'dash.subCancelled': 'Usajili wako umesitishwa',
+  'dash.reactivateHint': 'Washa tena wakati wowote ili kuanza kupokea kazi zinazokufaa tena.',
+  'dash.finishSetup': 'Kamilisha kuanzisha mpango wako wa {plan}',
+  'dash.matchingHint':
+    'Tutatumia mfumo wetu wa kulinganisha kwenye CV yako mpango unapoanza kutumika. Inachukua dakika mbili.',
+  'dash.openingPayment': 'Inafungua malipo…',
+  'dash.payPerMonth': 'Lipa',
+  'dash.perMonth': 'kwa mwezi mmoja',
+  'dash.statusActive': 'Inatumika',
+  'dash.statusPaid': 'Imelipwa',
+  'dash.statusPastDue': 'Malipo yamechelewa',
+  'dash.statusCancelled': 'Imesitishwa',
+  'dash.emptyFeedTitle': 'Bado hakuna fursa',
+  'dash.emptyFeedHint': 'Kamilisha hatua hizi ili kuanza kupata kazi zinazokufaa:',
+  'dash.emptyFeedCompleteProfile': 'Kamilisha wasifu wako',
+  'dash.emptyFeedSetPreferences': 'Weka mapendeleo yako',
+  'dash.emptyFeedBrowseAll': 'Tafuta fursa zote',
+  'dash.celebrationTitle': 'Uko tayari!',
+  'dash.celebrationBody': 'Hivi ndivyo vitakavyofuata:',
+  'dash.celebrationStep1': 'Sasa tunakutafutia fursa zinazokufaa',
+  'dash.celebrationStep2': 'Utapokea taarifa za barua pepe kuhusu kazi mpya zinazokufaa',
+  'dash.celebrationStep3': 'Kazi zako za kwanza zitaonekana ndani ya saa 24',
+  'dash.managedStep1':
+    'Tutumie CV yako, au hakikisha uliyoingiza inakamilika. Huna CV? Jaza kazi na ujuzi wako badala yake.',
+  'dash.managedStep2': 'Timu yetu inaitumia kukuombea kazi zinazokufaa zinapotokea.',
+  'dash.managedStep3': 'Una maswali, au kitu kimebadilika? Tuandikie {email}.',
+  'dash.finishPaymentTitle': 'Kamilisha malipo yako',
+  'dash.finishPaymentBody': 'Mpango wako unaanza mara malipo yako yanapokamilika.',
+  'dash.finishPaymentCta': 'Endelea hadi malipo',
+  'dash.finishPaymentDismiss': 'Si sasa',
+  'dash.celebrationDismiss': 'Nimeelewa, nionyeshe dashibodi yangu',
+  'onboard.profileSaved': 'Wasifu umehifadhiwa!',
+  'dash.breadcrumbDashboard': 'Dashibodi',
+  'dash.signInShortlistTitle': 'Ingia ili kuona kazi zako zinazokufaa',
+  'dash.signInShortlistHint': 'Kazi zinazokufaa, zilizohifadhiwa na maombi yako vinakusubiri.',
+  'dash.loadingDashboard': 'Inapakia dashibodi yako',
+  'dash.openingDashboard': 'Inafungua dashibodi yako…',
+  'dash.confirmPaymentTitle': 'Tunathibitisha malipo yako',
+  'dash.confirmPaymentBody':
+    'Kawaida huchukua chini ya dakika moja. Dashibodi yako inafunguka mara mpango wako unapoanza kutumika.',
+  'dash.backToSetup': 'Rudi kwenye usanidi',
+  'dash.planCheckFailed': 'Hatukuweza kuangalia mpango wako',
+  'dash.planCheckFailedBody':
+    'Kawaida hii ni tatizo la muunganisho. Akaunti yako na kazi zilizohifadhiwa ziko salama.',
+  'dash.freePlan': 'Mpango wa bure',
+  'dash.planBadge': 'Mpango wa {plan}',
+  'dash.managedSupport': 'Timu yetu inakuombea. Una maswali? Tuandikie {email}.',
+  'dash.finishOnboarding': 'Tuambie kazi unayotaka na wapi, ili tuanze kukulinganisha.',
+  'dash.finishOnboardingLink': 'Kamilisha usanidi',
+  'dash.renewOpeningCheckout': 'Inafungua malipo kwa mwezi mwingine…',
+  'dash.compTitle': 'Ongeza kazi unayotafuta',
+  'dash.compCountries': 'Weka nchi unazozipendelea',
+  'dash.compLanguages': 'Ongeza lugha',
+  'dash.compLink': 'Kamilisha wasifu →',
+  'dash.qaBrowseDesc': 'Tafuta fursa zote',
+  'dash.qaSavedDesc': 'Ona ulizohifadhi',
+  'dash.qaPrefsDesc': 'Sasisha mipangilio ya kazi zinazokufaa',
+  'dash.qaSettingsDesc': 'Wasifu na akaunti',
+  'dash.statTotal': 'Jumla',
+  'dash.statsError': 'Imeshindikana kupakia takwimu za dashibodi.',
+  'dash.profileCompleteness': 'Ukamilifu wa wasifu',
+  'dash.gettingStarted': 'Kuanza',
+  'dash.gsStep1a': 'Kamilisha',
+  'dash.gsProfile': 'wasifu wako',
+  'dash.gsStep1b': 'ili kuboresha kazi zinazokufaa.',
+  'dash.gsStep2a': 'Weka',
+  'dash.gsPreferences': 'mapendeleo yako',
+  'dash.gsStep2b': 'ili tukulinganishe na fursa zinazofaa.',
+  'dash.gsBrowse': 'Tafuta',
+  'dash.gsStep3b': 'kwenye ukurasa wako, hifadhi au omba fursa.',
+
+  'onboard.step': 'Hatua',
+  'onboard.of': 'ya',
+  'onboard.aboutYou': 'Kuhusu wewe',
+  'onboard.yourPreferences': 'Mapendeleo yako',
+  'onboard.choosePlan': 'Chagua mpango wako',
+  'onboard.aboutYouHint': 'Tuambie unachotafuta ili tuweze kukuonyesha kazi zinazofaa zaidi.',
+  'onboard.preferencesHint': 'Tutachuja kazi zisizolingana na eneo lako na kanda yako ya saa.',
+  'onboard.targetJobTitle': 'Kazi unayotafuta',
+  'onboard.targetJobTitlePlaceholder': 'k.m. Mhandisi Mwandamizi wa Programu',
+  'onboard.experienceLevel': 'Kiwango cha uzoefu',
+  'onboard.entry': 'Mwanzo (miaka 0–2)',
+  'onboard.junior': 'Kiwango cha chini (miaka 2–4)',
+  'onboard.mid': 'Kati (miaka 4–6)',
+  'onboard.senior': 'Mwandamizi (miaka 6–10)',
+  'onboard.lead': 'Kiongozi (miaka 10+)',
+  'onboard.executive': 'Mtendaji mkuu',
+  'onboard.jobSearchStatus': 'Hali ya utafutaji wa kazi',
+  'onboard.activelyLooking': 'Natafuta kwa bidii',
+  'onboard.openToOffers': 'Niko tayari kwa ofa',
+  'onboard.casuallyBrowsing': 'Naangalia tu kwa sasa',
+  'onboard.extraInfo': 'Taarifa za ziada',
+  'onboard.extraInfoPlaceholder':
+    'Kitu kingine chochote ungependa tujue — vyeti, hali ya visa, muda wa taarifa, n.k.',
+  'onboard.salaryPlaceholder': 'Kiasi kwa mwaka',
+  'onboard.targetSalary': 'Mshahara unaotaka',
+  'onboard.uploadCV': 'Pakia CV yako',
+  'onboard.chooseFile': 'Chagua faili',
+  'onboard.cvFormats': 'PDF, DOCX, RTF au TXT · hadi MB 10',
+  'onboard.readyToUpload': 'tayari kupakia',
+  'onboard.remove': 'Ondoa',
+  'onboard.cvPrivacy':
+    'CV yako inatumiwa kukulinganisha na kazi zinazofaa. Haishirikiwi na waajiri bila wewe kufanya hivyo.',
+  'onboard.regions': 'Maeneo unayoweza kufanyia kazi',
+  'onboard.anywhere': 'Popote',
+  'onboard.europe': 'Ulaya',
+  'onboard.northAmerica': 'Amerika ya Kaskazini',
+  'onboard.southAmerica': 'Amerika ya Kusini',
+  'onboard.asia': 'Asia',
+  'onboard.oceania': 'Oseania',
+  'onboard.timezones': 'Kanda za saa unazopendelea',
+  'onboard.languages': 'Lugha unazofanyia kazi',
+  'onboard.jobType': 'Aina ya kazi',
+  'onboard.fullTime': 'Muda kamili',
+  'onboard.partTime': 'Muda wa sehemu',
+  'onboard.contract': 'Mkataba',
+  'onboard.freelance': 'Kazi huru',
+  'onboard.internship': 'Mafunzo kazini',
+  'onboard.country': 'Nchi',
+  'onboard.matchesPerWeek': 'Hadi kazi {count} kwa wiki',
+  'onboard.agreeTermsLabel': 'Nakubali',
+  'onboard.agreeTermsAnd': 'na',
+  'onboard.paymentRedirectHint':
+    'Utapelekwa kwa mshirika wetu wa malipo ili kukamilisha usajili. Unaweza kughairi wakati wowote kwenye dashibodi yako.',
+  'onboard.continueToPayment': 'Endelea hadi malipo',
+  'onboard.continue': 'Endelea',
+  'onboard.back': 'Rudi',
+  'onboard.submitting': 'Inatuma…',
+  'onboard.openingSignIn': 'Inafungua ukurasa wa kuingia…',
+  'onboard.draftSaveWarning':
+    'Hatukuweza kuhifadhi maendeleo yako. Majibu yako bado yapo hapa; tutajaribu tena kwenye hatua inayofuata.',
+  'onboard.validationJobTitle': 'Weka kazi unayotafuta',
+  'onboard.validationCVOrInfo': 'Pakia CV au tuambie kujihusu',
+  'onboard.validationCV': 'Pakia CV yako ili kuendelea',
+  'onboard.validationCVSize': 'CV lazima iwe MB 10 au chini',
+  'onboard.validationCVFormat': 'Pakia faili la PDF, DOCX, RTF au TXT',
+  'onboard.validationRegion': 'Chagua angalau eneo moja',
+  'onboard.validationCountry': 'Weka nchi yako',
+  'onboard.validationLanguage': 'Chagua angalau lugha moja',
+  'onboard.validationJobType': 'Chagua angalau aina moja ya kazi',
+  'onboard.validationTerms': 'Tafadhali kubali Masharti kabla ya kumaliza',
+  'onboard.cvDropHere': 'Dondosha CV yako hapa',
+  'onboard.cvDragPrompt': 'Vuta na udondoshe CV yako hapa, au bofya kuchagua',
+  'onboard.skipPreferences': 'Ruka kwa sasa — nitaiweka baadaye',
+  'onboard.skipPreferencesHint': 'Unaweza kuweka haya baadaye kwenye dashibodi yako',
+  'onboard.features': 'vipengele',
+  'onboard.showLess': 'Onyesha kidogo',
+  'onboard.startTitleLead': 'Hebu tutafute',
+  'onboard.startTitleRest': 'kazi yako ijayo.',
+  'onboard.startSubtitle': 'Maswali machache ya haraka na tunaanza kutafuta.',
+  'onboard.haveCvQuestion': 'Una CV?',
+  'onboard.haveCvYes': 'Ndiyo, nina CV',
+  'onboard.haveCvYesSub': 'Ipakie na tutajaza majibu yako.',
+  'onboard.haveCvNo': 'Hapana, sina CV',
+  'onboard.haveCvNoSub': 'Jibu maswali machache ya haraka badala yake.',
+  'onboard.preferChat': 'Unapendelea kujibu kwenye gumzo?',
+  'onboard.loadingAnswers': 'Inapakia majibu yako…',
+  'onboard.createProfile': 'Unda wasifu wako bila malipo',
+  'onboard.createProfileHint':
+    'Ingia na utuambie kazi unayotaka, ili tuweze kukutumia barua pepe kazi zinazokufaa sana. Inachukua takriban dakika moja.',
+  'onboard.signInToStart': 'Ingia ili kuanza',
+  'onboard.signingIn': 'Inaingia…',
+  'onboard.browseInstead': 'Tafuta kazi badala yake',
+  'onboard.tellUsNext': 'Tuambie unachotaka sasa',
+  'onboard.useQuickForm': 'Tumia fomu ya haraka badala yake',
+  'onboard.profileReadyLead': 'Wasifu wako',
+  'onboard.profileReadyRest': 'uko tayari.',
+  'onboard.profileReadyFree':
+    'Tafuta kazi mwenyewe bila malipo, au jiandikishe na tunakutafutia kazi zinazokufaa na kukujulisha mara zinapotokea.',
+  'onboard.profileReadyPaid': 'Jiandikishe ili kuanza kupata kazi zinazokufaa.',
+  'onboard.yourAnswers': 'Majibu yako',
+  'onboard.changeAnswers': 'Badilisha majibu',
+  'onboard.saveAndExit': 'Hifadhi majibu yangu na toka',
+
+  'settings.title': 'Mipangilio',
+  'settings.pageDescription':
+    'Taarifa, barua pepe iliyounganishwa, faragha na data, utafutaji wa kazi, malipo, lugha, akaunti na mpango.',
+  'settings.sectionsLabel': 'Sehemu za mipangilio',
+  'settings.sectionProfile': 'Wasifu',
+  'settings.sectionNotifications': 'Taarifa',
+  'settings.sectionEmail': 'Barua pepe',
+  'settings.sectionPrivacy': 'Faragha na data',
+  'settings.sectionSecurity': 'Usalama',
+  'settings.sectionAccount': 'Akaunti',
+  'settings.sectionLanguage': 'Lugha',
+  'settings.sectionTheme': 'Mandhari',
+  'settings.sectionSubscription': 'Usajili',
+  'settings.sectionPayments': 'Malipo na lugha',
+  'settings.sectionJobSearch': 'Utafutaji wa kazi',
+  'settings.jobSearch': 'Utafutaji wa kazi',
+  'settings.jobSearchDescription':
+    'Ni kazi ngapi unazifuatilia kwa bidii, na lini tunapendekeza mpya.',
+  'settings.jobSearchLoadError': 'Hatukuweza kupakia mipangilio yako ya utafutaji wa kazi.',
+  'settings.activeJobLimit': 'Kazi unazofuatilia kwa wakati mmoja',
+  'settings.activeJobLimitHint':
+    'Unaweza kufuatilia hadi kazi {limit} kwa wakati mmoja. Tunatuma pendekezo moja ya kazi kwa mara na kusimamisha mapya wakati linasubiri uamuzi wako au kazi zako zilizopo zimefika kikomo.',
+  'settings.activeJobLimitHintOne':
+    'Unaweza kufuatilia kazi 1 kwa wakati mmoja. Ongeza kikomo hiki unapotaka kuomba kazi zaidi kwa wakati mmoja. Tunatuma pendekezo moja ya kazi kwa mara na kusimamisha mapya wakati linasubiri uamuzi wako au kazi zako zilizopo zimefika kikomo.',
+  'settings.activeJobLimitRange': 'Chagua nambari kamili kuanzia 1 hadi {max}.',
+  'settings.activeJobLimitSavingNote': 'Kubadilisha hii hufuti kazi ulizohifadhi au kuomba.',
+  'settings.activeJobsUsage': 'Nafasi za kazi zinazotumika: {used} kati ya {limit}.',
+  'settings.activeJobsAtLimit':
+    'Kazi zako zinazotumika zimefika kikomo. Mapendekezo mapya ya kazi yamesimamishwa hadi kazi moja ikamilike au kuondolewa, au uongeze kikomo.',
+  'settings.activeJobsOverLimit':
+    'Una kazi zinazotumika zaidi ya kikomo kipya. Tunahifadhi kazi zote zilizopo; mapendekezo mapya yanasimamishwa hadi ukamilishe au kuondoa za kutosha, au uongeze kikomo.',
+  'settings.saveJobSearch': 'Hifadhi mipangilio ya utafutaji wa kazi',
+  'settings.jobSearchSaved': 'Mapendeleo ya utafutaji wa kazi yamehifadhiwa.',
+  'settings.jobSearchFailed':
+    'Hatukuweza kuhifadhi mapendeleo yako ya utafutaji wa kazi. Tafadhali jaribu tena.',
+  'settings.profile': 'Wasifu',
+  'settings.name': 'Jina kamili',
+  'settings.email': 'Anwani ya barua pepe',
+  'settings.phone': 'Nambari ya simu',
+  'settings.currentTitle': 'Cheo cha sasa cha kazi',
+  'settings.cv': 'CV',
+  'settings.cvUploaded': 'CV imepakiwa',
+  'settings.cvUploadNew': 'Pakia CV mpya',
+  'settings.saveProfile': 'Hifadhi wasifu',
+  'settings.profileSaved': 'Wasifu umehifadhiwa.',
+  'settings.profileFailed': 'Imeshindikana kusasisha wasifu.',
+  'settings.managedByIdp': 'Inasimamiwa na mtoa utambulisho wako',
+  'settings.notifications': 'Taarifa',
+  'settings.emailDigest': 'Mzunguko wa muhtasari wa barua pepe',
+  'settings.emailDigestHint':
+    'Mara ngapi tunakutumia barua pepe ya kazi mpya inayokufaa zaidi. Mara mbili kwa siku na kila siku hufanya kazi kwa ratiba; wanaochagua kila wiki hupokea muhtasari siku iliyowekwa (kwa chaguo-msingi Jumatatu).',
+  'settings.twiceDaily': 'Mara mbili kwa siku',
+  'settings.daily': 'Kila siku',
+  'settings.weekly': 'Kila wiki',
+  'settings.off': 'Zima',
+  'settings.matchAlerts': 'Taarifa za kazi mara moja',
+  'settings.matchAlertsHint':
+    'Imewashwa kwa waliojisajili: kazi yako mpya inayokufaa zaidi mara inapotokea, lakini tu ikiwa inakufaa sana. Zima ili kupata muhtasari wako tu. Akaunti za bure hupata kazi moja inayokufaa baadaye.',
+  'settings.weeklySummary': 'Muhtasari wa kazi',
+  'settings.weeklySummaryHint':
+    'Pokea muhtasari wa barua pepe wa kazi zinazokufaa (waliojisajili) au kazi mpya (akaunti za bure). Zima ili kusitisha muhtasari wote.',
+  'settings.marketingEmails': 'Barua pepe za masoko',
+  'settings.marketingEmailsHint': 'Vidokezo, habari za bidhaa na maarifa ya soko la kazi.',
+  'settings.saveNotifications': 'Hifadhi mapendeleo',
+  'settings.notificationsSaved': 'Mapendeleo ya taarifa yamehifadhiwa.',
+  'settings.notificationsFailed': 'Imeshindikana kuhifadhi mapendeleo ya taarifa.',
+  'settings.phoneMessages': 'Ujumbe kwenye simu yako',
+  'settings.phoneMessagesHint':
+    'Tunakujulisha kazi mpya zinazokufaa kwa nambari ya simu iliyo kwenye akaunti yako.',
+  'settings.whatsapp': 'WhatsApp',
+  'settings.whatsappHint': 'Pata ujumbe wa kazi kwenye WhatsApp. Inahitaji intaneti (data kidogo).',
+  'settings.sms': 'SMS (ujumbe wa maandishi)',
+  'settings.smsHint':
+    'Pata ujumbe mfupi wa maandishi. Hufanya kazi kwenye simu yoyote, hakihitaji intaneti. Tunatumia SMS WhatsApp isipofanya kazi.',
+  'settings.phoneNotChosen':
+    'Hujachagua bado. Kwa sasa tunatuma kwenye simu yako kupitia WhatsApp kwanza, au kwa SMS ikiwa WhatsApp haifanyi kazi.',
+  'settings.phoneEmailOnly':
+    'Zote zimezimwa, kwa hiyo tutawasiliana nawe kwa barua pepe tu. Huna barua pepe kwenye akaunti yako, hatutakutumia ujumbe wa kazi.',
+  'settings.comingSoon': 'Inakuja hivi karibuni',
+  'settings.phoneComingSoon':
+    'Ujumbe kwenye simu unakuja hivi karibuni. Hadi wakati huo tunatuma taarifa za kazi na habari kwenye barua pepe yako.',
+  'settings.channelComingSoonHint':
+    'Inakuja hivi karibuni. Kwa sasa tunatuma hizi kwenye barua pepe yako.',
+  'settings.security': 'Usalama',
+  'settings.changePassword': 'Badilisha nenosiri',
+  'settings.currentPassword': 'Nenosiri la sasa',
+  'settings.newPassword': 'Nenosiri jipya',
+  'settings.confirmPassword': 'Thibitisha nenosiri jipya',
+  'settings.passwordChanged': 'Nenosiri limebadilishwa.',
+  'settings.passwordMismatch': 'Manenosiri hayalingani.',
+  'settings.passwordWeak': 'Nenosiri halikidhi mahitaji ya usalama.',
+  'settings.passwordSame': 'Nenosiri jipya lazima liwe tofauti na la sasa.',
+  'settings.twoFactor': 'Uthibitishaji wa vipengele viwili',
+  'settings.twoFactorDisabled': 'Uthibitishaji wa vipengele viwili umezimwa.',
+  'settings.enable2FA': 'Washa 2FA',
+  'settings.activeSessions': 'Vipindi vinavyotumika',
+  'settings.revokeSession': 'Ondoa',
+  'settings.noSessions': 'Hakuna vipindi vingine vinavyotumika.',
+  'settings.account': 'Akaunti',
+  'settings.deleteAccount': 'Futa akaunti',
+  'settings.dataExport': 'Data yako',
+  'settings.dataControls': 'Barua pepe zilizounganishwa na ufikiaji',
+  'settings.language': 'Lugha',
+  'settings.uiLanguage': 'Lugha ya tovuti',
+  'settings.workingLanguages': 'Lugha za kazi',
+  'settings.country': 'Nchi',
+  'settings.theme': 'Mandhari',
+  'settings.themeLight': 'Mwanga',
+  'settings.themeDark': 'Giza',
+  'settings.themeSystem': 'Mfumo',
+  'settings.themeComingSoon': 'Kubadilisha mandhari kunakuja hivi karibuni.',
+  'settings.sessionManagementUnavailable': 'Usimamizi wa vipindi haujafunguliwa katika toleo hili.',
+  'settings.paymentsDescription': 'Jinsi unavyolipa na lugha tunayokutumia ujumbe.',
+  'settings.preferencesLoadError':
+    'Hatukuweza kupakia mapendeleo yako. Tafadhali jaribu tena baadaye.',
+  'settings.currency': 'Sarafu',
+  'settings.currencyHint':
+    'Sarafu ambayo malipo huanza nayo. Bado unaweza kuchagua nyingine unapolipa.',
+  'settings.currencyNoPreference': 'Hakuna mapendeleo (bei ya hapa)',
+  'settings.currencyElsewhere':
+    'Sarafu yako iliyohifadhiwa, {currency}, haipatikani hapa unapokuwapo sasa, kwa hiyo bei hapa zinatumia sarafu ya hapa.',
+  'settings.currencyCharged': 'Unapokuwapo, mipango inatozwa kwa {currency}.',
+  'settings.messageLanguageHint':
+    'Barua pepe na ujumbe wetu ni kwa Kiingereza kwa sasa. Tunahifadhi chaguo lako na kulitegemea ujumbe wa lugha yako ukiongezwa.',
+  'settings.noPreference': 'Hakuna mapendeleo',
+  'settings.savePreferences': 'Hifadhi mapendeleo',
+  'settings.savingPreferences': 'Inahifadhi…',
+  'settings.preferencesSaved': 'Mapendeleo ya malipo na lugha yamehifadhiwa.',
+  'settings.preferencesSaveError': 'Hatukuweza kuhifadhi mapendeleo yako. Tafadhali jaribu tena.',
+  'settings.uiLanguageHint':
+    'Lugha inayotumika kwenye tovuti hii. Sehemu ambazo hazijatafsiriwa bado zinaonekana kwa Kiingereza.',
+
+  'home.sampleTitle': 'Fursa mpya',
+  'home.sampleSubtitle': 'Sampuli ya moja kwa moja ya nafasi halisi — angalia kabla ya kuingia.',
+  'home.filterAll': 'Zote',
+  'home.filterRemote': 'Mbali',
+  'home.filterOnsite': 'Kazini',
+  'home.browseAll': 'Tafuta kazi zote',
+  'home.loading': 'Inapakia nafasi mpya…',
+  'home.statsLabel': 'Leo',
+  'home.statsJobs': 'fursa zilizo wazi',
+  'home.statsCompanies': 'kampuni zinazoajiri',
+  'home.statsCountries': 'nchi zinazohudumiwa',
+
+  'locale.showingJobs': 'Inaonyesha kazi za {country}{langs}.',
+
+  'category.browseByCategory': 'Tafuta kwa kundi',
+  'category.noCategories': 'Bado hakuna makundi.',
+  'category.uncategorised': 'Bila kundi',
+  'category.notFound': 'Kundi halikupatikana',
+  'category.notFoundMessage': 'Kundi hilo halipo (bado).',
+  'category.backToAll': 'Rudi kwa makundi yote',
+  'category.browseAllJobs': 'Tafuta kazi zote →',
+  'category.findJobs': 'Tafuta kazi',
+  'category.opportunity': 'fursa',
+  'category.opportunities': 'fursa',
+  'category.job': 'kazi',
+  'category.jobs': 'kazi',
+};
+
+export const CATALOG = { en, sw } satisfies Record<LangCode, Partial<Strings>>;
 
 export type StringKey = keyof Strings;
+
+/** Look up a key in `lang`, falling back to English and then the caller's text. */
+export function lookup(lang: LangCode, key: StringKey, fallback?: string): string {
+  const localized = CATALOG[lang][key];
+  if (localized !== undefined && localized !== '') return localized;
+  const canonical = CATALOG.en[key];
+  if (canonical !== undefined && canonical !== '') return canonical;
+  return fallback ?? String(key);
+}

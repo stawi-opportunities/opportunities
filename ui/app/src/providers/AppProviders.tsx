@@ -47,7 +47,7 @@ export function AppProviders({
       <AuthProvider hydrating={hydrating}>
         <QueryProvider initialState={initialState}>
           <ToastProvider>
-            <I18nProvider>{children}</I18nProvider>
+            <I18nProvider hydrating={hydrating}>{children}</I18nProvider>
           </ToastProvider>
         </QueryProvider>
       </AuthProvider>

@@ -5,6 +5,8 @@ import { OpportunitiesFeed } from '@/components/OpportunitiesFeed';
 import { FitThresholdSlider } from '@/components/dashboard/FitThresholdSlider';
 import { refreshMyMatches, type MatchRefreshResult } from '@/api/candidates';
 import { useToast } from '@/hooks/useToast';
+import { useI18n } from '@/i18n/I18nProvider';
+import { fill } from '@/i18n/fill';
 import { SubscribePrompt } from '@/components/dashboard/SubscribePrompt';
 import { Button } from '@/components/ui/Button';
 import { EmptyState, SkeletonRows } from '@/components/ui/States';
@@ -93,6 +95,7 @@ export function MatchesPanel({
   preferenceMissing?: string[];
 }) {
   const { push: toast } = useToast();
+  const { t } = useI18n();
   const [refreshing, setRefreshing] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
   const [minFitPercent, setMinFitPercent] = useState(DEFAULT_MIN_FIT_PERCENT);
@@ -183,7 +186,7 @@ export function MatchesPanel({
       <div className="ds-stack">
         <PanelHeading />
         <div className="rounded-xl border border-muted bg-surface px-4 sm:px-5">
-          <SkeletonRows count={3} label="Loading your shortlist" />
+          <SkeletonRows count={3} label={t('matches.loadingShortlist')} />
         </div>
       </div>
     );
@@ -197,13 +200,9 @@ export function MatchesPanel({
           role="status"
           data-testid="welcome-matches"
         >
-          <p className="text-lg font-bold text-main">
-            You&apos;re all set. Here are your first matches.
-          </p>
+          <p className="text-lg font-bold text-main">{t('matches.welcomeTitle')}</p>
           <p className="mt-0.5 text-sm text-main">
-            {limited
-              ? 'Look through them, then subscribe below to keep getting matches.'
-              : 'New matches appear here as we find them.'}
+            {limited ? t('matches.welcomeBodyLimited') : t('matches.welcomeBody')}
           </p>
         </div>
       )}
@@ -216,14 +215,14 @@ export function MatchesPanel({
             loading={refreshing}
             onClick={() => void runRefresh(false)}
           >
-            {refreshing ? 'Searching…' : 'Find new matches'}
+            {refreshing ? t('matches.searching') : t('matches.findNew')}
           </Button>
         )}
       </div>
 
       {!limited && (
         <p className="meta -mt-3">
-          {queued} ready · {delivered} sent to you · {minFitPercent}%+ fit
+          {fill(t('matches.meta'), { queued, delivered, fit: minFitPercent })}
         </p>
       )}
 
@@ -234,18 +233,25 @@ export function MatchesPanel({
         >
           <div>
             <p className="font-semibold text-main">
-              You&apos;re on the free plan: your top {freeMatchCount}{' '}
-              {freeMatchCount === 1 ? 'match' : 'matches'}.
+              {fill(
+                t(
+                  freeMatchCount === 1 ? 'matches.freePlanNoteOne' : 'matches.freePlanNote',
+                  freeMatchCount === 1
+                    ? "You're on the free plan: your top 1 match."
+                    : "You're on the free plan: your top {count} matches."
+                ),
+                { count: freeMatchCount }
+              )}
             </p>
             <p className="mt-0.5 text-sm text-main">{alertTimingText(tier)}</p>
           </div>
           {onUpgrade ? (
             <Button type="button" variant="secondary" size="sm" onClick={onUpgrade}>
-              Compare plans
+              {t('matches.comparePlans')}
             </Button>
           ) : (
             <Button as="a" href="/pricing/" variant="secondary" size="sm">
-              Compare plans
+              {t('matches.comparePlans')}
             </Button>
           )}
         </div>
@@ -259,13 +265,10 @@ export function MatchesPanel({
 
       {needsCvUpload && (
         <div role="status" className="callout-warn">
-          <p className="font-semibold">Tell us the work you do</p>
-          <p className="mt-1">
-            Add the job you want under Your work and preferences. A CV or photos of your work help
-            too, but they are optional.
-          </p>
+          <p className="font-semibold">{t('matches.needCvTitle')}</p>
+          <p className="mt-1">{t('matches.needCvBody')}</p>
           <Button as="a" href="/dashboard/#cv" size="sm" className="mt-3">
-            Your work and preferences
+            {t('matches.needCvAction')}
           </Button>
         </div>
       )}
@@ -283,17 +286,17 @@ export function MatchesPanel({
 
       {subQueryError && (
         <p role="status" className="callout">
-          We couldn&apos;t check your plan just now. Your shortlist still works.
+          {t('matches.planCheckError')}
         </p>
       )}
 
       {queued === 0 && !needsCvUpload && !shortlistFilled && (
         <EmptyState
-          title="No matches yet"
+          title={t('matches.noMatches')}
           action={
             limited ? (
               <Button as="a" href="/jobs/" size="sm">
-                Search jobs
+                {t('matches.searchJobs')}
               </Button>
             ) : (
               <Button
@@ -302,13 +305,13 @@ export function MatchesPanel({
                 loading={refreshing}
                 onClick={() => void runRefresh(false)}
               >
-                {refreshing ? 'Searching…' : 'Find new matches'}
+                {refreshing ? t('matches.searching') : t('matches.findNew')}
               </Button>
             )
           }
         >
           {lastReason === 'error'
-            ? 'The match search hit a temporary problem. Try again.'
+            ? t('matches.emptyError')
             : lastReason === 'rate_limited'
               ? emptyReasonMessage({
                   ok: true,
@@ -350,12 +353,11 @@ export function MatchesPanel({
 }
 
 function PanelHeading() {
+  const { t } = useI18n();
   return (
     <div className="min-w-0">
-      <h2 className="text-2xl font-bold">Your shortlist</h2>
-      <p className="mt-1 max-w-2xl text-secondary">
-        Jobs that fit your CV and preferences, best fit first.
-      </p>
+      <h2 className="text-2xl font-bold">{t('matches.title')}</h2>
+      <p className="mt-1 max-w-2xl text-secondary">{t('matches.subtitle')}</p>
     </div>
   );
 }
