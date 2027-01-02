@@ -132,6 +132,11 @@ type Config struct {
 	// WorkspaceDailyCap caps new workspaces a day across all employers.
 	WorkspaceDailyCap int64 `env:"HIRE_WORKSPACE_DAILY_CAP" envDefault:"200"`
 
+	// HireServiceCallers lists the internal service names allowed to read
+	// hired candidates for an employer via GET /_internal/hires. Tradeflow
+	// imports hires into employee contracts using this endpoint.
+	HireServiceCallers string `env:"HIRE_SERVICE_CALLERS" envDefault:"service_tradeflow"`
+
 	// ProfileServiceURI is service-profile, called with the ATS's own
 	// service-account credentials from its home partition to read the
 	// caller's own verified contacts (creating a workspace, accepting an

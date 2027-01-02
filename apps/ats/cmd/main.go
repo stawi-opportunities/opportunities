@@ -219,9 +219,12 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 	var emails business.EmailVerifier
 	var contacts business.ContactResolver
 	var companies business.CompanyProfiles
+	var hireProfiles business.HireProfileReader
 	var logos business.CompanyLogos
 	if profileCli != nil {
-		emails = business.ProfileEmails{Client: profileCli}
+		profileEmails := business.ProfileEmails{Client: profileCli}
+		emails = profileEmails
+		hireProfiles = profileEmails
 		contacts = business.ProfileContacts{Client: profileCli}
 		companies = business.ProfileCompanies{Client: profileCli}
 	}
@@ -348,8 +351,9 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 			InviteTemplate:      cfg.MessageTemplateWorkspaceInvite,
 			SiteBaseURL:         cfg.PublicSiteURL,
 		},
-		Calendar:    interviewCal,
-		SiteBaseURL: cfg.PublicSiteURL,
+		Calendar:     interviewCal,
+		HireProfiles: hireProfiles,
+		SiteBaseURL:  cfg.PublicSiteURL,
 	})
 
 	if drafts != nil {
@@ -498,6 +502,9 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 		Idempotency:     idem,
 		// Operators record posting refunds (admin role on their token).
 		Admin: &httpmw.AdminAuthConfig{Authenticator: authenticator, AllowUnauthenticated: false},
+		// Tradeflow imports hired candidates into employee contracts.
+		HireCallers:  httpmw.ParseServiceCallers(cfg.HireServiceCallers),
+		HireAudience: cfg.GetResourceAudience(),
 	})
 	if err != nil {
 		return nil, err

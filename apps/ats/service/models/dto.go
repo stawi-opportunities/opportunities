@@ -149,6 +149,22 @@ func HireOutcomeToDTO(h *HireOutcome) *HireOutcomeDTO {
 	}
 }
 
+// HiredCandidateDTO is one hired candidate returned by the internal hire
+// import endpoint for Tradeflow employee contracts.
+type HiredCandidateDTO struct {
+	WorkspaceID   string    `json:"workspace_id"`
+	WorkspaceName string    `json:"workspace_name"`
+	ApplicationID string    `json:"application_id"`
+	JobID         string    `json:"job_id"`
+	JobTitle      string    `json:"job_title"`
+	ProfileID     string    `json:"profile_id"`
+	Name          string    `json:"name,omitempty"`
+	Phone         string    `json:"phone,omitempty"`
+	Email         string    `json:"email,omitempty"`
+	EmployerName  string    `json:"employer_name,omitempty"`
+	HiredAt       time.Time `json:"hired_at"`
+}
+
 // DashboardDTO powers the Today tab.
 type DashboardDTO struct {
 	OpenJobs           int            `json:"open_jobs"`

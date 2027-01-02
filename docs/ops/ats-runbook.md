@@ -65,6 +65,7 @@ Production SPA: `VITE_OIDC_*` + `@stawi/auth-runtime` Bearer via `runtime.fetch`
 | `ATS_OUTBOX_POLL_SECONDS` | Outbox drain interval (default 15) |
 | `CALENDAR_SERVICE_URI` | **Required** — `service_calendar` base URL (only scheduling plane) |
 | `CALENDAR_SERVICE_DIRECT` | `true` for local HTTP without OAuth mesh |
+| `HIRE_SERVICE_CALLERS` | Comma-separated internal service names allowed on `GET /_internal/hires` (default `service_tradeflow`). The caller also needs the `/ats` audience. |
 
 There is **no** SeedDemo RPC or auto-seed. Create jobs and candidates through the real API.
 
@@ -104,6 +105,10 @@ Every employer works in a **workspace**: its own tenancy partition in the Stawi 
 | `HIRE_WORKSPACE_DAILY_CAP` | New workspaces a day across everyone (default 200) |
 | `MESSAGE_TEMPLATE_ATS_WORKSPACE_INVITE` | Invite template (ensured by matching's setup) |
 | `MESSAGE_TEMPLATE_ATS_INTERVIEW_PROPOSED` | "Pick a time" template (ensured by matching's setup) |
+
+## Tradeflow hire import
+
+`GET /_internal/hires?profile_id=<owner_profile_id>` returns hired candidates across the active company/personal Hire workspaces owned by that profile, with workspace name, job title, candidate `profile_id` and profile name/phone/email resolved from `service-profile` (deleted applicants are omitted). It is an internal route: not routed by the public HTTPRoute, gated by `RequireServiceCaller` (verified internal service token with `service_name` in `HIRE_SERVICE_CALLERS`, default `service_tradeflow`, and the ATS resource audience). Tradeflow's `service-tradeflow` account holds the `/ats` audience; Tradeflow exposes `GET /sync/hires` to its authenticated mobile user and uses the validated token profile id for this lookup.
 
 ## Company profile
 

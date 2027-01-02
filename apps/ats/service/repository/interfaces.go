@@ -112,10 +112,25 @@ type InterviewRepository interface {
 	CancelProposed(ctx context.Context, tenantID, partitionID, applicationID, jobID string) (int64, error)
 }
 
+// HiredCandidateRow is one hire joined with its application and job, for
+// the internal hire import endpoint.
+type HiredCandidateRow struct {
+	HireID        string
+	PartitionID   string
+	ApplicationID string
+	JobID         string
+	ProfileID     string
+	JobTitle      string
+	EmployerName  string
+	BillingRef    string
+	HiredAt       time.Time
+}
+
 // HireOutcomeRepository stores results-billing rows.
 type HireOutcomeRepository interface {
 	datastore.BaseRepository[*models.HireOutcome]
 	GetByApplication(ctx context.Context, applicationID string) (*models.HireOutcome, error)
+	ListHiresForPartitions(ctx context.Context, partitions []string) ([]HiredCandidateRow, error)
 }
 
 // OutboxRepository stores notification intents and supports drain.
