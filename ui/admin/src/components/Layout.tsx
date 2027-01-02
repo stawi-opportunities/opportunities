@@ -37,6 +37,7 @@ function useBreadcrumbs(): Breadcrumb[] {
     operations: "Operations",
     audit: "Audit log",
     "payer-reviews": "Payer names",
+    managed: "Managed workbench",
     "opt-outs": "Opt-outs",
     users: "Users & settings",
   };
@@ -62,6 +63,7 @@ function useBreadcrumbs(): Breadcrumb[] {
     segs[0] === "operations" ||
     segs[0] === "audit" ||
     segs[0] === "payer-reviews" ||
+    segs[0] === "managed" ||
     segs[0] === "users"
   ) {
     crumbs.push({ label: labelMap[segs[0]] ?? segs[0] });
@@ -156,6 +158,7 @@ const NAV: NavGroupDef[] = [
     title: "People and money",
     items: [
       { to: "/payer-reviews", label: "Payer names", match: (p) => p.startsWith("/payer-reviews") },
+      { to: "/managed", label: "Managed workbench", match: (p) => p.startsWith("/managed") },
       { to: "/opt-outs", label: "Opt-outs", match: (p) => p.startsWith("/opt-outs") },
       { to: "/users", label: "Users & settings", match: (p) => p.startsWith("/users") },
     ],

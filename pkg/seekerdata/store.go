@@ -160,6 +160,7 @@ func (s *Store) Erase(ctx context.Context, keys Keys) (Erased, error) {
 		model any
 	}{
 		{"applications", &applications.ApplicationRecord{}},
+		{"managed_app_records", &applications.ManagedApplicationRecord{}},
 		{"application_outcome_events", &applications.OutcomeEventRecord{}},
 		{"application_outcome_states", &applications.OutcomeStateRecord{}},
 		{"application_submit_preferences", &applyengine.SubmitPreferenceRecord{}},

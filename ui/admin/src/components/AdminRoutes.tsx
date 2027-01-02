@@ -14,6 +14,7 @@ import { Settings } from "@/pages/Settings";
 import { Operations } from "@/pages/Operations";
 import { AuditLog } from "@/pages/AuditLog";
 import { PayerReviews } from "@/pages/PayerReviews";
+import { ManagedWorkbench } from "@/pages/ManagedWorkbench";
 import { OptOuts } from "@/pages/OptOuts";
 import { UsersSettings } from "@/pages/UsersSettings";
 import { ThesaAdmin } from "@/pages/ThesaAdmin";
@@ -59,6 +60,7 @@ export function AdminRoutes() {
         <Route path="audit" element={<AuditLog />} />
         <Route path="thesa" element={<ThesaAdmin />} />
         <Route path="payer-reviews" element={<PayerReviews />} />
+        <Route path="managed" element={<ManagedWorkbench />} />
         <Route path="opt-outs" element={<OptOuts />} />
         <Route path="users" element={<UsersSettings />} />
         <Route path="variants/:id" element={<VariantTrace />} />

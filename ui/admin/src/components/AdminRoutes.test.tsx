@@ -13,6 +13,7 @@ vi.mock("@/pages/JobsList", () => ({ JobsList: () => <p>jobs page</p> }));
 vi.mock("@/pages/UsersSettings", () => ({ UsersSettings: () => <p>users page</p> }));
 vi.mock("@/pages/OpsOverview", () => ({ OpsOverview: () => <p>ops page</p> }));
 vi.mock("@/pages/SourceList", () => ({ SourceList: () => <p>sources page</p> }));
+vi.mock("@/pages/ManagedWorkbench", () => ({ ManagedWorkbench: () => <p>managed page</p> }));
 
 function Where() {
   const l = useLocation();
@@ -50,5 +51,8 @@ describe("AdminRoutes", () => {
     expect(screen.getByText("users page")).toBeTruthy();
     cleanup();
     expect(at("admin", "/jobs?hidden=false")).toBe("/jobs?hidden=false");
+    cleanup();
+    expect(at("admin", "/managed")).toBe("/managed");
+    expect(screen.getByText("managed page")).toBeTruthy();
   });
 });

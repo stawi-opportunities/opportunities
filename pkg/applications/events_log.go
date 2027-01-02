@@ -49,6 +49,9 @@ const (
 	ActorExtension Actor = "extension"
 	ActorSystem    Actor = "system"
 	ActorAdmin     Actor = "admin"
+	// ActorStaff marks an action made by Stawi staff on a seeker's behalf
+	// (for example a Managed-plan application recorded in the workbench).
+	ActorStaff Actor = "staff"
 )
 
 // Event is one row of application_events.
@@ -81,6 +84,10 @@ ON CONFLICT (event_id, occurred_at) DO NOTHING
 // Write appends a single event to application_events. Duplicate
 // (event_id, occurred_at) pairs are silently ignored (idempotent).
 func (e *EventLog) Write(ctx context.Context, evt Event) error {
+	return writeEvent(ctx, e.db, evt)
+}
+
+func writeEvent(ctx context.Context, exec sqlExecer, evt Event) error {
 	data := evt.Data
 	if data == nil {
 		data = map[string]any{}
@@ -89,7 +96,7 @@ func (e *EventLog) Write(ctx context.Context, evt Event) error {
 	if !evt.OccurredAt.IsZero() {
 		occurred = evt.OccurredAt
 	}
-	_, err := e.db.ExecContext(ctx, insertEventSQL,
+	_, err := exec.ExecContext(ctx, insertEventSQL,
 		evt.EventID, occurred, evt.ApplicationID, evt.CandidateID,
 		string(evt.Kind),
 		string(evt.FromStatus), string(evt.ToStatus),
