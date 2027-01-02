@@ -1,5 +1,19 @@
 # Connected email insights (Stawi CV)
 
+## Production status (verified 2 Jan 2027)
+
+- **Matching toggle:** the `prod-opportunities` matching deployment has
+  `MAILBOX_SERVICE_URI=http://service-mailbox.prod-platform.svc`, so the
+  connected-email settings/API and mailbox insight worker are enabled.
+- **Provider OAuth:** `MAILBOX_OAUTH_PROVIDERS` is empty in production.
+  Gmail/Microsoft OAuth buttons are therefore hidden and only IMAP/SMTP
+  connections are available until an operator stores the provider OAuth client
+  secrets in the Settings Service and sets `MAILBOX_OAUTH_PROVIDERS=gmail,microsoft`
+  (blocked in roadmap item AU-01).
+- **Mailbox Service:** `prod-platform/service-mailbox` is running and available.
+- **Forwarding aliases:** stay off. The inbound forwarding bridge does not exist
+  in this repository or deployment, so no forwarding alias intake is enabled.
+
 Stawi CV consumes the shared **Mailbox Service** (`antinvestor/service-mailbox`, API `mailbox.v1`) to surface
 application updates from a candidate's own mailbox. Stawi CV never stores provider OAuth tokens, app passwords or
 full email bodies. Stawi Hire (`apps/ats`) has no access to the Mailbox Service or to derived email signals.
