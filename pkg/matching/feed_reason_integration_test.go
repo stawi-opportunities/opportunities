@@ -43,7 +43,7 @@ func TestListOpportunities_CarriesTheWhyLine(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, page.Items, 2)
 	require.Equal(t, "Matches your 9 years as ICU Nurse · Nairobi, Kenya · Senior", page.Items[0].Reason)
-	require.Empty(t, page.Items[1].Reason, "a match without seeker fit has no reason")
+	require.Equal(t, matching.FallbackFitReason, page.Items[1].Reason, "a visible match without seeker fit gets the explicit fallback")
 	require.NotNil(t, page.Items[0].FitExplanation)
 	require.Len(t, page.Items[0].FitExplanation.RequirementsMet, 1)
 	require.Len(t, page.Items[0].FitExplanation.Gaps, 1)
