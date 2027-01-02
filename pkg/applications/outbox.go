@@ -320,7 +320,9 @@ LIMIT $2`, now.UTC(), limit)
 }
 
 // ClaimDue leases up to limit due rows to token. Concurrent workers cannot
-// claim the same row (FOR UPDATE SKIP LOCKED + conditional state transition).
+// claim the same row: each claim is a conditional state transition that
+// rechecks the due predicate at commit time, so a row another worker moved
+// to sending no longer matches and is left to its new holder.
 func (s *OutboxStore) ClaimDue(ctx context.Context, token string, lease time.Duration, limit, maxAttempts int) ([]OutboxItem, error) {
 	if s == nil || s.db == nil {
 		return nil, errors.New("applications: outbox database not configured")
@@ -338,14 +340,15 @@ UPDATE application_notification_outbox
  WHERE deleted_at IS NULL AND status = 'sending' AND lease_until < now() AND attempts >= $1`, maxAttempts); err != nil {
 		return nil, fmt.Errorf("applications: fail exhausted outbox rows: %w", err)
 	}
-	rows, err := s.db.QueryContext(ctx, `
+	out := make([]OutboxItem, 0, limit)
+	for len(out) < limit {
+		rows, err := s.db.QueryContext(ctx, `
 WITH due AS (
   SELECT id FROM application_notification_outbox
    WHERE deleted_at IS NULL AND attempts < $4
      AND ((status = 'pending' AND (next_attempt_at IS NULL OR next_attempt_at <= now()))
        OR (status = 'sending' AND lease_until < now()))
    ORDER BY created_at ASC, id ASC
-   FOR UPDATE SKIP LOCKED
    LIMIT $3
 )
 UPDATE application_notification_outbox o
@@ -353,20 +356,48 @@ UPDATE application_notification_outbox o
        attempts = attempts + 1, modified_at = now(), version = version + 1
   FROM due
  WHERE o.id = due.id
-RETURNING `+prefixedOutboxColumns("o"), token, lease.Seconds(), limit, maxAttempts)
-	if err != nil {
-		return nil, fmt.Errorf("applications: claim outbox: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-	out := make([]OutboxItem, 0, limit)
-	for rows.Next() {
-		o, scanErr := scanOutbox(rows)
-		if scanErr != nil {
-			return nil, fmt.Errorf("applications: scan outbox claim: %w", scanErr)
+   AND o.deleted_at IS NULL AND o.attempts < $4
+   AND ((o.status = 'pending' AND (o.next_attempt_at IS NULL OR o.next_attempt_at <= now()))
+     OR (o.status = 'sending' AND o.lease_until < now()))
+RETURNING `+prefixedOutboxColumns("o"), token, lease.Seconds(), limit-len(out), maxAttempts)
+		if err != nil {
+			return nil, fmt.Errorf("applications: claim outbox: %w", err)
 		}
-		out = append(out, *o)
+		batch := 0
+		for rows.Next() {
+			o, scanErr := scanOutbox(rows)
+			if scanErr != nil {
+				_ = rows.Close()
+				return nil, fmt.Errorf("applications: scan outbox claim: %w", scanErr)
+			}
+			out = append(out, *o)
+			batch++
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return nil, fmt.Errorf("applications: claim outbox: %w", err)
+		}
+		if err := rows.Close(); err != nil {
+			return nil, fmt.Errorf("applications: claim outbox: %w", err)
+		}
+		if batch > 0 {
+			break
+		}
+		var due bool
+		err = s.db.QueryRowContext(ctx, `
+SELECT EXISTS (
+  SELECT 1 FROM application_notification_outbox
+   WHERE deleted_at IS NULL AND attempts < $1
+     AND ((status = 'pending' AND (next_attempt_at IS NULL OR next_attempt_at <= now()))
+       OR (status = 'sending' AND lease_until < now())))`, maxAttempts).Scan(&due)
+		if err != nil {
+			return nil, fmt.Errorf("applications: claim outbox: %w", err)
+		}
+		if !due {
+			break
+		}
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 func prefixedOutboxColumns(alias string) string {

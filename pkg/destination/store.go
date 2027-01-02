@@ -14,6 +14,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
+	"github.com/stawi-opportunities/opportunities/pkg/dataguard"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
 )
@@ -267,23 +268,60 @@ func (s *Store) Claim(ctx context.Context, owner string, limit int) ([]Listing, 
 		return nil, nil
 	}
 	db := s.db(ctx, false).WithContext(ctx)
-	var ids []string
-	if err := db.Raw(`
-UPDATE opportunity_destinations d
-   SET lease_owner = ?, lease_expires_at = now() + make_interval(secs => ?), updated_at = now()
-  FROM (SELECT canonical_id FROM opportunity_destinations
-         WHERE next_check_at <= now() AND (lease_expires_at IS NULL OR lease_expires_at < now())
-         ORDER BY next_check_at
-         LIMIT ? FOR UPDATE SKIP LOCKED) n
- WHERE d.canonical_id = n.canonical_id
-RETURNING d.canonical_id`, owner, s.policy.Lease.Seconds(), limit).Scan(&ids).Error; err != nil {
-		return nil, fmt.Errorf("destination: claim: %w", err)
+	claimed := make([]string, 0, limit)
+	seen := map[string]bool{}
+	for attempt := 0; len(claimed) < limit && attempt < 1000; attempt++ {
+		var candidates []string
+		queryLimit := limit - len(claimed) + len(seen)
+		if err := db.Raw(`SELECT canonical_id FROM opportunity_destinations
+			WHERE next_check_at <= now() AND (lease_expires_at IS NULL OR lease_expires_at < now())
+			ORDER BY next_check_at
+			LIMIT ?`, queryLimit).Scan(&candidates).Error; err != nil {
+			return nil, fmt.Errorf("destination: list claimable: %w", err)
+		}
+		if len(candidates) == 0 {
+			break
+		}
+		progress := false
+		for _, id := range candidates {
+			if seen[id] {
+				continue
+			}
+			seen[id] = true
+			var got []string
+			err := db.Transaction(func(tx *gorm.DB) error {
+				if err := dataguard.Claim(tx, "opportunity_destination:"+id); err != nil {
+					return err
+				}
+				return tx.Raw(`UPDATE opportunity_destinations
+					SET lease_owner = ?, lease_expires_at = now() + make_interval(secs => ?), updated_at = now()
+					WHERE canonical_id = ? AND next_check_at <= now()
+					  AND (lease_expires_at IS NULL OR lease_expires_at < now())
+					RETURNING canonical_id`, owner, s.policy.Lease.Seconds(), id).Scan(&got).Error
+			})
+			if err != nil {
+				return nil, fmt.Errorf("destination: claim %s: %w", id, err)
+			}
+			if len(got) == 0 {
+				continue
+			}
+			claimed = append(claimed, got[0])
+			progress = true
+			if len(claimed) >= limit {
+				break
+			}
+		}
+		if !progress {
+			// The candidates seen were claimed by other workers or stopped
+			// qualifying; retry against the newly committed state.
+			seen = map[string]bool{}
+		}
 	}
-	if len(ids) == 0 {
+	if len(claimed) == 0 {
 		return nil, nil
 	}
 	var rows []listingRow
-	if err := db.Raw(listingSelect+` WHERE d.canonical_id IN ? AND d.lease_owner = ?`, ids, owner).Scan(&rows).Error; err != nil {
+	if err := db.Raw(listingSelect+` WHERE d.canonical_id IN ? AND d.lease_owner = ?`, claimed, owner).Scan(&rows).Error; err != nil {
 		return nil, fmt.Errorf("destination: load claimed: %w", err)
 	}
 	found := map[string]bool{}
@@ -313,15 +351,15 @@ RETURNING d.canonical_id`, owner, s.policy.Lease.Seconds(), limit).Scan(&ids).Er
 				ClosedSightings: r.ClosedSightings, Attempts: r.Attempts},
 		})
 	}
-	for _, id := range ids {
+	for _, id := range claimed {
 		if !found[id] {
-			park = append(park, id) // the opportunity row is gone
+			park = append(park, id) // the opportunity row is gone or its lease changed
 		}
 	}
 	if len(park) > 0 {
 		if err := db.Exec(`UPDATE opportunity_destinations SET status = 'skipped', lease_owner = NULL, lease_expires_at = NULL,
-			next_check_at = now() + make_interval(secs => ?), updated_at = now() WHERE canonical_id IN ?`,
-			s.policy.QuietRecheck.Seconds(), park).Error; err != nil {
+			next_check_at = now() + make_interval(secs => ?), updated_at = now() WHERE canonical_id IN ? AND lease_owner = ?`,
+			s.policy.QuietRecheck.Seconds(), park, owner).Error; err != nil {
 			return out, fmt.Errorf("destination: park: %w", err)
 		}
 	}
@@ -372,21 +410,24 @@ type opportunityRow struct {
 
 // Save applies a result: merges a matching destination into the listing,
 // records a closed destination (a signal only, never a status change), and
-// schedules the next
-// check. The listing row is locked; when its lineage changed since the
-// claim nothing is merged and the row is due again at once.
+// schedules the next check. The listing and its destination state are
+// claimed with optimistic guards; when its lineage changed since the claim
+// nothing is merged and the row is due again at once.
 func (s *Store) Save(ctx context.Context, owner string, l Listing, res Result) error {
 	return s.db(ctx, false).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := dataguard.Claim(tx, "opportunity:"+l.CanonicalID, "opportunity_destination:"+l.CanonicalID); err != nil {
+			return fmt.Errorf("destination: claim listing: %w", err)
+		}
 		var cur []opportunityRow
 		if err := tx.Raw(`SELECT o.apply_url, COALESCE(o.description,'') AS description, COALESCE(o.description_raw,'') AS description_raw,
 				o.status, COALESCE(o.attributes,'{}'::jsonb)::text AS attributes, `+listingKeySQL+` AS listing_key
-			FROM opportunities o WHERE o.canonical_id = ? FOR UPDATE OF o`, l.CanonicalID).Scan(&cur).Error; err != nil {
-			return fmt.Errorf("destination: lock listing: %w", err)
+			FROM opportunities o WHERE o.canonical_id = ?`, l.CanonicalID).Scan(&cur).Error; err != nil {
+			return fmt.Errorf("destination: read listing: %w", err)
 		}
 		var lease []string
-		if err := tx.Raw(`SELECT canonical_id FROM opportunity_destinations WHERE canonical_id = ? AND lease_owner = ? FOR UPDATE`,
+		if err := tx.Raw(`SELECT canonical_id FROM opportunity_destinations WHERE canonical_id = ? AND lease_owner = ?`,
 			l.CanonicalID, owner).Scan(&lease).Error; err != nil {
-			return fmt.Errorf("destination: lock state: %w", err)
+			return fmt.Errorf("destination: read state: %w", err)
 		}
 		if len(lease) == 0 {
 			return ErrLostLease
@@ -671,10 +712,13 @@ func (s *Store) unlock(tx *gorm.DB, id string, row opportunityRow, listingURLs [
 // longer be enriched (restrictedSQL), restoring the board's apply URL.
 func (s *Store) release(ctx context.Context, id string, listingURLs []string) error {
 	return s.db(ctx, false).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := dataguard.Claim(tx, "opportunity:"+id); err != nil {
+			return fmt.Errorf("destination: claim restricted listing: %w", err)
+		}
 		var cur []opportunityRow
 		if err := tx.Raw(`SELECT o.apply_url, COALESCE(o.attributes,'{}'::jsonb)::text AS attributes
-			FROM opportunities o WHERE o.canonical_id = ? FOR UPDATE OF o`, id).Scan(&cur).Error; err != nil {
-			return fmt.Errorf("destination: lock restricted listing: %w", err)
+			FROM opportunities o WHERE o.canonical_id = ?`, id).Scan(&cur).Error; err != nil {
+			return fmt.Errorf("destination: read restricted listing: %w", err)
 		}
 		if len(cur) == 0 {
 			return nil

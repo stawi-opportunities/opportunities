@@ -3,11 +3,11 @@ package jobqueue
 import (
 	"errors"
 	"fmt"
-	"sort"
 	"strings"
 
 	"gorm.io/gorm"
 
+	"github.com/stawi-opportunities/opportunities/pkg/dataguard"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/geocode"
 	"github.com/stawi-opportunities/opportunities/pkg/locale"
@@ -86,28 +86,25 @@ func legacyDedupeKey(c Canonical, key string) string {
 // canonical is live (active and visible) and has no listing from this same
 // source: a second listing on one board with the same employer, title and
 // place is a separate opening, not a duplicate. Otherwise c.CandidateID
-// becomes a new canonical. A transaction-scoped advisory lock on the dedupe
-// key serialises two boards' first sightings of one listing, so they cannot
+// becomes a new canonical. An optimistic guard on the dedupe key
+// serialises two boards' first sightings of one listing, so they cannot
 // both create a canonical.
 func resolveIdentity(tx *gorm.DB, c Canonical, key string) (string, error) {
 	legacy := legacyDedupeKey(c, key)
-	// The lock comes first, even for a posting already known by its hard
+	// The claim comes first, even for a posting already known by its hard
 	// key: such a posting re-registers its key afterwards, and must not
 	// interleave with another board's first sighting of the same listing.
-	// Both the current and the legacy key are locked, in sorted order so two
-	// postings that share one of them cannot deadlock, because one listing
-	// can be reached through either (a posting still on the old key and one
-	// computing the new key).
+	// Both the current and the legacy key are claimed, in sorted order so
+	// two postings that share one of them cannot deadlock, because one
+	// listing can be reached through either (a posting still on the old key
+	// and one computing the new key).
 	if key != "" {
-		locks := []string{key}
+		guards := []string{"dedupe:" + key}
 		if legacy != key {
-			locks = append(locks, legacy)
-			sort.Strings(locks)
+			guards = append(guards, "dedupe:"+legacy)
 		}
-		for _, k := range locks {
-			if err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtextextended(?, 0))`, "dedupe:"+k).Error; err != nil {
-				return "", fmt.Errorf("lock dedupe key: %w", err)
-			}
+		if err := dataguard.Claim(tx, guards...); err != nil {
+			return "", fmt.Errorf("claim dedupe key: %w", err)
 		}
 	}
 	var existing []string

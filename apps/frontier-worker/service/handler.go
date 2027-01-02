@@ -110,7 +110,7 @@ func (h *Handler) Validate(_ context.Context, _ any) error { return nil }
 
 // Execute drains as many URLs as Dequeue offers, runs the fetch +
 // extract for each, then returns. Multiple frontier-worker pods
-// race on Dequeue's SKIP LOCKED claim and never double-claim.
+// race on Dequeue's conditional claim and never double-claim.
 func (h *Handler) Execute(ctx context.Context, _ any) error {
 	return h.drain(ctx)
 }
@@ -131,9 +131,8 @@ func (h *Handler) Tick(ctx context.Context) {
 // while a busy queue keeps yielding batches. Bounding by both a batch
 // count and a wall-clock budget lets the loop return so other wake-ups
 // can re-enter and re-acquire the lock. Correctness is unaffected: each
-// batch is claimed under SELECT ... FOR UPDATE SKIP LOCKED, so returning
-// early never double-claims — the next drain just picks up where this
-// one left off.
+// batch is claimed under conditional updates, so returning early never
+// double-claims — the next drain just picks up where this one left off.
 const (
 	drainMaxBatches = 20
 	drainBudget     = 2 * time.Minute

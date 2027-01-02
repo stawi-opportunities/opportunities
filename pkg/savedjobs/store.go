@@ -8,6 +8,8 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+
+	"github.com/stawi-opportunities/opportunities/pkg/dataguard"
 )
 
 type Store struct {
@@ -44,8 +46,8 @@ func (s *Store) StarCapped(ctx context.Context, candidateID, opportunityID strin
 			_ = tx.Rollback()
 		}
 	}()
-	if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('candidate_saved_jobs:' || $1::text, 0))`, candidateID); err != nil {
-		return false, fmt.Errorf("savedjobs: star: lock: %w", err)
+	if err = dataguard.ClaimSQL(ctx, tx, "candidate_saved_jobs:"+candidateID); err != nil {
+		return false, fmt.Errorf("savedjobs: star: claim: %w", err)
 	}
 	var exists bool
 	var count int

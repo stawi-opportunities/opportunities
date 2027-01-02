@@ -16,10 +16,6 @@ import (
 // retention expiry sweep.
 const expiredHiddenReason = domain.HiddenSourceExpired
 
-// expireLockKey is the per-source advisory lock key shared by the expiry
-// sweep (which skips a locked source) and reconciliation (which waits).
-func expireLockKey(sourceID string) string { return "opportunities.expire:" + sourceID }
-
 // ExpiryPolicy bounds the retention expiry sweep: the takedown for listings
 // that no reconcile_source covers. Reconciliation needs a pass vouched for
 // as complete, which most boards never give (page caps, unpaginated HTML
@@ -173,8 +169,7 @@ type SourceExpiry struct {
 // Expired lineage gets inactive_after = the threshold, so a later
 // observation of the listing re-activates it and shows it again. Listings hidden for another
 // reason keep that reason. Replicas may sweep concurrently: each source is
-// swept under a transaction-scoped advisory lock and skipped when another
-// replica holds it.
+// claimed with a committed lease and skipped when another replica holds it.
 func (s *Store) ExpireStale(ctx context.Context, p ExpiryPolicy, now time.Time) ([]SourceExpiry, error) {
 	if s == nil || s.db == nil {
 		return nil, errors.New("jobqueue: database is not configured")
@@ -539,16 +534,17 @@ func sourceHealthy(status string, needsTuning bool, consecutiveFailures int) boo
 // force bypasses the blast-radius breaker (an operator release, ReleaseExpiry).
 func (s *Store) expireSource(ctx context.Context, sourceID string, staleBefore time.Time, p ExpiryPolicy, remaining int64, force bool) (SourceExpiry, error) {
 	res := SourceExpiry{SourceID: sourceID, StaleBefore: staleBefore}
-	err := s.product()(ctx, false).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var locked bool
-		if err := tx.Raw(`SELECT pg_try_advisory_xact_lock(hashtextextended(?, 0))`, expireLockKey(sourceID)).
-			Scan(&locked).Error; err != nil {
-			return fmt.Errorf("take sweep lock: %w", err)
-		}
-		if !locked {
-			res.Skipped = true
-			return nil
-		}
+	owner := util.IDString()
+	acquired, err := s.acquireSourceSweep(ctx, sourceID, owner, false)
+	if err != nil {
+		return res, fmt.Errorf("take sweep lease: %w", err)
+	}
+	if !acquired {
+		res.Skipped = true
+		return res, nil
+	}
+	defer s.releaseSourceSweep(ctx, sourceID, owner)
+	err = s.product()(ctx, false).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		active, wouldHide, err := measureStaleLineage(tx, sourceID, staleBefore)
 		if err != nil {
 			return err

@@ -9,6 +9,7 @@ import (
 	"github.com/lib/pq"
 	"gorm.io/gorm"
 
+	"github.com/stawi-opportunities/opportunities/pkg/dataguard"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 )
 
@@ -149,18 +150,9 @@ func NewCVJobRepository(db func(ctx context.Context, readOnly bool) *gorm.DB) CV
 	return &cvJobRepository{db: db}
 }
 
-// lockCandidate serialises one candidate's limit checks for the rest of
-// the transaction: N parallel uploads cannot all pass a count.
-func lockCandidate(tx *gorm.DB, scope, candidateID string) error {
-	if err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtextextended(?, 0))`, scope+":"+candidateID).Error; err != nil {
-		return fmt.Errorf("lock: %w", err)
-	}
-	return nil
-}
-
 func (r *cvJobRepository) RecordAttempt(ctx context.Context, candidateID string, limit int, since time.Time) error {
 	err := r.db(ctx, false).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := lockCandidate(tx, "cv_upload_attempts", candidateID); err != nil {
+		if err := dataguard.Claim(tx, "cv_upload_attempts:"+candidateID); err != nil {
 			return err
 		}
 		if limit > 0 {
@@ -187,7 +179,7 @@ func (r *cvJobRepository) RecordAttempt(ctx context.Context, candidateID string,
 func (r *cvJobRepository) Reserve(ctx context.Context, candidateID string, limit int, since time.Time) (string, error) {
 	job := &CVStructureJobRecord{CandidateID: candidateID, Status: CVStructureReserved, FilledFields: pq.StringArray{}}
 	err := r.db(ctx, false).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := lockCandidate(tx, "cv_structure_jobs", candidateID); err != nil {
+		if err := dataguard.Claim(tx, "cv_structure_jobs:"+candidateID); err != nil {
 			return err
 		}
 		if limit > 0 {

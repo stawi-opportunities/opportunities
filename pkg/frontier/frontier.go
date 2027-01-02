@@ -85,8 +85,8 @@ type EnqueueResult struct {
 // the frontier-worker + connectors need to talk to the queue.
 //
 // Implementations are concurrency-safe; the production Postgres
-// implementation uses SELECT ... FOR UPDATE SKIP LOCKED to serve
-// Dequeue from many worker pods without double-claims.
+// implementation claims rows with conditional updates to serve Dequeue
+// from many worker pods without double-claims.
 type Frontier interface {
 	// Enqueue inserts the URLs and returns per-row results.
 	// Duplicates by canonical_url_hash are deduped against the

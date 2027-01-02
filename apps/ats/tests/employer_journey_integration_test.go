@@ -27,6 +27,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/business"
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/models"
 	workersvc "github.com/stawi-opportunities/opportunities/apps/worker/service"
+	"github.com/stawi-opportunities/opportunities/pkg/dataguard"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
 	"github.com/stawi-opportunities/opportunities/pkg/notify"
@@ -119,7 +120,7 @@ func (s *EmployerJourneySuite) startCatalog(t *testing.T) *catalog {
 	g, err := gorm.Open(postgres.New(postgres.Config{Conn: testhelpers.PostgresContainerNoMigrate(t, ctx)}), &gorm.Config{})
 	require.NoError(t, err)
 	require.NoError(t, g.AutoMigrate(&jobqueue.OpportunityRecord{}, &jobqueue.OpportunityIdentityRecord{},
-		&jobqueue.OpportunitySourceRecord{}, &jobqueue.EmployerListingRecord{}, &postreview.NoticeRecord{}))
+		&jobqueue.OpportunitySourceRecord{}, &jobqueue.EmployerListingRecord{}, &postreview.NoticeRecord{}, &dataguard.Record{}))
 	require.NoError(t, jobqueue.EnsureHeldAt(g))
 	return &catalog{db: g, store: jobqueue.New(func(context.Context, bool) *gorm.DB { return g })}
 }

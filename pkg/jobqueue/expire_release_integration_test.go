@@ -57,7 +57,7 @@ func TestListCatalogCommands(t *testing.T) {
 	require.Nil(t, missing)
 }
 
-// The preview measures like a dry-run sweep but takes no sweep lock (a
+// The preview measures like a dry-run sweep but takes no sweep lease (a
 // preview never makes the worker skip a source) and changes nothing.
 func TestPreviewExpiry_ReadOnlyAndLockFree(t *testing.T) {
 	d := newDualDB(t)
@@ -71,10 +71,10 @@ func TestPreviewExpiry_ReadOnlyAndLockFree(t *testing.T) {
 	d.crawlRun(t, "s1", domain.CrawlRunCompleted, now.Add(-5*day), 2)
 	d.crawlRun(t, "s1", domain.CrawlRunCompleted, now.Add(-2*time.Hour), 2)
 
-	// Another session holds the source's sweep lock (a running sweep).
-	tx := d.product.Begin()
-	require.NoError(t, tx.Exec(`SELECT pg_advisory_xact_lock(hashtextextended(?, 0))`, "opportunities.expire:s1").Error)
-	defer tx.Rollback()
+	// Another worker holds the source's sweep lease (a running sweep).
+	require.NoError(t, d.product.Exec(`INSERT INTO source_sweep_leases (source_id, owner, expires_at)
+		VALUES (?, ?, now() + interval '5 minutes')`, "s1", "other-worker").Error)
+	t.Cleanup(func() { _ = d.product.Exec(`DELETE FROM source_sweep_leases WHERE source_id = ?`, "s1").Error })
 
 	res, err := d.store.PreviewExpiry(d.ctx, jobqueue.ExpiryPolicy{}, now)
 	require.NoError(t, err)

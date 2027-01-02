@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+
+	"github.com/stawi-opportunities/opportunities/pkg/dataguard"
 )
 
 // Repository errors.
@@ -160,8 +162,8 @@ func checkPhotoLimit(tx *gorm.DB, profileID string, maxPhotos int) error {
 }
 
 func lockProfile(tx *gorm.DB, profileID string) error {
-	if err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtextextended('candidate_portfolio_items:' || ?::text, 0))`, profileID).Error; err != nil {
-		return fmt.Errorf("portfolio: lock: %w", err)
+	if err := dataguard.Claim(tx, "candidate_portfolio_items:"+profileID); err != nil {
+		return fmt.Errorf("portfolio: claim profile: %w", err)
 	}
 	return nil
 }

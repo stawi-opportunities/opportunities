@@ -12,6 +12,7 @@ import (
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 
+	"github.com/stawi-opportunities/opportunities/pkg/dataguard"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
@@ -32,9 +33,9 @@ func TestTrace_SplitDatabases(t *testing.T) {
 	}
 	crawl, product := open(), open()
 	require.NoError(t, crawl.AutoMigrate(&domain.Source{}, &domain.CrawlJob{}, &domain.CrawlRun{}, &jobqueue.QueueRecord{},
-		&jobqueue.IngestEventRecord{}, &jobqueue.CatalogCommandRecord{}, &jobqueue.ClosedSourceParkRecord{}, &jobqueue.UnobservedListingRecord{}))
+		&jobqueue.IngestEventRecord{}, &jobqueue.CatalogCommandRecord{}, &jobqueue.ClosedSourceParkRecord{}, &jobqueue.UnobservedListingRecord{}, &dataguard.Record{}))
 	require.NoError(t, product.AutoMigrate(&jobqueue.OpportunityRecord{}, &jobqueue.OpportunityIdentityRecord{},
-		&jobqueue.OpportunityDedupeKeyRecord{}, &jobqueue.OpportunityListingKeyRecord{}, &jobqueue.OpportunitySourceRecord{}))
+		&jobqueue.OpportunityDedupeKeyRecord{}, &jobqueue.OpportunityListingKeyRecord{}, &jobqueue.OpportunitySourceRecord{}, &jobqueue.SourceSweepRecord{}, &dataguard.Record{}))
 	crawlDB := func(context.Context, bool) *gorm.DB { return crawl }
 	productDB := func(context.Context, bool) *gorm.DB { return product }
 	store := jobqueue.New(crawlDB).WithProductDB(productDB)

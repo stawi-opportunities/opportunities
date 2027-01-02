@@ -258,23 +258,41 @@ func (r *CandidateRepository) ListPaidActiveAfter(ctx context.Context, afterID s
 // one within the gap. Claiming before sending means an interrupted or
 // retried run never sends twice; a failed send is released.
 func (r *CandidateRepository) ClaimDigest(ctx context.Context, candidateID string, at time.Time, minGap time.Duration) (prev *time.Time, claimed bool, err error) {
-	var rows []struct {
-		Prev *time.Time `gorm:"column:prev"`
+	atDB := dbTime(at)
+	cutoff := atDB.Add(-minGap)
+	for attempt := 0; attempt < 32; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return nil, false, err
+		}
+		var rows []struct {
+			Prev *time.Time `gorm:"column:prev"`
+		}
+		if err := r.db(ctx, false).Raw(`SELECT last_digest_at AS prev FROM candidate_profiles WHERE id = ?`, candidateID).
+			Scan(&rows).Error; err != nil {
+			return nil, false, fmt.Errorf("repository: read digest claim %s: %w", candidateID, err)
+		}
+		if len(rows) == 0 {
+			return nil, false, nil
+		}
+		old := rows[0].Prev
+		if old != nil && old.After(cutoff) {
+			return nil, false, nil
+		}
+		cond := "last_digest_at IS NULL"
+		args := []any{atDB, candidateID}
+		if old != nil {
+			cond = "last_digest_at = ?"
+			args = append(args, dbTime(*old))
+		}
+		res := r.db(ctx, false).Exec(`UPDATE candidate_profiles SET last_digest_at = ? WHERE id = ? AND `+cond, args...)
+		if res.Error != nil {
+			return nil, false, fmt.Errorf("repository: claim digest %s: %w", candidateID, res.Error)
+		}
+		if res.RowsAffected == 1 {
+			return old, true, nil
+		}
 	}
-	err = r.db(ctx, false).Raw(`
-UPDATE candidate_profiles cp
-   SET last_digest_at = ?
-  FROM (SELECT id, last_digest_at AS prev FROM candidate_profiles WHERE id = ? FOR UPDATE) old
- WHERE cp.id = old.id
-   AND (old.prev IS NULL OR old.prev <= ?)
-RETURNING old.prev AS prev`, dbTime(at), candidateID, dbTime(at).Add(-minGap)).Scan(&rows).Error
-	if err != nil {
-		return nil, false, fmt.Errorf("repository: claim digest %s: %w", candidateID, err)
-	}
-	if len(rows) == 0 {
-		return nil, false, nil
-	}
-	return rows[0].Prev, true, nil
+	return nil, false, fmt.Errorf("repository: claim digest %s: contention", candidateID)
 }
 
 // dbTime is t as PostgreSQL stores a timestamptz (microseconds), so a
@@ -577,21 +595,25 @@ func (r *CandidateRepository) endExpiredPasses(ctx context.Context, optedOut boo
 	if !optedOut {
 		tiers, scope = billing.EntitledTiers(), "billing_subscription_id = ''"
 	}
-	return r.sweepEnded(ctx, `
-UPDATE candidate_profiles
+	selectSQL := `SELECT id FROM candidate_profiles
+		WHERE deleted_at IS NULL
+		  AND subscription IN ?
+		  AND cancel_at_period_end = ?
+		  AND ` + scope + `
+		  AND current_period_end IS NOT NULL
+		  AND current_period_end <= now()
+		ORDER BY current_period_end, id
+		LIMIT ?`
+	update := func(tx *gorm.DB, id string) ([]*domain.CandidateProfile, error) {
+		var rows []*domain.CandidateProfile
+		err := tx.Raw(`UPDATE candidate_profiles
    SET subscription = ?, plan_id = '', cancel_at_period_end = false, auto_apply = false, updated_at = now()
- WHERE id IN (
-       SELECT id FROM candidate_profiles
-        WHERE deleted_at IS NULL
-          AND subscription IN ?
-          AND cancel_at_period_end = ?
-          AND `+scope+`
-          AND current_period_end IS NOT NULL
-          AND current_period_end <= now()
-        ORDER BY current_period_end, id
-        LIMIT ?
-        FOR UPDATE SKIP LOCKED)
-RETURNING id, profile_id`, tier, tiers, optedOut, limit)
+ WHERE id = ? AND deleted_at IS NULL AND subscription IN ? AND cancel_at_period_end = ?
+   AND `+scope+` AND current_period_end IS NOT NULL AND current_period_end <= now()
+RETURNING id, profile_id`, tier, id, tiers, optedOut).Scan(&rows).Error
+		return rows, err
+	}
+	return r.sweepEnded(ctx, limit, selectSQL, []any{tiers, optedOut, limit}, update)
 }
 
 // pauseExpiredSubscriptions pauses up to limit entitled billing
@@ -601,31 +623,61 @@ RETURNING id, profile_id`, tier, tiers, optedOut, limit)
 // owns the renewal (invoice, pay link, retries); its billed event or the
 // reconciler's GetSubscription read restores the row once it is paid.
 func (r *CandidateRepository) pauseExpiredSubscriptions(ctx context.Context, limit int) (int64, error) {
-	return r.sweepEnded(ctx, `
-UPDATE candidate_profiles
+	selectSQL := `SELECT id FROM candidate_profiles
+		WHERE deleted_at IS NULL
+		  AND subscription IN ?
+		  AND cancel_at_period_end = false
+		  AND billing_subscription_id <> ''
+		  AND current_period_end IS NOT NULL
+		  AND current_period_end <= now()
+		ORDER BY current_period_end, id
+		LIMIT ?`
+	update := func(tx *gorm.DB, id string) ([]*domain.CandidateProfile, error) {
+		var rows []*domain.CandidateProfile
+		err := tx.Raw(`UPDATE candidate_profiles
    SET subscription = ?, auto_apply = false, updated_at = now()
- WHERE id IN (
-       SELECT id FROM candidate_profiles
-        WHERE deleted_at IS NULL
-          AND subscription IN ?
-          AND cancel_at_period_end = false
-          AND billing_subscription_id <> ''
-          AND current_period_end IS NOT NULL
-          AND current_period_end <= now()
-        ORDER BY current_period_end, id
-        LIMIT ?
-        FOR UPDATE SKIP LOCKED)
-RETURNING id, profile_id`, domain.SubscriptionPastDue, billing.EntitledTiers(), limit)
+ WHERE id = ? AND deleted_at IS NULL AND subscription IN ?
+   AND cancel_at_period_end = false AND billing_subscription_id <> ''
+   AND current_period_end IS NOT NULL AND current_period_end <= now()
+RETURNING id, profile_id`, domain.SubscriptionPastDue, id, billing.EntitledTiers()).Scan(&rows).Error
+		return rows, err
+	}
+	return r.sweepEnded(ctx, limit, selectSQL, []any{billing.EntitledTiers(), limit}, update)
 }
 
-// sweepEnded runs one period-end sweep statement (RETURNING id,
-// profile_id) and resets the match caps of the rows it changed to the
-// free ones, in one transaction.
-func (r *CandidateRepository) sweepEnded(ctx context.Context, stmt string, args ...any) (int64, error) {
+// sweepEnded claims up to limit ended rows through conditional updates that
+// recheck the ending predicate and resets the match caps of the rows it
+// changed to the free ones, in one transaction.
+func (r *CandidateRepository) sweepEnded(ctx context.Context, limit int, selectSQL string, selectArgs []any,
+	update func(tx *gorm.DB, id string) ([]*domain.CandidateProfile, error),
+) (int64, error) {
 	var ended []*domain.CandidateProfile
 	err := r.db(ctx, false).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Raw(stmt, args...).Scan(&ended).Error; err != nil {
-			return fmt.Errorf("repository: end expired periods: %w", err)
+		for attempt := 0; len(ended) < limit && attempt < 1000; attempt++ {
+			var ids []string
+			if err := tx.Raw(selectSQL, selectArgs...).Scan(&ids).Error; err != nil {
+				return fmt.Errorf("repository: list ended periods: %w", err)
+			}
+			if len(ids) == 0 {
+				break
+			}
+			for _, id := range ids {
+				rows, err := update(tx, id)
+				if err != nil {
+					return fmt.Errorf("repository: end expired periods: %w", err)
+				}
+				if len(rows) == 0 {
+					continue
+				}
+				ended = append(ended, rows...)
+				if len(ended) >= limit {
+					ended = ended[:limit]
+					break
+				}
+			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 		}
 		if len(ended) == 0 {
 			return nil
@@ -649,20 +701,42 @@ func (r *CandidateRepository) sweepEnded(ctx context.Context, stmt string, args 
 func (r *CandidateRepository) unpauseUnendedPeriods(ctx context.Context, limit int) (int64, error) {
 	var rows []*domain.CandidateProfile
 	err := r.db(ctx, false).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Raw(`
+		for attempt := 0; len(rows) < limit && attempt < 1000; attempt++ {
+			var ids []string
+			if err := tx.Raw(`SELECT id FROM candidate_profiles
+				WHERE deleted_at IS NULL
+				  AND subscription = ?
+				  AND billing_subscription_id <> ''
+				  AND current_period_end > now()
+				ORDER BY id
+				LIMIT ?`, domain.SubscriptionPastDue, limit).Scan(&ids).Error; err != nil {
+				return fmt.Errorf("repository: list unended periods: %w", err)
+			}
+			if len(ids) == 0 {
+				break
+			}
+			for _, id := range ids {
+				var got []*domain.CandidateProfile
+				if err := tx.Raw(`
 UPDATE candidate_profiles
    SET subscription = ?, updated_at = now()
- WHERE id IN (
-       SELECT id FROM candidate_profiles
-        WHERE deleted_at IS NULL
-          AND subscription = ?
-          AND billing_subscription_id <> ''
-          AND current_period_end > now()
-        ORDER BY id
-        LIMIT ?
-        FOR UPDATE SKIP LOCKED)
-RETURNING id, profile_id, plan_id`, domain.SubscriptionPaid, domain.SubscriptionPastDue, limit).Scan(&rows).Error; err != nil {
-			return fmt.Errorf("repository: unpause unended periods: %w", err)
+ WHERE id = ? AND deleted_at IS NULL AND subscription = ?
+   AND billing_subscription_id <> '' AND current_period_end > now()
+RETURNING id, profile_id, plan_id`, domain.SubscriptionPaid, id, domain.SubscriptionPastDue).Scan(&got).Error; err != nil {
+					return fmt.Errorf("repository: unpause unended periods: %w", err)
+				}
+				if len(got) == 0 {
+					continue
+				}
+				rows = append(rows, got...)
+				if len(rows) >= limit {
+					rows = rows[:limit]
+					break
+				}
+			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 		}
 		for _, c := range rows {
 			daily, weekly := planCaps(c.PlanID)
@@ -683,32 +757,36 @@ RETURNING id, profile_id, plan_id`, domain.SubscriptionPaid, domain.Subscription
 // renewal reminder carries the pay link):
 // entitled passes ending in [now, now+lead) whose holder did not opt out
 // and that have no reminder for this pass period yet. Each claimed row is
-// stamped with its period end in the same statement, so concurrent or
-// repeated runs claim a pass at most once per period. Release a claim
+// stamped with its period end in the same conditional update, so concurrent
+// or repeated runs claim a pass at most once per period. Release a claim
 // whose email failed with ReleasePassReminder.
 func (r *CandidateRepository) ClaimPassReminders(ctx context.Context, now time.Time, lead time.Duration, limit int) ([]domain.PassNotice, error) {
 	if limit <= 0 {
 		limit = 100
 	}
-	var out []domain.PassNotice
-	err := r.db(ctx, false).Raw(`
-UPDATE candidate_profiles
+	selectSQL := `SELECT id FROM candidate_profiles
+		WHERE deleted_at IS NULL
+		  AND subscription IN ?
+		  AND cancel_at_period_end = false
+		  AND billing_subscription_id = ''
+		  AND current_period_end >= ?
+		  AND current_period_end < ?
+		  AND pass_reminder_for IS DISTINCT FROM current_period_end
+		ORDER BY current_period_end, id
+		LIMIT ?`
+	updateSQL := `UPDATE candidate_profiles
    SET pass_reminder_for = current_period_end
- WHERE id IN (
-       SELECT id FROM candidate_profiles
-        WHERE deleted_at IS NULL
-          AND subscription IN ?
-          AND cancel_at_period_end = false
-          AND billing_subscription_id = ''
-          AND current_period_end >= ?
-          AND current_period_end < ?
-          AND pass_reminder_for IS DISTINCT FROM current_period_end
-        ORDER BY current_period_end, id
-        LIMIT ?
-        FOR UPDATE SKIP LOCKED)
+ WHERE id = ? AND deleted_at IS NULL AND subscription IN ?
+   AND cancel_at_period_end = false AND billing_subscription_id = ''
+   AND current_period_end >= ? AND current_period_end < ?
+   AND pass_reminder_for IS DISTINCT FROM current_period_end
 RETURNING id, COALESCE(profile_id, '') AS profile_id, COALESCE(plan_id, '') AS plan_id, current_period_end,
-       COALESCE((SELECT c.country FROM candidate_checkouts c WHERE c.prompt_id = candidate_profiles.subscription_id), '') AS country`,
-		billing.EntitledTiers(), now.UTC(), now.UTC().Add(lead), limit).Scan(&out).Error
+       COALESCE((SELECT c.country FROM candidate_checkouts c WHERE c.prompt_id = candidate_profiles.subscription_id), '') AS country`
+	out, err := r.claimPassNotices(ctx, limit, "claim pass reminders", selectSQL,
+		[]any{billing.EntitledTiers(), now.UTC(), now.UTC().Add(lead), limit},
+		updateSQL, func(id string) []any {
+			return []any{id, billing.EntitledTiers(), now.UTC(), now.UTC().Add(lead)}
+		})
 	if err != nil {
 		return nil, fmt.Errorf("repository: claim pass reminders: %w", err)
 	}
@@ -734,27 +812,65 @@ func (r *CandidateRepository) ClaimPassExpiryNotices(ctx context.Context, now ti
 	if limit <= 0 {
 		limit = 100
 	}
-	var out []domain.PassNotice
-	err := r.db(ctx, false).Raw(`
-UPDATE candidate_profiles
+	selectSQL := `SELECT id FROM candidate_profiles
+		WHERE deleted_at IS NULL
+		  AND subscription <> ?
+		  AND cancel_at_period_end = false
+		  AND billing_subscription_id = ''
+		  AND current_period_end < ?
+		  AND current_period_end >= ?
+		  AND pass_expired_notice_for IS DISTINCT FROM current_period_end
+		ORDER BY current_period_end, id
+		LIMIT ?`
+	updateSQL := `UPDATE candidate_profiles
    SET pass_expired_notice_for = current_period_end
- WHERE id IN (
-       SELECT id FROM candidate_profiles
-        WHERE deleted_at IS NULL
-          AND subscription <> ?
-          AND cancel_at_period_end = false
-          AND billing_subscription_id = ''
-          AND current_period_end < ?
-          AND current_period_end >= ?
-          AND pass_expired_notice_for IS DISTINCT FROM current_period_end
-        ORDER BY current_period_end, id
-        LIMIT ?
-        FOR UPDATE SKIP LOCKED)
+ WHERE id = ? AND deleted_at IS NULL AND subscription <> ?
+   AND cancel_at_period_end = false AND billing_subscription_id = ''
+   AND current_period_end < ? AND current_period_end >= ?
+   AND pass_expired_notice_for IS DISTINCT FROM current_period_end
 RETURNING id, COALESCE(profile_id, '') AS profile_id, COALESCE(plan_id, '') AS plan_id, current_period_end,
-       COALESCE((SELECT c.country FROM candidate_checkouts c WHERE c.prompt_id = candidate_profiles.subscription_id), '') AS country`,
-		domain.SubscriptionCancelled, now.UTC(), now.UTC().Add(-grace), limit).Scan(&out).Error
+       COALESCE((SELECT c.country FROM candidate_checkouts c WHERE c.prompt_id = candidate_profiles.subscription_id), '') AS country`
+	out, err := r.claimPassNotices(ctx, limit, "claim pass expiry notices", selectSQL,
+		[]any{domain.SubscriptionCancelled, now.UTC(), now.UTC().Add(-grace), limit},
+		updateSQL, func(id string) []any {
+			return []any{id, domain.SubscriptionCancelled, now.UTC(), now.UTC().Add(-grace)}
+		})
 	if err != nil {
 		return nil, fmt.Errorf("repository: claim pass expiry notices: %w", err)
+	}
+	return out, nil
+}
+
+func (r *CandidateRepository) claimPassNotices(ctx context.Context, limit int, label, selectSQL string, selectArgs []any,
+	updateSQL string, updateArgs func(id string) []any,
+) ([]domain.PassNotice, error) {
+	var out []domain.PassNotice
+	db := r.db(ctx, false)
+	for attempt := 0; len(out) < limit && attempt < 1000; attempt++ {
+		var ids []string
+		if err := db.Raw(selectSQL, selectArgs...).Scan(&ids).Error; err != nil {
+			return nil, fmt.Errorf("%s: list: %w", label, err)
+		}
+		if len(ids) == 0 {
+			break
+		}
+		for _, id := range ids {
+			var rows []domain.PassNotice
+			if err := db.Raw(updateSQL, updateArgs(id)...).Scan(&rows).Error; err != nil {
+				return nil, fmt.Errorf("%s %s: %w", label, id, err)
+			}
+			if len(rows) == 0 {
+				continue
+			}
+			out = append(out, rows...)
+			if len(out) >= limit {
+				out = out[:limit]
+				break
+			}
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 	}
 	return out, nil
 }

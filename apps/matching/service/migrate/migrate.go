@@ -16,6 +16,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/billing"
 	"github.com/stawi-opportunities/opportunities/pkg/candidatestore"
 	"github.com/stawi-opportunities/opportunities/pkg/catalogfix"
+	"github.com/stawi-opportunities/opportunities/pkg/dataguard"
 	"github.com/stawi-opportunities/opportunities/pkg/destination"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/emailinsight"
@@ -57,10 +58,13 @@ func Models() []any {
 		&jobqueue.OpportunityListingKeyRecord{},
 		&jobqueue.OpportunitySourceRecord{},
 		&jobqueue.EmployerListingRecord{},
+		&jobqueue.SourceSweepRecord{},
 		&postreview.NoticeRecord{},
 		// The audit log of the setup Job's catalog repairs
 		// (catalogquality), beside the rows they change.
 		&adminaudit.Entry{},
+		// Optimistic compare-and-set guards replace per-key database locks.
+		&dataguard.Record{},
 	}
 	models = append(models, matching.Schema()...)
 	models = append(models, applications.Schema()...)

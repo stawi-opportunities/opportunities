@@ -117,31 +117,46 @@ func (s *Store) RequestSourceDeactivation(ctx context.Context, sourceID, reason 
 }
 
 // ClaimCatalogCommand leases the oldest runnable command, or returns nil when
-// there is none. Expired leases (crashed worker) are reclaimed.
+// there is none. Expired leases (crashed worker) are reclaimed. The claim is
+// a conditional update that rechecks the runnable predicate at commit time,
+// so concurrent workers never receive the same command.
 func (s *Store) ClaimCatalogCommand(ctx context.Context, owner string, lease time.Duration) (*CatalogCommand, error) {
 	if lease <= 0 {
 		lease = 2 * time.Minute
 	}
-	var rows []CatalogCommand
-	err := s.db(ctx, false).WithContext(ctx).Raw(`WITH picked AS (
-		SELECT id FROM catalog_commands
-		WHERE (status = 'pending' AND available_at <= now())
-		   OR (status = 'processing' AND lease_expires_at < now())
-		ORDER BY available_at, created_at
-		LIMIT 1 FOR UPDATE SKIP LOCKED
-	)
-	UPDATE catalog_commands c SET status='processing', attempt=c.attempt+1,
-		lease_expires_at=now()+make_interval(secs => ?), claimed_by=?, updated_at=now()
-	FROM picked WHERE c.id = picked.id
-	RETURNING c.id, c.kind, c.source_id, c.reason, c.claimed_by, c.attempt, c.followup, c.created_at, c.cutoff_at, c.run_id, c.jobs_emitted, c.force`,
-		lease.Seconds(), owner).Scan(&rows).Error
-	if err != nil {
-		return nil, fmt.Errorf("claim catalog command: %w", err)
+	for attempt := 0; attempt < 1000; attempt++ {
+		var rows []CatalogCommand
+		err := s.db(ctx, false).WithContext(ctx).Raw(`WITH picked AS (
+			SELECT id FROM catalog_commands
+			WHERE (status = 'pending' AND available_at <= now())
+			   OR (status = 'processing' AND lease_expires_at < now())
+			ORDER BY available_at, created_at
+			LIMIT 1
+		)
+		UPDATE catalog_commands c SET status='processing', attempt=c.attempt+1,
+			lease_expires_at=now()+make_interval(secs => ?), claimed_by=?, updated_at=now()
+		FROM picked WHERE c.id = picked.id
+		  AND ((c.status = 'pending' AND c.available_at <= now())
+		    OR (c.status = 'processing' AND c.lease_expires_at < now()))
+		RETURNING c.id, c.kind, c.source_id, c.reason, c.claimed_by, c.attempt, c.followup, c.created_at, c.cutoff_at, c.run_id, c.jobs_emitted, c.force`,
+			lease.Seconds(), owner).Scan(&rows).Error
+		if err != nil {
+			return nil, fmt.Errorf("claim catalog command: %w", err)
+		}
+		if len(rows) > 0 {
+			return &rows[0], nil
+		}
+		var due bool
+		if err := s.db(ctx, false).WithContext(ctx).Raw(`SELECT EXISTS (SELECT 1 FROM catalog_commands
+			WHERE (status = 'pending' AND available_at <= now())
+			   OR (status = 'processing' AND lease_expires_at < now()))`).Scan(&due).Error; err != nil {
+			return nil, fmt.Errorf("claim catalog command: %w", err)
+		}
+		if !due {
+			return nil, nil
+		}
 	}
-	if len(rows) == 0 {
-		return nil, nil
-	}
-	return &rows[0], nil
+	return nil, nil
 }
 
 // RunCatalogCommand applies a claimed command. Order matters for
@@ -521,12 +536,18 @@ type reconcileImpact struct {
 // cannot match refuses the reconcile (errUnobservedAmbiguous).
 func (s *Store) reconcileTx(ctx context.Context, in reconcileInput) (reconcileImpact, error) {
 	var out reconcileImpact
-	err := s.product()(ctx, false).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// Wait for (rather than skip) a sweep of the same source in flight,
-		// so reconcile and retention expiry never interleave on one source.
-		if err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtextextended(?, 0))`, expireLockKey(in.sourceID)).Error; err != nil {
-			return fmt.Errorf("take source sweep lock: %w", err)
-		}
+	owner := xid.New().String()
+	// Wait for (rather than skip) a sweep of the same source in flight, so
+	// reconcile and retention expiry never interleave on one source.
+	acquired, err := s.acquireSourceSweep(ctx, in.sourceID, owner, true)
+	if err != nil {
+		return reconcileImpact{}, fmt.Errorf("take source sweep lease: %w", err)
+	}
+	if !acquired {
+		return reconcileImpact{}, fmt.Errorf("take source sweep lease: %w", ctx.Err())
+	}
+	defer s.releaseSourceSweep(ctx, in.sourceID, owner)
+	err = s.product()(ctx, false).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := observeUnobserved(tx, in.sourceID, in.unobserved, in.crawlStartedAt, in.staleBefore); err != nil {
 			return err
 		}

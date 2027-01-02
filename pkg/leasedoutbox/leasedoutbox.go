@@ -3,8 +3,9 @@
 //
 // A row is pending until a sender claims it: the claim sets status
 // 'sending', a claim token and a lease, and counts the attempt, in one
-// statement that concurrent senders (and pods) cannot both win
-// (FOR UPDATE SKIP LOCKED). The holder renews the lease right before it
+// statement that concurrent senders (and pods) cannot both win: the
+// conditional update rechecks the delivery predicate at commit time. The
+// holder renews the lease right before it
 // delivers each row, and only the holder can mark the row sent or failed. A
 // failed row waits for its backoff (next_attempt_at); a row whose holder
 // died is reclaimed when its lease expires, unless it used up the attempt
@@ -17,6 +18,7 @@ package leasedoutbox
 import (
 	"errors"
 	"fmt"
+	"reflect"
 	"time"
 
 	"gorm.io/gorm"
@@ -66,29 +68,63 @@ func (t Table) Claim(db *gorm.DB, token string, lease time.Duration, limit int, 
 		return fmt.Errorf("outbox %s: fail exhausted leases: %w", t.Name, err)
 	}
 	claim := fmt.Sprintf(`
-UPDATE %[1]s SET
-	status = '%[2]s',
-	claim_token = @token,
-	lease_until = now() + make_interval(secs => @lease),
-	attempts = attempts + 1,
-	modified_at = now(),
-	version = version + 1
-WHERE id IN (
+WITH due AS (
 	SELECT id FROM %[1]s
 	WHERE deleted_at IS NULL AND attempts < @max
 	  AND ((status = '%[3]s' AND (next_attempt_at IS NULL OR next_attempt_at <= now()))
 	    OR (status = '%[2]s' AND lease_until < now()))
 	ORDER BY created_at
-	FOR UPDATE SKIP LOCKED
 	LIMIT @limit
 )
-RETURNING *`, t.Name, Sending, Pending)
-	err := db.Raw(claim, map[string]any{
-		"token": token, "lease": seconds(lease), "limit": limit, "max": t.MaxAttempts,
-	}).Scan(dest).Error
-	if err != nil {
-		return fmt.Errorf("outbox %s: claim: %w", t.Name, err)
+UPDATE %[1]s AS target SET
+	status = '%[2]s',
+	claim_token = @token,
+	lease_until = now() + make_interval(secs => @lease),
+	attempts = target.attempts + 1,
+	modified_at = now(),
+	version = target.version + 1
+FROM due
+WHERE target.id = due.id
+  AND target.deleted_at IS NULL AND target.attempts < @max
+  AND ((target.status = '%[3]s' AND (target.next_attempt_at IS NULL OR target.next_attempt_at <= now()))
+    OR (target.status = '%[2]s' AND target.lease_until < now()))
+RETURNING target.*`, t.Name, Sending, Pending)
+	if limit <= 0 {
+		return nil
 	}
+	v := reflect.ValueOf(dest)
+	if v.Kind() != reflect.Pointer || v.IsNil() || v.Elem().Kind() != reflect.Slice {
+		return fmt.Errorf("outbox %s: claim destination must be a pointer to a slice", t.Name)
+	}
+	slice := reflect.MakeSlice(v.Elem().Type(), 0, limit)
+	remaining := limit
+	for attempt := 0; remaining > 0 && attempt < 1000; attempt++ {
+		batchPtr := reflect.New(slice.Type())
+		err := db.Raw(claim, map[string]any{
+			"token": token, "lease": seconds(lease), "limit": remaining, "max": t.MaxAttempts,
+		}).Scan(batchPtr.Interface()).Error
+		if err != nil {
+			return fmt.Errorf("outbox %s: claim: %w", t.Name, err)
+		}
+		batch := batchPtr.Elem()
+		if batch.Len() > 0 {
+			slice = reflect.AppendSlice(slice, batch)
+			break
+		}
+		var due int64
+		err = db.Table(t.Name).
+			Where("deleted_at IS NULL AND attempts < ?", t.MaxAttempts).
+			Where("((status = ? AND (next_attempt_at IS NULL OR next_attempt_at <= now())) OR (status = ? AND lease_until < now()))",
+				Pending, Sending).
+			Count(&due).Error
+		if err != nil {
+			return fmt.Errorf("outbox %s: claim: %w", t.Name, err)
+		}
+		if due == 0 {
+			break
+		}
+	}
+	v.Elem().Set(slice)
 	return nil
 }
 

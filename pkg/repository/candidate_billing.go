@@ -11,6 +11,7 @@ import (
 	"gorm.io/gorm/clause"
 
 	"github.com/stawi-opportunities/opportunities/pkg/billing"
+	"github.com/stawi-opportunities/opportunities/pkg/dataguard"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 )
 
@@ -90,8 +91,9 @@ func (r *CandidateRepository) ApplySubscriptionChange(ctx context.Context, ch bi
 	}
 	applied, duplicate, heldID := false, false, ""
 	err = r.db(ctx, false).Transaction(func(tx *gorm.DB) error {
-		// Serialise with ApplyFullRefund on the candidate row, so the refund
-		// receipt check below sees a refund committed before this change.
+		// Serialise with ApplyFullRefund via the candidate guard, so the
+		// refund receipt check below sees a refund committed before this
+		// change.
 		if err := lockCandidate(tx, cand.ID); err != nil {
 			return err
 		}
@@ -120,7 +122,7 @@ func (r *CandidateRepository) ApplySubscriptionChange(ctx context.Context, ch bi
 				return nil // a refunded subscription is never re-granted
 			}
 		}
-		// Re-read under the lock: the row may have moved since it was
+		// Re-read under the guard: the row may have moved since it was
 		// resolved (another subscription paid, a pass bought).
 		var cur domain.CandidateProfile
 		if err := tx.Where("id = ?", cand.ID).First(&cur).Error; err != nil {
@@ -603,9 +605,9 @@ func (r *CandidateRepository) TouchBillingSynced(ctx context.Context, candidateI
 func (r *CandidateRepository) ApplyFullRefund(ctx context.Context, promptID string) (billing.RefundOutcome, error) {
 	var out billing.RefundOutcome
 	err := r.db(ctx, false).Transaction(func(tx *gorm.DB) error {
-		// Lock the candidate before touching the checkout, in the same
+		// Claim the candidate before touching the checkout, in the same
 		// order as ApplySubscriptionRefund (candidate, then checkout), so
-		// the refund watch and the refunded event never deadlock.
+		// the refund watch and the refunded event serialise.
 		var head struct {
 			CandidateID           string
 			Kind                  string
@@ -653,7 +655,7 @@ RETURNING prompt_id, candidate_id, plan_id, subscription_id, kind, billing_subsc
 			return nil // the marker records the refund; nothing to end
 		}
 		out.CandidateID = cand.ID
-		// Re-read under the lock: the row may have moved since it was resolved.
+		// Re-read under the guard: the row may have moved since it was resolved.
 		if err := tx.Where("id = ?", cand.ID).First(cand).Error; err != nil {
 			return fmt.Errorf("repository: reload candidate %s: %w", cand.ID, err)
 		}
@@ -696,8 +698,7 @@ func (r *CandidateRepository) ApplySubscriptionRefund(ctx context.Context, rf bi
 		var rows []billing.CheckoutRecord
 		if err := tx.Raw(`
 SELECT prompt_id, refund_applied_at FROM candidate_checkouts
- WHERE billing_invoice_id = ? AND billing_subscription_id = ? AND status = 'paid'
- FOR UPDATE`, inv, sub).Scan(&rows).Error; err != nil {
+ WHERE billing_invoice_id = ? AND billing_subscription_id = ? AND status = 'paid'`, inv, sub).Scan(&rows).Error; err != nil {
 			return fmt.Errorf("repository: read refunded invoice %s checkout: %w", inv, err)
 		}
 		claimed := false
@@ -705,13 +706,16 @@ SELECT prompt_id, refund_applied_at FROM candidate_checkouts
 			if row.RefundAppliedAt != nil {
 				return nil // the refund watch applied it
 			}
-			if err := tx.Exec(`
+			res := tx.Exec(`
 UPDATE candidate_checkouts
    SET refund_state = 'full', refunded_amount = ?, refund_applied_at = now(), updated_at = now()
- WHERE prompt_id = ? AND refund_applied_at IS NULL`, rf.RefundedAmount, row.PromptID).Error; err != nil {
-				return fmt.Errorf("repository: claim refund %s: %w", row.PromptID, err)
+ WHERE prompt_id = ? AND refund_applied_at IS NULL`, rf.RefundedAmount, row.PromptID)
+			if res.Error != nil {
+				return fmt.Errorf("repository: claim refund %s: %w", row.PromptID, res.Error)
 			}
-			claimed = true
+			if res.RowsAffected > 0 {
+				claimed = true
+			}
 		}
 		fresh, err := insertReceipt(tx, billing.Receipt{
 			Key:   billing.ReceiptKey(billing.LifecycleRefunded, sub, inv),
@@ -851,10 +855,12 @@ func (r *CandidateRepository) resolveKeyTx(tx *gorm.DB, key string) (*domain.Can
 	return &c, nil
 }
 
-// lockCandidate takes the candidate row lock for the transaction.
+// lockCandidate claims the candidate's optimistic guard for the
+// transaction, serialising billing changes for that candidate without a
+// row lock.
 func lockCandidate(tx *gorm.DB, id string) error {
-	if err := tx.Exec(`SELECT 1 FROM candidate_profiles WHERE id = ? FOR UPDATE`, id).Error; err != nil {
-		return fmt.Errorf("repository: lock candidate %s: %w", id, err)
+	if err := dataguard.Claim(tx, "candidate_billing:"+id); err != nil {
+		return fmt.Errorf("repository: claim candidate %s: %w", id, err)
 	}
 	return nil
 }

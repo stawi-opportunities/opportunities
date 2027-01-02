@@ -2,9 +2,9 @@
 //
 // Pool factory follows the same shape as every repository in
 // pkg/repository (func(ctx, readOnly bool) *gorm.DB). The hot
-// path Dequeue runs inside db.Transaction so the SELECT ... FOR
-// UPDATE SKIP LOCKED lock + the UPDATE land atomically; concurrent
-// workers race on the row lock and never double-claim.
+// path Dequeue claims hosts and URLs with conditional updates inside a
+// transaction; concurrent workers race on the same versioned rows and
+// never double-claim.
 //
 // PrepareStmt is disabled on the dequeue query: pgbouncer in
 // transaction pooling mode collides on cached statement names
@@ -267,27 +267,18 @@ func (f *PostgresFrontier) Enqueue(ctx context.Context, urls []URL) ([]EnqueueRe
 	return results, firstErr
 }
 
-// Two-phase claim:
-//  1. Lock at most one host_state row per call with FOR UPDATE
-//     SKIP LOCKED. The host row is the politeness mutex; once
-//     one worker holds it, others skip the host until commit.
-//     Limiting to N hosts at a time is intentional — each call
-//     claims at most N URLs anyway, one per host.
-//  2. For each locked host, take the top-priority pending URL
-//     with FOR UPDATE SKIP LOCKED. The double SKIP LOCKED is
-//     belt-and-braces: in steady state phase 1 alone keeps
-//     different workers on different hosts.
+// Dequeue claims up to n URLs without database locks. A host's concurrency
+// slot is reserved by a conditional update of host_state, then the
+// top-priority pending URL of that host is claimed by a conditional update of
+// url_frontier. A worker that loses either race retries the next candidate;
+// two workers therefore never claim the same URL or exceed the host's
+// politeness window.
 //
-// We can't express this in a single SELECT — Postgres requires
-// FOR UPDATE on a single table, not on an IN/EXISTS subquery,
-// when SKIP LOCKED is involved. Splitting the lock acquisition
-// into two queries keeps SKIP LOCKED honest and avoids the
-// "DISTINCT ON ignores SKIP LOCKED" trap.
 // URLs of operator-stopped sources (sources.status = disabled) are never
 // claimed. The stop parks the source's pending URLs (ParkSource) so they
 // leave this index; the NOT EXISTS guard covers URLs enqueued while stopped.
 // Enable unparks them (UnparkSource).
-const dequeueLockHostsSQL = `
+const dequeuePickHostSQL = `
 SELECT h.host
 FROM   host_state h
 WHERE  (h.next_eligible_at IS NULL OR h.next_eligible_at <= now())
@@ -306,8 +297,7 @@ ORDER BY (
        AND (f.next_attempt_at IS NULL OR f.next_attempt_at <= now())
        AND NOT EXISTS (SELECT 1 FROM sources s WHERE s.id = f.source_id AND s.status = 'disabled')
    ) DESC NULLS LAST
-LIMIT  ?
-FOR UPDATE OF h SKIP LOCKED
+LIMIT 1
 `
 
 const dequeuePickURLSQL = `
@@ -320,7 +310,6 @@ WHERE  f.host = ?
   AND  NOT EXISTS (SELECT 1 FROM sources s WHERE s.id = f.source_id AND s.status = 'disabled')
 ORDER BY f.priority DESC, f.enqueued_at ASC
 LIMIT  1
-FOR UPDATE OF f SKIP LOCKED
 `
 
 // staleLeaseSeconds is the in_flight lease: a claim older than this is
@@ -357,11 +346,14 @@ UPDATE host_state h
  WHERE h.host = c.host
 `
 
-// Dequeue runs the FOR UPDATE SKIP LOCKED claim + the in-txn
-// state-flip in one transaction. Returns the URLs claimed.
-//
-// Empty result + nil error means "queue empty / all eligible
-// rows already in-flight" — the worker loop should idle.
+// Dequeue claims up to n URLs. Each URL is claimed in its own short
+// transaction: a host's concurrency slot is reserved by a conditional update
+// of host_state, then the host's top-priority pending URL is claimed by a
+// conditional update of url_frontier. A worker that loses either race
+// retries the next candidate; two workers therefore never claim the same URL,
+// exceed the host's politeness window or hold locks for multiple hosts.
+// Returns the URLs claimed; empty result + nil error means "queue empty /
+// all eligible rows already in-flight" — the worker loop should idle.
 func (f *PostgresFrontier) Dequeue(ctx context.Context, n int, workerID string) ([]URL, error) {
 	if n <= 0 {
 		return nil, nil
@@ -370,110 +362,102 @@ func (f *PostgresFrontier) Dequeue(ctx context.Context, n int, workerID string) 
 
 	// Reclaim leases abandoned by crashed/redeployed workers before
 	// claiming new work — otherwise a stuck in_flight row + its
-	// concurrency_now increment deadlock the host. Lease is 15m:
-	// comfortably longer than the worker's 6m per-URL deadline so we
-	// never reclaim a URL a live worker is still handling.
+	// concurrency_now increment deadlock the host.
 	if err := f.db(ctx, false).
 		Session(&gorm.Session{PrepareStmt: false}).
 		Exec(reclaimStaleSQL, staleLeaseSeconds).Error; err != nil {
 		return nil, fmt.Errorf("frontier reclaim stale: %w", err)
 	}
 
-	err := f.db(ctx, false).
-		Session(&gorm.Session{PrepareStmt: false}).
-		Transaction(func(tx *gorm.DB) error {
-			// Phase 1 — lock up to n eligible host rows. Other
-			// workers running concurrently will see those rows
-			// as locked and skip them (SKIP LOCKED).
-			var hostsLocked []string
-			if err := tx.Raw(dequeueLockHostsSQL, n).Scan(&hostsLocked).Error; err != nil {
-				return fmt.Errorf("frontier dequeue host-lock: %w", err)
-			}
-			if len(hostsLocked) == 0 {
-				return nil
-			}
-
-			// Phase 2 — for each locked host, claim the
-			// top-priority pending URL. FOR UPDATE OF f
-			// SKIP LOCKED here is belt-and-braces; the host
-			// lock has already excluded other workers.
-			picks := make([]row, 0, len(hostsLocked))
-			for _, h := range hostsLocked {
-				var r row
-				err := tx.Raw(dequeuePickURLSQL, h).Scan(&r).Error
-				if err != nil {
+	for len(out) < n {
+		var claimed *URL
+		retry := false
+		err := f.db(ctx, false).
+			Session(&gorm.Session{PrepareStmt: false}).
+			Transaction(func(tx *gorm.DB) error {
+				var host string
+				if err := tx.Raw(dequeuePickHostSQL).Scan(&host).Error; err != nil {
+					return fmt.Errorf("frontier dequeue host-select: %w", err)
+				}
+				if host == "" {
+					return nil
+				}
+				var gotHost string
+				if err := tx.Raw(`
+UPDATE host_state
+   SET concurrency_now  = concurrency_now + 1,
+       last_request_at  = now(),
+       next_eligible_at = now() + (window_minutes || ' minutes')::interval
+ WHERE host = ?
+   AND (next_eligible_at IS NULL OR next_eligible_at <= now())
+   AND concurrency_now < concurrency_max
+RETURNING host`, host).Scan(&gotHost).Error; err != nil {
+					return fmt.Errorf("frontier dequeue host-claim: %w", err)
+				}
+				if gotHost == "" {
+					retry = true
+					return nil
+				}
+				var picked row
+				if err := tx.Raw(dequeuePickURLSQL, host).Scan(&picked).Error; err != nil {
 					return fmt.Errorf("frontier dequeue pick url: %w", err)
 				}
-				if r.URLID == "" {
-					// Host has no eligible URL (race with
-					// another worker that cleared the host's
-					// pending row between phases). Skip.
-					continue
+				if picked.URLID == "" {
+					if err := tx.Exec(`UPDATE host_state
+						SET concurrency_now = GREATEST(concurrency_now - 1, 0), next_eligible_at = NULL
+						WHERE host = ?`, host).Error; err != nil {
+						return fmt.Errorf("frontier dequeue release host: %w", err)
+					}
+					retry = true
+					return nil
 				}
-				picks = append(picks, r)
-			}
-			if len(picks) == 0 {
-				return nil
-			}
-
-			ids := make([]string, 0, len(picks))
-			hosts := map[string]struct{}{}
-			for _, r := range picks {
-				ids = append(ids, r.URLID)
-				hosts[r.Host] = struct{}{}
-			}
-
-			// Flip the rows to in_flight, bump attempts, and
-			// stamp ownership. attempts is incremented here so the
-			// counter reflects "this is the Nth claim attempt"
-			// regardless of whether the worker succeeds.
-			// Postgres keeps microseconds: the claim time handed back is
-			// the stored one, so Claim comparisons match exactly.
-			now := time.Now().UTC().Truncate(time.Microsecond)
-			if err := tx.Model(&row{}).
-				Where("url_id IN ?", ids).
-				Updates(map[string]any{
-					"state":      string(StateInFlight),
-					"claimed_at": now,
-					"claimed_by": workerID,
-					"attempts":   gorm.Expr("attempts + 1"),
-				}).Error; err != nil {
-				return fmt.Errorf("frontier dequeue flip: %w", err)
-			}
-
-			// Advance host_state for every claimed host. One row per
-			// host even if many URLs share it — the politeness gate
-			// is per-host, not per-URL.
-			for h := range hosts {
-				if err := tx.Exec(`
-					UPDATE host_state
-					   SET concurrency_now  = concurrency_now + 1,
-					       last_request_at  = now(),
-					       next_eligible_at = now() + (window_minutes || ' minutes')::interval
-					 WHERE host = ?`, h).Error; err != nil {
-					return fmt.Errorf("frontier dequeue host_state: %w", err)
+				now := time.Now().UTC().Truncate(time.Microsecond)
+				var got row
+				if err := tx.Raw(`
+UPDATE url_frontier f
+   SET state = 'in_flight', claimed_at = ?, claimed_by = ?, attempts = attempts + 1
+ WHERE f.url_id = ?
+   AND f.state = 'pending'
+   AND (f.next_attempt_at IS NULL OR f.next_attempt_at <= now())
+   AND NOT EXISTS (SELECT 1 FROM sources s WHERE s.id = f.source_id AND s.status = 'disabled')
+RETURNING f.url_id, f.canonical_url, f.host, f.source_id, f.priority,
+          f.state, f.attempts, f.enqueued_at, f.metadata`, now, workerID, picked.URLID).Scan(&got).Error; err != nil {
+					return fmt.Errorf("frontier dequeue claim url: %w", err)
 				}
-			}
-
-			for _, r := range picks {
+				if got.URLID == "" {
+					if err := tx.Exec(`UPDATE host_state
+						SET concurrency_now = GREATEST(concurrency_now - 1, 0), next_eligible_at = NULL
+						WHERE host = ?`, host).Error; err != nil {
+						return fmt.Errorf("frontier dequeue release host: %w", err)
+					}
+					retry = true
+					return nil
+				}
 				claimedAt := now
-				out = append(out, URL{
-					URLID:        r.URLID,
-					CanonicalURL: r.CanonicalURL,
-					Host:         r.Host,
-					SourceID:     r.SourceID,
-					Priority:     r.Priority,
+				claimed = &URL{
+					URLID:        got.URLID,
+					CanonicalURL: got.CanonicalURL,
+					Host:         got.Host,
+					SourceID:     got.SourceID,
+					Priority:     got.Priority,
 					State:        StateInFlight,
-					Attempts:     r.Attempts + 1,
-					EnqueuedAt:   r.EnqueuedAt,
+					Attempts:     got.Attempts,
+					EnqueuedAt:   got.EnqueuedAt,
 					ClaimedAt:    &claimedAt,
-					Metadata:     r.Metadata,
-				})
-			}
-			return nil
-		})
-	if err != nil {
-		return nil, err
+					Metadata:     got.Metadata,
+				}
+				return nil
+			})
+		if err != nil {
+			return nil, err
+		}
+		if claimed != nil {
+			out = append(out, *claimed)
+			continue
+		}
+		if !retry {
+			break
+		}
 	}
 	return out, nil
 }
@@ -510,15 +494,20 @@ func (f *PostgresFrontier) Complete(ctx context.Context, c Claim) error {
 			return fmt.Errorf("frontier complete: %w", err)
 		}
 		now := time.Now().UTC()
-		if err := tx.Model(&row{}).
-			Where("url_id = ?", urlID).
+		res := tx.Model(&row{}).
+			Where("url_id = ? AND state = ? AND claimed_by = ? AND claimed_at = ?",
+				urlID, string(StateInFlight), c.WorkerID, c.ClaimedAt).
 			Updates(map[string]any{
 				"state":        string(StateDone),
 				"completed_at": now,
 				"last_error":   "",
 				"deferrals":    0,
-			}).Error; err != nil {
-			return fmt.Errorf("frontier complete flip: %w", err)
+			})
+		if res.Error != nil {
+			return fmt.Errorf("frontier complete flip: %w", res.Error)
+		}
+		if res.RowsAffected == 0 {
+			return fmt.Errorf("frontier complete: %w", ErrNotClaimed)
 		}
 		if r.Host != "" {
 			if err := tx.Exec(`
@@ -579,8 +568,15 @@ func (f *PostgresFrontier) Fail(ctx context.Context, c Claim, runErr error, maxA
 			updates["next_attempt_at"] = nextAt
 		}
 
-		if err := tx.Model(&row{}).Where("url_id = ?", urlID).Updates(updates).Error; err != nil {
-			return fmt.Errorf("frontier fail flip: %w", err)
+		res := tx.Model(&row{}).
+			Where("url_id = ? AND state = ? AND claimed_by = ? AND claimed_at = ?",
+				urlID, string(StateInFlight), c.WorkerID, c.ClaimedAt).
+			Updates(updates)
+		if res.Error != nil {
+			return fmt.Errorf("frontier fail flip: %w", res.Error)
+		}
+		if res.RowsAffected == 0 {
+			return fmt.Errorf("frontier fail: %w", ErrNotClaimed)
 		}
 		if r.Host != "" {
 			if err := tx.Exec(`
@@ -595,14 +591,15 @@ func (f *PostgresFrontier) Fail(ctx context.Context, c Claim, runErr error, maxA
 	})
 }
 
-// loadClaimed locks the URL's row and checks the claim still holds: the
-// same worker and the same claim time. A second Complete/Fail/Defer, or
-// one by a worker whose claim was reaped (even if the URL was re-claimed
+// loadClaimed reads the URL and checks the claim still holds: the same
+// worker and the same claim time. Callers then move the row with a
+// conditional update matching that claim, so a second Complete/Fail/Defer,
+// or one by a worker whose claim was reaped (even if the URL was re-claimed
 // by that same worker since), cannot release the host's in-flight slot
 // twice.
 func loadClaimed(tx *gorm.DB, c Claim) (row, error) {
 	var r row
-	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("url_id = ?", c.URLID).First(&r).Error; err != nil {
+	if err := tx.Where("url_id = ?", c.URLID).First(&r).Error; err != nil {
 		return r, fmt.Errorf("load url %s: %w", c.URLID, err)
 	}
 	if r.State != string(StateInFlight) || r.ClaimedBy != c.WorkerID || r.ClaimedAt == nil || !r.ClaimedAt.Equal(c.ClaimedAt) {
@@ -641,8 +638,15 @@ func (f *PostgresFrontier) Defer(ctx context.Context, c Claim, until time.Time, 
 			updates["last_error"] = "deferred too often: " + reason
 			dropped = true
 		}
-		if err := tx.Model(&row{}).Where("url_id = ?", urlID).Updates(updates).Error; err != nil {
-			return fmt.Errorf("frontier defer flip: %w", err)
+		res := tx.Model(&row{}).
+			Where("url_id = ? AND state = ? AND claimed_by = ? AND claimed_at = ?",
+				urlID, string(StateInFlight), c.WorkerID, c.ClaimedAt).
+			Updates(updates)
+		if res.Error != nil {
+			return fmt.Errorf("frontier defer flip: %w", res.Error)
+		}
+		if res.RowsAffected == 0 {
+			return fmt.Errorf("frontier defer: %w", ErrNotClaimed)
 		}
 		if r.Host != "" {
 			if err := tx.Exec(`UPDATE host_state SET concurrency_now = GREATEST(concurrency_now - 1, 0) WHERE host = ?`,

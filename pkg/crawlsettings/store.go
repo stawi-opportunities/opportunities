@@ -7,7 +7,6 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 
 	"github.com/stawi-opportunities/opportunities/pkg/adminaudit"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
@@ -73,14 +72,16 @@ type write struct {
 	actor           string
 }
 
-// apply runs w in one transaction: it locks the current row, checks the
+// apply runs w in one transaction: it reads the current row, checks the
 // version, writes or deletes the override and inserts the audit entry (whose
-// Before/After the caller filled from the locked row via build).
+// Before/After the caller filled from the read row via build). Concurrent
+// writers are serialised by the row version compare-and-set and the unique
+// key on first insert, not a database lock.
 func (r *Repository) apply(ctx context.Context, w write, build func(prev *Setting) (*adminaudit.Entry, error)) (*Setting, error) {
 	var out *Setting
 	err := r.db(ctx, false).Transaction(func(tx *gorm.DB) error {
 		var prev Setting
-		res := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("key = ?", w.key).Limit(1).Find(&prev)
+		res := tx.Where("key = ?", w.key).Limit(1).Find(&prev)
 		if res.Error != nil {
 			return fmt.Errorf("crawlsettings: load %s: %w", w.key, res.Error)
 		}
@@ -111,17 +112,25 @@ func (r *Repository) apply(ctx context.Context, w write, build func(prev *Settin
 			}
 			out = &row
 		default:
+			currentVersion := prev.Version
 			prev.Version, prev.UpdatedBy, prev.Cleared = prev.Version+1, w.actor, w.remove
 			if w.remove {
 				prev.Value = ""
 			} else {
 				prev.Value = w.value
 			}
-			if err := tx.Model(&Setting{}).Where("id = ?", prev.ID).Updates(map[string]any{
-				"value": prev.Value, "version": prev.Version, "updated_by": prev.UpdatedBy,
-				"cleared": prev.Cleared, "updated_at": gorm.Expr("now()"),
-			}).Error; err != nil {
-				return fmt.Errorf("crawlsettings: update %s: %w", w.key, err)
+			res := tx.Model(&Setting{}).
+				Where("id = ? AND version = ?", prev.ID, currentVersion).
+				Updates(map[string]any{
+					"value": prev.Value, "version": prev.Version, "updated_by": prev.UpdatedBy,
+					"cleared": prev.Cleared, "updated_at": gorm.Expr("now()"),
+				})
+			if res.Error != nil {
+				return fmt.Errorf("crawlsettings: update %s: %w", w.key, res.Error)
+			}
+			if res.RowsAffected == 0 {
+				// A concurrent writer changed the row since our read.
+				return ErrVersionConflict
 			}
 			out = &prev
 		}

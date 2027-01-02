@@ -27,6 +27,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/connectors"
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/httpx"
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/oracleorc"
+	"github.com/stawi-opportunities/opportunities/pkg/dataguard"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
@@ -94,7 +95,7 @@ func TestCrawlRequest_OracleORCPassAndCompleteness(t *testing.T) {
 	ctx := context.Background()
 	g, err := gorm.Open(postgres.New(postgres.Config{Conn: testhelpers.PostgresContainerNoMigrate(t, ctx)}), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, g.AutoMigrate(&jobqueue.QueueRecord{}, &jobqueue.IngestEventRecord{}))
+	require.NoError(t, g.AutoMigrate(&jobqueue.QueueRecord{}, &jobqueue.IngestEventRecord{}, &dataguard.Record{}))
 	queue := jobqueue.NewProducer(func(context.Context, bool) *gorm.DB { return g }, 1000)
 	kinds, err := opportunity.LoadFromDir("../../../definitions/opportunity-kinds")
 	require.NoError(t, err)
@@ -192,7 +193,7 @@ func TestCrawlRequest_OracleORCPassAcrossSlices(t *testing.T) {
 	ctx := context.Background()
 	g, err := gorm.Open(postgres.New(postgres.Config{Conn: testhelpers.PostgresContainerNoMigrate(t, ctx)}), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, g.AutoMigrate(&jobqueue.QueueRecord{}, &jobqueue.IngestEventRecord{}))
+	require.NoError(t, g.AutoMigrate(&jobqueue.QueueRecord{}, &jobqueue.IngestEventRecord{}, &dataguard.Record{}))
 	queue := jobqueue.NewProducer(func(context.Context, bool) *gorm.DB { return g }, 1000)
 	kinds, err := opportunity.LoadFromDir("../../../definitions/opportunity-kinds")
 	require.NoError(t, err)

@@ -36,6 +36,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/candidatestore"
 	"github.com/stawi-opportunities/opportunities/pkg/catalogfix"
 	"github.com/stawi-opportunities/opportunities/pkg/crawlsettings"
+	"github.com/stawi-opportunities/opportunities/pkg/dataguard"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/emailinsight"
 	"github.com/stawi-opportunities/opportunities/pkg/frontier"
@@ -272,6 +273,7 @@ func applyGreenfield(ctx context.Context, g *gorm.DB, db *sql.DB) error {
 		&jobqueue.OpportunityListingKeyRecord{},
 		&jobqueue.OpportunitySourceRecord{},
 		&jobqueue.EmployerListingRecord{},
+		&jobqueue.SourceSweepRecord{},
 		&postreview.NoticeRecord{},
 		&jobqueue.IngestEventRecord{},
 		&jobqueue.CatalogCommandRecord{},
@@ -284,6 +286,7 @@ func applyGreenfield(ctx context.Context, g *gorm.DB, db *sql.DB) error {
 		&crawlsettings.EffectiveReport{},
 		&adminaudit.Entry{},
 		&optout.Entry{},
+		&dataguard.Record{},
 	}
 	models = append(models, frontier.Schema()...)
 	models = append(models, matching.Schema()...)

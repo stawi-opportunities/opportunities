@@ -11,6 +11,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/stawi-opportunities/opportunities/apps/calendar/service/models"
+	"github.com/stawi-opportunities/opportunities/pkg/dataguard"
 )
 
 // ReserveRequest is one booking to insert if its interval still fits.
@@ -26,12 +27,12 @@ type ReserveRequest struct {
 // ErrNoCapacity means the requested interval no longer fits.
 var ErrNoCapacity = errors.New("calendar: slot not available")
 
-// Reserve inserts the booking and its lines in one transaction that holds
-// a transaction-scoped advisory lock per resource (taken in a fixed order,
-// so two reservations never deadlock) and on the idempotency key. Within
-// the locks it replays an existing booking with the same idempotency key,
-// re-reads busy time and calls Fits. Concurrent reservations of one
-// resource therefore serialise: a capacity-1 slot is booked once.
+// Reserve inserts the booking and its lines in one transaction that claims
+// optimistic guards per resource (sorted, so two reservations cannot
+// deadlock) and on the idempotency key. Within the claims it replays an
+// existing booking with the same idempotency key, re-reads busy time and
+// calls Fits. Concurrent reservations of one resource therefore serialise
+// via the guard's compare-and-set: a capacity-1 slot is booked once.
 //
 // replayed is true when an existing booking was returned for the key.
 func (r *bookingRepository) Reserve(ctx context.Context, req ReserveRequest) (
@@ -51,7 +52,7 @@ func (r *bookingRepository) Reserve(ctx context.Context, req ReserveRequest) (
 	err = r.Pool().DB(ctx, false).Transaction(func(tx *gorm.DB) error {
 		scope := req.TenantID + ":" + req.PartitionID + ":"
 		if b.IdempotencyKey != "" {
-			if err := advisoryXactLock(tx, "cal_booking_idem:"+scope+b.IdempotencyKey); err != nil {
+			if err := claimReservation(tx, "cal_booking_idem:"+scope+b.IdempotencyKey); err != nil {
 				return err
 			}
 			existing, err := bookingByIdempotency(tx, req.TenantID, req.PartitionID, b.IdempotencyKey)
@@ -81,7 +82,7 @@ func (r *bookingRepository) Reserve(ctx context.Context, req ReserveRequest) (
 			}
 		}
 		for _, id := range resourceIDs {
-			if err := advisoryXactLock(tx, "cal_resource:"+scope+id); err != nil {
+			if err := claimReservation(tx, "cal_resource:"+scope+id); err != nil {
 				return err
 			}
 		}
@@ -137,9 +138,9 @@ func holdsTime(b *models.Booking, now time.Time) bool {
 	}
 }
 
-func advisoryXactLock(tx *gorm.DB, key string) error {
-	if err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtextextended(?, 0))`, key).Error; err != nil {
-		return fmt.Errorf("calendar: reservation lock: %w", err)
+func claimReservation(tx *gorm.DB, key string) error {
+	if err := dataguard.Claim(tx, key); err != nil {
+		return fmt.Errorf("calendar: reservation claim: %w", err)
 	}
 	return nil
 }
@@ -221,7 +222,7 @@ func (r *bookingRepository) ConfirmHold(ctx context.Context, tenantID, partition
 	err := r.Pool().DB(ctx, false).Transaction(func(tx *gorm.DB) error {
 		scope := tenantID + ":" + partitionID + ":"
 		for _, id := range ids {
-			if err := advisoryXactLock(tx, "cal_resource:"+scope+id); err != nil {
+			if err := claimReservation(tx, "cal_resource:"+scope+id); err != nil {
 				return err
 			}
 		}

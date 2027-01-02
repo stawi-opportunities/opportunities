@@ -111,6 +111,8 @@ col crawl_signals.last_new_variant_at timestamp with time zone
 col crawl_signals.rejected_7d bigint
 col crawl_signals.source_id character varying(20)
 col crawl_signals.variants_7d bigint
+col data_guards.key text not null
+col data_guards.version bigint not null default 0
 col host_state.concurrency_max bigint not null default 1
 col host_state.concurrency_now bigint not null default 0
 col host_state.err_count_24h bigint not null default 0
@@ -253,6 +255,7 @@ con crawl_opt_outs crawl_opt_outs_pkey PRIMARY KEY (id)
 con crawl_runs crawl_runs_pkey PRIMARY KEY (id)
 con crawl_settings crawl_settings_pkey PRIMARY KEY (id)
 con crawl_settings_effective crawl_settings_effective_pkey PRIMARY KEY (id)
+con data_guards data_guards_pkey PRIMARY KEY (key)
 con host_state host_state_pkey PRIMARY KEY (host)
 con job_ingest_events job_ingest_events_pkey PRIMARY KEY (event_id, occurred_at)
 con job_ingest_queue job_ingest_queue_pkey PRIMARY KEY (id)
@@ -278,6 +281,7 @@ idx crawl_runs_pkey CREATE UNIQUE INDEX crawl_runs_pkey ON public.crawl_runs USI
 idx crawl_settings_effective_pkey CREATE UNIQUE INDEX crawl_settings_effective_pkey ON public.crawl_settings_effective USING btree (id)
 idx crawl_settings_pkey CREATE UNIQUE INDEX crawl_settings_pkey ON public.crawl_settings USING btree (id)
 idx crawl_signals_source_id_idx CREATE UNIQUE INDEX crawl_signals_source_id_idx ON public.crawl_signals USING btree (source_id)
+idx data_guards_pkey CREATE UNIQUE INDEX data_guards_pkey ON public.data_guards USING btree (key)
 idx host_state_pkey CREATE UNIQUE INDEX host_state_pkey ON public.host_state USING btree (host)
 idx idx_admin_audit_actor CREATE INDEX idx_admin_audit_actor ON public.admin_audit_log USING btree (actor_id)
 idx idx_admin_audit_created CREATE INDEX idx_admin_audit_created ON public.admin_audit_log USING btree (created_at)

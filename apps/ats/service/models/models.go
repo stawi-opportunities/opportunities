@@ -11,6 +11,7 @@ import (
 	"github.com/pitabwire/frame/v3/data"
 	"github.com/pitabwire/util"
 
+	"github.com/stawi-opportunities/opportunities/pkg/dataguard"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 )
 
@@ -352,5 +353,6 @@ func Schema() []any {
 		&PostDraft{},
 		&PostCredit{},
 		&PostFreeClaim{},
+		&dataguard.Record{},
 	}
 }

@@ -6,6 +6,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -163,4 +165,47 @@ func TestComponentValue(t *testing.T) {
 	require.NoError(t, repo.Report(ctx, cs.ComponentCrawler, "pod-1", map[string]string{cs.KeyRecipePassThreshold: "0.7"}, time.Now()))
 	require.Equal(t, "0.7", repo.ComponentValue(ctx, cs.ComponentCrawler, cs.KeyRecipePassThreshold),
 		"the crawler runs 0.7 (its env, read at start-up) until it restarts")
+}
+
+// Concurrent updates based on the same version: one wins, the rest get a
+// version conflict instead of silently overwriting each other.
+func TestServiceConcurrentUpdatesVersionCompareAndSet(t *testing.T) {
+	ctx, db := setup(t)
+	svc := cs.NewService(cs.NewRepository(db))
+	_, err := svc.Set(ctx, cs.SetRequest{Key: cs.KeyHowToApplyBackfillLimit, Value: "25", ActorID: "seed"})
+	require.NoError(t, err)
+
+	const callers = 8
+	var wg sync.WaitGroup
+	errs := make(chan error, callers)
+	for i := 0; i < callers; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			_, err := svc.Set(ctx, cs.SetRequest{
+				Key: cs.KeyHowToApplyBackfillLimit, Value: fmt.Sprintf("%d", 30+i),
+				ExpectedVersion: 1, ActorID: fmt.Sprintf("op%d", i),
+			})
+			errs <- err
+		}(i)
+	}
+	wg.Wait()
+	close(errs)
+	ok, conflicts := 0, 0
+	for err := range errs {
+		switch {
+		case err == nil:
+			ok++
+		case errors.Is(err, cs.ErrVersionConflict):
+			conflicts++
+		default:
+			t.Fatalf("unexpected error: %v", err)
+		}
+	}
+	require.Equal(t, 1, ok)
+	require.Equal(t, callers-1, conflicts)
+	rows, err := cs.NewRepository(db).All(ctx)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, 2, rows[0].Version)
 }

@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/stawi-opportunities/opportunities/pkg/dataguard"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
 )
@@ -191,9 +192,9 @@ func (d *dualDB) rowOf(t *testing.T, id string) (title, applyURL string) {
 	return r.Title, r.ApplyURL
 }
 
-// A posting already known by its hard key still takes the dedupe-key lock:
-// it re-registers the key, which must not interleave with another board's
-// first sighting of the listing.
+// A posting already known by its hard key still claims the dedupe-key
+// guard: it re-registers the key, which must not interleave with another
+// board's first sighting of the listing.
 func TestDedupe_KnownPostingTakesTheKeyLock(t *testing.T) {
 	d := newDualDB(t)
 	id := d.observeListing(t, "boarda", "hk-a", nairobiEngineer)
@@ -202,7 +203,7 @@ func TestDedupe_KnownPostingTakesTheKeyLock(t *testing.T) {
 	require.NotEmpty(t, key)
 
 	holder := d.product.Begin()
-	require.NoError(t, holder.Exec(`SELECT pg_advisory_xact_lock(hashtextextended(?, 0))`, "dedupe:"+key).Error)
+	require.NoError(t, dataguard.Claim(holder, "dedupe:"+key))
 
 	item := d.enqueueAndClaim(t, "boarda", "hk-a", "again")
 	done := make(chan error, 1)

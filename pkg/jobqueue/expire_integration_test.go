@@ -376,7 +376,7 @@ func TestExpireStale_MaxAgeSkipsUnhealthySources(t *testing.T) {
 	}
 }
 
-// N4: reconciliation takes the same per-source lock as the expiry sweep, so
+// N4: reconciliation takes the same per-source lease as the expiry sweep, so
 // the two never overlap on a source: while a sweep holds it, reconcile waits;
 // while reconcile holds it, the sweep skips the source.
 func TestReconcileAndExpiry_ShareThePerSourceLock(t *testing.T) {
@@ -391,8 +391,8 @@ func TestReconcileAndExpiry_ShareThePerSourceLock(t *testing.T) {
 	d.ingest(t, "r1", "live-b", "hk-live", "c-live", time.Now().UTC().Add(time.Millisecond))
 	d.requestReconcile(t, "r1", runStartedAt, 1, 1)
 
-	lock := d.product.Begin()
-	require.NoError(t, lock.Exec(`SELECT pg_advisory_xact_lock(hashtextextended('opportunities.expire:s1', 0))`).Error)
+	require.NoError(t, d.product.Exec(`INSERT INTO source_sweep_leases (source_id, owner, expires_at)
+		VALUES (?, ?, now() + interval '5 minutes')`, "s1", "other-worker").Error)
 	done := make(chan jobqueue.CommandOutcome, 1)
 	go func() {
 		cmd, err := d.store.ClaimCatalogCommand(d.ctx, "w1", time.Minute)
@@ -405,15 +405,15 @@ func TestReconcileAndExpiry_ShareThePerSourceLock(t *testing.T) {
 	}()
 	select {
 	case out := <-done:
-		t.Fatalf("reconcile ran (%s) while another sweep held the source lock", out)
+		t.Fatalf("reconcile ran (%s) while another sweep held the source lease", out)
 	case <-time.After(500 * time.Millisecond):
 	}
-	require.NoError(t, lock.Commit().Error)
+	require.NoError(t, d.product.Exec(`DELETE FROM source_sweep_leases WHERE source_id = ?`, "s1").Error)
 	select {
 	case out := <-done:
 		require.Equal(t, jobqueue.CommandApplied, out)
 	case <-time.After(10 * time.Second):
-		t.Fatal("reconcile did not resume after the lock was released")
+		t.Fatal("reconcile did not resume after the lease was released")
 	}
 	h, _ := d.hidden(t, "c-gone")
 	require.True(t, h)

@@ -14,6 +14,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"github.com/stawi-opportunities/opportunities/pkg/dataguard"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
@@ -193,12 +194,12 @@ func (s *Store) ApplyEmployerListing(ctx context.Context, l eventsv1.EmployerLis
 	}
 	err := s.product()(ctx, false).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// Serialise every message of this job, including the first ones,
-		// when there is no employer_listings row yet to lock.
-		if err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtextextended(?, 0))`, "employer_listing:"+l.JobID).Error; err != nil {
-			return fmt.Errorf("lock employer listing: %w", err)
+		// with an optimistic guard on the listing and its outlet row.
+		if err := dataguard.Claim(tx, "employer_listing:"+l.JobID, "opportunity:"+l.JobID); err != nil {
+			return fmt.Errorf("claim employer listing: %w", err)
 		}
 		var prior EmployerListingRecord
-		res := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("job_id = ?", l.JobID).Limit(1).Find(&prior)
+		res := tx.Where("job_id = ?", l.JobID).Limit(1).Find(&prior)
 		if res.Error != nil {
 			return fmt.Errorf("read employer listing: %w", res.Error)
 		}
@@ -211,10 +212,10 @@ func (s *Store) ApplyEmployerListing(ctx context.Context, l eventsv1.EmployerLis
 				return nil
 			}
 		}
-		// The row is locked so a moderator's concurrent hide waits for this
-		// decision instead of being overwritten by it.
+		// Read the current opportunity visibility; the upsert below preserves
+		// a moderator's hide made concurrently instead of overwriting it.
 		var rows []employerOpportunity
-		if err := tx.Raw(`SELECT slug, source_id, hidden, hidden_reason FROM opportunities WHERE canonical_id = ? FOR UPDATE`,
+		if err := tx.Raw(`SELECT slug, source_id, hidden, hidden_reason FROM opportunities WHERE canonical_id = ?`,
 			l.JobID).Scan(&rows).Error; err != nil {
 			return fmt.Errorf("read employer listing: %w", err)
 		}
@@ -479,7 +480,8 @@ func upsertEmployerListing(tx *gorm.DB, l eventsv1.EmployerListingV1, cur *emplo
 			apply_url=EXCLUDED.apply_url, posted_at=COALESCE(opportunities.posted_at, EXCLUDED.posted_at),
 			status='active', last_seen_at=NOW(),
 			attributes=(opportunities.attributes - ?::text[]) || EXCLUDED.attributes,
-			hidden=EXCLUDED.hidden, hidden_reason=EXCLUDED.hidden_reason,
+			hidden=CASE WHEN `+moderatedEmployerSQL("opportunities")+` THEN true ELSE EXCLUDED.hidden END,
+			hidden_reason=CASE WHEN `+moderatedEmployerSQL("opportunities")+` THEN opportunities.hidden_reason ELSE EXCLUDED.hidden_reason END,
 			updated_at=NOW()`,
 		id, slug, kind, EmployerSourceID, strings.TrimSpace(l.Title), publish.DescriptionHTML(l.Description),
 		strings.TrimSpace(l.EmployerName), location, remote, applyURL, posted, string(attrs), hidden, reason,
