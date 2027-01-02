@@ -71,6 +71,14 @@ type Ranked struct {
 	Fit map[string]any
 }
 
+// CandidateRun is what one CV's first-visit match run produced: the
+// shortlist it would show and any widenings coverage recovery applied.
+type CandidateRun struct {
+	Ranked         []Ranked
+	Widened        []matching.Widening
+	WidenedMatches int
+}
+
 // shortlist is what the free shortlist shows (Store.FreeShortlist at the
 // deployed MATCHING_MIN_SCORE), widened to limit rows.
 func (e *Env) shortlist(ctx context.Context, candidateID string, limit int) ([]Ranked, error) {
@@ -138,16 +146,16 @@ func (f embedderFunc) Embed(ctx context.Context, text string) ([]float32, error)
 //
 // Mirrors apps/matching/service/http/v1/upload.go processCVUpload (steps 3
 // and 5) and apps/matching/service/http/me/v1/handlers.go matches/refresh.
-func (e *Env) RunCandidate(ctx context.Context, c Case, fields *extraction.CVFields, limit int) ([]Ranked, error) {
+func (e *Env) RunCandidate(ctx context.Context, c Case, fields *extraction.CVFields, limit int) (CandidateRun, error) {
 	sum := sha256.Sum256([]byte(c.ID))
 	candidateID := "ev" + hex.EncodeToString(sum[:9]) // candidate_profiles.id is varchar(20)
 	hub, _ := cv.MergeExtractedIntoProfileWithText(nil, fields, cv.ParseContactFromText(c.Text), c.Text)
 	hub.CandidateID = candidateID
 	if _, err := e.DB.ExecContext(ctx, `INSERT INTO candidate_profiles (id) VALUES ($1) ON CONFLICT DO NOTHING`, candidateID); err != nil {
-		return nil, fmt.Errorf("profile row %s: %w", c.ID, err)
+		return CandidateRun{}, fmt.Errorf("profile row %s: %w", c.ID, err)
 	}
 	if err := candidatestore.PutProfileFields(ctx, e.DB, candidateID, hub); err != nil {
-		return nil, fmt.Errorf("profile fields %s: %w", c.ID, err)
+		return CandidateRun{}, fmt.Errorf("profile fields %s: %w", c.ID, err)
 	}
 
 	index := matching.NewIndexStore(e.DB)
@@ -156,11 +164,11 @@ func (e *Env) RunCandidate(ctx context.Context, c Case, fields *extraction.CVFie
 	pf := placement.Fields{ExtraInfo: c.Text, TargetJobTitle: hub.TargetJobTitle, ExperienceLevel: hub.ExperienceLevel,
 		MatchQuery: candidatestore.SeekerProfileFromFields(hub).QueryText()}
 	if _, err := svc.Rebuild(ctx, placement.RebuildInput{CandidateID: candidateID, Fields: pf, StrictEmbed: true}); err != nil {
-		return nil, fmt.Errorf("placement rebuild %s: %w", c.ID, err)
+		return CandidateRun{}, fmt.Errorf("placement rebuild %s: %w", c.ID, err)
 	}
 	idx, err := index.Get(ctx, candidateID)
 	if err != nil {
-		return nil, fmt.Errorf("index %s: %w", c.ID, err)
+		return CandidateRun{}, fmt.Errorf("index %s: %w", c.ID, err)
 	}
 
 	minScore := idx.MinScore
@@ -185,7 +193,7 @@ func (e *Env) RunCandidate(ctx context.Context, c Case, fields *extraction.CVFie
 		cal.ShowFloor = e.MinScore
 		fit = &cal
 	}
-	_, err = matching.MatchInvoke(ctx, matching.InvokeInput{
+	out, err := matching.MatchInvoke(ctx, matching.InvokeInput{
 		CandidateID:    candidateID,
 		Embedding:      embedding,
 		Seeker:         seeker,
@@ -211,7 +219,11 @@ func (e *Env) RunCandidate(ctx context.Context, c Case, fields *extraction.CVFie
 		Now: now,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("match %s: %w", c.ID, err)
+		return CandidateRun{}, fmt.Errorf("match %s: %w", c.ID, err)
 	}
-	return e.shortlist(ctx, candidateID, limit)
+	ranked, err := e.shortlist(ctx, candidateID, limit)
+	if err != nil {
+		return CandidateRun{}, err
+	}
+	return CandidateRun{Ranked: ranked, Widened: out.Widened, WidenedMatches: out.WidenedMatches}, nil
 }

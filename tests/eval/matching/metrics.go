@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/stawi-opportunities/opportunities/pkg/matching"
 )
 
 // Shown is one listing the candidate sees, in rank order.
@@ -60,6 +62,11 @@ type CaseResult struct {
 	Graded []Graded
 	// Note describes how the system read the CV (for the review).
 	Note string
+	// Widened are the widenings coverage recovery applied to the empty or
+	// thin shortlist before writing matches.
+	Widened []matching.Widening
+	// WidenedMatches is how many additional matches the widenings added.
+	WidenedMatches int
 }
 
 // Metrics are the eval's headline numbers. Precision is over what is shown
@@ -76,7 +83,12 @@ type Metrics struct {
 	SeniorityFitAt10 float64 `json:"seniority_fit_at_10"`
 	CoverageAt3      float64 `json:"coverage_at_3"` // mean min(shown,3)/3
 	EmptyCases       int     `json:"empty_cases"`
+	EmptyRate        float64 `json:"empty_rate"`         // EmptyCases / Cases
 	CasesPerfectAt3  int     `json:"cases_perfect_at_3"` // ≥1 shown and every shown top-3 relevant
+	// WidenCases are cases where automatic coverage recovery applied at
+	// least one widening; WidenMatches is the additional matches it added.
+	WidenCases   int `json:"widen_cases"`
+	WidenMatches int `json:"widen_matches"`
 }
 
 // Compute aggregates per-case results.
@@ -89,6 +101,10 @@ func Compute(results []CaseResult) Metrics {
 		if len(r.Graded) == 0 {
 			m.EmptyCases++
 		}
+		if len(r.Widened) > 0 {
+			m.WidenCases++
+		}
+		m.WidenMatches += r.WidenedMatches
 		perfect := len(r.Graded) > 0
 		for i, g := range r.Graded {
 			if i >= 10 {
@@ -138,10 +154,9 @@ func Compute(results []CaseResult) Metrics {
 	m.LocationOKAt10 = div(loc10, n10)
 	m.SeniorityFitAt10 = div(sen10, n10)
 	m.CoverageAt3 = div(cov, float64(m.Cases))
+	m.EmptyRate = div(float64(m.EmptyCases), float64(m.Cases))
 	return m
 }
-
-func round3(x float64) float64 { return float64(int(x*1000+0.5)) / 1000 }
 
 // Thresholds fail the eval on regression.
 type Thresholds struct {
@@ -150,6 +165,9 @@ type Thresholds struct {
 	MaxGlaringAt10   float64 `json:"max_glaring_at_10"`
 	MaxGlaringAt3    float64 `json:"max_glaring_at_3"`
 	MinCoverageAt3   float64 `json:"min_coverage_at_3"`
+	// MaxEmptyRate gates the empty-shortlist target; 0 leaves it unset for
+	// older threshold files.
+	MaxEmptyRate float64 `json:"max_empty_rate,omitempty"`
 }
 
 // Check lists every threshold the metrics break.
@@ -170,6 +188,9 @@ func (t Thresholds) Check(m Metrics) []string {
 	if m.CoverageAt3 < t.MinCoverageAt3 {
 		out = append(out, fmt.Sprintf("coverage@3 %.3f < %.3f", m.CoverageAt3, t.MinCoverageAt3))
 	}
+	if t.MaxEmptyRate > 0 && m.EmptyRate > t.MaxEmptyRate {
+		out = append(out, fmt.Sprintf("empty rate %.3f > %.3f", m.EmptyRate, t.MaxEmptyRate))
+	}
 	return out
 }
 
@@ -184,6 +205,8 @@ func Report(m Metrics, results []CaseResult) string {
 		{"glaring@3", fmt.Sprint(m.GlaringAt3)}, {"glaring@10", fmt.Sprint(m.GlaringAt10)},
 		{"location ok@10", fmt.Sprint(m.LocationOKAt10)}, {"seniority fit@10", fmt.Sprint(m.SeniorityFitAt10)},
 		{"coverage@3", fmt.Sprint(m.CoverageAt3)}, {"empty cases", fmt.Sprint(m.EmptyCases)},
+		{"empty rate", fmt.Sprint(m.EmptyRate)}, {"widen cases", fmt.Sprint(m.WidenCases)},
+		{"widen matches", fmt.Sprint(m.WidenMatches)},
 		{"cases perfect@3", fmt.Sprint(m.CasesPerfectAt3)},
 	} {
 		fmt.Fprintf(&b, "| %s | %s |\n", kv[0], kv[1])

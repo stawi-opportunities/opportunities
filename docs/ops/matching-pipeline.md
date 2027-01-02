@@ -82,6 +82,30 @@ Unpaid subscription still maps to free entitlements even if `plan_id` was set
 at onboard. Paid period end without rebill demotes to free
 (`FinalizeExpiredPaidAccess` in billing reconcile).
 
+## Coverage recovery (automatic widening)
+
+When a match run leaves an empty or thin shortlist (`< 3` matches),
+`MatchInvoke` consults `pkg/matching/widen.go` and applies only the automatic
+widenings that preserve the seeker's stated location/remote eligibility —
+`remote` roles for an on-site-only seeker, and one-level seniority widenings
+(`level_below` / `level_above`). The `nearby` and `onsite` widenings remain
+opt-in offers from the empty state / `POST /me/matches/widen`: silently
+showing roles in another country or on-site roles to a remote-only seeker
+would override an eligibility choice and fail the precision/glaring eval
+gates.
+
+Automatic widen recovery still runs through `Fit`: the show floor, location,
+language, occupation and eligibility gates reject occupations below the title
+floor or other fields, and impossible seniority gaps stay blocked. Widened
+rows keep `metadata.fit.why` and `metadata.fit.explanation` (P1-15
+why-you-matched), record their applied kinds in `metadata.widened.kinds`, and
+count against the same daily/weekly caps; they are ordinary matches for
+not-for-me suppression, digests and alerts. An explicit `widen` invoke is
+never widened again automatically. The eval (`tests/eval/matching`) reports
+`empty_rate`, `widen_cases` and `widen_matches` next to precision/glaring, and
+gates a deterministic feedback-derived fixture at <=30% empty without false
+positives (`TestFeedbackFixture_WidenRecoversCoverageWithoutFalsePositives`).
+
 ## Digests
 
 | Audience | Definition | Content |

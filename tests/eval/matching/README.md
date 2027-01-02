@@ -66,12 +66,63 @@ listing), so reruns only ask about new pairs.
 Metrics (`baseline.json`; `baseline-main.json` is the matcher before the
 seeker fit rules, on the same snapshot and judge): precision@3 and @10 over what is shown, strict
 precision@3 (empty slots count as misses), glaring rate in the top 3 and 10,
-location and seniority fit, coverage@3. `thresholds.json` fails the run on
-regression.
+location and seniority fit, coverage@3, empty cases and `empty_rate`,
+`widen_cases` and `widen_matches` (automatic coverage recovery applied /
+additional matches added). `thresholds.json` fails the run on regression; the
+precision and glaring-match thresholds are unchanged. `max_empty_rate` is
+supported for the proposed Phase 2 <=30% exit once the refreshed supply
+snapshot is in place.
 
 The judge is the same model family the product uses for CV sectioning, so its
 verdicts were spot-checked by hand; read the report (`EVAL_REPORT_DIR`,
 default `$TMPDIR/stawi-eval`) when a number moves.
+
+## Widen coverage recovery
+
+`matching.MatchInvoke` recovers an empty or thin shortlist (`< 3` matches) with
+`pkg/matching/widen.go`: it ranks the existing reverse-KNN hits under the
+offered widenings and applies only the automatic ones, which keep the seeker's
+stated location/remote eligibility (`remote` roles for an on-site-only seeker
+and one-level seniority widenings). `nearby` and `onsite` stay opt-in offers on
+the empty-state / `POST /me/matches/widen`, because silently showing roles the
+seeker said they cannot take would be a location mismatch. Widened matches
+keep the show floor, occupation, language and eligibility gates, persist the
+fit explanation/why reason (P1-15), record their widen kinds in
+`candidate_matches.metadata.widened`, respect daily/weekly caps and obey the
+existing not-for-me suppression on every read.
+
+Auto-widen is gated by a deterministic synthetic fixture in the exact
+feedback-export shape (`testdata/feedback_cases.jsonl`); it is fixture
+evidence, not a production measurement:
+
+```
+go test ./tests/eval/matching -run TestFeedbackFixture -v
+```
+
+The gate asserts the fixture starts above 30% empty and ends at or below 30%
+empty, observes widen recovery of empty and thin shortlists, keeps precision
+>= 0.90 and glaring@10 <= 0.05, never shows the wrong-field decoy, preserves
+reasons on widened rows, and leaves the remote-only on-site widening opt-in.
+
+Real production eval on the committed 2026-11-29 snapshot (6722 listings,
+measured 2 Jan 2027 with the cached snapshot and AI gateway; no new judge
+calls): precision@3 0.95, precision@10 0.931, glaring@10 0, empty cases 29/41
+(`empty_rate` 0.707), widen cases 0. That snapshot predates the P1-08 East
+Africa supply and has no supply at all for 7 cases (`TestCatalogueSupply`:
+nurses, pharmacist, farm manager, electrician, teacher and two others), so the
+<=30% Phase 2 exit is **not** claimed on it; the widen suggestions that did add
+matches were all opt-in nearby/on-site location changes, which the precision
+and glaring rules correctly reject if applied silently. Re-run once the
+refreshed catalogue/P1-08 supply exists:
+
+```
+EVAL_CATALOGUE=~/.cache/stawi-eval/catalogue.csv.gz \
+EVAL_AI_BASE_URL=http://<ai-gateway> \
+go test -tags 'integration eval' -count=1 -run TestMatchingEval ./tests/eval/matching/
+```
+
+and add `"max_empty_rate": 0.30` to `thresholds.json` only when the refreshed
+run meets it.
 
 ## Feedback-derived set
 
@@ -96,10 +147,16 @@ measure the matcher, not the hiding. Reported after the CV set
 - not-for-me leak@10: not-relevant votes whose listing still reaches the top 10;
 - good recall@10: relevant votes whose listing reaches the top 10;
 - labels in catalogue: votes on listings the snapshot still has (only these
-  are graded; take the snapshot soon after the export).
+  are graded; take the snapshot soon after the export);
+- empty cases and empty rate (empty / ranked; skipped seekers excluded);
+- widen cases and widen matches (automatic widen recovery usage);
+- glaring@10: shown labelled listings a seeker marked not-for-me with a hard
+  reason (wrong location, field or level), over shown labelled listings.
 
-The feedback set has no thresholds yet: record a baseline from a few weeks of
-votes first. Never commit an export.
+The feedback set has no production thresholds yet: record a baseline from a few
+weeks of votes first. Never commit an export; the committed
+`testdata/feedback_cases.jsonl` is a deterministic synthetic fixture in the
+same schema, used by the unit gate above.
 
 ## Catalogue supply
 
