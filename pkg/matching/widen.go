@@ -92,10 +92,23 @@ func SuggestWidenings(ctx context.Context, in WidenInput, knn reverseSearcher, t
 	if err != nil {
 		return nil, fmt.Errorf("matching: widen knn: %w", err)
 	}
+	return suggestWideningsFromHits(ctx, in, hits, titles, cal), nil
+}
+
+// suggestWideningsFromHits is SuggestWidenings over hits already retrieved
+// with the seeker's current filters. GapFill uses it so coverage recovery
+// does not repeat the reverse-KNN query.
+func suggestWideningsFromHits(ctx context.Context, in WidenInput, hits []OppHit, titles TitleSimilarity, cal FitCalibration) []Widening {
+	p := in.Seeker
+	if !p.Known() {
+		return nil
+	}
 	floor := max(in.Floor, cal.ShowFloor)
 	// Every variant has the same seeker titles: score each listing title once.
 	if titles != nil {
-		titles = &memoTitles{inner: titles}
+		if _, ok := titles.(*memoTitles); !ok {
+			titles = &memoTitles{inner: titles}
+		}
 	}
 	shown := func(sp *SeekerProfile) map[string]bool {
 		ids := map[string]bool{}
@@ -109,9 +122,9 @@ func SuggestWidenings(ctx context.Context, in WidenInput, knn reverseSearcher, t
 	base := shown(p)
 	home := CountryName(p.HomeCountry)
 	var out []Widening
-	try := func(w Widening, v *SeekerProfile) {
+	try := func(w Widening) {
 		n := 0
-		for id := range shown(v) {
+		for id := range shown(WidenProfile(p, w)) {
 			if !base[id] {
 				n++
 			}
@@ -122,46 +135,84 @@ func SuggestWidenings(ctx context.Context, in WidenInput, knn reverseSearcher, t
 		}
 	}
 	if p.OnsiteOnly {
-		v := *p
-		v.OnsiteOnly = false
 		label := "Also show remote roles"
 		if home != "" {
 			label += " open to " + home
 		}
-		try(Widening{Kind: WidenRemote, Label: label}, &v)
+		try(Widening{Kind: WidenRemote, Label: label})
 	}
 	if p.RemoteOnly && p.HomeCountry != "" {
-		v := *p
-		v.RemoteOnly = false
-		try(Widening{Kind: WidenOnsite, Label: "Also show on-site roles in " + home}, &v)
+		try(Widening{Kind: WidenOnsite, Label: "Also show on-site roles in " + home})
 	}
 	if add := newNeighbours(p); len(add) > 0 && !p.RemoteOnly {
-		v := *p
-		v.AcceptCountries = append(append([]string{}, p.AcceptCountries...), add...)
 		names := make([]string, 0, len(add))
 		for _, cc := range add {
 			if n := CountryName(cc); n != "" {
 				names = append(names, n)
 			}
 		}
-		try(Widening{Kind: WidenNearby, Label: "Include roles in " + joinAnd(names), Countries: add}, &v)
+		try(Widening{Kind: WidenNearby, Label: "Include roles in " + joinAnd(names), Countries: add})
 	}
 	if p.Band > BandIntern && p.AcceptBelow == 0 {
-		v := *p
-		v.AcceptBelow = 1
-		try(Widening{Kind: WidenLevelBelow, Label: "Include roles one level below yours"}, &v)
+		try(Widening{Kind: WidenLevelBelow, Label: "Include roles one level below yours"})
 	}
 	if p.Band != BandUnknown && p.Band < BandExec && p.AcceptAbove == 0 {
-		v := *p
-		v.AcceptAbove = 1
-		try(Widening{Kind: WidenLevelAbove, Label: "Include roles one level above yours"}, &v)
+		try(Widening{Kind: WidenLevelAbove, Label: "Include roles one level above yours"})
 	}
 	for i := 1; i < len(out); i++ { // most added matches first (stable)
 		for j := i; j > 0 && out[j].Count > out[j-1].Count; j-- {
 			out[j], out[j-1] = out[j-1], out[j]
 		}
 	}
-	return out, nil
+	return out
+}
+
+// AutomaticWidening reports whether coverage recovery may apply this
+// widening without the seeker asking for it. Widening a remote-only seeker
+// to on-site roles, or adding on-site roles in neighbouring countries,
+// changes a location/remote eligibility choice the seeker stated, so those
+// stay opt-in offers (POST /me/matches/widen). Remote roles open to an
+// on-site-only seeker and one-level seniority widenings keep the stated
+// location and occupation eligibility and only lift matches already at or
+// above the show floor.
+func AutomaticWidening(w Widening) bool {
+	switch w.Kind {
+	case WidenNearby, WidenOnsite:
+		return false
+	}
+	return w.Kind != ""
+}
+
+// WidenProfile returns a copy of p with the widenings applied, for ranking
+// only: the seeker's stored preferences are not changed. Each widening
+// loosens exactly one hidden gate (remote/on-site, neighbouring countries,
+// or one seniority band); the occupation, language and remaining location
+// gates and the show floor still apply.
+func WidenProfile(p *SeekerProfile, ws ...Widening) *SeekerProfile {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	v.AcceptCountries = append([]string{}, p.AcceptCountries...)
+	for _, w := range ws {
+		switch w.Kind {
+		case WidenRemote:
+			v.OnsiteOnly = false
+		case WidenOnsite:
+			v.RemoteOnly = false
+		case WidenNearby:
+			for _, cc := range w.Countries {
+				if cc != "" {
+					v.AcceptCountries = appendUnique(v.AcceptCountries, cc)
+				}
+			}
+		case WidenLevelBelow:
+			v.AcceptBelow = 1
+		case WidenLevelAbove:
+			v.AcceptAbove = 1
+		}
+	}
+	return &v
 }
 
 // NearbyCountries are the neighbours WidenNearby would add for the seeker.

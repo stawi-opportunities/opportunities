@@ -79,6 +79,14 @@ type GapFillInput struct {
 	// the score is the calibrated fit. Embedding must then be the seeker's
 	// profile vector (SeekerProfile.QueryText).
 	Seeker *SeekerProfile
+	// WidenTarget, when > 0, enables automatic coverage recovery with
+	// widen.go: if the base pass leaves fewer than WidenTarget matches, the
+	// automatic widenings that add matches at or above the show floor are
+	// applied for this run. Only widenings that keep the seeker's stated
+	// location/remote eligibility apply automatically (AutomaticWidening);
+	// occupation, language and the show-floor gates always stay in place.
+	// Stored preferences are not changed. 0 disables widening.
+	WidenTarget int
 }
 
 // SeekerRecall is the reverse-KNN depth when seeker fit rules apply.
@@ -108,6 +116,12 @@ type GapFillResult struct {
 	// WeeklyUsed / WeeklyCap echo plan usage when WeeklyCap > 0.
 	WeeklyUsed int
 	WeeklyCap  int
+	// Widened lists the widenings applied to recover an empty or thin
+	// shortlist for this run (empty when none were needed or available).
+	Widened []Widening
+	// WidenedMatches is how many matches the widenings added beyond the base
+	// pass at or above the show floor.
+	WidenedMatches int
 }
 
 // GapFill runs Path B: candidate-side discovery of new opportunities
@@ -177,17 +191,73 @@ func GapFill(ctx context.Context, in GapFillInput, deps GapFillDeps) (GapFillRes
 	}
 	scoredHits := make([]scored, 0, len(hits))
 	rerankIn := make([]RerankItem, 0, len(hits))
+	var (
+		baseIDs        map[string]bool
+		widenedApplied []Widening
+		widenedMatches int
+	)
 	if in.Seeker.Known() {
 		cal := DefaultFitCalibration()
 		if deps.Fit != nil {
 			cal = *deps.Fit
 		}
 		floor := max(in.MinScore, cal.ShowFloor)
-		for _, s := range rankForSeeker(ctx, in.Seeker, hits, deps.Titles, cal) {
-			if s.fit.Score < floor {
-				continue
+		// One memo per run: every widening scores the same titles.
+		titles := deps.Titles
+		if titles != nil {
+			if _, ok := titles.(*memoTitles); !ok {
+				titles = &memoTitles{inner: titles}
 			}
-			scoredHits = append(scoredHits, scored{hit: s.hit, tot: s.fit.Score, fit: &s.fit})
+		}
+		rank := func(p *SeekerProfile) []scored {
+			out := make([]scored, 0, len(hits))
+			for _, s := range rankForSeeker(ctx, p, hits, titles, cal) {
+				if s.fit.Score < floor {
+					continue
+				}
+				out = append(out, scored{hit: s.hit, tot: s.fit.Score, fit: &s.fit})
+			}
+			return out
+		}
+		scoredHits = rank(in.Seeker)
+		baseIDs = make(map[string]bool, len(scoredHits))
+		for _, s := range scoredHits {
+			baseIDs[s.hit.OpportunityID] = true
+		}
+		if in.WidenTarget > len(scoredHits) {
+			sugg := suggestWideningsFromHits(ctx, WidenInput{
+				Seeker: in.Seeker, Kinds: in.Kinds, Countries: in.Countries,
+				HardCountries: in.HardCountries, Since: in.Since, Floor: in.MinScore,
+				Recall: recall, MaxDistance: maxDist,
+			}, hits, titles, cal)
+			var (
+				applied []Widening
+				widened []scored
+			)
+			for _, w := range sugg {
+				if !AutomaticWidening(w) {
+					continue
+				}
+				applied = append(applied, w)
+				widened = rank(WidenProfile(in.Seeker, applied...))
+				if len(widened) >= in.WidenTarget {
+					break
+				}
+			}
+			if len(widened) > len(scoredHits) {
+				recovered := 0
+				for _, s := range widened {
+					if !baseIDs[s.hit.OpportunityID] {
+						recovered++
+					}
+				}
+				if recovered > 0 {
+					scoredHits = widened
+					widenedApplied = applied
+				}
+			}
+		}
+		for _, s := range scoredHits {
 			rerankIn = append(rerankIn, RerankItem{ID: s.hit.OpportunityID, Text: s.hit.Text, Score: s.fit.Score})
 		}
 	} else {
@@ -263,6 +333,8 @@ func GapFill(ctx context.Context, in GapFillInput, deps GapFillDeps) (GapFillRes
 				Reason:         GapReasonWeeklyCap,
 				WeeklyUsed:     weekUsed,
 				WeeklyCap:      in.WeeklyCap,
+				Widened:        widenedApplied,
+				WidenedMatches: widenedMatches,
 			}, nil
 		}
 		if len(scoredHits) > remaining {
@@ -294,9 +366,19 @@ func GapFill(ctx context.Context, in GapFillInput, deps GapFillDeps) (GapFillRes
 			Reason:         GapReasonDailyCap,
 			WeeklyUsed:     weekUsed,
 			WeeklyCap:      in.WeeklyCap,
+			Widened:        widenedApplied,
+			WidenedMatches: widenedMatches,
 		}, nil
 	}
 
+	var widenedMeta map[string]any
+	if len(widenedApplied) > 0 {
+		kinds := make([]string, len(widenedApplied))
+		for i := range widenedApplied {
+			kinds[i] = widenedApplied[i].Kind
+		}
+		widenedMeta = map[string]any{"kinds": kinds}
+	}
 	matches := make([]Match, 0, len(scoredHits))
 	for i, s := range scoredHits {
 		status := StatusNew
@@ -313,6 +395,12 @@ func GapFill(ctx context.Context, in GapFillInput, deps GapFillDeps) (GapFillRes
 			md = matchMetadataFor(s.fit, in.Seeker, &job)
 		} else {
 			md = matchMetadata(nil)
+		}
+		if widenedMeta != nil && !baseIDs[s.hit.OpportunityID] {
+			md["widened"] = widenedMeta
+			if status != StatusOverflow {
+				widenedMatches++
+			}
 		}
 		matches = append(matches, Match{
 			MatchID:       idgen(),
@@ -390,6 +478,8 @@ func GapFill(ctx context.Context, in GapFillInput, deps GapFillDeps) (GapFillRes
 		Reason:         reason,
 		WeeklyUsed:     weekUsed + written,
 		WeeklyCap:      in.WeeklyCap,
+		Widened:        widenedApplied,
+		WidenedMatches: widenedMatches,
 	}, nil
 }
 

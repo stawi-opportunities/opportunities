@@ -503,7 +503,7 @@ Hard rules for every item that touches Go: no ad-hoc goroutines or tickers; peri
 
 ### P2-07 — Matching coverage without losing precision
 
-- **Status:** `[ ] Open`
+- **Status:** `[~] In progress` — PR [#563](https://github.com/stawi-opportunities/opportunities/pull/563): automatic widen recovery, feedback-derived eval metrics and deterministic fixture gate at <=30% empty shortlist pass; real production eval on the committed 2026-11-29 snapshot is still 29/41 empty (needs P1-08 supply and a refreshed catalogue snapshot), so the production target is not yet claimed.
 - **Phase:** 2
 - **Goal:** Improve coverage while keeping precision thresholds.
 - **Acceptance criteria:**

@@ -18,6 +18,12 @@ const (
 	InvokeNudge = "location_nudge"
 )
 
+// CoverageShortlistTarget is the number of matches below which a match run
+// that is allowed to widen applies the widen suggestions that add matches at
+// or above the show floor. An explicit widen (InvokeWiden) is never widened
+// further: the seeker picked that one change.
+const CoverageShortlistTarget = 3
+
 // InvokeInput is one explicit match generation request.
 type InvokeInput struct {
 	CandidateID    string
@@ -91,6 +97,13 @@ func MatchInvoke(ctx context.Context, in InvokeInput, deps InvokeDeps) (GapFillR
 		}
 	}
 
+	// Recover an empty or thin shortlist with the widen suggestions that keep
+	// the show floor and fit gates. An explicit manual widen is left alone.
+	widenTarget := 0
+	if reason != InvokeWiden {
+		widenTarget = CoverageShortlistTarget
+	}
+
 	// Force unlimited match rows — quality floor only.
 	// Semantic-first: soft geo, large HNSW recall, distance cutoff.
 	// Zero MaxDistance/SemanticRecall let GapFill apply package defaults.
@@ -111,5 +124,6 @@ func MatchInvoke(ctx context.Context, in InvokeInput, deps InvokeDeps) (GapFillR
 		MaxDistance:    in.MaxDistance,
 		HardCountries:  in.HardCountries,
 		Seeker:         in.Seeker,
+		WidenTarget:    widenTarget,
 	}, deps.GapFill)
 }

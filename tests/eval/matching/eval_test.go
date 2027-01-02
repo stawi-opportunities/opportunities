@@ -210,10 +210,11 @@ func runCase(ctx context.Context, env *Env, judge *Judge, byID map[string]Job, c
 	if err != nil {
 		return CaseResult{}, err
 	}
-	ranked, err := env.RunCandidate(ctx, c, fields, 10)
+	run, err := env.RunCandidate(ctx, c, fields, 10)
 	if err != nil {
 		return CaseResult{}, err
 	}
+	ranked := run.Ranked
 	shown := make([]Shown, 0, len(ranked))
 	listed := make([]Job, 0, len(ranked))
 	for i, r := range ranked {
@@ -230,7 +231,7 @@ func runCase(ctx context.Context, env *Env, judge *Judge, byID map[string]Job, c
 			return CaseResult{}, err
 		}
 	}
-	res := CaseResult{Case: c}
+	res := CaseResult{Case: c, Widened: run.Widened, WidenedMatches: run.WidenedMatches}
 	env.mu.Lock()
 	if p := env.Seekers[c.ID]; p != nil {
 		res.Note = fmt.Sprintf("titles=%q band=%d years=%d home=%s accept=%v remoteOnly=%v langs=%v", p.Titles, p.Band, p.Years,

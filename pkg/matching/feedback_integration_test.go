@@ -280,6 +280,41 @@ func TestFeedback_NotForMeHidesFromShortlistAndDigest(t *testing.T) {
 	require.Equal(t, []string{"o1", "o2", "o3"}, feedIDs(t, ctx, app, "c1", matching.FilterMatches), "undo restores it")
 }
 
+// A match recovered by auto-widening obeys the same not-for-me suppression
+// as any other match on the shortlist and digest, and keeps its why reason.
+func TestFeedback_NotForMeHidesWidenedMatches(t *testing.T) {
+	owner, app, ctx := feedbackDBs(t)
+	insertListings(t, ctx, owner, listing{id: "w1", country: "KE"}, listing{id: "w2", country: "KE"})
+	fit := map[string]any{
+		"why":         "Matches your 4 years as Nurse · Nairobi, Kenya · Mid level",
+		"explanation": map[string]any{"summary": "1 requirement matched from your CV/profile.", "model_version": "deterministic-1"},
+	}
+	ms := []matching.Match{
+		{MatchID: "m_w1", CandidateID: "c1", OpportunityID: "w1", Status: matching.StatusNew, Score: 0.88,
+			Metadata: map[string]any{"path": "gap", "fit": fit, "widened": map[string]any{"kinds": []string{matching.WidenRemote}}}},
+		{MatchID: "m_w2", CandidateID: "c1", OpportunityID: "w2", Status: matching.StatusNew, Score: 0.82,
+			Metadata: map[string]any{"path": "gap", "fit": fit, "widened": map[string]any{"kinds": []string{matching.WidenLevelBelow}}}},
+	}
+	require.NoError(t, matching.NewStore(owner).UpsertMatches(ctx, ms))
+
+	fs := matching.NewFeedbackStore(app)
+	_, err := fs.Put(ctx, matching.FeedbackInput{CandidateID: "c1", OpportunityID: "w1", Vote: matching.VoteNotForMe, Reason: matching.ReasonWrongField})
+	require.NoError(t, err)
+
+	store := matching.NewStore(app)
+	sl, err := store.FreeShortlist(ctx, "c1", 3, 5, 0.70)
+	require.NoError(t, err)
+	require.Len(t, sl.Rows, 1)
+	require.Equal(t, "w2", sl.Rows[0].OpportunityID, "the rejected widened match stays hidden")
+	require.Contains(t, sl.Rows[0].Reason, "Matches your 4 years as Nurse")
+	require.NotNil(t, sl.Rows[0].FitExplanation)
+
+	digest, err := store.ListTopUnseenMatchesForDigest(ctx, "c1", "email", 0.01, 3)
+	require.NoError(t, err)
+	require.Len(t, digest, 1)
+	require.Equal(t, "w2", digest[0].OpportunityID)
+}
+
 // "Wrong location" on two on-site listings in one country nudges the
 // seeker away from that country; one vote, remote listings and stated
 // countries do not; undo takes the nudge back.
