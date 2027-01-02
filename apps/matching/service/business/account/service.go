@@ -319,6 +319,9 @@ type OnSiteApplication struct {
 	ConsentAt    *time.Time `json:"consent_at,omitempty"`
 	AppliedAt    *time.Time `json:"applied_at,omitempty"`
 	LastChangeAt *time.Time `json:"last_change_at,omitempty"`
+	// StageRevision is the ATS application's monotonic stage transition
+	// count. Zero means an older ATS response that did not report it.
+	StageRevision int64 `json:"stage_revision,omitempty"`
 }
 
 // Profile is the seeker's profile row.

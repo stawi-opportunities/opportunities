@@ -55,6 +55,8 @@ type ApplicationDTO struct {
 	ConsentAt *time.Time `json:"consent_at,omitempty"`
 	// ApplicantDeleted: the candidate deleted their account.
 	ApplicantDeleted bool `json:"applicant_deleted,omitempty"`
+	// StageRevision is the application's monotonic stage transition count.
+	StageRevision int64 `json:"stage_revision,omitempty"`
 }
 
 func ApplicationToDTO(a *Application) ApplicationDTO {
@@ -66,6 +68,7 @@ func ApplicationToDTO(a *Application) ApplicationDTO {
 		Stage: a.Stage, Source: a.Source, SourceRef: a.SourceRef, Status: a.Status,
 		Summary: a.Summary, Score: a.Score, CreatedAt: a.CreatedAt, UpdatedAt: a.ModifiedAt,
 		CoverNote: a.CoverNote, ConsentAt: a.ConsentAt, ApplicantDeleted: a.ApplicantDeletedAt != nil,
+		StageRevision: a.StageRevision,
 	}
 }
 

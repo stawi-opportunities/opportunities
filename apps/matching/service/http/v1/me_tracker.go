@@ -15,6 +15,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/apps/matching/service/business/account"
 	"github.com/stawi-opportunities/opportunities/pkg/applications"
 	"github.com/stawi-opportunities/opportunities/pkg/applyengine"
+	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
 )
 
@@ -524,17 +525,22 @@ func (d *TrackerDeps) syncHireApplications(ctx context.Context, candidateID stri
 				"source": "stawi_hire_platform", "stage": applications.CanonicalTrackerStage(synced.SeekerStage, synced.Status),
 				"status": string(synced.Status), "employer_stage": row.Stage, "employer_status": row.Status,
 			})
-			// Record the employer-visible milestone as platform-confirmed. The
+			// Record the employer-visible milestone as ATS-reported. The
 			// mapping uses the employer stage/status, never employer notes.
 			if stage, ok := applications.HireOutcome(row.Stage, row.Status); ok {
 				at := updated
 				if at.IsZero() {
 					at = d.now()
 				}
-				dedupe := "hire:" + synced.ApplicationID + ":" + string(stage) + ":" + row.Stage + ":" + row.Status + ":" + at.UTC().Format(time.RFC3339Nano)
+				dedupe := hireOutcomeDedupeKey(row, synced, string(stage), at)
+				data := map[string]any{
+					"source": "stawi_hire_platform", "employer_stage": row.Stage, "employer_status": row.Status,
+				}
+				if row.StageRevision > 0 {
+					data["revision"] = row.StageRevision
+				}
 				d.recordOutcome(ctx, synced, applications.OutcomeEventEmployer, applications.Outcome(stage),
-					applications.VerificationPlatformConfirmed, applications.ActorSystem, at, dedupe,
-					map[string]any{"source": "stawi_hire_platform", "employer_stage": row.Stage, "employer_status": row.Status})
+					applications.VerificationATSReported, applications.ActorSystem, at, dedupe, data)
 			}
 		}
 		// A platform milestone beyond submitted (screening, interview, offer,
@@ -546,6 +552,23 @@ func (d *TrackerDeps) syncHireApplications(ctx context.Context, candidateID stri
 			}
 		}
 	}
+}
+
+// hireOutcomeDedupeKey returns the outcome-ledger key for a Stawi Hire
+// milestone seen through the tracker pull fallback. When the ATS reports a
+// stage revision, the key is identical to the stage stream's key (ATS
+// application id + revision), so a later stream delivery or tracker read
+// records nothing new. Older ATS responses without stage_revision keep the
+// previous tracker key so repeated pulls still dedupe.
+func hireOutcomeDedupeKey(row account.OnSiteApplication, synced *applications.Application, outcome string, at time.Time) string {
+	if row.StageRevision > 0 {
+		return eventsv1.ApplicationStageDedupeKey(row.ID, row.StageRevision)
+	}
+	appID := ""
+	if synced != nil {
+		appID = synced.ApplicationID
+	}
+	return "hire:" + appID + ":" + outcome + ":" + row.Stage + ":" + row.Status + ":" + at.UTC().Format(time.RFC3339Nano)
 }
 
 // TrackerListHandler serves GET /me/applications — the unified Stawi CV

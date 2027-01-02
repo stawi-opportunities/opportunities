@@ -114,7 +114,7 @@ func (c *ApplicationStageConsumer) handleOnce(ctx context.Context, payload []byt
 	if !ok {
 		return fmt.Errorf("application_stage: unknown stage %q", ev.ToStage)
 	}
-	dedupeKey := eventsv1.ApplicationStageDedupeKey(ev.EventID, ev.Revision)
+	dedupeKey := eventsv1.ApplicationStageDedupeKey(ev.ApplicationID, ev.Revision)
 	res, err := c.deps.Outcomes.Record(ctx, applications.OutcomeEventInput{
 		CandidateID:   synced.CandidateID,
 		ApplicationID: synced.ApplicationID,

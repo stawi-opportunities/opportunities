@@ -71,7 +71,7 @@ func signedIn(profileID, token string) context.Context {
 func TestATSApplications_ForwardsTheSeekersOwnToken(t *testing.T) {
 	stub := &stubATS{pages: [][]*atsv1.Application{
 		{{Id: "a1", JobTitle: "Cook", EmployerName: "Hotel", Stage: "applied", Status: "active", CoverNote: "Hello",
-			ConsentAt: "2026-12-01T10:00:00Z", CreatedAt: "2026-12-01T10:00:00Z"}},
+			ConsentAt: "2026-12-01T10:00:00Z", CreatedAt: "2026-12-01T10:00:00Z", StageRevision: 3}},
 		{{Id: "a2", JobTitle: "Watchman", Status: "rejected"}},
 	}}
 	ats := ATSApplications{Client: startStubATS(t, stub)}
@@ -85,6 +85,8 @@ func TestATSApplications_ForwardsTheSeekersOwnToken(t *testing.T) {
 	require.Equal(t, "Hotel", apps[0].Employer)
 	require.NotNil(t, apps[0].ConsentAt)
 	require.Nil(t, apps[1].ConsentAt)
+	require.Equal(t, int64(3), apps[0].StageRevision, "stage revision is carried for fallback dedupe")
+	require.Zero(t, apps[1].StageRevision, "older ATS payloads without stage_revision still map")
 
 	n, err := ats.Delete(ctx, "p1")
 	require.NoError(t, err)

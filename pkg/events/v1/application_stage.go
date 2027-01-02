@@ -29,8 +29,10 @@ type ApplicationStageChangedV1 struct {
 }
 
 // ApplicationStageDedupeKey is the stable outcome-ledger dedupe key for one
-// outbox event revision. Retries and replay of the same event yield the same
-// key, so each milestone is recorded once.
-func ApplicationStageDedupeKey(eventID string, revision int64) string {
-	return "ats_stage:" + eventID + ":" + strconv.FormatInt(revision, 10)
+// ATS application stage revision. The stream consumer and the tracker pull
+// fallback both derive their key from the ATS application id and revision, so
+// whichever path writes a milestone first, the other records nothing new.
+// Retries and replay of the same revision yield the same key.
+func ApplicationStageDedupeKey(applicationID string, revision int64) string {
+	return "ats_stage:" + applicationID + ":" + strconv.FormatInt(revision, 10)
 }
