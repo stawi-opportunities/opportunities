@@ -275,7 +275,7 @@ Hard rules for every item that touches Go: no ad-hoc goroutines or tickers; peri
 
 ### P1-05 — Interview invitation notices
 
-- **Status:** `[ ] Open`
+- **Status:** `[~] In progress` — PR [#550](https://github.com/stawi-opportunities/opportunities/pull/550)
 - **Phase:** 1
 - **Goal:** Tell the seeker promptly about detected interview invitations, with time, place, and link.
 - **Acceptance criteria:**
