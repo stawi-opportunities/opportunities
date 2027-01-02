@@ -340,7 +340,7 @@ Hard rules for every item that touches Go: no ad-hoc goroutines or tickers; peri
 
 ### P1-10 — Hold discriminatory ads before publishing
 
-- **Status:** `[ ] Open`
+- **Status:** `[~] In progress` — PR https://github.com/stawi-opportunities/opportunities/pull/531
 - **Phase:** 1
 - **Goal:** Moderators see ads that restrict by gender, age, tribe, or religion before publishing.
 - **Acceptance criteria:**
