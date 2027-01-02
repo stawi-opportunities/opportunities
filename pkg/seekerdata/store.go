@@ -327,6 +327,7 @@ type Reminder struct {
 type ReminderSettings struct {
 	FollowupOptIn     bool      `json:"followup_opt_in"`
 	InterviewOptIn    bool      `json:"interview_opt_in"`
+	DeadlineOptIn     bool      `json:"deadline_opt_in"`
 	FollowupDelayDays int       `json:"followup_delay_days"`
 	UpdatedAt         time.Time `json:"updated_at"`
 }
@@ -722,7 +723,7 @@ func (s *Store) exportReminderSettings(db *gorm.DB, all []string, out *Data) err
 	if len(rows) == 1 {
 		r := rows[0]
 		out.ReminderSettings = &ReminderSettings{FollowupOptIn: r.FollowupOptIn, InterviewOptIn: r.InterviewOptIn,
-			FollowupDelayDays: r.FollowupDelayDays, UpdatedAt: r.UpdatedAt}
+			DeadlineOptIn: r.DeadlineOptIn, FollowupDelayDays: r.FollowupDelayDays, UpdatedAt: r.UpdatedAt}
 	}
 	return nil
 }

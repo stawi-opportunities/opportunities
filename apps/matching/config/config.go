@@ -453,6 +453,8 @@ type CandidatesConfig struct {
 	MessageTemplateReminderDue       string `env:"MESSAGE_TEMPLATE_REMINDER_DUE" envDefault:"template.opportunities.reminder.due"`
 	MessageTemplateInterviewReminder string `env:"MESSAGE_TEMPLATE_INTERVIEW_REMINDER" envDefault:"template.opportunities.interview.reminder"`
 	MessageTemplateJobClosed         string `env:"MESSAGE_TEMPLATE_JOB_CLOSED" envDefault:"template.opportunities.job.closed"`
+	MessageTemplateDeadlineReminder  string `env:"MESSAGE_TEMPLATE_DEADLINE_REMINDER" envDefault:"template.opportunities.deadline.reminder"`
+	MessageTemplateHearBackPrompt    string `env:"MESSAGE_TEMPLATE_HEAR_BACK_PROMPT" envDefault:"template.opportunities.application.hear_back"`
 	// MessageTemplatePostIntakeLink / _Help / _Pay and
 	// MessageTemplatePostExpiring are created by this setup Job for the ATS
 	// app's job posting messages (the WhatsApp/SMS post intake replies and

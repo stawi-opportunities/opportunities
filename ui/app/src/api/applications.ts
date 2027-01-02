@@ -47,6 +47,7 @@ export interface TrackerApplication {
   last_update_at: string;
   last_employer_event_at?: string;
   confirmed_at?: string;
+  deadline?: string;
   channel?: string;
   provenance: 'stawi_hire_platform' | 'candidate_update' | 'candidate' | 'opened' | string;
   stage_provenance?: string;
@@ -100,6 +101,7 @@ export interface TrackerReminder {
 export interface TrackerReminderSettings {
   followup_opt_in: boolean;
   interview_opt_in: boolean;
+  deadline_opt_in?: boolean;
   followup_delay_days: number;
   updated_at?: string;
   scheduled_count?: number;
@@ -255,6 +257,7 @@ export interface CreateExternalInput {
   confirmed?: boolean;
   stage?: TrackerStage;
   applied_at?: string;
+  deadline?: string;
   channel?: string;
 }
 
@@ -263,10 +266,55 @@ export interface TrackerPatch {
   channel?: string;
   confirm_submitted?: boolean;
   applied_at?: string;
+  deadline?: string;
   job_title?: string;
   employer?: string;
   job_url?: string;
   job_source?: string;
+}
+
+export interface ExternalApplyPackFact {
+  label: string;
+  value: string;
+  source: string;
+}
+
+export interface ExternalApplyPack {
+  opportunity_id: string;
+  job_id?: string;
+  job_title: string;
+  employer?: string;
+  source?: string;
+  target_kind: string;
+  adapter_key: string;
+  mode: string;
+  eligible: boolean;
+  blocked_reason?: string;
+  apply_url?: string;
+  deadline?: string;
+  instructions?: string;
+  facts: ExternalApplyPackFact[];
+  checklist: string[];
+  required_info: string[];
+  required_documents: string[];
+  missing: string[];
+  warnings: string[];
+  candidate_pack?: AutoApplyCandidatePack;
+  text: string;
+  notice: string;
+  generated_at: string;
+}
+
+/** Explicitly prepare a grounded external application pack (never submits). */
+export async function prepareExternalApplyPack(applicationId: string): Promise<ExternalApplyPack> {
+  return authRuntime().fetch<ExternalApplyPack>(
+    `/matching/me/applications/${encodeURIComponent(applicationId)}/apply-pack`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    }
+  );
 }
 
 export async function fetchTrackerApplications(
@@ -383,7 +431,10 @@ export async function fetchTrackerReminderSettings(): Promise<TrackerReminderSet
 
 export async function updateTrackerReminderSettings(
   patch: Partial<
-    Pick<TrackerReminderSettings, 'followup_opt_in' | 'interview_opt_in' | 'followup_delay_days'>
+    Pick<
+      TrackerReminderSettings,
+      'followup_opt_in' | 'interview_opt_in' | 'deadline_opt_in' | 'followup_delay_days'
+    >
   >
 ): Promise<TrackerReminderSettings> {
   return authRuntime().fetch<TrackerReminderSettings>(

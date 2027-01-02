@@ -114,6 +114,9 @@ type ExternalApplicationInput struct {
 	Confirmed     bool
 	Stage         SeekerStage
 	AppliedAt     *time.Time
+	// Deadline is a real application deadline from the listing or the
+	// candidate, when one exists.
+	Deadline *time.Time
 }
 
 // CreateExternal inserts a manually tracked external application. When the
@@ -151,6 +154,9 @@ func (s *Store) CreateExternal(ctx context.Context, in ExternalApplicationInput)
 	md := map[string]any{"method": "manual", "external": true}
 	if in.JobSource != "" {
 		md["job_source"] = in.JobSource
+	}
+	if in.Deadline != nil && !in.Deadline.IsZero() {
+		md["deadline"] = in.Deadline.UTC().Format(time.RFC3339)
 	}
 	app := Application{
 		ApplicationID:         in.ApplicationID,

@@ -450,6 +450,38 @@ func catalog(cfg Templates) []Definition {
 			},
 		},
 		{
+			Name:         cfg.DeadlineReminderTemplate(),
+			LanguageCode: "en",
+			Description:  "Candidate application deadline reminder for a tracked external application with a real deadline (variables job_title, employer, deadline, application_url, reminder_url, application_id, reminder_id).",
+			Data: map[string]string{
+				"subject": "Deadline reminder: {{if .job_title}}{{.job_title}}{{else}}your application{{end}}",
+				"html": `<!DOCTYPE html>
+<html><body style="font-family:system-ui,sans-serif;line-height:1.5;color:#0f172a">
+  <p>Your application{{if .job_title}} for <strong>{{.job_title}}</strong>{{end}}{{if .employer}} at {{.employer}}{{end}} is due{{if .deadline}} on {{.deadline}}{{end}}.</p>
+  <p>Stawi CV prepared your pack; complete and send the application yourself on the employer's site. Stawi CV does not submit external applications for you.</p>
+  <p><a href="{{.application_url}}" style="display:inline-block;padding:10px 16px;background:#219c3f;color:#fff;text-decoration:none;border-radius:8px">Open your application</a></p>
+  <p style="font-size:12px;color:#94a3b8">` + brand.Name + ` · You turned on deadline reminders in your tracker settings.</p>
+</body></html>`,
+				"text": "Your application{{if .job_title}} for {{.job_title}}{{end}}{{if .employer}} at {{.employer}}{{end}} is due{{if .deadline}} on {{.deadline}}{{end}}.\nStawi CV does not submit external applications for you.\nOpen your application: {{.application_url}}\n",
+			},
+		},
+		{
+			Name:         cfg.HearBackPromptTemplate(),
+			LanguageCode: "en",
+			Description:  "One-time did-you-hear-back prompt for a confirmed external application with no ATS event or email signal (variables job_title, employer, application_url, application_id).",
+			Data: map[string]string{
+				"subject": "Did you hear back{{if .job_title}}: {{.job_title}}{{end}}",
+				"html": `<!DOCTYPE html>
+<html><body style="font-family:system-ui,sans-serif;line-height:1.5;color:#0f172a">
+  <p>Did you hear back about your application{{if .job_title}} for <strong>{{.job_title}}</strong>{{end}}{{if .employer}} at {{.employer}}{{end}}?</p>
+  <p>If you have not heard back, open your tracker to update your application, mark a response or draft a follow-up yourself. Stawi CV did not contact the employer for you.</p>
+  <p><a href="{{.application_url}}" style="display:inline-block;padding:10px 16px;background:#219c3f;color:#fff;text-decoration:none;border-radius:8px">Open your tracker</a></p>
+  <p style="font-size:12px;color:#94a3b8">` + brand.Name + ` · You turned on follow-up reminders in your tracker settings. This is a one-time prompt.</p>
+</body></html>`,
+				"text": "Did you hear back about your application{{if .job_title}} for {{.job_title}}{{end}}{{if .employer}} at {{.employer}}{{end}}?\nOpen your tracker to update your application or draft a follow-up yourself: {{.application_url}}\n",
+			},
+		},
+		{
 			Name:         cfg.ATSWorkspaceInviteTemplate(),
 			LanguageCode: "en",
 			Description:  "ATS: invitation to a company workspace in Stawi CV Hire (variables workspace_name, role, invite_url, expires_at).",

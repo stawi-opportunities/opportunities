@@ -474,6 +474,8 @@ func main() {
 		ReminderDue:               cfg.MessageTemplateReminderDue,
 		InterviewReminder:         cfg.MessageTemplateInterviewReminder,
 		JobClosed:                 cfg.MessageTemplateJobClosed,
+		DeadlineReminder:          cfg.MessageTemplateDeadlineReminder,
+		HearBackPrompt:            cfg.MessageTemplateHearBackPrompt,
 		WhatsAppRenewalDue:        cfg.WhatsAppTemplateRenewalDue,
 		WhatsAppPassEnding:        cfg.WhatsAppTemplatePassEnding,
 		WhatsAppPassEnded:         cfg.WhatsAppTemplatePassEnded,
@@ -1205,11 +1207,13 @@ func main() {
 					Outcomes: outcomeStore,
 				}
 			}
+			applyService := &applyengine.Service{
+				Registry: buildAutoApplyRegistry(internalSubmitter),
+				Store:    applyengine.NewStore(sqlDB),
+			}
+			trackerDeps.ApplyService = applyService
 			autoApplyDeps = httpv1.AutoApplyDeps{
-				Service: &applyengine.Service{
-					Registry: buildAutoApplyRegistry(internalSubmitter),
-					Store:    applyengine.NewStore(sqlDB),
-				},
+				Service:       applyService,
 				Store:         trackerDeps.Store,
 				Opportunities: &httpv1.SQLAutoApplyOpportunityLoader{DB: sqlDB},
 			}
@@ -1260,6 +1264,7 @@ func main() {
 	mux.Handle("POST /me/applications/{id}/reminders", authMW(httpv1.TrackerReminderHandler(trackerDeps)))
 	mux.Handle("PATCH /me/applications/{id}/reminders/{rid}", authMW(httpv1.TrackerReminderHandler(trackerDeps)))
 	mux.Handle("DELETE /me/applications/{id}/reminders/{rid}", authMW(httpv1.TrackerReminderHandler(trackerDeps)))
+	mux.Handle("POST /me/applications/{id}/apply-pack", authMW(httpv1.ExternalApplyPackHandler(trackerDeps)))
 	mux.Handle("POST /me/applications/{id}/follow-up-draft", authMW(httpv1.TrackerDraftHandler(trackerDeps)))
 	mux.Handle("PATCH /me/applications/{id}/drafts/{draft_id}", authMW(httpv1.TrackerDraftHandler(trackerDeps)))
 	mux.Handle("GET /me/applications/{id}/interviews", authMW(httpv1.TrackerInterviewHandler(trackerDeps)))
@@ -2476,6 +2481,8 @@ func notifyTemplatesFromConfig(cfg *candidatesconfig.CandidatesConfig) notify.Te
 		ReminderDue:               cfg.MessageTemplateReminderDue,
 		InterviewReminder:         cfg.MessageTemplateInterviewReminder,
 		JobClosed:                 cfg.MessageTemplateJobClosed,
+		DeadlineReminder:          cfg.MessageTemplateDeadlineReminder,
+		HearBackPrompt:            cfg.MessageTemplateHearBackPrompt,
 		WhatsAppRenewalDue:        cfg.WhatsAppTemplateRenewalDue,
 		WhatsAppPassEnding:        cfg.WhatsAppTemplatePassEnding,
 		WhatsAppPassEnded:         cfg.WhatsAppTemplatePassEnded,

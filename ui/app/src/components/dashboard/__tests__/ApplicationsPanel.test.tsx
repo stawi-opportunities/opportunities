@@ -36,6 +36,7 @@ vi.mock('@/api/applications', async (orig) => {
     saveTrackerOffer: vi.fn(),
     generateOfferGuidance: vi.fn(),
     generateOfferDraft: vi.fn(),
+    prepareExternalApplyPack: vi.fn(),
   };
 });
 
@@ -250,6 +251,23 @@ describe('ApplicationsPanel unified tracker', () => {
     expect(toggle).not.toBeChecked();
     fireEvent.click(toggle);
     await waitFor(() => expect(patchSettings).toHaveBeenCalledWith({ followup_opt_in: true }));
+    await waitFor(() => expect(toggle).toBeChecked());
+  });
+
+  it('opts into deadline reminders for external applications from tracker settings', async () => {
+    fetchApps.mockResolvedValue([openedExternal]);
+    patchSettings.mockResolvedValue({
+      followup_opt_in: false,
+      interview_opt_in: true,
+      deadline_opt_in: true,
+      followup_delay_days: 7,
+      scheduled_count: 1,
+    });
+    render(<ApplicationsPanel />);
+    const toggle = await screen.findByLabelText('Deadline reminders for external applications');
+    expect(toggle).not.toBeChecked();
+    fireEvent.click(toggle);
+    await waitFor(() => expect(patchSettings).toHaveBeenCalledWith({ deadline_opt_in: true }));
     await waitFor(() => expect(toggle).toBeChecked());
   });
 

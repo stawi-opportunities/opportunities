@@ -10,10 +10,13 @@ import (
 )
 
 // Outbox kinds. Reminder rows are scheduled at the reminder's due time;
-// job_closed is emitted once by the closure sweep.
+// job_closed is emitted once by the closure sweep, and hear_back_prompt is a
+// one-time "did you hear back?" prompt for silent external applications.
 const (
 	OutboxKindReminderDue       = "reminder_due"
 	OutboxKindInterviewReminder = "interview_reminder"
+	OutboxKindDeadlineReminder  = "deadline_reminder"
+	OutboxKindHearBackPrompt    = "hear_back_prompt"
 	OutboxKindJobClosed         = "job_closed"
 )
 
@@ -204,13 +207,116 @@ UPDATE application_notification_outbox
    SET status = 'suppressed', outcome = $2, claim_token = '', lease_until = NULL,
        modified_at = now(), version = version + 1
  WHERE deleted_at IS NULL AND status = 'pending' AND application_id = $1
-   AND kind IN ('`+OutboxKindReminderDue+`', '`+OutboxKindInterviewReminder+`')`,
+   AND kind IN ('`+OutboxKindReminderDue+`', '`+OutboxKindInterviewReminder+`', '`+OutboxKindDeadlineReminder+`', '`+OutboxKindHearBackPrompt+`')`,
 		applicationID, outcome)
 	if err != nil {
 		return 0, fmt.Errorf("applications: suppress application outbox: %w", err)
 	}
 	n, _ := res.RowsAffected()
 	return n, nil
+}
+
+// SuppressPendingHearBackByCandidate suppresses queued one-time hear-back
+// prompts when a candidate opts out of follow-up reminders. Ownership is
+// enforced by matching candidate_id and external source rows directly.
+func (s *OutboxStore) SuppressPendingHearBackByCandidate(ctx context.Context, candidateID, outcome string) (int64, error) {
+	if s == nil || s.db == nil {
+		return 0, errors.New("applications: outbox database not configured")
+	}
+	res, err := s.db.ExecContext(ctx, `
+UPDATE application_notification_outbox
+   SET status = 'suppressed', outcome = $2, claim_token = '', lease_until = NULL,
+       next_attempt_at = NULL, modified_at = now(), version = version + 1
+ WHERE deleted_at IS NULL AND status = 'pending' AND candidate_id = $1
+   AND kind = '`+OutboxKindHearBackPrompt+`'`, candidateID, outcome)
+	if err != nil {
+		return 0, fmt.Errorf("applications: suppress hear-back prompts: %w", err)
+	}
+	n, _ := res.RowsAffected()
+	return n, nil
+}
+
+// EnqueueHearBackPrompts queues one bounded "did you hear back?" prompt for
+// confirmed external applications that have been silent for the candidate's
+// follow-up delay and have no ATS/employer event or linked email evidence.
+// DedupeKey makes the prompt one-time per application; delivery re-checks
+// evidence and opt-in before sending.
+func (s *OutboxStore) EnqueueHearBackPrompts(ctx context.Context, now time.Time, limit int) (int, error) {
+	if s == nil || s.db == nil {
+		return 0, errors.New("applications: outbox database not configured")
+	}
+	if limit <= 0 {
+		limit = 50
+	}
+	rows, err := s.db.QueryContext(ctx, `
+SELECT a.application_id, a.candidate_id
+FROM applications a
+JOIN candidate_reminder_settings s ON s.candidate_id = a.candidate_id
+LEFT JOIN application_outcome_states st ON st.application_id = a.application_id
+WHERE a.source = 'external'
+  AND a.status = 'submitted'
+  AND (a.submission_confirmed_at IS NOT NULL OR a.submitted_at IS NOT NULL)
+  AND COALESCE(NULLIF(a.seeker_stage, ''), 'applied') = 'applied'
+  AND COALESCE(a.metadata->>'job_closed_at', '') = ''
+  AND a.last_employer_event_at IS NULL
+  AND s.followup_opt_in = true
+  AND COALESCE(a.submitted_at, a.submission_confirmed_at)
+      + (GREATEST(COALESCE(s.followup_delay_days, 7), 1) * interval '1 day') <= $1
+  AND COALESCE(st.current_outcome, '') IN ('', 'applied')
+  AND NOT EXISTS (
+    SELECT 1 FROM application_outcome_events e
+     WHERE e.application_id = a.application_id
+       AND (e.verification IN ('ats_reported', 'platform_confirmed', 'corroborated',
+                               'email_detected', 'email_confirmed')
+            OR e.event_type = 'employer_milestone'
+            OR e.event_type = 'job_closed'
+            OR e.outcome NOT IN ('', 'applied'))
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM email_application_signals sig
+     WHERE sig.candidate_id = a.candidate_id
+       AND sig.application_id = a.application_id
+       AND sig.status IN ('suggested', 'confirmed')
+  )
+ORDER BY COALESCE(a.submitted_at, a.submission_confirmed_at) ASC, a.application_id ASC
+LIMIT $2`, now.UTC(), limit)
+	if err != nil {
+		return 0, fmt.Errorf("applications: list silent external applications: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	type target struct{ appID, candidateID string }
+	var targets []target
+	for rows.Next() {
+		var t target
+		if scanErr := rows.Scan(&t.appID, &t.candidateID); scanErr != nil {
+			return 0, fmt.Errorf("applications: scan silent application: %w", scanErr)
+		}
+		targets = append(targets, t)
+	}
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	enqueued := 0
+	for _, t := range targets {
+		payload, _ := json.Marshal(map[string]any{"application_id": t.appID})
+		due := now.UTC()
+		inserted, insertErr := insertOutbox(ctx, s.db, OutboxItem{
+			ApplicationID: t.appID,
+			CandidateID:   t.candidateID,
+			Kind:          OutboxKindHearBackPrompt,
+			DedupeKey:     "hear_back:" + t.appID,
+			Payload:       payload,
+			Status:        OutboxStatusPending,
+			NextAttemptAt: &due,
+		})
+		if insertErr != nil {
+			return enqueued, insertErr
+		}
+		if inserted {
+			enqueued++
+		}
+	}
+	return enqueued, nil
 }
 
 // ClaimDue leases up to limit due rows to token. Concurrent workers cannot
@@ -407,8 +513,11 @@ LIMIT $2`, now, limit)
 
 func reminderOutboxItem(applicationID, reminderID, kind, interviewID string, dueAt time.Time) OutboxItem {
 	outKind := OutboxKindReminderDue
-	if ReminderKind(kind) == ReminderKindInterview {
+	switch ReminderKind(kind) {
+	case ReminderKindInterview:
 		outKind = OutboxKindInterviewReminder
+	case ReminderKindDeadline:
+		outKind = OutboxKindDeadlineReminder
 	}
 	payload, _ := json.Marshal(map[string]any{
 		"application_id": applicationID,

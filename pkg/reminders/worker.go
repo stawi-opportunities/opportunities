@@ -184,6 +184,11 @@ func (w *Worker) RunOnce(ctx context.Context) (Summary, error) {
 		return sum, err
 	}
 	sum.Enqueued = enqueued
+	prompts, err := w.Outbox.EnqueueHearBackPrompts(ctx, now, w.batch())
+	if err != nil {
+		return sum, err
+	}
+	sum.Enqueued += prompts
 	token := xid.New().String()
 	items, err := w.Outbox.ClaimDue(ctx, token, w.lease(), w.batch(), w.maxAttempts())
 	if err != nil {
@@ -272,7 +277,8 @@ func suppressed(reason string) deliveryResult {
 func failed(err error) deliveryResult { return deliveryResult{kind: outcomeFailed, err: err} }
 
 func (w *Worker) deliver(ctx context.Context, item applications.OutboxItem, now time.Time) deliveryResult {
-	if item.Kind != applications.OutboxKindJobClosed && item.ReminderID == "" {
+	if item.Kind != applications.OutboxKindJobClosed &&
+		item.Kind != applications.OutboxKindHearBackPrompt && item.ReminderID == "" {
 		return suppressed("reminder_missing")
 	}
 	app, err := w.Applications.GetByID(ctx, item.ApplicationID)
@@ -282,14 +288,19 @@ func (w *Worker) deliver(ctx context.Context, item applications.OutboxItem, now 
 	if err != nil {
 		return failed(fmt.Errorf("load application: %w", err))
 	}
+	if item.CandidateID != "" && item.CandidateID != app.CandidateID {
+		return suppressed("candidate_mismatch")
+	}
 	if terminalApplication(app) {
 		return suppressed("application_terminal")
 	}
 	switch item.Kind {
 	case applications.OutboxKindJobClosed:
 		return w.deliverJobClosed(ctx, app, item, now)
-	case applications.OutboxKindReminderDue, applications.OutboxKindInterviewReminder:
+	case applications.OutboxKindReminderDue, applications.OutboxKindInterviewReminder, applications.OutboxKindDeadlineReminder:
 		return w.deliverReminder(ctx, app, item, now)
+	case applications.OutboxKindHearBackPrompt:
+		return w.deliverHearBack(ctx, app, item, now)
 	default:
 		return suppressed("unknown_kind")
 	}
@@ -336,17 +347,28 @@ func (w *Worker) deliverReminder(ctx context.Context, app *applications.Applicat
 		return failed(fmt.Errorf("load reminder settings: %w", err))
 	}
 	expectedKind := applications.OutboxKindReminderDue
-	if rem.Kind == applications.ReminderKindInterview {
+	switch rem.Kind {
+	case applications.ReminderKindInterview:
 		expectedKind = applications.OutboxKindInterviewReminder
+	case applications.ReminderKindDeadline:
+		expectedKind = applications.OutboxKindDeadlineReminder
 	}
 	if item.Kind != expectedKind {
 		return suppressed("reminder_kind_mismatch")
 	}
-	if rem.Kind == applications.ReminderKindFollowup && !settings.FollowupOptIn {
-		return suppressed("opted_out")
-	}
-	if rem.Kind == applications.ReminderKindInterview && !settings.InterviewOptIn {
-		return suppressed("opted_out")
+	switch rem.Kind {
+	case applications.ReminderKindFollowup:
+		if !settings.FollowupOptIn {
+			return suppressed("opted_out")
+		}
+	case applications.ReminderKindInterview:
+		if !settings.InterviewOptIn {
+			return suppressed("opted_out")
+		}
+	case applications.ReminderKindDeadline:
+		if !settings.DeadlineOptIn {
+			return suppressed("opted_out")
+		}
 	}
 	job := w.loadJob(ctx, app)
 	title, employer := appTitleEmployer(app, job)
@@ -360,7 +382,8 @@ func (w *Worker) deliverReminder(ctx context.Context, app *applications.Applicat
 	}
 	template := w.Templates.ReminderDueTemplate()
 	priority := notificationv1.PRIORITY_LOW
-	if rem.Kind == applications.ReminderKindInterview {
+	switch rem.Kind {
+	case applications.ReminderKindInterview:
 		iv, err := w.Interviews.Get(ctx, rem.InterviewID)
 		if errors.Is(err, applications.ErrNotFound) {
 			return suppressed("interview_missing")
@@ -392,12 +415,60 @@ func (w *Worker) deliverReminder(ctx context.Context, app *applications.Applicat
 		vars["meeting_link"] = iv.MeetingLink
 		template = w.Templates.InterviewReminderTemplate()
 		priority = notificationv1.PRIORITY_HIGH
-	} else {
+	case applications.ReminderKindDeadline:
+		deadline := applications.ApplicationDeadline(app, job)
+		if deadline == nil {
+			return suppressed("deadline_missing")
+		}
+		if !deadline.After(now) {
+			return suppressed("deadline_passed")
+		}
+		if until, quiet := w.quietUntil(now, w.quietLocation()); quiet {
+			return deliveryResult{kind: outcomeDeferred, deferUntil: until}
+		}
+		vars["deadline"] = deadline.UTC().Format("Mon, 2 Jan 2006 15:04 UTC")
+		template = w.Templates.DeadlineReminderTemplate()
+	default:
 		if until, quiet := w.quietUntil(now, w.quietLocation()); quiet {
 			return deliveryResult{kind: outcomeDeferred, deferUntil: until}
 		}
 	}
 	if err := w.send(ctx, app, item, template, vars, priority); err != nil {
+		if errors.Is(err, notify.ErrNoContact) {
+			return suppressed("no_recipient")
+		}
+		return failed(err)
+	}
+	return sent()
+}
+
+func (w *Worker) deliverHearBack(ctx context.Context, app *applications.Application, item applications.OutboxItem, now time.Time) deliveryResult {
+	settings, err := w.Reminders.GetSettings(ctx, app.CandidateID)
+	if err != nil {
+		return failed(fmt.Errorf("load reminder settings: %w", err))
+	}
+	if !settings.FollowupOptIn {
+		return suppressed("opted_out")
+	}
+	reason, err := w.Applications.ResponseEvidenceReason(ctx, app)
+	if err != nil {
+		return failed(fmt.Errorf("check response evidence: %w", err))
+	}
+	if reason != "" {
+		return suppressed("evidence_" + reason)
+	}
+	if until, quiet := w.quietUntil(now, w.quietLocation()); quiet {
+		return deliveryResult{kind: outcomeDeferred, deferUntil: until}
+	}
+	job := w.loadJob(ctx, app)
+	title, employer := appTitleEmployer(app, job)
+	vars := map[string]any{
+		"application_id":  app.ApplicationID,
+		"job_title":       title,
+		"employer":        employer,
+		"application_url": applicationURL(w.SiteURL, app.ApplicationID, "", ""),
+	}
+	if err := w.send(ctx, app, item, w.Templates.HearBackPromptTemplate(), vars, notificationv1.PRIORITY_LOW); err != nil {
 		if errors.Is(err, notify.ErrNoContact) {
 			return suppressed("no_recipient")
 		}

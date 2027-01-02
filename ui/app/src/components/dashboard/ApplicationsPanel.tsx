@@ -24,6 +24,7 @@ import {
 } from '@/api/applications';
 import { DraftCard, TrackerInterviewSection, TrackerOfferSection } from './TrackerWorkflow';
 import { confirmSignal, correctSignal } from '@/api/emailInsights';
+import { ExternalApplyPack } from './ExternalApplyPack';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { Field } from '@/components/ui/Field';
@@ -118,6 +119,7 @@ export function ApplicationsPanel() {
   const [settings, setSettings] = useState<TrackerReminderSettings>({
     followup_opt_in: false,
     interview_opt_in: false,
+    deadline_opt_in: false,
     followup_delay_days: 7,
   });
   const [savingSettings, setSavingSettings] = useState(false);
@@ -270,9 +272,11 @@ export function ApplicationsPanel() {
           Reminders & follow-ups
         </h3>
         <p className="mt-1 text-sm text-secondary">
-          Both are off by default. Follow-up reminders suggest one check-in 7 days after you apply;
-          interview reminders are scheduled only for interviews you record and choose to be reminded
-          about. Turn either off at any time to stop pending reminders.
+          All are off by default. Follow-up reminders suggest one check-in after you apply and a
+          one-time &ldquo;did you hear back?&rdquo; prompt only if no response is recorded; deadline
+          reminders use a real saved deadline on external applications; interview reminders are
+          scheduled only for interviews you record. Turn any off at any time to stop pending
+          reminders.
         </p>
         <div className="mt-3 flex flex-col gap-2 text-sm">
           <label className="inline-flex items-center gap-2 text-main">
@@ -292,6 +296,15 @@ export function ApplicationsPanel() {
               onChange={(e) => void saveSettings({ interview_opt_in: e.target.checked })}
             />
             Pre-interview reminders
+          </label>
+          <label className="inline-flex items-center gap-2 text-main">
+            <input
+              type="checkbox"
+              checked={Boolean(settings.deadline_opt_in)}
+              disabled={savingSettings}
+              onChange={(e) => void saveSettings({ deadline_opt_in: e.target.checked })}
+            />
+            Deadline reminders for external applications
           </label>
         </div>
       </section>
@@ -539,6 +552,7 @@ function AddExternalForm({ onCreated }: { onCreated: (app: TrackerApplication) =
   const [employer, setEmployer] = useState('');
   const [jobUrl, setJobUrl] = useState('');
   const [jobSource, setJobSource] = useState('');
+  const [deadline, setDeadline] = useState('');
   const [submitted, setSubmitted] = useState(false);
   const [stage, setStage] = useState<TrackerStage>('applied');
   const [adding, setAdding] = useState(false);
@@ -560,6 +574,7 @@ function AddExternalForm({ onCreated }: { onCreated: (app: TrackerApplication) =
         job_url: jobUrl.trim(),
         job_source: jobSource.trim(),
         confirmed: submitted,
+        ...(deadline ? { deadline: new Date(deadline).toISOString() } : {}),
         ...(submitted ? { stage } : {}),
       });
       onCreated(created);
@@ -567,6 +582,7 @@ function AddExternalForm({ onCreated }: { onCreated: (app: TrackerApplication) =
       setEmployer('');
       setJobUrl('');
       setJobSource('');
+      setDeadline('');
       setSubmitted(false);
       setStage('applied');
     } catch {
@@ -640,6 +656,17 @@ function AddExternalForm({ onCreated }: { onCreated: (app: TrackerApplication) =
               onChange={(e) => setJobSource(e.target.value)}
               maxLength={120}
               placeholder="e.g. LinkedIn, company site"
+            />
+          )}
+        </Field>
+        <Field label="Application deadline (optional)">
+          {(id) => (
+            <input
+              id={id}
+              className="input min-h-[44px]"
+              type="datetime-local"
+              value={deadline}
+              onChange={(e) => setDeadline(e.target.value)}
             />
           )}
         </Field>
@@ -900,6 +927,10 @@ function ApplicationDetail({
         </div>
       </dl>
 
+      {current.source === 'external' && (
+        <ExternalApplyPack applicationId={current.application_id} />
+      )}
+
       <div data-testid="tracker-evidence">
         <h4 className="text-sm font-semibold text-main">Verification &amp; evidence</h4>
         {verificationLabel(current.outcome_verification) && (
@@ -1104,7 +1135,11 @@ function ApplicationDetail({
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-main">
                         <span className="mr-1 rounded bg-surface px-1 py-0.5 text-[10px] font-medium uppercase tracking-wide text-secondary">
-                          {r.kind === 'interview' ? 'Interview' : 'Follow-up'}
+                          {r.kind === 'interview'
+                            ? 'Interview'
+                            : r.kind === 'deadline'
+                              ? 'Deadline'
+                              : 'Follow-up'}
                         </span>
                         {formatDate(r.due_at)}
                         {r.note ? ` — ${r.note}` : ''}

@@ -42,10 +42,14 @@ type Templates struct {
 	// subscription whose renewal could not be charged automatically.
 	RenewalDue string
 	// ReminderDue is the follow-up reminder, InterviewReminder the
-	// pre-interview reminder, and JobClosed the tracked-job closure notice.
+	// pre-interview reminder, JobClosed the tracked-job closure notice,
+	// DeadlineReminder the external-application deadline reminder and
+	// HearBackPrompt the one-time "did you hear back?" prompt.
 	ReminderDue       string
 	InterviewReminder string
 	JobClosed         string
+	DeadlineReminder  string
+	HearBackPrompt    string
 
 	// WhatsApp* name the Meta template each notification is sent as on
 	// WhatsApp, once the owner has it approved and sets its
@@ -86,6 +90,16 @@ func (t Templates) InterviewReminderTemplate() string {
 // JobClosedTemplate returns the tracked-job closure template.
 func (t Templates) JobClosedTemplate() string {
 	return OrDefault(t.JobClosed, DefaultTemplateJobClosed)
+}
+
+// DeadlineReminderTemplate returns the external-application deadline reminder.
+func (t Templates) DeadlineReminderTemplate() string {
+	return OrDefault(t.DeadlineReminder, DefaultTemplateDeadlineReminder)
+}
+
+// HearBackPromptTemplate returns the one-time "did you hear back?" prompt.
+func (t Templates) HearBackPromptTemplate() string {
+	return OrDefault(t.HearBackPrompt, DefaultTemplateHearBackPrompt)
 }
 
 // Ready returns the matches-ready template (every-match alert).
