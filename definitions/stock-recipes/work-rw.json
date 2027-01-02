@@ -1,0 +1,125 @@
+{
+  "version": 1,
+  "acquisition": "structured_data",
+  "kind": {
+    "mode": "fixed",
+    "fixed": "job"
+  },
+  "list": {
+    "mode": "selector",
+    "endpoint": "/jobs",
+    "item_selector": "a.job-tile:not(.featured-slot)",
+    "link": {
+      "from": [
+        "selector"
+      ],
+      "selector": "a.job-tile",
+      "attr": "href",
+      "transform": [
+        "absolute_url"
+      ]
+    },
+    "detail_pattern": "^https?://[^/]+/(?:en/)?jobs/[^/?#]+/?$",
+    "pagination": {
+      "mode": "next_link",
+      "next": {
+        "from": [
+          "selector"
+        ],
+        "selector": "a.job-page-arrow[rel='next']",
+        "attr": "href",
+        "transform": [
+          "absolute_url"
+        ]
+      },
+      "max_pages": 40,
+      "delay_ms": 2000
+    }
+  },
+  "detail": {
+    "record_source": "json_ld",
+    "title": {
+      "from": [
+        "json_ld",
+        "selector"
+      ],
+      "json_path": "$.title",
+      "selector": ".job-detail-hero h1",
+      "required": true,
+      "transform": [
+        "collapse_ws"
+      ]
+    },
+    "description": {
+      "from": [
+        "json_ld",
+        "selector"
+      ],
+      "json_path": "$.description",
+      "selector": ".role-description",
+      "required": true,
+      "transform": [
+        "html_to_text"
+      ]
+    },
+    "issuing_entity": {
+      "from": [
+        "json_ld",
+        "selector"
+      ],
+      "json_path": "$.hiringOrganization.name",
+      "selector": ".job-employer",
+      "required": true,
+      "transform": [
+        "collapse_ws"
+      ]
+    },
+    "apply_url": {
+      "from": [
+        "page_url"
+      ]
+    },
+    "anchor_country": {
+      "from": [
+        "json_ld",
+        "const"
+      ],
+      "json_path": "$.jobLocation[0].address.addressCountry",
+      "const": "RW",
+      "transform": [
+        "country_code"
+      ]
+    },
+    "location_text": {
+      "from": [
+        "json_ld",
+        "selector"
+      ],
+      "json_path": "$.jobLocation[0].address.addressLocality",
+      "selector": ".job-facts span:first-child",
+      "transform": [
+        "collapse_ws"
+      ]
+    },
+    "posted_at": {
+      "from": [
+        "json_ld"
+      ],
+      "json_path": "$.datePosted",
+      "transform": [
+        "parse_date"
+      ]
+    },
+    "attributes": {
+      "employment_type": {
+        "from": [
+          "json_ld"
+        ],
+        "json_path": "$.employmentType",
+        "transform": [
+          "collapse_ws"
+        ]
+      }
+    }
+  }
+}

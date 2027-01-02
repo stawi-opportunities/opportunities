@@ -1,0 +1,97 @@
+{
+  "Status": {
+    "IsSuccessfull": false,
+    "Message": null
+  },
+  "Vacancys": [
+    {
+      "Vacancy": "OFFICE TYPIST - PR2895",
+      "OpenDate": "/Date(1796677200000+0300)/",
+      "CloseDate": "/Date(1799441999000+0300)/",
+      "BizUnit": "- N/A -",
+      "Vote": "RWAMPARA DISTRICT LOCAL GOVERNMENT",
+      "AO": "RWAMPARA DISTRICT SERVICE COMMISSION",
+      "Location": null,
+      "IsActive": 1,
+      "ReqId": "000859",
+      "ReqRefNo": "RQ2896",
+      "AdvId": 284,
+      "AppCount": 17,
+      "AppliedCount": 0,
+      "ShowJP": false,
+      "JPMode": 0,
+      "JPEmp": null,
+      "JPEmpName": null,
+      "JPEmpDsg": null,
+      "JpEmpTel": null,
+      "JpEmpEmail": null,
+      "DaysAgo": 25,
+      "CorporateTitle": null,
+      "CTcode": null,
+      "EmployeementType": "Probation",
+      "EmpTypeCode": null,
+      "AdvertismentDesc": "Job Title  \nSalary Scale   \nReports To  \nJob Purpose  \n:        \n: \n: \nOffice Typist \nU7      \nPool Stenographer or Immediate Supervisor \nTo type office work and maintain cleanliness and orderliness of office.  \nKey Outputs  \ni. \nii. \niii. \niv. \nv. \nvi. \nCorrespondences and office work typed; \nMails received and dispatched; \nTelephone calls received;  \nClients received and guided;  \nCleanliness and Orderliness of the Office maintained; and \nRecords, Office Stationery and Equipment kept and managed.  \nKey Functions    \ni. Typing correspondences and office work; \nii. Receiving and dispatching mails; \niii. Receiving telephone calls;  \niv. Receiving and guiding clients;  \nv. Maintaining cleanliness and orderliness of the Office; and \nvi. Keeping and managing records, office stationery and equipment. \nvii. Person Specifications \n? \n? \nQualifications  \nOrdinary Level Certificate with al least 2 credits including English language and three (3) passes. \nUNEB Certificate or diploma in secretarial studies or equivalent qualifications from a recognized \nawarding institution with the following subjects. \ni. Business Communication Stage\nii. Typewriting Stage II(40 wpm)\niii. Office Practice Stage I \niv. Computer skills using word processing. \n(ii) Competences \n? \n? \n? \n? \n? \nRecords and Information Management; \nInformation and Communications Technology; \nPublic Relations and Customer Care; \nTime Management; and \nConfidentiality."
+    },
+    {
+      "Vacancy": "ENROLLED NURSE-PR2845",
+      "OpenDate": "/Date(1796677200000+0300)/",
+      "CloseDate": "/Date(1799441999000+0300)/",
+      "BizUnit": "- N/A -",
+      "Vote": "RWAMPARA DISTRICT LOCAL GOVERNMENT",
+      "AO": "RWAMPARA DISTRICT SERVICE COMMISSION",
+      "Location": null,
+      "IsActive": 1,
+      "ReqId": "000886",
+      "ReqRefNo": "RQ2923",
+      "AdvId": 300,
+      "AppCount": 82,
+      "AppliedCount": 0,
+      "ShowJP": false,
+      "JPMode": 0,
+      "JPEmp": null,
+      "JPEmpName": null,
+      "JPEmpDsg": null,
+      "JpEmpTel": null,
+      "JpEmpEmail": null,
+      "DaysAgo": 25,
+      "CorporateTitle": null,
+      "CTcode": null,
+      "EmployeementType": "Probation",
+      "EmpTypeCode": null,
+      "AdvertismentDesc": "Job Title : Enrolled Nurse\nSalary Scale : U7\nReports To : Nursing Officer\nResponsible For : Nursing Assistant and Support Staff\nJob Purpose\nTo provide quality nursing services to patients and participate in implementing public health\ninterventions in the community.\nKey Outputs\ni. Patients received, registered and prepared for diagnosis;\nii. Quality nursing care and treatment provided to patients;\niii. Proper records about the patients kept;\niv. Bedside nursing procedures carried out;\nv. Patients prepared for meals and served;\nvi. A clean and healthy environment maintained;\nvii. Staff supervised and appraised;\nviii. Patients and their attendants sensitized; and\nix. Daily nursing care service activity reports compiled and submitted.\nKey Functions\ni. Receiving, registering and preparing patients for diagnosis;\nii. Providing quality nursing care and treatment to patients;\niii. Observing and keeping proper records about the patients;\niv. Participating in Doctors/Clinical Officers Ward rounds;\nv. Participating in bedside nursing procedures as a member of the caring team;\nvi. Preparing patients for meals and participate in serving them;\nvii. Maintaining a clean and healthy environment for the patients;\nviii. Supervising and appraising Nursing Assistants and support staff;\n\nix. Sensitizing patients and their attendants about basic health care practices; and\nx. Compiling and submitting daily nursing care service activity reports.\nPerson Specifications\n(i) Qualifications\n? Must have Enrolled Nursing Certificate from a recognized Institution.\n? Must be registered and licensed with the Nurses and Midwives Council.\n(ii) Competences\n? Guidance and counseling;\n? Concern for quality and standards of nursing care;\n? Ethics and integrity; and\n? Time management."
+    }
+  ],
+  "JobTypes": [
+    {
+      "JobTypeName": "Permanent",
+      "JobTypeCode": "000001",
+      "IsJobTypeSelected": false
+    },
+    {
+      "JobTypeName": "Expatriate",
+      "JobTypeCode": "000002",
+      "IsJobTypeSelected": false
+    },
+    {
+      "JobTypeName": "Contract",
+      "JobTypeCode": "000003",
+      "IsJobTypeSelected": false
+    },
+    {
+      "JobTypeName": "Temporary",
+      "JobTypeCode": "000004",
+      "IsJobTypeSelected": false
+    },
+    {
+      "JobTypeName": "Probation",
+      "JobTypeCode": "000005",
+      "IsJobTypeSelected": false
+    },
+    {
+      "JobTypeName": "Other",
+      "JobTypeCode": "000006",
+      "IsJobTypeSelected": false
+    }
+  ],
+  "Entities": []
+}

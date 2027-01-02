@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -139,7 +140,23 @@ var transformRegistry = map[string]transformFn{
 		}
 		return "", fmt.Errorf("parse_date: unrecognized date %q", s)
 	},
+	// parse_aspnet_date reads ASP.NET JSON dates ("/Date(1799441999000+0300)/",
+	// as the Uganda HCM job portal returns OpenDate/CloseDate). The millisecond
+	// count is UTC epoch time; the trailing offset is the server's display zone.
+	"parse_aspnet_date": func(s string, _ transformCtx) (string, error) {
+		m := aspnetDateRe.FindStringSubmatch(strings.TrimSpace(s))
+		if m == nil {
+			return "", fmt.Errorf("parse_aspnet_date: unrecognized date %q", s)
+		}
+		ms, err := strconv.ParseInt(m[1], 10, 64)
+		if err != nil {
+			return "", fmt.Errorf("parse_aspnet_date: %w", err)
+		}
+		return time.UnixMilli(ms).UTC().Format(time.RFC3339), nil
+	},
 }
+
+var aspnetDateRe = regexp.MustCompile(`^/Date\((-?\d+)(?:[+-]\d{4})?\)/$`)
 
 func transformExists(name string) bool {
 	_, ok := transformRegistry[name]

@@ -778,6 +778,72 @@ refusal (a challenge, captcha, login, 403 or 429) stand.
   second check. The empty page that ends the list makes the pass
   ambiguous (`ambiguous_end`), as for every page_param recipe: listings
   leave by MaxAge.
+- **East Africa supply batch** (P1-08, 2027-01-02): Uganda, Tanzania,
+  Rwanda and the eval occupations with no supply (nurses, pharmacist, farm
+  manager, electrician, teacher). Each source was checked live with the
+  opportunities-bot User-Agent; robots.txt is read for Crawl-delay only.
+
+  | Source | Engine / recipe | robots.txt | Terms | Verdict |
+  |---|---|---|---|---|
+  | Work.co.ug, Work.tz, WorkRwanda (`work.co.ug`, `work.tz`, `workrwanda.net`) | `generic_html` + `work-ug` / `work-tz` / `work-rw` | `Allow: /` | "Search engines and other automated tools may read the site, as our robots.txt allows, as long as they do not overload it." | **Added active** |
+  | Government of Uganda Job Portal (`hr.hcm.go.ug/JobPortal`) | `api` + `uganda-hcm` | 404 (allow) | none found | **Added active** |
+
+  The Work network sites are transparent indexes of employers' own career
+  pages and official portals, fee-free for seekers, with takedown and
+  correction routes in their terms; they ask automated readers not to
+  overload the site, so the recipes pace each page 2s (`delay_ms` 2000).
+  Their server-rendered `/jobs` listing paginates through
+  `a.job-page-arrow[rel=next]`; each job tile links to the detail page.
+  Detail pages carry JobPosting JSON-LD where the source supplies it, and
+  the same stable page markup (`.job-detail-hero h1`, `.job-employer`,
+  `.role-description`) is the fallback for manual postings that carry only a
+  BreadcrumbList. The featured-slot tile is not a listing
+  (`a.job-tile:not(.featured-slot)`). Apply and source URL is the board page
+  (`page_url`), as on Mabumbe; the board's own "View advert & apply" link
+  points to the employer. Reviewer dry runs on 2027-01-02 accepted 29/29
+  listings on page 1 of each site (100% employer, country and description).
+
+  Uganda's HCM portal is the public Government of Uganda job portal; its own
+  vacancies page POSTs `{"jobTypes":[],"entity":null}` to
+  `/JobPortal/Home/GetVacanciesToApplyWithSearch` (no login). The recipe
+  reads `$.Vacancys`, maps each advert to its public
+  `/JobPortal/Advertisements/ViewAdvertisementDetails/{AdvId}` page, and
+  parses ASP.NET `/Date(ms+offset)/` OpenDate/CloseDate values with
+  `parse_aspnet_date`. On 2027-01-02 it returned 10 active vacancies from
+  Rwampara District Service Commission, including an Enrolled Nurse and an
+  Assistant Engineering Officer, all 10 accepted. One unpaginated API
+  response is never treated as the whole board; advertisements expire by
+  their closing date or MaxAge.
+
+  Checked and not added:
+  - **Uganda Health Service Commission**: `hsc.go.ug` presents an expired TLS
+    certificate (the honest HTTPS fetch cannot validate it), and the
+    `hscers.ug` e-recruitment search/job detail pages redirect to a login
+    page; no login wall is bypassed. `vacancies.psc.go.ug` (existing active
+    seed) returned Cloudflare error 530 during the same checks.
+  - **Uganda Education Service Commission e-recruitment**
+    (`erecruit.esc.go.ug`): reachable and public, but on 2027-01-02 its jobs
+    page said "No post/vacancy available" and robots.txt answered 500; there
+    is no populated listing to build and verify a recipe against, so it is
+    not seeded yet.
+  - **Tanzania TAMISEMI portal** (`ajira.tamisemi.go.tz`): an Angular SPA
+    for applicants; its public API endpoints did not answer unauthenticated
+    requests from the crawler network (timeouts on 2027-01-02). The PSRS
+    Ajira portal (`portal.ajira.go.tz`) and Mabumbe are already active.
+  - **Rwanda Ministry of Health clinical recruitment**
+    (`hwms.moh.gov.rw/auth/login`): login wall. MIFOTRA is already active;
+    `work.rwanda.net` does not resolve (the live site is `workrwanda.net`).
+  - Existing board seeds stay as they are: BrighterMonday KE/UG, Great
+    Uganda Jobs, Job in Rwanda, ZoomTanzania, The Ugandan Jobline and the
+    other formerly excluded boards remain paused in `seeds/policy/`; the
+    New Vision JOBMart (`jobs.co.ug`) seed remains paused for operator
+    review. None was re-enabled.
+
+  **Coverage measurement is still required before P1-08 is marked done.**
+  A dry crawl (`go run ./cmd/recipe-verify -recipe definitions/stock-recipes/work-tz.json -base-url https://work.tz -country TZ -pages <n> -sample-out <samples>/work-tz.jsonl`, and likewise for `work-ug`, `work-rw`, `uganda-hcm`) writes accepted sample listings. Then append and embed them against the eval snapshot with:
+  `EVAL_CATALOGUE=~/.cache/stawi-eval/catalogue.csv.gz EVAL_CATALOGUE_OUT=~/.cache/stawi-eval/catalogue-supp.csv.gz EVAL_SUPPLEMENT_DIR=<samples> EVAL_AI_BASE_URL=... go test -tags 'integration eval' -count=1 -run TestSupplementCatalogue ./tests/eval/matching/`
+  and rerun `make eval-matching EVAL_CATALOGUE=<catalogue-supp> EVAL_AI_BASE_URL=...`. This workspace has no catalogue snapshot or AI gateway (`EVAL_AI_BASE_URL`), so no coverage improvement is claimed here.
+
 - **Health and education sources** (2026-12-04; owner: "teachers, doctor &
   nurses … all fair meaningful jobs", worldwide, Africa first). Rule for
   sector boards (coordinator's decision, same day): employers whose jobs
