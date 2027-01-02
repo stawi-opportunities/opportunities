@@ -4,6 +4,7 @@ package applications_test
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -124,6 +125,179 @@ func TestOutcomeStoreIdempotencyTransitionsAndCorrections(t *testing.T) {
 	require.Equal(t, "cand_a", state.CandidateID)
 	_, err = store.GetState(ctx, "missing")
 	require.ErrorIs(t, err, applications.ErrNotFound)
+}
+
+func TestOutcomeStoreConcurrentDuplicateMilestoneRecordedOnce(t *testing.T) {
+	ctx := context.Background()
+	db := testhelpers.PostgresContainer(t, ctx)
+	store := applications.NewOutcomeStore(db)
+	t0 := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+
+	in := applications.OutcomeEventInput{
+		CandidateID: "cand_concurrent", ApplicationID: "app_concurrent_dup",
+		Source: applications.SourceExternal, Channel: "online",
+		EventType: applications.OutcomeEventInterview, Outcome: applications.OutcomeInterview,
+		Verification: applications.VerificationCandidateReported, Actor: applications.ActorUser,
+		OccurredAt: t0.Add(2 * time.Hour), DedupeKey: "interview:concurrent-dup",
+	}
+
+	const workers = 12
+	start := make(chan struct{})
+	type result struct {
+		res applications.OutcomeRecordResult
+		err error
+	}
+	results := make(chan result, workers)
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			res, err := store.Record(ctx, in)
+			results <- result{res: res, err: err}
+		}()
+	}
+	close(start)
+	wg.Wait()
+	close(results)
+
+	recorded := 0
+	for r := range results {
+		require.NoError(t, r.err)
+		require.Equal(t, "app_concurrent_dup", r.res.State.ApplicationID)
+		if r.res.Recorded {
+			recorded++
+		}
+	}
+	require.Equal(t, 1, recorded, "one dedupe key records one milestone")
+	n, err := store.CountEvents(ctx, "app_concurrent_dup")
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+	state, err := store.GetState(ctx, "app_concurrent_dup")
+	require.NoError(t, err)
+	require.Equal(t, applications.OutcomeInterview, state.CurrentOutcome)
+	require.NotNil(t, state.FirstInterviewAt)
+}
+
+func TestOutcomeStoreConcurrentNoopOutcomeRecordsOnce(t *testing.T) {
+	ctx := context.Background()
+	db := testhelpers.PostgresContainer(t, ctx)
+	store := applications.NewOutcomeStore(db)
+	t0 := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+
+	const workers = 10
+	start := make(chan struct{})
+	errs := make(chan error, workers)
+	recorded := make(chan bool, workers)
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			<-start
+			res, err := store.Record(ctx, applications.OutcomeEventInput{
+				CandidateID: "cand_concurrent", ApplicationID: "app_concurrent_noop",
+				Source: applications.SourceExternal, Channel: "online",
+				EventType: applications.OutcomeEventApplied, Outcome: applications.OutcomeApplied,
+				Verification: applications.VerificationCandidateReported, Actor: applications.ActorUser,
+				OccurredAt: t0.Add(time.Duration(i) * time.Minute),
+			})
+			errs <- err
+			recorded <- res.Recorded
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+	close(errs)
+	close(recorded)
+
+	for err := range errs {
+		require.NoError(t, err)
+	}
+	trueCount := 0
+	for ok := range recorded {
+		if ok {
+			trueCount++
+		}
+	}
+	require.Equal(t, 1, trueCount, "the first applied event wins; concurrent retries are no-ops")
+	n, err := store.CountEvents(ctx, "app_concurrent_noop")
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+}
+
+func TestOutcomeStoreConcurrentDistinctMilestonesLoseNoUpdates(t *testing.T) {
+	ctx := context.Background()
+	db := testhelpers.PostgresContainer(t, ctx)
+	store := applications.NewOutcomeStore(db)
+	t0 := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+
+	inputs := []applications.OutcomeEventInput{
+		{
+			CandidateID: "cand_concurrent", ApplicationID: "app_concurrent_updates",
+			Source: applications.SourceExternal, EventType: applications.OutcomeEventApplied,
+			Outcome: applications.OutcomeApplied, Verification: applications.VerificationCandidateReported,
+			OccurredAt: t0,
+		},
+		{
+			CandidateID: "cand_concurrent", ApplicationID: "app_concurrent_updates",
+			Source: applications.SourceExternal, EventType: applications.OutcomeEventStageChanged,
+			Outcome: applications.OutcomeInReview, Verification: applications.VerificationCandidateReported,
+			OccurredAt: t0.Add(time.Hour),
+		},
+		{
+			CandidateID: "cand_concurrent", ApplicationID: "app_concurrent_updates",
+			Source: applications.SourceExternal, EventType: applications.OutcomeEventInterview,
+			Outcome: applications.OutcomeInterview, Verification: applications.VerificationCandidateReported,
+			OccurredAt: t0.Add(2 * time.Hour),
+		},
+		{
+			CandidateID: "cand_concurrent", ApplicationID: "app_concurrent_updates",
+			Source: applications.SourceExternal, EventType: applications.OutcomeEventOffer,
+			Outcome: applications.OutcomeOffer, Verification: applications.VerificationCandidateReported,
+			OccurredAt: t0.Add(3 * time.Hour),
+		},
+	}
+
+	start := make(chan struct{})
+	errs := make(chan error, len(inputs))
+	recorded := make(chan bool, len(inputs))
+	var wg sync.WaitGroup
+	for _, in := range inputs {
+		wg.Add(1)
+		go func(in applications.OutcomeEventInput) {
+			defer wg.Done()
+			<-start
+			res, err := store.Record(ctx, in)
+			errs <- err
+			recorded <- res.Recorded
+		}(in)
+	}
+	close(start)
+	wg.Wait()
+	close(errs)
+	close(recorded)
+
+	for err := range errs {
+		require.NoError(t, err)
+	}
+	for ok := range recorded {
+		require.True(t, ok, "each distinct transition must be recorded")
+	}
+	n, err := store.CountEvents(ctx, "app_concurrent_updates")
+	require.NoError(t, err)
+	require.Equal(t, len(inputs), n)
+	state, err := store.GetState(ctx, "app_concurrent_updates")
+	require.NoError(t, err)
+	require.NotNil(t, state.AppliedAt, "applied timestamp must not be lost under contention")
+	require.NotNil(t, state.FirstResponseAt, "response milestone must not be lost under contention")
+	require.NotNil(t, state.FirstInterviewAt, "interview milestone must not be lost under contention")
+	require.NotNil(t, state.FirstOfferAt, "offer milestone must not be lost under contention")
+	require.Contains(t, []applications.Outcome{
+		applications.OutcomeApplied, applications.OutcomeInReview,
+		applications.OutcomeInterview, applications.OutcomeOffer,
+	}, applications.Outcome(state.CurrentOutcome))
 }
 
 func TestOutcomeMetricsBreakdownVerificationAndTime(t *testing.T) {
