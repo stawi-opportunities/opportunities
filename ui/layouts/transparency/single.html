@@ -1,0 +1,17 @@
+{{ define "main" }}
+{{- $brand := hugo.Data.brand -}}
+{{ partial "jsonld-breadcrumbs.html" (slice (dict "label" "Transparency")) }}
+<article class="container-narrow py-10 sm:py-16">
+  <h1 class="text-4xl sm:text-5xl"><span class="tone-light">Verified outcomes,</span> in the open.</h1>
+  <p class="lead mt-3">What {{ $brand.name }} can verify about interviews, hires, refunds and scam removals — with small groups withheld.</p>
+  <div id="mount-transparency" class="mt-8">
+    <p role="status" class="text-secondary">Loading the latest transparency snapshot…</p>
+    <noscript>
+      <p class="callout mt-6">Turn on JavaScript to see the latest transparency snapshot. It is published daily from verified records, and small groups are withheld.</p>
+    </noscript>
+  </div>
+  <div class="prose mt-12 max-w-measure">
+    {{ .Content }}
+  </div>
+</article>
+{{ end }}

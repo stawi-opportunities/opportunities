@@ -1,0 +1,44 @@
+{
+  "version": "1.0",
+  "name": "opportunities.transparency.snapshot",
+  "description": "Daily: aggregate ATS-confirmed and two-source verified outcomes, median time to interview, recorded refunds and removed scam listings from the real ledger, billing and moderation tables, apply small-group suppression, and publish the daily public transparency snapshot. One idempotent pass per fire.",
+  "input": {},
+  "config": {},
+  "timeout": "5m",
+  "on_error": {
+    "action": "abort"
+  },
+  "steps": [
+    {
+      "id": "refresh_snapshot",
+      "type": "call",
+      "name": "Compute and persist the daily transparency snapshot",
+      "timeout": "4m",
+      "retry": {
+        "max_attempts": 2,
+        "backoff_strategy": "exponential",
+        "initial_backoff": "30s"
+      },
+      "call": {
+        "action": "http.request",
+        "input": {
+          "url": "http://opportunities-matching.${NAMESPACE}.svc/_admin/transparency/snapshot",
+          "method": "POST",
+          "auth": {"mode": "service"},
+          "headers": {
+            "Content-Type": "application/json"
+          },
+          "body": {}
+        },
+        "output_var": "transparency_snapshot_result"
+      }
+    }
+  ],
+  "schedules": [
+    {
+      "name": "opportunities.transparency.snapshot.daily",
+      "cron_expr": "0 3 * * *",
+      "timezone": "UTC"
+    }
+  ]
+}

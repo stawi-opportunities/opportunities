@@ -832,6 +832,15 @@ col post_review_notices.slug text not null default ''::text
 col post_review_notices.status character varying(20) not null default 'pending'::character varying
 col post_review_notices.title text not null default ''::text
 col post_review_notices.version bigint not null default 0
+col public_transparency_snapshots.created_at timestamp with time zone not null default now()
+col public_transparency_snapshots.deleted_at timestamp with time zone
+col public_transparency_snapshots.generated_at timestamp with time zone not null
+col public_transparency_snapshots.id character varying(20) not null
+col public_transparency_snapshots.payload jsonb not null
+col public_transparency_snapshots.snapshot_date text not null
+col public_transparency_snapshots.suppression_threshold bigint not null
+col public_transparency_snapshots.updated_at timestamp with time zone not null default now()
+col public_transparency_snapshots.window_days bigint not null
 col scam_guarantee_cases.amount_minor bigint not null default 0
 col scam_guarantee_cases.application_id text not null default ''::text
 col scam_guarantee_cases.attempts bigint not null default 0
@@ -946,6 +955,7 @@ con opportunity_sources opportunity_sources_apply_url_required CHECK ((btrim(app
 con opportunity_sources opportunity_sources_pkey PRIMARY KEY (canonical_id, source_id, external_id)
 con placement_reembed_outbox placement_reembed_outbox_pkey PRIMARY KEY (id)
 con post_review_notices post_review_notices_pkey PRIMARY KEY (id)
+con public_transparency_snapshots public_transparency_snapshots_pkey PRIMARY KEY (id)
 con scam_guarantee_cases scam_guarantee_cases_pkey PRIMARY KEY (id)
 con source_sweep_leases source_sweep_leases_pkey PRIMARY KEY (source_id)
 con whatsapp_inbound_messages whatsapp_inbound_messages_pkey PRIMARY KEY (message_id)
@@ -1126,6 +1136,7 @@ idx idx_placement_reembed_outbox_deleted_at CREATE INDEX idx_placement_reembed_o
 idx idx_post_review_notices_dedupe_key CREATE UNIQUE INDEX idx_post_review_notices_dedupe_key ON public.post_review_notices USING btree (dedupe_key)
 idx idx_post_review_notices_deleted_at CREATE INDEX idx_post_review_notices_deleted_at ON public.post_review_notices USING btree (deleted_at)
 idx idx_post_review_notices_job_id CREATE INDEX idx_post_review_notices_job_id ON public.post_review_notices USING btree (job_id)
+idx idx_public_transparency_snapshots_deleted_at CREATE INDEX idx_public_transparency_snapshots_deleted_at ON public.public_transparency_snapshots USING btree (deleted_at)
 idx idx_scam_guarantee_cases_application_id CREATE INDEX idx_scam_guarantee_cases_application_id ON public.scam_guarantee_cases USING btree (application_id)
 idx idx_scam_guarantee_cases_billing_invoice_id CREATE INDEX idx_scam_guarantee_cases_billing_invoice_id ON public.scam_guarantee_cases USING btree (billing_invoice_id)
 idx idx_scam_guarantee_cases_deleted_at CREATE INDEX idx_scam_guarantee_cases_deleted_at ON public.scam_guarantee_cases USING btree (deleted_at)
@@ -1174,6 +1185,8 @@ idx placement_reembed_outbox_due_idx CREATE INDEX placement_reembed_outbox_due_i
 idx placement_reembed_outbox_pkey CREATE UNIQUE INDEX placement_reembed_outbox_pkey ON public.placement_reembed_outbox USING btree (id)
 idx post_review_notices_due_idx CREATE INDEX post_review_notices_due_idx ON public.post_review_notices USING btree (status, next_attempt_at)
 idx post_review_notices_pkey CREATE UNIQUE INDEX post_review_notices_pkey ON public.post_review_notices USING btree (id)
+idx public_transparency_snapshots_date_idx CREATE UNIQUE INDEX public_transparency_snapshots_date_idx ON public.public_transparency_snapshots USING btree (snapshot_date)
+idx public_transparency_snapshots_pkey CREATE UNIQUE INDEX public_transparency_snapshots_pkey ON public.public_transparency_snapshots USING btree (id)
 idx scam_guarantee_cases_due_idx CREATE INDEX scam_guarantee_cases_due_idx ON public.scam_guarantee_cases USING btree (status, next_attempt_at)
 idx scam_guarantee_cases_idem_idx CREATE UNIQUE INDEX scam_guarantee_cases_idem_idx ON public.scam_guarantee_cases USING btree (idempotency_key)
 idx scam_guarantee_cases_listing_idx CREATE INDEX scam_guarantee_cases_listing_idx ON public.scam_guarantee_cases USING btree (listing_canonical_id)

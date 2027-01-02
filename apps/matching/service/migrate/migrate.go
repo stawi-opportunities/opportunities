@@ -29,6 +29,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/postreview"
 	"github.com/stawi-opportunities/opportunities/pkg/savedjobs"
 	"github.com/stawi-opportunities/opportunities/pkg/scamguarantee"
+	"github.com/stawi-opportunities/opportunities/pkg/transparency"
 	"github.com/stawi-opportunities/opportunities/pkg/whatsappbot"
 )
 
@@ -85,6 +86,9 @@ func Models() []any {
 	models = append(models, moderation.Schema()...)
 	// Scam-job guarantee cases (refund cases for confirmed scam listings).
 	models = append(models, scamguarantee.Schema()...)
+	// Daily public transparency snapshots, computed by the matching admin
+	// endpoint and served publicly.
+	models = append(models, transparency.Schema()...)
 	return models
 }
 

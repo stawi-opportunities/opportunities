@@ -113,6 +113,60 @@ iframe document alone sends `Content-Security-Policy: frame-ancestors *`.
 Other routes are unchanged. Details and the snippet are in
 [embed-jobs.md](embed-jobs.md).
 
+## Public transparency (`apps/matching`)
+
+Gateway prefix: **`/matching`** on `api.stawi.org` (matching itself serves
+the bare route).
+
+| Surface | Purpose |
+|---------|---------|
+| `GET /transparency` | Public. Serves only the latest stored daily transparency snapshot, or `{"published":false}` when none has been published yet. Contains aggregate counts/rates only — no candidate, application, employer, listing or mailbox identifiers, and no suppressed raw values. |
+
+Response when published:
+
+```json
+{
+  "published": true,
+  "snapshot": {
+    "snapshot_date": "2027-01-02",
+    "generated_at": "2027-01-02T03:00:00Z",
+    "window_days": 30,
+    "window_start": "2026-12-03T03:00:00Z",
+    "window_end": "2027-01-02T03:00:00Z",
+    "suppression_threshold": 5,
+    "interviews": {
+      "ats_confirmed": {"value": 10, "suppressed": false},
+      "two_source_verified": {"value": 6, "suppressed": false},
+      "email_only": {"value": 5, "suppressed": false}
+    },
+    "hires": {
+      "ats_confirmed": {"value": 8, "suppressed": false},
+      "two_source_verified": {"value": 5, "suppressed": false},
+      "email_only": {"value": 0, "suppressed": false}
+    },
+    "median_time_to_interview_days": {"value": 5.5, "suppressed": false},
+    "refunds": {
+      "rate": {"value": 0.5, "suppressed": false},
+      "refunded": {"value": 5, "suppressed": false},
+      "paid_checkouts": {"value": 10, "suppressed": false}
+    },
+    "scam_listings_removed": {"value": 7, "suppressed": false}
+  }
+}
+```
+
+A withheld cell is `{"suppressed":true}` with no `value`; zero is published
+as `"value":0`. `ats_confirmed` includes `two_source_verified` and is withheld
+if either underlying component is below the threshold. `email_only` is never
+included in the verified figures. Definitions, exact source tables and
+suppression rules are in [ops/transparency.md](ops/transparency.md).
+
+Admin/Trustage endpoint (`RequireAdmin`, service auth in production):
+
+| Surface | Purpose |
+|---------|---------|
+| `POST /_admin/transparency/snapshot` | Daily Trustage schedule (`definitions/trustage/transparency-snapshot.json`, `0 3 * * *` UTC). Computes the trailing-window aggregate, applies suppression, upserts today's snapshot row and returns the published snapshot. Idempotent per UTC day. |
+
 ## Candidate surface (`apps/matching`)
 
 Requires JWT (OIDC). Gateway may strip a `/matching` prefix.
