@@ -41,6 +41,14 @@ Required env:
   `HIRE_WORKSPACE_CONTAINER_PARTITION_ID`, `HIRE_WORKSPACE_REGISTRY_PARTITION_ID`
   (employer workspaces; see ats-runbook.md "Workspaces"). `ATS_ENFORCE_PERMISSIONS`
   is ignored: workspace roles authorise employer RPCs.
+- Scheduled sweeps (post expiry, workspace cleanup, posting payment reconcile
+  and refunds, outbox/stage-outbox drain) are Trustage workflows under
+  `definitions/trustage/ats-*.json`, registered by the crawler migration Job.
+  Add `opportunities-ats.<namespace>.svc` to Trustage
+  `TRUSTAGE_SERVICE_AUTH_HOSTS`, include `/ats` in Trustage's token audiences,
+  keep `ADMIN_SERVICE_CALLERS=service_trustage` (default), and leave the
+  `/_admin/*` routes unrouted at the public gateway. For admin_token fallback
+  set `ADMIN_SHARED_SECRET` (≥16 bytes) to the crawler `ADMIN_TOKEN`.
 
 Required peer:
 

@@ -122,8 +122,10 @@ type Config struct {
 	// (e.g. https://stawicv.com/pay), sent to checkout as public_base_url and
 	// used as the page URL fallback.
 	CheckoutPublicBaseURL string `env:"CHECKOUT_PUBLIC_BASE_URL" envDefault:"https://pay.stawi.org"`
-	// PostPaymentReconcileSeconds between sweeps that confirm posting
-	// payments the poster did not come back for (default 60).
+	// PostPaymentReconcileSeconds is the legacy in-process interval for
+	// confirming posting payments. Payment reconciliation is now scheduled by
+	// Trustage (definitions/trustage/ats-post-payments-reconcile.json); the
+	// value is kept for configuration compatibility and does not schedule work.
 	PostPaymentReconcileSeconds int `env:"POST_PAYMENT_RECONCILE_SECONDS" envDefault:"60"`
 	// MessageTemplatePostIntakePay sends a message post's checkout link;
 	// MessageTemplatePostExpiring tells a poster their post ends soon.
@@ -131,6 +133,19 @@ type Config struct {
 	MessageTemplatePostExpiring  string `env:"MESSAGE_TEMPLATE_POST_EXPIRING" envDefault:"template.opportunities.post.expiring"`
 	// WorkspaceDailyCap caps new workspaces a day across all employers.
 	WorkspaceDailyCap int64 `env:"HIRE_WORKSPACE_DAILY_CAP" envDefault:"200"`
+
+	// AdminSharedSecret authenticates Trustage / machine callers of the
+	// /_admin/* routes (including the scheduled sweeps) via X-Admin-Token or
+	// Authorization: Bearer. Optional when Trustage service auth is used;
+	// must be at least 16 bytes when set.
+	AdminSharedSecret string `env:"ADMIN_SHARED_SECRET" envDefault:""`
+	// AdminServiceCallers lists the service_name claims of internal platform
+	// services allowed to call the /_admin/* routes with their own service
+	// token (Trustage steps with auth mode "service"). The token must also
+	// carry the internal role and this app's OAUTH2_RESOURCE_AUDIENCE.
+	// Trustage's tenancy service account is named "service_trustage", which
+	// the token hook emits as service_name. Empty allows no service callers.
+	AdminServiceCallers string `env:"ADMIN_SERVICE_CALLERS" envDefault:"service_trustage"`
 
 	// HireServiceCallers lists the internal service names allowed to read
 	// hired candidates for an employer via GET /_internal/hires. Tradeflow
@@ -177,7 +192,10 @@ type Config struct {
 	// stage changes pending in the outbox.
 	ApplicationStageQueueURL string `env:"APPLICATION_STAGE_QUEUE_URL" envDefault:""`
 
-	// OutboxPollIntervalSeconds between outbox drain cycles (default 15).
+	// OutboxPollIntervalSeconds is the legacy in-process interval between
+	// outbox drain cycles. Draining is scheduled by Trustage
+	// (definitions/trustage/ats-outbox-drain.json); kept for configuration
+	// compatibility and does not schedule work.
 	OutboxPollIntervalSeconds int `env:"ATS_OUTBOX_POLL_SECONDS" envDefault:"15"`
 
 	// CalendarServiceURI dials service_calendar (required). All availability,

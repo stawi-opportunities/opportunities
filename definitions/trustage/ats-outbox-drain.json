@@ -1,0 +1,46 @@
+{
+  "version": "1.0",
+  "name": "opportunities.ats.outbox-drain",
+  "description": "Every minute: claim one bounded batch of ATS notification outbox rows (candidate email/ICS, listing changes, post intake replies and expiry reminders) and application stage-outbox rows, deliver them with retries, and mark them sent. Overlapping runs are safe through the outbox leases and dedupe keys.",
+  "input": {},
+  "config": {},
+  "timeout": "2m",
+  "on_error": {
+    "action": "abort"
+  },
+  "steps": [
+    {
+      "id": "outbox_drain",
+      "type": "call",
+      "name": "Drain ATS outbox and stage outbox",
+      "timeout": "90s",
+      "retry": {
+        "max_attempts": 2,
+        "backoff_strategy": "exponential",
+        "initial_backoff": "30s"
+      },
+      "call": {
+        "action": "http.request",
+        "input": {
+          "url": "http://opportunities-ats.${NAMESPACE}.svc/_admin/outbox/drain",
+          "method": "POST",
+          "auth": {
+            "mode": "service"
+          },
+          "headers": {
+            "Content-Type": "application/json"
+          },
+          "body": {}
+        },
+        "output_var": "outbox_drain_result"
+      }
+    }
+  ],
+  "schedules": [
+    {
+      "name": "opportunities.ats.outbox-drain.every-minute",
+      "cron_expr": "* * * * *",
+      "timezone": "UTC"
+    }
+  ]
+}

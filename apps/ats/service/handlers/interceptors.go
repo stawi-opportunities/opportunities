@@ -71,9 +71,12 @@ type ConnectOptions struct {
 	AllowDevHeaders bool
 	// Idempotency optional store for Idempotency-Key on side-effecting RPCs.
 	Idempotency repository.IdempotencyRepository
-	// Admin gates the operator routes (POST /_admin/posts/refund); nil
-	// mounts none.
+	// Admin gates the operator routes (POST /_admin/posts/refund) and the
+	// Trustage-scheduled sweep endpoints under /_admin/*; nil mounts none.
 	Admin *httpmw.AdminAuthConfig
+	// Outbox drains pending notification and application-stage outbox rows
+	// for POST /_admin/outbox/drain; nil answers 503 until wired.
+	Outbox OutboxDrainRunner
 	// HireCallers / HireAudience gate GET /_internal/hires (service-to-service).
 	HireCallers  []string
 	HireAudience string
@@ -97,7 +100,22 @@ func NewConnectMux(
 	mux := http.NewServeMux()
 	connecthttp.Mount(mux, server)
 	if opts.Admin != nil {
-		mux.Handle("POST /_admin/posts/refund", httpmw.RequireAdmin(*opts.Admin, PostRefundHandler(biz)))
+		admin := *opts.Admin
+		mux.Handle("POST /_admin/posts/refund", httpmw.RequireAdmin(admin, PostRefundHandler(biz)))
+		// Scheduled sweeps and outbox drains: Trustage calls these endpoints
+		// (definitions/trustage/ats-*.json). They are never public; the admin
+		// wrapper authenticates a shared secret, admin role JWT or allowed
+		// internal service token before any work runs.
+		mux.Handle("POST /_admin/workspaces/sweep",
+			httpmw.RequireAdmin(admin, WorkspaceSweepHandler(WorkspaceSweepDeps{Runner: biz})))
+		mux.Handle("POST /_admin/posts/expiry-sweep",
+			httpmw.RequireAdmin(admin, PostExpirySweepHandler(PostExpirySweepDeps{Runner: biz})))
+		mux.Handle("POST /_admin/posts/payments/reconcile",
+			httpmw.RequireAdmin(admin, PostPaymentReconcileHandler(PostPaymentReconcileDeps{Runner: biz})))
+		mux.Handle("POST /_admin/posts/refunds/sweep",
+			httpmw.RequireAdmin(admin, PostRefundSweepHandler(PostRefundSweepDeps{Runner: biz})))
+		mux.Handle("POST /_admin/outbox/drain",
+			httpmw.RequireAdmin(admin, OutboxDrainHandler(OutboxDrainDeps{Runner: opts.Outbox})))
 	}
 	if opts.Authenticator != nil && len(opts.HireCallers) > 0 && strings.TrimSpace(opts.HireAudience) != "" {
 		mux.Handle("GET /_internal/hires", httpmw.RequireServiceCaller(

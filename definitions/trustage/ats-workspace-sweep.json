@@ -1,0 +1,46 @@
+{
+  "version": "1.0",
+  "name": "opportunities.ats.workspace-sweep",
+  "description": "Every five minutes: remove the tenancy partition of an abandoned workspace create and then its reservation (bounded batch). Idempotent across overlapping runs: tenancy NotFound counts as removed.",
+  "input": {},
+  "config": {},
+  "timeout": "2m",
+  "on_error": {
+    "action": "abort"
+  },
+  "steps": [
+    {
+      "id": "workspace_sweep",
+      "type": "call",
+      "name": "Sweep abandoned workspace creates",
+      "timeout": "90s",
+      "retry": {
+        "max_attempts": 2,
+        "backoff_strategy": "exponential",
+        "initial_backoff": "30s"
+      },
+      "call": {
+        "action": "http.request",
+        "input": {
+          "url": "http://opportunities-ats.${NAMESPACE}.svc/_admin/workspaces/sweep",
+          "method": "POST",
+          "auth": {
+            "mode": "service"
+          },
+          "headers": {
+            "Content-Type": "application/json"
+          },
+          "body": {}
+        },
+        "output_var": "workspace_sweep_result"
+      }
+    }
+  ],
+  "schedules": [
+    {
+      "name": "opportunities.ats.workspace-sweep.every-five-minutes",
+      "cron_expr": "*/5 * * * *",
+      "timezone": "UTC"
+    }
+  ]
+}

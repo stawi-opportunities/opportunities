@@ -1,0 +1,46 @@
+{
+  "version": "1.0",
+  "name": "opportunities.ats.post-payments-reconcile",
+  "description": "Every minute: reconcile pending and paid-unapplied posting checkouts against the hosted checkout, applying the payment's credits to its waiting post. Overlapping runs are safe because each activation is claimed idempotently.",
+  "input": {},
+  "config": {},
+  "timeout": "2m",
+  "on_error": {
+    "action": "abort"
+  },
+  "steps": [
+    {
+      "id": "post_payments_reconcile",
+      "type": "call",
+      "name": "Reconcile posting payments",
+      "timeout": "90s",
+      "retry": {
+        "max_attempts": 2,
+        "backoff_strategy": "exponential",
+        "initial_backoff": "30s"
+      },
+      "call": {
+        "action": "http.request",
+        "input": {
+          "url": "http://opportunities-ats.${NAMESPACE}.svc/_admin/posts/payments/reconcile",
+          "method": "POST",
+          "auth": {
+            "mode": "service"
+          },
+          "headers": {
+            "Content-Type": "application/json"
+          },
+          "body": {}
+        },
+        "output_var": "post_payments_reconcile_result"
+      }
+    }
+  ],
+  "schedules": [
+    {
+      "name": "opportunities.ats.post-payments-reconcile.every-minute",
+      "cron_expr": "* * * * *",
+      "timezone": "UTC"
+    }
+  ]
+}

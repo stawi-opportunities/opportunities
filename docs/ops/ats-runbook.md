@@ -62,12 +62,57 @@ Production SPA: `VITE_OIDC_*` + `@stawi/auth-runtime` Bearer via `runtime.fetch`
 | `EMPLOYER_LISTING_QUEUE_URL` | **Required with JWT.** Publishes job listing changes (subject `svc.opportunities.catalog.employer_listing.v1`); the worker consumes the same stream and applies them to the public catalog |
 | `MATCHING_SERVICE_URI` | opportunities-matching: consented talent (`GET /_internal/talent`) with this app's token (requested audiences include `/matching`) |
 | `ATS_MATCHING_DATABASE_URL`, `ATS_PRODUCT_DATABASE_URL` | Ignored (warned): no direct access to matching's or the catalog's database |
-| `ATS_OUTBOX_POLL_SECONDS` | Outbox drain interval (default 15) |
+| `ATS_OUTBOX_POLL_SECONDS` | Legacy in-process drain interval; ignored. The Trustage `ats-outbox-drain.json` schedule controls outbox cadence |
+| `POST_PAYMENT_RECONCILE_SECONDS` | Legacy in-process sweep interval; ignored. The Trustage `ats-post-payments-reconcile.json` schedule controls cadence |
 | `CALENDAR_SERVICE_URI` | **Required** — `service_calendar` base URL (only scheduling plane) |
 | `CALENDAR_SERVICE_DIRECT` | `true` for local HTTP without OAuth mesh |
 | `HIRE_SERVICE_CALLERS` | Comma-separated internal service names allowed on `GET /_internal/hires` (default `service_tradeflow`). The caller also needs the `/ats` audience. |
+| `ADMIN_SHARED_SECRET` | Optional (≥16 bytes when set) admin shared secret for `/_admin/*` (operator `POST /_admin/posts/refund` and the Trustage sweep endpoints), passed as `X-Admin-Token` or Bearer. Use with `TRUSTAGE_WORKFLOW_AUTH=admin_token`; prefer Trustage service auth |
+| `ADMIN_SERVICE_CALLERS` | Comma-separated internal service names allowed on `/_admin/*` with a verified service token carrying the `internal` role and the `/ats` audience (default `service_trustage`, Trustage's tenancy service account). Empty accepts no service tokens |
 
 There is **no** SeedDemo RPC or auto-seed. Create jobs and candidates through the real API.
+
+## Scheduled sweeps and outbox drains (Trustage)
+
+ATS has **no in-process periodic tickers**. Every periodic job is a bounded
+`POST /_admin/...` endpoint driven by a Trustage workflow in
+`definitions/trustage/ats-*.json` (schedules in UTC; the crawler migration Job
+syncs every top-level definition in that directory). Overlapping runs are safe
+through leases, unique keys, optimistic versions and claimed activations; each
+endpoint returns a JSON summary and answers **502** on failure so Trustage
+retries.
+
+| Definition | Cron (UTC) | Endpoint | Work |
+|------------|------------|----------|------|
+| `ats-workspace-sweep.json` | `*/5 * * * *` | `POST /_admin/workspaces/sweep` | Remove partitions/reservations of abandoned workspace creates (bounded batch) |
+| `ats-post-expiry-sweep.json` | `*/5 * * * *` | `POST /_admin/posts/expiry-sweep` | Purge expired message drafts, close expired posts, purge abandoned unpaid posts, queue expiring-post reminders (bounded batches) |
+| `ats-post-payments-reconcile.json` | `* * * * *` | `POST /_admin/posts/payments/reconcile` | Confirm posting checkouts the poster never returned to poll and apply their credits |
+| `ats-post-refunds-sweep.json` | `*/10 * * * *` | `POST /_admin/posts/refunds/sweep` | Complete failed-application refunds and apply full refunds reported by the checkout |
+| `ats-outbox-drain.json` | `* * * * *` | `POST /_admin/outbox/drain` | One bounded drain of notification outbox rows (email/ICS, listings, intake replies, expiry reminders) and application stage-outbox rows, with retries/backoff |
+
+The outbox drain replaces the old frame-managed 15-second loop (and its
+in-process ticker). Interview-booking emails are still sent inline immediately
+when notification is configured; queued/retried messages and stage-change
+events are picked up by the one-minute Trustage pass. Remaining delivery
+semantics (leases, attempt ceilings, redaction, per-row retries and dedupe
+keys) are unchanged.
+
+**Auth and exposure.** `/_admin/*` is authenticated by
+`httpmw.RequireAdmin`: an admin-role JWT, a valid `ADMIN_SHARED_SECRET`, or a
+Trustage service token (`service_name` in `ADMIN_SERVICE_CALLERS`, `internal`
+role, `/ats` audience). With none configured the routes fail closed (401).
+These routes are **not** routed by the public gateway HTTPRoute; keep them
+cluster-internal.
+
+**Trustage rollout dependency.** Add `opportunities-ats.<namespace>.svc` to
+Trustage's `TRUSTAGE_SERVICE_AUTH_HOSTS` and `/ats` to Trustage's OAuth2 token
+audiences before the definitions run with `auth: {mode: service}`. The ATS
+service token is issued for this app's own `OAUTH2_RESOURCE_AUDIENCE`; set
+`ADMIN_SERVICE_CALLERS=service_trustage` (default). If service auth is not
+available, set `TRUSTAGE_WORKFLOW_AUTH=admin_token` with the crawler
+`ADMIN_TOKEN` and the ATS `ADMIN_SHARED_SECRET` to the same value. Re-run the
+crawler migration Job after changing definitions or the admin secret so the
+new workflow versions are synced.
 
 ## Workspaces
 
@@ -82,7 +127,7 @@ Every employer works in a **workspace**: its own tenancy partition in the Stawi 
 - **Self-service RPCs (no header):** `CreateWorkspace` (needs a verified email; 3 a day, 10 owned, `HIRE_WORKSPACE_DAILY_CAP` across everyone), `ListMyWorkspaces`, `AcceptInvite`, and the candidate's `ApplyToJob`, `ListMyApplications`, `ListMyInterviews`, `ListMyInterviewSlots`, `BookMyInterview`. Any other RPC without `method_permissions` is refused.
 - **Invites:** a single-use 256-bit token with a 7-day expiry. Only its sha256 is stored. The link is `{PUBLIC_SITE_URL}/ats/invite?token=…`, emailed to the address under the Stawi CV partition, and works only for that address (a verified email of the person accepting, read from service-profile). Invites grant recruiter or interviewer; owners are promoted from the team list. 20 a day per workspace, 40 per inviting person; one pending invite per address. The link is removed from the outbox row once the email is delivered.
 - **Message recipients.** service-notification delivers only to a profile or a profile-service contact id; it ignores a bare email or phone (`ContactLink.Detail`, logged there as "recipient contact id is empty"). An invite (to an email address) and an intake reply to a sender without a contact id (to a phone number) are sent to the address's contact. The outbox worker looks it up, or creates it, with service-profile `CreateContact` using the ATS's service account (`contact_manage`, service-authentication `20261210_02`). It creates contacts only, never profiles. If no contact can be resolved, the message is not sent and not marked sent. The worker logs `ats: message not sent: no profile or contact to send it to`, counts it in `ats.notification.recipient_unresolved` (by `kind` and `reason`: `no_resolver`, `lookup_failed`, or `no_address` when nothing names a recipient). It retries the message up to the outbox's attempt limit, except `no_address`, which is dropped. `notify.Send` refuses a message that only has an email or phone (`notify.ErrNoContact`).
-- **Abandoned creates:** a background sweeper (every 5 minutes) removes the partition of a create that never finished, then its reservation.
+- **Abandoned creates:** the Trustage-scheduled `POST /_admin/workspaces/sweep` (every 5 minutes) removes the partition of a create that never finished, then its reservation. Overlapping runs are safe (tenancy NotFound counts as removed).
 - **Data from before workspaces:** rows written before workspaces (all employers shared the Stawi CV partition) are not reachable from any workspace. Before deploying, count them read-only (below); prod was reported to have none.
 
   ```sql
@@ -176,17 +221,17 @@ Design: `docs/superpowers/specs/2026-12-02-post-a-job-design.md` (revised 2026-1
 - **In Hire.** The poster is the owner of the personal workspace. They shortlist, reject, hire and schedule interviews (service_calendar) in Stawi CV Hire like any employer, and see only their own workspace. A post's content and listing are changed only through the post RPCs. Hire's `UpdateJob`, `CloseJob`, `PublishJob` and `UnpublishJob` refuse a post (FAILED_PRECONDITION), and `CreateJob` is refused in a personal workspace.
 - **Limits.** `POSTS_PER_POSTER_DAILY` (3), `POSTS_OPEN_MAX` (10), `POSTS_GLOBAL_DAILY_CAP` (500), and 10 edits per post per day. Renewing an expired post counts against the running limit. Posting is **off by default**; set `POSTS_ENABLED=true` in the deploy. While it is off, `GetPostingConfig.enabled=false` and the UI hides every entry point.
 - **Catalog.** Every change goes to the catalog as an `EmployerListingV1` with a `post` object, from the workspace's partition. The catalog holds a first post (`held: new poster review`) or a post whose text looks like a scam (`held: suspected scam (fee|mlm|phone_only)`). Moderators approve with **Unhide** and reject with **Hide** on the admin Jobs page.
-- **Expiry.** The `post-expiry` loop closes posts past `expires_at` every 5 minutes, across all personal workspaces (listing reason `expired`), and messages each poster whose post ends within 48 hours (`MESSAGE_TEMPLATE_POST_EXPIRING`, by profile; once per end time) with `/post-job/?extend=<id>`. Days can be added to a running post at any time, to one awaiting payment, or up to 60 days after expiry.
+- **Expiry.** The Trustage-scheduled `POST /_admin/posts/expiry-sweep` (every 5 minutes; `definitions/trustage/ats-post-expiry-sweep.json`) closes posts past `expires_at` across all personal workspaces (listing reason `expired`), purges expired message drafts and abandoned unpaid posts, and messages each poster whose post ends within 48 hours (`MESSAGE_TEMPLATE_POST_EXPIRING`, by profile; once per end time) with `/post-job/?extend=<id>`. Days can be added to a running post at any time, to one awaiting payment, or up to 60 days after expiry.
 
 ### Paid posts (owner decision 2026-12-03)
 
 - **Prices** are `ui/data/plans.json` → `posting` (the pricing page and FAQ render it; `pkg/billing` parses it and charges it): a price per job for each length (14 days USD 7; a month USD 13, sold up to 3 months), and a buyer picks jobs × length and pays once: the price is jobs × periods × the one-period price, no volume discount, up to `maxPosts` jobs a payment. Product ids: `post_<days>d[_x<jobs>]`, e.g. `post_30d`, `post_90d`, `post_30d_x3`, `post_14d_x5`. The free first post stays 7 days and 7 days is not sold; earlier purchases (`post_7d`, packs) are still granted and refunded by their id. Change a price by editing that file (one PR; `pkg/billing` tests check it).
 - **Free post.** A poster's first post is free for `freePostDays` (7): once per person, enforced in `ats_post_free_claims` (unique SHA-256 of `profile:`, each verified `email:`/`phone:` and the sign-in `contact:`). Any other post, length or extension is paid.
 - **Flow.** `CreatePost` puts a post up at once when it is the free post or an unused credit (`ats_post_credits`) of that length pays for it. Otherwise the post is stored `closed_reason = 'unpaid'` (off the board) with `pending_prompt_id`, and the response carries the hosted checkout (`pay.stawi.org`, same gateway and payment methods as the seeker products). `RenewMyPost` buys days (credit at once, else checkout), `BuyPostPack` buys jobs × length alone (one checkout; one credit per job, each good for the whole length). A message post that needs paying also gets the checkout link on WhatsApp/SMS (`MESSAGE_TEMPLATE_POST_INTAKE_PAY`).
-- **Payment.** The checkout ledger is `pkg/billing`'s `candidate_checkouts` table in the ATS database (`candidate_id` = poster profile id). `GetPostPayment` (the return page) and the `post-payments` loop (`POST_PAYMENT_RECONCILE_SECONDS`, default 60) poll the checkout; `pkg/billing`'s Activator claims the activation and the ATS grants the credits and spends one on the waiting post: up from payment for its days, or days added to a running post's end. A failed payment leaves the post waiting (pay again with `RenewMyPost`); a failed checkout that settles late still grants its credit.
+- **Payment.** The checkout ledger is `pkg/billing`'s `candidate_checkouts` table in the ATS database (`candidate_id` = poster profile id). `GetPostPayment` (the return page) and the Trustage-scheduled `POST /_admin/posts/payments/reconcile` (every minute; `definitions/trustage/ats-post-payments-reconcile.json`) poll the checkout; `pkg/billing`'s Activator claims the activation and the ATS grants the credits and spends one on the waiting post: up from payment for its days, or days added to a running post's end. A failed payment leaves the post waiting (pay again with `RenewMyPost`); a failed checkout that settles late still grants its credit.
 - **Config.** `CHECKOUT_SERVICE_URI`, `CHECKOUT_INTERNAL_TOKEN`, `CHECKOUT_PUBLIC_BASE_URL` (the same values as opportunities-matching). Unset: only the free post can be posted; paid choices answer UNAVAILABLE.
-- **Limits.** Posts awaiting payment count only against `WaitingPerPoster` (3), not the daily or site-wide caps, and a post the limits would refuse is refused before any checkout opens. Posts still awaiting payment 7 days after they were made are deleted by the `post-expiry` loop (a payment that settles later still grants its credit).
-- **Refunds** (refund policy, 14 days). The `post-payments` loop asks the checkout every 10 minutes about paid posting checkouts of the last 30 days (`GET /internal/v1/sessions?order_ref=…&include=refunds`) and applies a **full** refund itself; a partial refund is logged for an operator once per amount (`candidate_checkouts.partial_refund_seen`). An operator can also record one: `POST /_admin/posts/refund {"payment_id":"chk_…"}` (admin-role token; `"force": true` for a paid checkout whose activation is stuck — still refused, 409, while an activation holds a live claim). Either way: the ledger row becomes `refunded` first (nothing is granted after), unused credits are withdrawn, then each spent credit is undone in the transaction of its post change: a post it put up comes down (`refunded`); days it added to a running post are taken off (the post comes down if its earlier end has passed). A post that went back up since on another payment (a later run) is left alone; only the credit is withdrawn. `refund_applied_at` is set only when every step succeeded: a refund that failed part way (`refund_applied_at IS NULL` on a `refunded` row) is completed by the next sweep, or by recording it again. Idempotent; a payment still being applied answers 409 (retry in a minute). A credit bought by the checkout a waiting post is paying with is reserved for that post: if that checkout's activation exhausts its retries, its credits stay unusable until the post is purged (a week after its latest checkout) or the payment is refunded — check `CountStuckActivations` / `activation_error` and re-run or refund it.
+- **Limits.** Posts awaiting payment count only against `WaitingPerPoster` (3), not the daily or site-wide caps, and a post the limits would refuse is refused before any checkout opens. Posts still awaiting payment 7 days after they were made are deleted by the Trustage-scheduled post-expiry sweep (a payment that settles later still grants its credit).
+- **Refunds** (refund policy, 14 days). The Trustage-scheduled `POST /_admin/posts/refunds/sweep` (every 10 minutes; `definitions/trustage/ats-post-refunds-sweep.json`) asks the checkout about paid posting checkouts of the last 30 days (`GET /internal/v1/sessions?order_ref=…&include=refunds`) and applies a **full** refund itself; a partial refund is logged for an operator once per amount (`candidate_checkouts.partial_refund_seen`). An operator can also record one: `POST /_admin/posts/refund {"payment_id":"chk_…"}` (admin-role token; `"force": true` for a paid checkout whose activation is stuck — still refused, 409, while an activation holds a live claim). Either way: the ledger row becomes `refunded` first (nothing is granted after), unused credits are withdrawn, then each spent credit is undone in the transaction of its post change: a post it put up comes down (`refunded`); days it added to a running post are taken off (the post comes down if its earlier end has passed). A post that went back up since on another payment (a later run) is left alone; only the credit is withdrawn. `refund_applied_at` is set only when every step succeeded: a refund that failed part way (`refund_applied_at IS NULL` on a `refunded` row) is completed by the next sweep, or by recording it again. Idempotent; a payment still being applied answers 409 (retry in a minute). A credit bought by the checkout a waiting post is paying with is reserved for that post: if that checkout's activation exhausts its retries, its credits stay unusable until the post is purged (a week after its latest checkout) or the payment is refunded — check `CountStuckActivations` / `activation_error` and re-run or refund it.
 - **WhatsApp reminder.** A phone-only poster gets the expiry reminder as the Meta template `stawi_post_expiring` (owner checklist 8.4); it must be approved before paid posts go on.
 - **Schema left for a later migration.** `ats_posts.contact_phone` and `contact_method` are now nullable and unused. `employer_listings.contact_phone` and `contact_method` (default `''`) are no longer written, and the `listing_contact_reveals` table is no longer used. Drop them in a later release once no image that writes them is running:
 
