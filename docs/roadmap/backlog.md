@@ -390,7 +390,7 @@ Hard rules for every item that touches Go: no ad-hoc goroutines or tickers; peri
 
 ### P1-14 — Move periodic sweeps to Trustage
 
-- **Status:** `[ ] Open`
+- **Status:** `[~] In progress` — PR [#553](https://github.com/stawi-opportunities/opportunities/pull/553) (matching sweeps slice: alert outbox, placement reembed, candidate reembed, CV structure reaper; ATS/other sweeps remain).
 - **Phase:** 1
 - **Goal:** Periodic work runs on Trustage, not in-process tickers.
 - **Acceptance criteria:**
